@@ -24,7 +24,8 @@ final class Preferences {
     var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
-    var visualizer: Bool { didSet { save(.visualizer, visualizer) } }
+    /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
+    var visualizer: String { didSet { save(.visualizer, visualizer) } }
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -40,7 +41,7 @@ final class Preferences {
             Key.hudsInFullscreen.rawValue: true,
             Key.replaceSystemHUD.rawValue: true,
             Key.showMenuBarIcon.rawValue: true,
-            Key.visualizer.rawValue: true,
+            Key.visualizer.rawValue: "auto",
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -53,7 +54,7 @@ final class Preferences {
         hudsInFullscreen = defaults.bool(forKey: Key.hudsInFullscreen.rawValue)
         replaceSystemHUD = defaults.bool(forKey: Key.replaceSystemHUD.rawValue)
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon.rawValue)
-        visualizer = defaults.bool(forKey: Key.visualizer.rawValue)
+        visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

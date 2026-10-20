@@ -13,6 +13,7 @@ final class IslandViewState {
     var contentSize: CGSize
     var isBreathing = false
     var pages: [ExpandedPage] = []
+    var visualizerMode: VisualizerMode = .smooth
     var notch: NotchMetrics
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
@@ -38,7 +39,7 @@ final class IslandController {
     private(set) var model: IslandModel
     let state: IslandViewState
     private(set) var layout: IslandLayout
-    private var timers: [TimerSlot: DispatchWorkItem] = [:]
+    private var timers: [TimerSlot: (serial: UInt64, work: DispatchWorkItem)] = [:]
     private var outsideClickMonitor: Any?
     var onGeometryTarget: ((IslandGeometry) -> Void)?
     var onEvent: ((IslandEvent) -> Void)?
@@ -67,6 +68,9 @@ final class IslandController {
     func updateMotion(_ motion: MotionSystem) {
         state.motion = motion
     }
+
+    /// Scheduled work items still pending, for leak checks in the debug state.
+    var pendingTimerCount: Int { timers.count }
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -128,14 +132,18 @@ final class IslandController {
         for effect in effects {
             switch effect {
             case .schedule(let token, let delay):
-                timers[token.slot]?.cancel()
+                timers[token.slot]?.work.cancel()
                 let item = DispatchWorkItem { [weak self] in
-                    MainActor.assumeIsolated { self?.send(.timerFired(token)) }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if self.timers[token.slot]?.serial == token.serial { self.timers[token.slot] = nil }
+                        self.send(.timerFired(token))
+                    }
                 }
-                timers[token.slot] = item
+                timers[token.slot] = (token.serial, item)
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
             case .cancel(let slot):
-                timers.removeValue(forKey: slot)?.cancel()
+                timers.removeValue(forKey: slot)?.work.cancel()
             case .haptic(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
                 case .expand: .alignment

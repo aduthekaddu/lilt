@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var host: ActivityHost!
     private var sources: [ActivitySource] = []
     private let timers = TimerSource()
+    private lazy var nowPlaying = NowPlayingSource(artwork: artwork)
+    private let power = PowerMonitor()
+    private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
+    private let volume = VolumeSource()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -28,12 +32,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external]
+        sources = [timers, external, nowPlaying, battery, volume]
         for source in sources { source.start(host) }
+        power.onChange = { [weak self] previous, current in
+            self?.battery.powerChanged(from: previous, to: current)
+            self?.updateVisualizerMode()
+        }
+        power.start()
+        updateVisualizerMode()
         commands = CommandReceiver(controller: controller, timers: timers)
 
         if preferences.debugInterface {
             let debug = DebugInterface(controller: controller, window: window)
+            debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
             controller.onEvent = { [weak debug] event in debug?.record(event) }
             self.debug = debug
             debug.writeState()
@@ -48,10 +59,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.startTimer = { [weak self] seconds, label in self?.timers.startTimer(duration: seconds, label: label) }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
+        actions.media = { [weak self] command in self?.nowPlaying.send(command) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
             if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }
         }
+    }
+
+    /// "auto" keeps the bars moving at ~15 fps on power and holds them still in Low Power Mode.
+    private func updateVisualizerMode() {
+        let mode: VisualizerMode
+        switch preferences.visualizer {
+        case "smooth": mode = .smooth
+        case "ticked": mode = .ticked
+        case "still": mode = .still
+        default: mode = power.snapshot?.isLowPowerMode == true ? .still : .ticked
+        }
+        if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
     }
 
     @objc private func screensChanged() {

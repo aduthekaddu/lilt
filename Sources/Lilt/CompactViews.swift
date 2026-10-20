@@ -48,9 +48,12 @@ struct CompactLeading: View {
         case .nowPlaying(let content):
             ArtworkThumb(image: artwork?.image(content.artworkID), size: 20, radius: 5)
         case .timer(let timer):
-            ProgressRing(progress: timer.progress(at: Date()), color: LiltStyle.timer, lineWidth: 2.5)
-                .frame(width: 16, height: 16)
-                .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 7, weight: .bold)).foregroundStyle(LiltStyle.timer))
+            // Ticks once a second, and only while a running timer is on screen.
+            TimelineView(.periodic(from: .now, by: timer.isFinished || timer.pausedRemaining != nil ? 3600 : 1)) { context in
+                ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: 2.5)
+            }
+            .frame(width: 16, height: 16)
+            .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 7, weight: .bold)).foregroundStyle(LiltStyle.timer))
         case .battery(let battery):
             BatteryGlyph(battery: battery)
         case .generic(let generic):

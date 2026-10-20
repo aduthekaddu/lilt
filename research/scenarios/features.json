@@ -1,0 +1,12 @@
+{"name":"features","capture":{"rect":[235,0,1000,430],"fps":60,"scale":1,"saveEvery":3,"threshold":10},
+ "steps":[
+  {"at":0.0,"action":"move","x":735,"y":700},
+  {"at":0.5,"action":"shell","command":"/Users/aditya/code/projects/lilt/build/Lilt.app/Contents/Helpers/lilt activity start build --title 'Building Lilt' --subtitle Release --symbol hammer.fill --progress 0.3 --accent '#FF9F0A'"},
+  {"at":3.8,"action":"shell","command":"/Users/aditya/code/projects/lilt/build/Lilt.app/Contents/Helpers/lilt activity update build --title 'Building Lilt' --subtitle Linking --symbol hammer.fill --progress 0.8 --accent '#FF9F0A' --quiet"},
+  {"at":5.5,"action":"shell","command":"osascript -e 'set volume output volume 62'"},
+  {"at":6.1,"action":"shell","command":"osascript -e 'set volume output volume 56'"},
+  {"at":9.0,"action":"shell","command":"/Users/aditya/code/projects/lilt/build/Lilt.app/Contents/Helpers/lilt activity end build"},
+  {"at":9.6,"action":"notify","command":"dev.lilt.debug","note":"battery:0.42:0:0"},
+  {"at":13.2,"action":"notify","command":"dev.lilt.debug","note":"battery:0.42:1:1"},
+  {"at":16.8,"action":"shell","command":"/Users/aditya/code/projects/lilt/build/Lilt.app/Contents/Helpers/lilt timer 75 Tea"},
+  {"at":21.0,"action":"end"}]}

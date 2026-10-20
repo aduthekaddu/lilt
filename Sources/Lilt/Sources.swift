@@ -59,7 +59,8 @@ final class TimerSource: ActivitySource {
     }
 
     @discardableResult
-    func startTimer(duration: TimeInterval, label: String) -> ActivityID {
+    func startTimer(duration: TimeInterval, label: String) -> ActivityID? {
+        guard timers.count < Self.maximumTimers else { return nil }
         counter += 1
         let id = ActivityID("timer.\(counter)")
         let content = TimerContent(label: label, duration: duration, endsAt: Date().addingTimeInterval(duration))
@@ -103,6 +104,9 @@ final class TimerSource: ActivitySource {
 
     func owns(_ id: ActivityID) -> Bool { timers[id] != nil }
 
+    static let maximumTimers = 8
+    var count: Int { timers.count }
+
     private func publish(_ id: ActivityID, alert: Bool = false) {
         guard let timer = timers[id] else { return }
         let activity = Activity(id: id, source: "timer", priority: timer.isFinished ? .urgent : .active,
@@ -143,8 +147,10 @@ final class TimerSource: ActivitySource {
 final class ExternalActivityReceiver: NSObject, ActivitySource {
     private var host: ActivityHost?
     private var lastAccepted: [ActivityID: Date] = [:]
-    private var log: [String] = []
+    private var live: Set<ActivityID> = []
+    private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
     var onReject: ((String) -> Void)?
+    static let maximumLive = 16
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -167,23 +173,57 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     }
 
     func handle(_ payload: String) {
+        let now = Date()
+        // A global budget before any parsing: a flood from one process costs a few comparisons.
+        guard budget.take(now: now) else {
+            onReject?("rate limited")
+            return
+        }
         do {
             let request = try ExternalActivityRequest.decode(payload)
             let id = try request.activityID()
+            live = live.filter { host?.activity($0) != nil }
+            lastAccepted = lastAccepted.filter { now.timeIntervalSince($0.value) < 1 }
             switch request.action {
             case .end:
                 host?.end(id)
-                lastAccepted[id] = nil
+                live.remove(id)
             case .upsert:
                 // At most 20 updates a second per activity; extra updates would only burn energy.
-                let now = Date()
                 if let last = lastAccepted[id], now.timeIntervalSince(last) < 0.05 { return }
+                guard live.contains(id) || live.count < Self.maximumLive else {
+                    onReject?("too many live external activities")
+                    return
+                }
                 let activity = try request.activity(now: now)
                 lastAccepted[id] = now
+                live.insert(id)
                 host?.upsert(activity, alert: request.alert ?? (host?.activity(id) == nil))
             }
         } catch {
             onReject?(String(describing: error))
         }
+    }
+}
+
+/// Allows short bursts but bounds the sustained rate.
+struct TokenBucket {
+    let capacity: Double
+    let refillPerSecond: Double
+    private var tokens: Double
+    private var last: Date?
+
+    init(capacity: Double, refillPerSecond: Double) {
+        self.capacity = capacity
+        self.refillPerSecond = refillPerSecond
+        tokens = capacity
+    }
+
+    mutating func take(now: Date) -> Bool {
+        if let last { tokens = min(capacity, tokens + now.timeIntervalSince(last) * refillPerSecond) }
+        last = now
+        guard tokens >= 1 else { return false }
+        tokens -= 1
+        return true
     }
 }

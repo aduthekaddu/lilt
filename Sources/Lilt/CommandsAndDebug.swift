@@ -28,6 +28,7 @@ final class CommandReceiver: NSObject {
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
+            guard timers.count < TimerSource.maximumTimers else { return }
             timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
         default: break
         }
@@ -48,6 +49,7 @@ final class DebugInterface: NSObject {
     private let controller: IslandController
     private weak var window: IslandWindow?
     private(set) var eventCounts: [String: Int] = [:]
+    var simulatePower: ((PowerSnapshot) -> Void)?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -97,6 +99,12 @@ final class DebugInterface: NSObject {
             if parts.count >= 3, let kind = HUDKind(rawValue: parts[1]), let level = Double(parts[2]) {
                 controller.send(.hud(HUDState(kind: kind, level: level)))
             }
+        case "battery":
+            // battery:<level>:<plugged 0|1>:<charging 0|1>[:<low power 0|1>]
+            if parts.count >= 4, let level = Double(parts[1]) {
+                simulatePower?(PowerSnapshot(level: level, isCharging: parts[3] == "1", isPluggedIn: parts[2] == "1",
+                                             isLowPowerMode: parts.count > 4 && parts[4] == "1", minutesToFull: 42))
+            }
         case "suppress":
             if parts.count >= 3, let reason = Suppression(rawValue: parts[1]) { controller.send(.suppress(reason, parts[2] == "1")) }
         default:
@@ -119,6 +127,7 @@ final class DebugInterface: NSObject {
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
+            "pendingWorkItems": controller.pendingTimerCount,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],

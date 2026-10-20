@@ -26,6 +26,10 @@ final class IslandHostView: NSView {
             controller?.send(event)
         })
         super.init(frame: .zero)
+        // Layer-back the whole content view so updates travel as Core Animation commits
+        // instead of redrawing and flushing the window's backing store.
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -116,6 +120,7 @@ struct IslandEnvironment: View {
             .environment(\.artwork, artwork)
             .environment(\.islandPages, state.pages)
             .environment(\.islandMotion, state.motion)
+            .environment(\.visualizerMode, state.visualizerMode)
     }
 }
 
