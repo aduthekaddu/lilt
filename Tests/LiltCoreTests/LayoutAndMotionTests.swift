@@ -1,0 +1,147 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let notch = NotchMetrics(width: 179, height: 32, hasNotch: true)
+private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+private func playing(_ title: String, elapsed: Double) -> Activity {
+    Activity(id: "music", source: "nowplaying", priority: .active,
+             content: .nowPlaying(NowPlayingContent(title: title, artist: "A", isPlaying: true, duration: 200,
+                                                    elapsed: elapsed, elapsedAnchor: now)),
+             startedAt: now)
+}
+
+@Suite("Layout")
+struct LayoutTests {
+    let layout = IslandLayout(notch: notch)
+
+    @Test func dormantSitsExactlyUnderTheNotch() {
+        let g = layout.geometry(for: .dormant)
+        #expect(g.width == 179 && g.height == 32 && g.topRadius == 0 && g.opacity == 1)
+    }
+
+    @Test func updatesWithinATemplateNeverResize() {
+        let a = layout.geometry(for: .compact(primary: playing("Short", elapsed: 1), secondary: nil))
+        let b = layout.geometry(for: .compact(primary: playing("A much, much longer title that scrolls", elapsed: 90), secondary: nil))
+        #expect(a == b)
+    }
+
+    @Test func sizesGrowWithPresentationRank() {
+        let dormant = layout.geometry(for: .dormant)
+        let compact = layout.geometry(for: .compact(primary: playing("x", elapsed: 0), secondary: nil))
+        let peek = layout.geometry(for: .peek(playing("x", elapsed: 0)))
+        let expanded = layout.geometry(for: .expanded(page: .activity("music"), activity: playing("x", elapsed: 0)))
+        #expect(dormant.width < compact.width && compact.width < peek.width)
+        #expect(compact.height < peek.height && peek.height < expanded.height)
+        #expect(expanded.shadow == 1 && dormant.shadow == 0)
+    }
+
+    @Test func breathingIsSmallAndOnlyGrows() {
+        let rest = layout.geometry(for: .dormant)
+        let hover = layout.geometry(for: .dormant, breathing: true)
+        #expect(hover.width > rest.width && hover.width - rest.width <= 16)
+        #expect(hover.height > rest.height && hover.height - rest.height <= 4)
+    }
+
+    @Test func canvasHoldsEveryShapeWithOvershootRoom() {
+        let canvas = layout.canvasSize
+        let shapes: [Presentation] = [
+            .dormant, .hud(HUDState(kind: .volume, level: 1)), .peek(playing("x", elapsed: 0)),
+            .expanded(page: .home, activity: nil),
+            .expanded(page: .activity("music"), activity: playing("x", elapsed: 0)),
+        ]
+        for presentation in shapes {
+            let g = layout.geometry(for: presentation, breathing: true)
+            let overshoot = 1 + MotionSystem(preset: .lively).spring(.open).overshoot
+            #expect(g.width * overshoot + 40 <= canvas.width)
+            #expect(g.height * overshoot + 30 <= canvas.height)
+        }
+    }
+
+    @Test func hiddenKeepsTheShapeButFadesOut() {
+        #expect(layout.geometry(for: .hidden).opacity == 0)
+    }
+
+    @Test func displaysWithoutANotchGetASliver() {
+        let g = IslandLayout(notch: .simulated(menuBarHeight: 24)).geometry(for: .dormant)
+        #expect(g.height <= 8 && g.width < 170)
+    }
+}
+
+@Suite("Motion")
+struct MotionTests {
+    @Test func stepResponseStartsAtRestAndArrives() {
+        for token in MotionToken.allCases {
+            let spring = MotionSystem.base(token)
+            #expect(spring.value(at: 0) == 0)
+            #expect(abs(spring.value(at: 3) - 1) < 0.001)
+        }
+    }
+
+    @Test func analyticOvershootMatchesTheCurve() {
+        let spring = SpringSpec(response: 0.4, dampingRatio: 0.74)
+        let peak = stride(from: 0.0, to: 1.5, by: 0.0005).map { spring.value(at: $0) }.max()! - 1
+        #expect(abs(peak - spring.overshoot) < 0.002)
+    }
+
+    @Test func balancedTargets() {
+        let motion = MotionSystem()
+        let open = motion.spring(.open)
+        #expect((0.02...0.05).contains(open.overshoot))
+        #expect(open.settlingTime() < 0.40)
+        let close = motion.spring(.close)
+        #expect(close.overshoot < 0.001)
+        #expect(close.settlingTime() < 0.36)
+        #expect(motion.spring(.content).overshoot == 0)
+    }
+
+    @Test func presetsOrderByLiveliness() {
+        let gentle = MotionSystem(preset: .gentle).spring(.open)
+        let balanced = MotionSystem(preset: .balanced).spring(.open)
+        let lively = MotionSystem(preset: .lively).spring(.open)
+        #expect(gentle.overshoot < balanced.overshoot && balanced.overshoot < lively.overshoot)
+        #expect(lively.overshoot < 0.10)
+    }
+
+    @Test func closingNeverWobblesInAnyPreset() {
+        for preset in MotionPreset.all {
+            #expect(MotionSystem(preset: preset).spring(.close).overshoot < 0.005)
+        }
+    }
+
+    @Test func reduceMotionRemovesBounce() {
+        let motion = MotionSystem(preset: .lively, reduceMotion: true)
+        for token in MotionToken.allCases {
+            #expect(motion.spring(token).overshoot == 0)
+            #expect(motion.spring(token).response <= 0.25)
+        }
+    }
+
+    @Test func transitionsPickTheRightSpring() {
+        #expect(MotionSystem.token(from: .dormant, to: .expanded) == .open)
+        #expect(MotionSystem.token(from: .expanded, to: .compact) == .close)
+        #expect(MotionSystem.token(from: .compact, to: .compact) == .shift)
+        #expect(MotionSystem.token(from: .compact, to: .hud) == .hud)
+        #expect(MotionSystem.token(from: .hud, to: .dormant) == .hud)
+    }
+}
+
+@Suite("Now Playing and timers")
+struct ContentMathTests {
+    @Test func positionAdvancesOnlyWhilePlaying() {
+        var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
+        #expect(content.position(at: now.addingTimeInterval(5)) == 15)
+        #expect(content.position(at: now.addingTimeInterval(500)) == 100)
+        content.isPlaying = false
+        #expect(content.position(at: now.addingTimeInterval(5)) == 10)
+    }
+
+    @Test func timerProgressAndPause() {
+        let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
+        #expect(running.remaining(at: now) == 30)
+        #expect(running.progress(at: now) == 0.5)
+        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
+        #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
+    }
+}

@@ -1,0 +1,129 @@
+import Foundation
+
+/// A live activity request from outside the app (the `lilt` CLI, scripts, other apps).
+/// It travels as JSON in a distributed notification and is validated here, at the
+/// boundary, before it becomes an `Activity`.
+public struct ExternalActivityRequest: Codable, Equatable, Sendable {
+    public enum Action: String, Codable, Sendable {
+        case upsert, end
+    }
+
+    public var action: Action
+    public var id: String
+    public var client: String?
+    public var title: String?
+    public var subtitle: String?
+    public var symbol: String?
+    public var progress: Double?
+    /// Seconds from now to count down to.
+    public var countdown: Double?
+    public var accent: String?
+    public var priority: String?
+    /// Remove the activity automatically after this many seconds.
+    public var expiresIn: Double?
+    /// Briefly open the island to show this update.
+    public var alert: Bool?
+
+    public init(action: Action, id: String, client: String? = nil, title: String? = nil, subtitle: String? = nil,
+                symbol: String? = nil, progress: Double? = nil, countdown: Double? = nil, accent: String? = nil,
+                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil) {
+        self.action = action
+        self.id = id
+        self.client = client
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.progress = progress
+        self.countdown = countdown
+        self.accent = accent
+        self.priority = priority
+        self.expiresIn = expiresIn
+        self.alert = alert
+    }
+
+    public static let notificationName = "dev.lilt.activity"
+    public static let payloadKey = "payload"
+
+    public enum ValidationError: Error, Equatable, CustomStringConvertible {
+        case invalid(field: String, reason: String)
+
+        public var description: String {
+            switch self {
+            case .invalid(let field, let reason): "\(field): \(reason)"
+            }
+        }
+    }
+
+    private static let identifierCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+    private static let symbolCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.")
+
+    /// The namespaced ID the island uses, so external clients cannot replace built-in activities.
+    public func activityID() throws -> ActivityID {
+        try Self.check(identifier: id, field: "id")
+        let clientName = client ?? "cli"
+        try Self.check(identifier: clientName, field: "client")
+        return ActivityID("ext.\(clientName).\(id)")
+    }
+
+    public func encoded() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
+    }
+
+    public static func decode(_ text: String) throws -> ExternalActivityRequest {
+        guard text.utf8.count <= 4096 else { throw ValidationError.invalid(field: "payload", reason: "larger than 4 KB") }
+        return try JSONDecoder().decode(ExternalActivityRequest.self, from: Data(text.utf8))
+    }
+
+    /// Builds the activity for an `upsert`, enforcing every limit.
+    public func activity(now: Date) throws -> Activity {
+        let id = try activityID()
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
+            throw ValidationError.invalid(field: "title", reason: "required")
+        }
+        guard title.count <= 80 else { throw ValidationError.invalid(field: "title", reason: "longer than 80 characters") }
+        let subtitle = self.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let subtitle, subtitle.count > 120 { throw ValidationError.invalid(field: "subtitle", reason: "longer than 120 characters") }
+
+        let symbol = self.symbol ?? "sparkles"
+        guard !symbol.isEmpty, symbol.count <= 64, symbol.unicodeScalars.allSatisfy(Self.symbolCharacters.contains) else {
+            throw ValidationError.invalid(field: "symbol", reason: "not an SF Symbol name")
+        }
+        if let progress, !(progress.isFinite && (0...1).contains(progress)) {
+            throw ValidationError.invalid(field: "progress", reason: "must be between 0 and 1")
+        }
+        if let countdown, !(countdown.isFinite && countdown > 0 && countdown <= 86_400) {
+            throw ValidationError.invalid(field: "countdown", reason: "must be 1 second to 24 hours")
+        }
+        if let expiresIn, !(expiresIn.isFinite && expiresIn > 0 && expiresIn <= 86_400) {
+            throw ValidationError.invalid(field: "expiresIn", reason: "must be 1 second to 24 hours")
+        }
+        var accentColor: ActivityColor?
+        if let accent {
+            guard let parsed = ActivityColor(hex: accent) else { throw ValidationError.invalid(field: "accent", reason: "use #RRGGBB") }
+            accentColor = parsed
+        }
+        let priority: ActivityPriority
+        switch self.priority ?? "active" {
+        case "background": priority = .background
+        case "ambient": priority = .ambient
+        case "active": priority = .active
+        case "urgent": priority = .urgent
+        default: throw ValidationError.invalid(field: "priority", reason: "use background, ambient, active or urgent")
+        }
+
+        let content = GenericContent(title: title, subtitle: subtitle?.isEmpty == true ? nil : subtitle, symbol: symbol,
+                                     progress: progress, countdownTo: countdown.map { now.addingTimeInterval($0) },
+                                     accent: accentColor)
+        return Activity(id: id, source: "external:\(client ?? "cli")", priority: priority, content: .generic(content),
+                        startedAt: now, expiresAt: expiresIn.map { now.addingTimeInterval($0) })
+    }
+
+    private static func check(identifier: String, field: String) throws {
+        guard !identifier.isEmpty, identifier.count <= 64,
+              identifier.unicodeScalars.allSatisfy(identifierCharacters.contains) else {
+            throw ValidationError.invalid(field: field, reason: "use 1-64 letters, digits, '-', '_' or '.'")
+        }
+    }
+}

@@ -1,0 +1,47 @@
+import Foundation
+
+/// The set of live activities, ranked by priority and then by start time (newest first).
+/// Updating an activity keeps its start time, so a busy source cannot reorder the island.
+public struct ActivityStore: Equatable, Sendable {
+    private var byID: [ActivityID: Activity] = [:]
+
+    public init(_ activities: [Activity] = []) {
+        for activity in activities { byID[activity.id] = activity }
+    }
+
+    public var isEmpty: Bool { byID.isEmpty }
+    public var count: Int { byID.count }
+
+    public subscript(id: ActivityID) -> Activity? { byID[id] }
+
+    /// Inserts or replaces an activity, preserving the original start time on replace.
+    /// Returns the stored value and the previous one, if any.
+    @discardableResult
+    public mutating func upsert(_ activity: Activity) -> (stored: Activity, previous: Activity?) {
+        let previous = byID[activity.id]
+        var stored = activity
+        if let previous { stored.startedAt = previous.startedAt }
+        byID[activity.id] = stored
+        return (stored, previous)
+    }
+
+    @discardableResult
+    public mutating func remove(_ id: ActivityID) -> Activity? {
+        byID.removeValue(forKey: id)
+    }
+
+    public var ranked: [Activity] {
+        byID.values.sorted { a, b in
+            if a.priority != b.priority { return a.priority > b.priority }
+            if a.startedAt != b.startedAt { return a.startedAt > b.startedAt }
+            return a.id.rawValue < b.id.rawValue
+        }
+    }
+
+    public var primary: Activity? { ranked.first }
+
+    public var secondary: Activity? {
+        let ranked = ranked
+        return ranked.count > 1 ? ranked[1] : nil
+    }
+}

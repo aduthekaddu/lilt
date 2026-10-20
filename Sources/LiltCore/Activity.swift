@@ -1,0 +1,197 @@
+import Foundation
+
+public struct ActivityID: Hashable, Codable, Sendable, CustomStringConvertible, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { self.rawValue = value }
+    public var description: String { rawValue }
+}
+
+/// How strongly an activity claims the island. Ties are broken by start time so an
+/// update never steals the spot from an activity that started later.
+public enum ActivityPriority: Int, Codable, Comparable, Sendable, CaseIterable {
+    case background = 0
+    case ambient = 1
+    case active = 2
+    case urgent = 3
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// Something that wants presence in the island, described as data. The app renders
+/// each content template at a fixed size, so updates never resize the shell unless
+/// the template itself changes.
+public struct Activity: Equatable, Sendable, Identifiable {
+    public var id: ActivityID
+    public var source: String
+    public var priority: ActivityPriority
+    public var content: ActivityContent
+    public var startedAt: Date
+    public var expiresAt: Date?
+
+    public init(id: ActivityID, source: String, priority: ActivityPriority, content: ActivityContent,
+                startedAt: Date, expiresAt: Date? = nil) {
+        self.id = id
+        self.source = source
+        self.priority = priority
+        self.content = content
+        self.startedAt = startedAt
+        self.expiresAt = expiresAt
+    }
+}
+
+public enum ActivityContent: Equatable, Sendable {
+    case nowPlaying(NowPlayingContent)
+    case timer(TimerContent)
+    case battery(BatteryContent)
+    case generic(GenericContent)
+
+    public var template: Template {
+        switch self {
+        case .nowPlaying: .nowPlaying
+        case .timer: .timer
+        case .battery: .battery
+        case .generic: .generic
+        }
+    }
+
+    public enum Template: String, Sendable, CaseIterable {
+        case nowPlaying, timer, battery, generic
+    }
+}
+
+public struct NowPlayingContent: Equatable, Sendable {
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var sourceBundleID: String?
+    public var isPlaying: Bool
+    public var duration: TimeInterval?
+    /// Elapsed time at `elapsedAnchor`; with `rate` this gives the position at any moment without ticking.
+    public var elapsed: TimeInterval
+    public var elapsedAnchor: Date
+    public var rate: Double
+    /// Identifies the current artwork; the image itself lives outside the model.
+    public var artworkID: String?
+
+    public init(title: String, artist: String, album: String = "", sourceBundleID: String? = nil, isPlaying: Bool,
+                duration: TimeInterval? = nil, elapsed: TimeInterval = 0, elapsedAnchor: Date, rate: Double = 1,
+                artworkID: String? = nil) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.sourceBundleID = sourceBundleID
+        self.isPlaying = isPlaying
+        self.duration = duration
+        self.elapsed = elapsed
+        self.elapsedAnchor = elapsedAnchor
+        self.rate = rate
+        self.artworkID = artworkID
+    }
+
+    public func position(at date: Date) -> TimeInterval {
+        let running = isPlaying ? max(0, date.timeIntervalSince(elapsedAnchor)) * rate : 0
+        let value = elapsed + running
+        if let duration { return min(max(0, value), duration) }
+        return max(0, value)
+    }
+
+    /// True when a new item started, as opposed to a progress or play-state update.
+    public func isDifferentTrack(from other: NowPlayingContent) -> Bool {
+        title != other.title || artist != other.artist || album != other.album
+    }
+}
+
+public struct TimerContent: Equatable, Sendable {
+    public var label: String
+    public var duration: TimeInterval
+    public var endsAt: Date
+    /// Remaining seconds while paused; nil while running.
+    public var pausedRemaining: TimeInterval?
+    public var isFinished: Bool
+
+    public init(label: String, duration: TimeInterval, endsAt: Date, pausedRemaining: TimeInterval? = nil, isFinished: Bool = false) {
+        self.label = label
+        self.duration = duration
+        self.endsAt = endsAt
+        self.pausedRemaining = pausedRemaining
+        self.isFinished = isFinished
+    }
+
+    public func remaining(at date: Date) -> TimeInterval {
+        if isFinished { return 0 }
+        if let pausedRemaining { return pausedRemaining }
+        return max(0, endsAt.timeIntervalSince(date))
+    }
+
+    public func progress(at date: Date) -> Double {
+        guard duration > 0 else { return 1 }
+        return min(1, max(0, 1 - remaining(at: date) / duration))
+    }
+}
+
+public struct BatteryContent: Equatable, Sendable {
+    public enum Event: String, Sendable {
+        case chargingStarted, chargingStopped, low, critical, full, lowPowerOn
+    }
+
+    public var level: Double
+    public var isCharging: Bool
+    public var isPluggedIn: Bool
+    public var isLowPowerMode: Bool
+    public var minutesRemaining: Int?
+    public var event: Event
+
+    public init(level: Double, isCharging: Bool, isPluggedIn: Bool, isLowPowerMode: Bool = false,
+                minutesRemaining: Int? = nil, event: Event) {
+        self.level = level
+        self.isCharging = isCharging
+        self.isPluggedIn = isPluggedIn
+        self.isLowPowerMode = isLowPowerMode
+        self.minutesRemaining = minutesRemaining
+        self.event = event
+    }
+}
+
+public struct ActivityColor: Equatable, Sendable, Codable {
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+
+    public init(red: Double, green: Double, blue: Double) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    /// Parses `#RRGGBB` or `RRGGBB`.
+    public init?(hex: String) {
+        var text = hex.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+        red = Double((value >> 16) & 0xFF) / 255
+        green = Double((value >> 8) & 0xFF) / 255
+        blue = Double(value & 0xFF) / 255
+    }
+}
+
+/// The template external clients use: a symbol, two lines of text, and optionally a
+/// progress value or a countdown.
+public struct GenericContent: Equatable, Sendable {
+    public var title: String
+    public var subtitle: String?
+    public var symbol: String
+    public var progress: Double?
+    public var countdownTo: Date?
+    public var accent: ActivityColor?
+
+    public init(title: String, subtitle: String? = nil, symbol: String, progress: Double? = nil,
+                countdownTo: Date? = nil, accent: ActivityColor? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.progress = progress
+        self.countdownTo = countdownTo
+        self.accent = accent
+    }
+}

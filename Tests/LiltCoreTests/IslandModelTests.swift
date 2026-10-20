@@ -1,0 +1,338 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+private func activity(_ id: String, _ priority: ActivityPriority = .active, startedAt: Date = t0,
+                      expiresAt: Date? = nil) -> Activity {
+    Activity(id: ActivityID(id), source: "test", priority: priority,
+             content: .generic(GenericContent(title: id, symbol: "star")), startedAt: startedAt, expiresAt: expiresAt)
+}
+
+/// Drives a model and keeps the latest token per slot, the way the app's controller does.
+private struct Harness {
+    var model = IslandModel()
+    var pending: [TimerSlot: TimerToken] = [:]
+    var effects: [IslandEffect] = []
+    var now = t0
+
+    mutating func send(_ event: IslandEvent) {
+        let produced = model.reduce(event, now: now)
+        effects += produced
+        for effect in produced {
+            switch effect {
+            case .schedule(let token, _): pending[token.slot] = token
+            case .cancel(let slot): pending[slot] = nil
+            default: break
+            }
+        }
+    }
+
+    /// Fires the token currently held for `slot`.
+    mutating func fire(_ slot: TimerSlot) {
+        guard let token = pending.removeValue(forKey: slot) else {
+            Issue.record("no pending timer for \(slot)")
+            return
+        }
+        send(.timerFired(token))
+    }
+}
+
+@Suite("Hover and click")
+struct HoverAndClickTests {
+    @Test func hoverExpandsAfterIntentDelay() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        #expect(h.model.presentation == .dormant)
+        #expect(h.model.isBreathing)
+        #expect(h.effects.contains(.schedule(TimerToken(slot: .hoverIntent, serial: 1), after: 0.22)))
+        h.fire(.hoverIntent)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
+        #expect(h.effects.contains(.watchOutsideClicks(true)))
+        #expect(h.effects.contains(.haptic(.expand)))
+    }
+
+    @Test func leavingBeforeIntentCancelsAndStaleTimerIsIgnored() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        let stale = h.pending[.hoverIntent]!
+        h.send(.pointerExited)
+        #expect(h.pending[.hoverIntent] == nil)
+        h.send(.timerFired(stale))
+        #expect(h.model.expansion == .collapsed)
+        #expect(!h.model.isBreathing)
+    }
+
+    @Test func briefExitDoesNotCollapse() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pointerExited)
+        let collapse = h.pending[.collapse]!
+        h.send(.pointerEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func leavingCollapsesAfterDelay() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pointerExited)
+        h.fire(.collapse)
+        #expect(h.model.expansion == .collapsed)
+        #expect(h.effects.last == .watchOutsideClicks(false))
+    }
+
+    @Test func clickTogglesAndCancelsPendingHover() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        let intent = h.pending[.hoverIntent]!
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        h.send(.timerFired(intent))
+        h.send(.clicked)
+        #expect(h.model.expansion == .collapsed)
+        // The pointer never left, so nothing should reopen it on its own.
+        #expect(h.pending[.hoverIntent] == nil)
+    }
+
+    @Test func repeatedPointerEventsAreIgnored() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.clicked)
+        #expect(h.model.expansion == .collapsed)
+        // A rebuilt tracking area reports "entered" again while the pointer never left.
+        h.send(.pointerEntered)
+        #expect(h.pending[.hoverIntent] == nil)
+        h.send(.pointerExited)
+        let effects = h.model.reduce(.pointerExited, now: h.now)
+        #expect(effects.isEmpty)
+    }
+
+    @Test func hoverExpansionCanBeTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(expandOnHover: false)))
+        h.send(.pointerEntered)
+        #expect(h.pending[.hoverIntent] == nil)
+        #expect(h.model.isBreathing)
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func outsideClickAndEscapeCollapse() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.clickedOutside)
+        #expect(!h.model.isExpanded)
+        h.send(.command(.toggle))
+        h.send(.escape)
+        #expect(!h.model.isExpanded)
+    }
+}
+
+@Suite("Activities, peeks and HUDs")
+struct ActivityFlowTests {
+    @Test func compactShowsHighestPriorityThenNewest() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("timer", .active, startedAt: t0.addingTimeInterval(5)), alert: false))
+        h.send(.upsert(activity("battery", .ambient, startedAt: t0.addingTimeInterval(9)), alert: false))
+        guard case .compact(let primary, let secondary) = h.model.presentation else {
+            Issue.record("expected compact")
+            return
+        }
+        #expect(primary.id == "timer")
+        #expect(secondary?.id == "music")
+    }
+
+    @Test func updatesKeepTheirPlace() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("timer", .active, startedAt: t0.addingTimeInterval(5)), alert: false))
+        // A later update to music carries a newer start time; the store must keep the original.
+        h.send(.upsert(activity("music", .active, startedAt: t0.addingTimeInterval(60)), alert: false))
+        #expect(h.model.activities.primary?.id == "timer")
+    }
+
+    @Test func alertPeeksThenSettlesToCompact() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: true))
+        #expect(h.model.presentation.kind == .peek)
+        h.fire(.peek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
+    @Test func expandingDuringPeekOpensThatActivity() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("download", .ambient, startedAt: t0.addingTimeInterval(1)), alert: true))
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .activity("download"), origin: .click))
+        #expect(h.model.peek == nil)
+        #expect(h.pending[.peek] == nil)
+    }
+
+    @Test func noPeekWhileExpanded() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.upsert(activity("music"), alert: true))
+        #expect(h.model.peek == nil)
+        #expect(h.model.presentation.kind == .expanded)
+    }
+
+    @Test func hudExtendsWithEachChange() {
+        var h = Harness()
+        h.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        let first = h.pending[.hud]!
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        h.send(.timerFired(first))
+        #expect(h.model.presentation == .hud(HUDState(kind: .volume, level: 0.5)))
+        h.fire(.hud)
+        #expect(h.model.presentation == .dormant)
+    }
+
+    @Test func hudAtTheEdgePlaysAHaptic() {
+        var h = Harness()
+        h.send(.hud(HUDState(kind: .volume, level: 1)))
+        #expect(h.effects.contains(.haptic(.levelEdge)))
+    }
+
+    @Test func expiringActivitiesRemoveThemselves() {
+        var h = Harness()
+        h.send(.upsert(activity("toast", expiresAt: t0.addingTimeInterval(3)), alert: false))
+        #expect(h.effects.contains(.schedule(TimerToken(slot: .expiry("toast"), serial: 1), after: 3)))
+        h.fire(.expiry("toast"))
+        #expect(h.model.activities.isEmpty)
+        #expect(h.model.presentation == .dormant)
+    }
+
+    @Test func endingTheShownPageFallsBack() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.command(.expand))
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .command))
+        h.send(.end("b"))
+        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .command))
+        h.send(.end("a"))
+        #expect(h.model.expansion == .expanded(page: .home, origin: .command))
+    }
+
+    @Test func swipesNavigatePages() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.swipe(.down))
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .swipe))
+        h.send(.swipe(.left))
+        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .swipe))
+        h.send(.swipe(.left))
+        #expect(h.model.expansion == .expanded(page: .home, origin: .swipe))
+        h.send(.swipe(.right))
+        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .swipe))
+        h.send(.swipe(.up))
+        #expect(!h.model.isExpanded)
+    }
+}
+
+@Suite("Suppression")
+struct SuppressionTests {
+    @Test func fullscreenHidesButKeepsHUDs() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: false))
+        h.send(.command(.expand))
+        h.send(.suppress(.fullscreen, true))
+        #expect(!h.model.isExpanded)
+        #expect(h.model.presentation == .hidden)
+        h.send(.hud(HUDState(kind: .brightness, level: 0.3)))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.suppress(.userHidden, true))
+        #expect(h.model.presentation == .hidden)
+    }
+
+    @Test func nothingExpandsWhileSuppressed() {
+        var h = Harness()
+        h.send(.suppress(.userHidden, true))
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.command(.expand))
+        h.send(.swipe(.down))
+        #expect(!h.model.isExpanded)
+        h.send(.suppress(.userHidden, false))
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+    }
+}
+
+@Suite("Event storms")
+struct EventStormTests {
+    /// Random interleavings of input, activity changes and timer firings (including stale
+    /// tokens) must never break the model's invariants.
+    @Test(arguments: [1, 7, 42, 1234, 99_991])
+    func invariantsHoldUnderRandomEvents(seed: UInt64) {
+        var rng = SplitMix64(seed: seed)
+        var model = IslandModel()
+        var issued: [TimerToken] = []
+        var now = t0
+        let ids: [ActivityID] = ["a", "b", "c"]
+        for _ in 0..<4_000 {
+            now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
+            let event: IslandEvent
+            switch rng.next() % 14 {
+            case 0: event = .pointerEntered
+            case 1: event = .pointerExited
+            case 2: event = .clicked
+            case 3: event = .clickedOutside
+            case 4: event = .swipe([.up, .down, .left, .right][Int(rng.next() % 4)])
+            case 5:
+                let id = ids[Int(rng.next() % 3)]
+                let expires: Date? = rng.next() % 3 == 0 ? now.addingTimeInterval(2) : nil
+                event = .upsert(activity(id.rawValue, ActivityPriority(rawValue: Int(rng.next() % 4))!, startedAt: now,
+                                         expiresAt: expires), alert: rng.next() % 2 == 0)
+            case 6: event = .end(ids[Int(rng.next() % 3)])
+            case 7: event = .hud(HUDState(kind: .volume, level: Double(rng.next() % 11) / 10))
+            case 8: event = .suppress(.fullscreen, rng.next() % 2 == 0)
+            case 9: event = .command([.expand, .collapse, .toggle][Int(rng.next() % 3)])
+            default:
+                guard !issued.isEmpty else { continue }
+                event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
+            }
+            for effect in model.reduce(event, now: now) {
+                if case .schedule(let token, let delay) = effect {
+                    issued.append(token)
+                    #expect(delay >= 0)
+                }
+            }
+
+            #expect(!(model.isExpanded && model.isSuppressed))
+            if let peek = model.peek {
+                #expect(model.activities[peek] != nil)
+                #expect(!model.isExpanded)
+            }
+            if case .expanded(.activity(let id), _) = model.expansion {
+                #expect(model.activities[id] != nil)
+            }
+            if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
+                #expect(model.presentation == .dormant)
+            }
+            for (slot, _) in model.timers {
+                if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
+            }
+        }
+    }
+}
+
+struct SplitMix64 {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
