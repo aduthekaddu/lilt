@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+build/
+dist/
+*.xcodeproj/xcuserdata/
+*.swp
+.proof/
+research/raw/
+.claude/*
+!.claude/skills/
+.codex/
+.grok/
+.gemini/
+.env*
