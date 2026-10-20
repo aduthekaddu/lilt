@@ -1,0 +1,78 @@
+# Lilt
+
+*A little motion. A lot of magic.*
+
+Lilt turns the MacBook notch into a Dynamic Island: music, timers, charging, volume and anything your scripts want to show live beside the notch, and open into a full view when you hover or click. It is native (Swift, AppKit and SwiftUI), open source, and built to cost nothing while you are not looking at it.
+
+## What it does
+
+- **An island that moves like one object.** One silhouette morphs between rest, live activity, peek, HUD and open, on a small set of named springs. Every transition can be interrupted mid-flight and keeps its momentum. Content arrives just after the shape starts growing and leaves before it shrinks, so text never stretches.
+- **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once, ignores brief exits, and closes when you move away, swipe up, press Escape or click elsewhere.
+- **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover.
+- **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
+- **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
+- **Volume and brightness HUDs** in the island.
+- **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. No code is loaded into Lilt; requests are validated and rate-limited.
+- **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+
+## Build and run
+
+Needs macOS 14 or later and Swift 6 (the Command Line Tools are enough; Xcode is not required).
+
+```sh
+make check   # unit tests and a release build
+make app     # build/Lilt.app, signed ad hoc
+make run     # build and open it
+```
+
+The app lives in the menu bar (and in the island itself: right-click it for settings).
+
+### The `lilt` command
+
+```sh
+lilt activity start build --title "Building" --symbol hammer.fill --progress 0.3
+lilt activity update build --title "Building" --progress 0.8 --subtitle "Linking"
+lilt activity end build
+lilt timer 25m Focus
+lilt open | close | toggle | settings
+```
+
+It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. Options are validated before anything is sent: ids and symbols have fixed character sets, progress is 0 to 1, countdowns and expiries are 1 second to 24 hours.
+
+## Measured against Alcove and Droppy
+
+Same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display), same harness (`tools/`), same scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).
+
+| | Lilt | Alcove 1.7.7 | Droppy 16.1.2 |
+| --- | --- | --- | --- |
+| Idle energy | 0.003 mW, 0.02 wakeups/s | 0.02–0.06 mW, ~1.4 wakeups/s | 0.6–2.2 mW, ~2.3 wakeups/s |
+| Mouse moving elsewhere | 0.005 mW | 0.04 mW | 3.1–5.0 mW |
+| Memory footprint | 17 MB (+5 MB media helper) | 47 MB | 90 MB |
+| Track change to peek | 148–174 ms | 132 ms | 986 ms |
+| Open: spring and settle time | 0.40 s / ζ 0.74, ~0.35 s, 3 % overshoot | 0.62–0.71 s / ζ 0.60, ~0.7 s, 8–9 % | 0.69–0.75 s / ζ 0.60, ~0.75 s, 8–9 % |
+| Close | 0.32 s / ζ 1.0, ~0.3 s | 0.33–0.40 s / ζ 1.0–1.14 | 0.47–0.67 s / ζ 0.9–1.0 |
+| Click to first motion | 47–67 ms | 52–56 ms | 56–83 ms |
+| Dropped frames in fast motion | 5.0 % (measurement floor ~4 %) | 3.2 % | 10.5 % |
+
+Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, and its music visualizer costs WindowServer less (Lilt +2.3 points of WindowServer CPU at 15 fps, Alcove +1.5, Droppy +2.4). Full method and numbers: [docs/performance.md](docs/performance.md).
+
+## How it is built
+
+- `Sources/LiltCore`: the island as data. A pure reducer turns events (pointer, clicks, activities, HUDs, timers) into state and effects; timers are effects with tokens, so a stale timer can never fire into a new state. Layout and springs are pure functions. Everything here is unit-tested, including randomized event storms.
+- `Sources/Lilt`: the AppKit and SwiftUI shell. One fixed, non-activating panel per island; the window server's per-pixel hit testing passes clicks through clear pixels, and a tracking area on the island's own pixels replaces global mouse monitors.
+- `Sources/LiltMediaBridge`: reads Now Playing through MediaRemote. macOS only answers callers whose bundle ID starts with `com.apple.`, so the bridge is a separate helper with such an ID, streaming JSON lines to the app.
+- `Sources/lilt-cli`: the `lilt` command.
+
+Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove and Droppy, with evidence labels: [docs/research/](docs/research/README.md).
+
+## Permissions
+
+Lilt asks for none. No shipped feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone. The volume HUD observes Core Audio rather than intercepting keys, so the system's own HUD still appears as well (see the roadmap).
+
+## Roadmap
+
+- Replace the system volume and brightness HUD (needs an event tap and the Accessibility permission; not shipped until it can be tested on a machine with that grant).
+- Calendar, Focus and Bluetooth device activities.
+- Drag files onto the island to hold them.
+- Lock Screen presence.
+- Multiple displays: an island on each.

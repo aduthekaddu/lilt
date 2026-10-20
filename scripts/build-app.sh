@@ -36,7 +36,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Lilt uses this to control the app that is playing music.</string>
 </dict>
 </plist>
 PLIST

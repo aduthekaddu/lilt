@@ -121,7 +121,7 @@ private final class Bridge {
             pending?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.refresh() }
             pending = work
-            queue.asyncAfter(deadline: .now() + 0.025, execute: work)
+            queue.asyncAfter(deadline: .now() + 0.01, execute: work)
         }
     }
 
@@ -183,10 +183,10 @@ private final class Bridge {
         if let last, snapshot.isRoutineUpdate(of: last) { return }
         let isNewTrack = last.map { $0.title != snapshot.title || $0.artist != snapshot.artist || $0.album != snapshot.album } ?? true
         // MediaRemote publishes the metadata of a new track ~50 ms before its artwork. Hold the
-        // update up to 150 ms so the island shows the new track and its cover together.
-        if isNewTrack, artworkID == nil, artworkWaits < 3 {
+        // update up to 100 ms, checking every 25 ms, so the new track and its cover arrive together.
+        if isNewTrack, artworkID == nil, artworkWaits < 4 {
             artworkWaits += 1
-            queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.refresh() }
+            queue.asyncAfter(deadline: .now() + 0.025) { [weak self] in self?.refresh() }
             return
         }
         artworkWaits = 0
