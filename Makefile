@@ -1,4 +1,4 @@
-.PHONY: build test check app run probe testplayer clean
+.PHONY: build test check app run probe fixtures clean
 
 build:
 	swift build
@@ -19,8 +19,10 @@ run: app
 probe:
 	cd tools/probe && swift build -c release
 
-testplayer:
+# Tools for driving and measuring the island: the screen probe and two fixture apps.
+fixtures: probe
 	tools/fixtures/build-testplayer.sh
+	tools/fixtures/build-fullscreen-fixture.sh
 
 clean:
 	rm -rf .build build tools/probe/.build

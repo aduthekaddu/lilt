@@ -49,13 +49,13 @@ On-screen timing on the unlocked desktop. **V-dynamic**, springs fitted with `to
 
 | Moment | What happens | Fitted spring |
 | --- | --- | --- |
-| Pointer arrives | A hover peek ~60–70 ms after arrival: 186 → 292 pt (no media) or 266 → 292 pt (media), 9–23 % overshoot | (0.46–0.54 s, 0.44–0.60) |
+| Pointer arrives | A hover peek ~60–70 ms after arrival: from 186 to 292 pt with no media, or from 266 to 292 pt with media, 9–23 % overshoot | (0.46–0.54 s, 0.44–0.60) |
 | Click | Opens the shelf 56–83 ms after the click to 431 × 114 pt (the glass style fades the bottom edge, so the visible shell is taller); 98 % at ~320 ms, 8–9 % overshoot | (0.69–0.75 s, 0.60) |
 | Pointer leaves | Collapses ~60 ms after leaving; 98 % at 430–650 ms | (0.47–0.67 s, 0.88–1.0) |
-| Volume key | The HUD starts 66 ms after the key: 186 → 388 pt, 8 % overshoot, 98 % at 267 ms; collapses ~1.6 s after the last key | open (0.61, 0.62), close (0.47, 0.97) |
-| Track change | Peeks 266 × 31 → 292 × 68 pt **986 ms** after the player changes track, 22 % overshoot, holds ~2.5 s | (0.46, 0.44) |
+| Volume key | The HUD starts 66 ms after the key: from 186 to 388 pt, 8 % overshoot, 98 % at 267 ms; collapses ~1.6 s after the last key | open (0.61, 0.62), close (0.47, 0.97) |
+| Track change | Peeks from 266 × 31 to 292 × 68 pt **986 ms** after the player changes track, 22 % overshoot, holds ~2.5 s | (0.46, 0.44) |
 | Pause / play | The media wing hides 535 ms after pause and returns 571 ms after play | close (0.54, 0.96), open (0.56, 0.66) |
-| Rapid in/out hovering | Stays in the hover peek; no flicker | — |
+| Rapid in/out hovering | Stays in the hover peek; no flicker | none |
 
 Runs taken while the Mac was locked (first session) showed the lock-screen island instead and are not used above.
 

@@ -77,7 +77,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification.
 
 Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `reduce(_:_:now:)` returns effects (schedule or cancel a timer, play a haptic), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
 
-Precedence: suppressed → hidden; user expansion → expanded; HUD → hud; peek → peek; any activity → compact; else dormant.
+The presentation follows a fixed order. A suppressed island is hidden. Otherwise the user's expansion wins, then a HUD, then a peek, then the top activity in compact form, and finally the dormant shape.
 
 ### Motion
 
@@ -90,7 +90,7 @@ Precedence: suppressed → hidden; user expansion → expanded; HUD → hud; pee
 | `content` | 0.28 s | 1.00 | 0 % | content position, scale and blur |
 | `micro` | 0.22 s | 0.72 | ~3.5 % | hover breathing, button press |
 
-Content enters 40 ms after the silhouette starts growing (opacity, blur 6 → 0, scale 0.94 → 1) and leaves at the start of a collapse (0.12 s ease-out), so text never stretches with the shape. Presets (Gentle, Balanced, Lively) change response and damping together. Reduce Motion swaps springs for short cross-fades. SwiftUI's springs keep velocity when a transition is retargeted mid-flight.
+Content enters 40 ms after the silhouette starts growing (opacity, blur from 6 to 0, scale from 0.94 to 1) and leaves at the start of a collapse (0.12 s ease-out), so text never stretches with the shape. Presets (Gentle, Balanced, Lively) change response and damping together. Reduce Motion swaps springs for short cross-fades. SwiftUI's springs keep velocity when a transition is retargeted mid-flight.
 
 ### Windows and input
 

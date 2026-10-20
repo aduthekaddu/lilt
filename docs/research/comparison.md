@@ -18,7 +18,7 @@ Evidence labels follow [README.md](README.md). Lilt's design responds to these f
 | Visualizer | Live waveform from an audio tap (V-static) | Process tap plus FFT; repaints at 60 fps while playing, even for silence (V-dynamic) |
 | Polling | Seek-position timer while playing, seven calendar timers, log scraping for Focus and AirPlay (V-static) | Fullscreen detection by "ticks", log scraping for Clock timers (V-static) |
 | Idle cost | 0.04–0.06 % CPU, 0.02–0.06 mW, 47 MB (V-dynamic) | 0.2–0.4 % CPU, 0.6–2.2 mW, 90 MB (V-dynamic) |
-| Open motion on screen | Click → 52–56 ms → spring (0.62–0.71 s, ζ 0.60), 8–9 % overshoot (V-dynamic) | Click → 56–83 ms → spring (0.69–0.75 s, ζ 0.60), 8–9 % overshoot (V-dynamic) |
+| Open motion on screen | Moves 52–56 ms after a click, on a spring of (0.62–0.71 s, ζ 0.60), 8–9 % overshoot (V-dynamic) | Moves 56–83 ms after a click, on a spring of (0.69–0.75 s, ζ 0.60), 8–9 % overshoot (V-dynamic) |
 | Close motion on screen | (0.33–0.40 s, ζ 1.0–1.14), no overshoot (V-dynamic) | (0.47–0.67 s, ζ 0.88–1.0) (V-dynamic) |
 | Track-change reaction | 132 ms (V-dynamic) | 986 ms (V-dynamic) |
 | Compact visualizer | 60 fps repaint; +1.5 pts WindowServer CPU (V-dynamic) | 60 fps repaint; +2.4 pts WindowServer CPU (V-dynamic) |
@@ -65,4 +65,4 @@ Evidence labels follow [README.md](README.md). Lilt's design responds to these f
 
 Both apps open on a spring of about ζ 0.6 with a 0.6–0.75 s response, so the open takes 0.65–0.75 s to settle and overshoots 8–9 %. Alcove closes critically damped in ~0.4 s; Droppy is slower and less consistent. Lilt's default (`open` 0.40 s / ζ 0.74, `close` 0.34 s / ζ 0.95) aims for half the settle time with a third of the overshoot. Its on-screen numbers are recorded by the same harness in the Lilt proof bundles.
 
-The harness: `tools/campaign.sh <label> <pid> <scenarios...>`, `tools/analyze-run.py <run>` (with spring fitting) and `lilt-probe rusage`.
+The measuring tools are `tools/campaign.sh <label> <pid> <scenarios...>`, `tools/analyze-run.py <run>` (with spring fitting) and `lilt-probe rusage`.

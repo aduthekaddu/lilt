@@ -2,17 +2,17 @@
 
 *A little motion. A lot of magic.*
 
-Lilt turns the MacBook notch into a Dynamic Island: music, timers, charging, volume and anything your scripts want to show live beside the notch, and open into a full view when you hover or click. It is native (Swift, AppKit and SwiftUI), open source, and built to cost nothing while you are not looking at it.
+Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, volume and anything your scripts send appear live beside the notch, and the island opens into a full view when you hover or click. It is a native Swift app (AppKit and SwiftUI), it is open source, and at rest it uses no measurable energy: 0.003 mW and about one wakeup a minute.
 
 ## What it does
 
-- **An island that moves like one object.** One silhouette morphs between rest, live activity, peek, HUD and open, on a small set of named springs. Every transition can be interrupted mid-flight and keeps its momentum. Content arrives just after the shape starts growing and leaves before it shrinks, so text never stretches.
+- **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using six named springs. You can interrupt any transition mid-flight and it keeps its momentum. Content fades in 45 ms after the shape starts growing and fades out before it shrinks, so text never stretches.
 - **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once, ignores brief exits, and closes when you move away, swipe up, press Escape or click elsewhere.
 - **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover.
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island.
-- **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. No code is loaded into Lilt; requests are validated and rate-limited.
+- **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 
 ## Build and run
@@ -25,7 +25,7 @@ make app     # build/Lilt.app, signed ad hoc
 make run     # build and open it
 ```
 
-The app lives in the menu bar (and in the island itself: right-click it for settings).
+Lilt lives in the menu bar. Right-click the island for settings.
 
 ### The `lilt` command
 
@@ -37,11 +37,11 @@ lilt timer 25m Focus
 lilt open | close | toggle | settings
 ```
 
-It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. Options are validated before anything is sent: ids and symbols have fixed character sets, progress is 0 to 1, countdowns and expiries are 1 second to 24 hours.
+It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
 ## Measured against Alcove and Droppy
 
-Same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display), same harness (`tools/`), same scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).
+All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display) with the same tools (`tools/`) and scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).
 
 | | Lilt | Alcove 1.7.7 | Droppy 16.1.2 |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ Lilt asks for none. No shipped feature needs Accessibility, Screen Recording, Ca
 
 ## Roadmap
 
-- Replace the system volume and brightness HUD (needs an event tap and the Accessibility permission; not shipped until it can be tested on a machine with that grant).
+- Replace the system volume and brightness HUD. This needs an event tap and the Accessibility permission, so it ships once it can be tested on a machine with that grant.
 - Calendar, Focus and Bluetooth device activities.
 - Drag files onto the island to hold them.
 - Lock Screen presence.

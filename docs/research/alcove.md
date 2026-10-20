@@ -62,12 +62,12 @@ On-screen timing on the unlocked desktop. **V-dynamic**, `research/raw/alcove/ru
 
 | Moment | What happens | Fitted spring |
 | --- | --- | --- |
-| Pointer arrives at the notch | Acknowledges about 60 ms later: grows 16 × 6 pt (182 → 198) in 150 ms; with media playing, 260 → 280 pt with ~15 % overshoot. Does not open on hover with current settings. | (0.35 s, 0.52) |
+| Pointer arrives at the notch | Acknowledges about 60 ms later: grows 16 × 6 pt (from 182 to 198) in 150 ms; with media playing, from 260 to 280 pt with ~15 % overshoot. Does not open on hover with current settings. | (0.35 s, 0.52) |
 | Click | Opens 52–56 ms after the click to 366–372 × 174 pt; 98 % at 267–300 ms, 8–9 % overshoot | (0.62–0.71 s, 0.60) |
 | Pointer leaves | Collapses ~150 ms after leaving, no overshoot, 98 % at ~420 ms | (0.33–0.40 s, 1.0–1.14) |
 | Track change | Peeks to 280 × 73 pt only **132 ms** after the player changes track; retracts after ~2 s | open (0.42, 0.65), close (0.36, 1.1) |
-| Rapid in/out hovering | Stays in the acknowledged state; no flicker | — |
-| Volume keys | No HUD: replacement needs the Accessibility grant, which Alcove lacks on this Mac | — |
+| Rapid in/out hovering | Stays in the acknowledged state; no flicker | none |
+| Volume keys | No HUD: replacement needs the Accessibility grant, which Alcove lacks on this Mac | none |
 
 These match the statically recovered constants: `Spring(duration: 0.6, bounce: 0.4)` opens, `spring(response: 0.4, dampingFraction: 1)` and `Spring(0.35, bounce: -0.2)` close.
 
