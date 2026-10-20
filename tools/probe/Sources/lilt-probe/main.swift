@@ -1,0 +1,92 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+func usage() -> Never {
+    print("""
+    lilt-probe: measure and drive notch apps.
+
+      lilt-probe perms
+      lilt-probe windows [--owner <substring>] [--json <file>]
+      lilt-probe scenario <scenario.json> --out <dir>
+      lilt-probe geometry
+      lilt-probe notify <name> [object]
+      lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
+
+    Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
+    """)
+    exit(2)
+}
+
+func value(after flag: String, in args: [String]) -> String? {
+    guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+
+func listWindows(owner: String?, jsonPath: String?) {
+    let options: CGWindowListOption = [.optionOnScreenOnly]
+    let list = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
+    var out: [[String: Any]] = []
+    for w in list {
+        let ownerName = w[kCGWindowOwnerName as String] as? String ?? ""
+        if let owner, !ownerName.localizedCaseInsensitiveContains(owner) { continue }
+        let bounds = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        let entry: [String: Any] = [
+            "owner": ownerName,
+            "pid": w[kCGWindowOwnerPID as String] as? Int ?? 0,
+            "id": w[kCGWindowNumber as String] as? Int ?? 0,
+            "name": w[kCGWindowName as String] as? String ?? "",
+            "layer": w[kCGWindowLayer as String] as? Int ?? 0,
+            "alpha": w[kCGWindowAlpha as String] as? Double ?? 0,
+            "sharing": w[kCGWindowSharingState as String] as? Int ?? -1,
+            "memory": w[kCGWindowMemoryUsage as String] as? Int ?? 0,
+            "bounds": [bounds["X"] ?? 0, bounds["Y"] ?? 0, bounds["Width"] ?? 0, bounds["Height"] ?? 0],
+        ]
+        out.append(entry)
+        print("\(ownerName) pid=\(entry["pid"]!) id=\(entry["id"]!) layer=\(entry["layer"]!) alpha=\(entry["alpha"]!) sharing=\(entry["sharing"]!) bounds=\(entry["bounds"]!) name=\(entry["name"]!)")
+    }
+    if let jsonPath, let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
+        try? data.write(to: URL(fileURLWithPath: jsonPath))
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+guard let command = args.first else { usage() }
+
+switch command {
+case "perms":
+    print("post_event=\(CGPreflightPostEventAccess()) screen_capture=\(CGPreflightScreenCaptureAccess()) ax=\(AXIsProcessTrusted())")
+case "geometry":
+    for screen in NSScreen.screens {
+        print("screen \(screen.localizedName) frame=\(screen.frame) safeTop=\(screen.safeAreaInsets.top) notchCenterX=\(NSScreenGeometry.notchCenterX ?? -1) cursor=\(Input.cursor)")
+    }
+case "rusage":
+    let pids = args.enumerated().filter { $0.offset > 0 && args[$0.offset - 1] == "--pid" }.compactMap { pid_t($0.element) }
+    let seconds = Double(value(after: "--seconds", in: args) ?? "60") ?? 60
+    let interval = Double(value(after: "--interval", in: args) ?? "1") ?? 1
+    RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
+case "notify":
+    guard args.count >= 2 else { usage() }
+    DistributedNotificationCenter.default().postNotificationName(Notification.Name(args[1]), object: args.count > 2 ? args[2] : nil, userInfo: nil, deliverImmediately: true)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+case "windows":
+    listWindows(owner: value(after: "--owner", in: args), jsonPath: value(after: "--json", in: args))
+case "scenario":
+    guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
+    let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+    let scenario = try JSONDecoder().decode(Scenario.self, from: data)
+    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out))
+    let done = DispatchSemaphore(value: 0)
+    var failure: Error?
+    Task {
+        do { try await runner.run() } catch { failure = error }
+        done.signal()
+    }
+    while done.wait(timeout: .now() + 0.01) == .timedOut {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
+    print("scenario \(scenario.name) written to \(out)")
+default:
+    usage()
+}

@@ -1,0 +1,10 @@
+{"name":"volume-keys","capture":{"rect":[235,0,1000,430],"fps":60,"scale":1,"saveEvery":3,"threshold":10},
+ "steps":[
+  {"at":0.0,"action":"move","x":735,"y":700},
+  {"at":0.5,"action":"key","key":"volume_up"},
+  {"at":0.9,"action":"key","key":"volume_up"},
+  {"at":1.3,"action":"key","key":"volume_down"},
+  {"at":1.7,"action":"key","key":"volume_down"},
+  {"at":5.0,"action":"key","key":"brightness_up"},
+  {"at":5.4,"action":"key","key":"brightness_down"},
+  {"at":9.0,"action":"end"}]}
