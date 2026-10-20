@@ -35,10 +35,11 @@ final class IslandDetector {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let raw = CVPixelBufferGetBaseAddress(buffer) else { return nil }
-        let width = CVPixelBufferGetWidth(buffer)
-        let height = CVPixelBufferGetHeight(buffer)
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-        let base = raw.assumingMemoryBound(to: UInt8.self)
+        return detect(base: raw.assumingMemoryBound(to: UInt8.self), width: CVPixelBufferGetWidth(buffer),
+                      height: CVPixelBufferGetHeight(buffer), bytesPerRow: CVPixelBufferGetBytesPerRow(buffer))
+    }
+
+    func detect(base: UnsafePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int) -> IslandBox? {
         let limit = threshold
 
         @inline(__always) func isDark(_ x: Int, _ y: Int) -> Bool {

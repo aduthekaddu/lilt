@@ -280,3 +280,51 @@ final class FullscreenWatcher {
         return false
     }
 }
+
+/// Shows the brightness HUD when the built-in display's brightness changes. Observe-only, through
+/// DisplayServices' change notifications; if the private symbol is missing it does nothing.
+@MainActor
+final class BrightnessSource: ActivitySource {
+    private typealias Register = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback?) -> Int32
+    private typealias Unregister = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
+    private var host: ActivityHost?
+    private var display: CGDirectDisplayID = 0
+    private var registered = false
+    private var lastValue: Float?
+    private static let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        display = Self.builtInDisplay() ?? CGMainDisplayID()
+        guard let symbol = dlsym(Self.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
+        let register = unsafeBitCast(symbol, to: Register.self)
+        let observer = UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
+        registered = register(display, observer, { _, observer, _, _, userInfo in
+            guard let observer else { return }
+            let value = (userInfo as NSDictionary?)?["value"] as? Float
+            let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
+            DispatchQueue.main.async { MainActor.assumeIsolated { source.changed(value) } }
+        }) == 0
+    }
+
+    func stop() {
+        guard registered, let symbol = dlsym(Self.handle, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return }
+        _ = unsafeBitCast(symbol, to: Unregister.self)(display, UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()))
+        registered = false
+    }
+
+    private func changed(_ value: Float?) {
+        guard let value else { return }
+        defer { lastValue = value }
+        if let lastValue, abs(lastValue - value) < 0.001 { return }
+        host?.hud(HUDState(kind: .brightness, level: Double(value)))
+    }
+
+    private static func builtInDisplay() -> CGDirectDisplayID? {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
+        return displays.first { CGDisplayIsBuiltin($0) != 0 }
+    }
+}

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
     private let volume = VolumeSource()
+    private let brightness = BrightnessSource()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -37,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external, nowPlaying, battery, volume]
+        sources = [timers, external, nowPlaying, battery, volume, brightness]
         for source in sources { source.start(host) }
         power.onChange = { [weak self] previous, current in
             self?.battery.powerChanged(from: previous, to: current)

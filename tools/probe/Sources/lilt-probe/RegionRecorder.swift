@@ -27,6 +27,7 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let detector: IslandDetector
     private let queue = DispatchQueue(label: "probe.capture", qos: .userInteractive)
     private let writeQueue = DispatchQueue(label: "probe.write", qos: .utility)
+    private let analysisQueue = DispatchQueue(label: "probe.analysis", qos: .userInitiated)
     private var stream: SCStream?
     private var rows: [String] = ["t,display_t,frame,min_x,min_y,max_x,max_y,width,height,pixels,bottom_w0,bottom_w1,bottom_w2,bottom_w4,bottom_w8,bottom_w12"]
     private var frameIndex = 0
@@ -69,6 +70,7 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if let stream { try? await stream.stopCapture() }
         stream = nil
         queue.sync {}
+        analysisQueue.sync {}
         writeQueue.sync {}
         let text = lock.withLock { rows.joined(separator: "\n") + "\n" }
         try? text.write(to: outDir.appendingPathComponent("frames.csv"), atomically: true, encoding: .utf8)
@@ -86,9 +88,26 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
               let status = SCFrameStatus(rawValue: statusRaw), status == .complete,
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let displayTime = (info[.displayTime] as? UInt64).map(Clock.seconds(fromMach:)) ?? Clock.now()
-        let t = displayTime - startTime
-        let box = detector.detect(pixelBuffer)
         frameIndex += 1
+        // Copy the pixels and return at once: analysing inside this callback makes
+        // ScreenCaptureKit drop frames, which would read as dropped frames in the app.
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        let width = CVPixelBufferGetWidth(pixelBuffer), height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let bytes = CVPixelBufferGetBaseAddress(pixelBuffer).map { Data(bytes: $0, count: bytesPerRow * height) }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
+        guard let bytes else { return }
+        let index = frameIndex
+        analysisQueue.async { [self] in
+            analyze(bytes: bytes, width: width, height: height, bytesPerRow: bytesPerRow, displayTime: displayTime, index: index)
+        }
+    }
+
+    private func analyze(bytes: Data, width: Int, height: Int, bytesPerRow: Int, displayTime: Double, index frameIndex: Int) {
+        let t = displayTime - startTime
+        let box = bytes.withUnsafeBytes { raw in
+            detector.detect(base: raw.bindMemory(to: UInt8.self).baseAddress!, width: width, height: height, bytesPerRow: bytesPerRow)
+        }
         var row = String(format: "%.5f,%.5f,%d", t, displayTime, frameIndex)
         if let b = box {
             let s = scale
@@ -100,7 +119,7 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.withLock { rows.append(row) }
 
         let every = spec.saveEvery ?? 0
-        if every > 0, frameIndex % every == 0, let image = Self.makeImage(pixelBuffer) {
+        if every > 0, frameIndex % every == 0, let image = Self.makeImage(bytes: bytes, width: width, height: height, bytesPerRow: bytesPerRow) {
             savedIndex += 1
             let name = String(format: "f%05d_t%06.0fms.png", frameIndex, t * 1000)
             let url = outDir.appendingPathComponent("frames").appendingPathComponent(name)
@@ -108,14 +127,8 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    static func makeImage(_ buffer: CVPixelBuffer) -> CGImage? {
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
-        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-        guard let data = CFDataCreate(nil, base.assumingMemoryBound(to: UInt8.self), bytesPerRow * height),
-              let provider = CGDataProvider(data: data) else { return nil }
+    static func makeImage(bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
