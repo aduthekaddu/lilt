@@ -125,3 +125,13 @@ Content enters 40 ms after the silhouette starts growing (opacity, blur from 6 t
 5. **Activities:** timer, battery and external (CLI).
 6. **Settings:** preferences, motion presets with a live preview, display choice, launch at login, status item.
 7. **Measurement:** side-by-side motion and energy numbers against Alcove and Droppy.
+
+## As built: what changed while building
+
+- **Clicks open on mouse down.** SwiftUI's tap fires on mouse up and measured 109–130 ms from click to motion. The host view now claims clicks on the closed island in `hitTest` and opens on mouse down (47–67 ms). Once the island is open, clicks go to the SwiftUI controls, and a click on empty space closes it.
+- **Pointer events are idempotent.** AppKit re-sends "entered" whenever a tracking area is rebuilt under the pointer, which could reopen an island the user had just closed. The reducer now ignores an enter while the pointer is already inside, and an exit while it is already outside.
+- **The visualizer is driven by the app at ~15 fps.** Render-server animation cost the app nothing but cost WindowServer about 6 points of CPU. Updating four small layers from a display link costs the app 0.37 mW and WindowServer 2.3 points. See [performance.md](performance.md) for the experiments that did not help.
+- **Limits on everything a local process can send.** External activities have a global token bucket (burst 40, 20 per second), a per-activity limit of 20 updates a second, and at most 16 live per client set. Command timers are capped at 8. The island itself holds at most 64 activities.
+- **The bridge waits briefly for artwork.** MediaRemote sends a new track's metadata about 50 ms before its cover. The bridge checks every 25 ms for up to 100 ms, so the peek shows the new cover, and track changes reach the island in about 150 ms.
+- **The bridge can die without consequences.** The app detaches the pipe reader at EOF, ignores SIGPIPE, writes with the throwing API, and restarts the helper with backoff. Killing the helper mid-playback was tested: Lilt kept running, did not spin, and a new helper took over about a second later.
+- **Not shipped: replacing the system HUD.** Intercepting the volume and brightness keys needs an event tap and the Accessibility permission. It could not be tested on the build machine, and a faulty tap would swallow the user's keys, so v1 observes changes and shows its HUD next to the system's.
