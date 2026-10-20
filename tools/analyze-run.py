@@ -11,6 +11,7 @@ change progressed at fixed fractions of the segment (to compare easing curves).
 import argparse
 import csv
 import json
+import math
 import os
 
 
@@ -56,6 +57,45 @@ def segments(frames, gap):
     return out
 
 
+def spring_value(t, response, zeta):
+    """Normalized step response of a spring at rest (SwiftUI's response/damping convention)."""
+    if t <= 0:
+        return 0.0
+    w = 2 * math.pi / response
+    if zeta < 1:
+        wd = w * math.sqrt(1 - zeta * zeta)
+        return 1 - math.exp(-zeta * w * t) * (math.cos(wd * t) + zeta * w / wd * math.sin(wd * t))
+    if zeta == 1:
+        return 1 - math.exp(-w * t) * (1 + w * t)
+    wd = w * math.sqrt(zeta * zeta - 1)
+    return 1 - math.exp(-zeta * w * t) * (math.cosh(wd * t) + zeta * w / wd * math.sinh(wd * t))
+
+
+def fit_spring(frames, axis):
+    """Least-squares fit of (response, damping ratio, start offset) to one axis of a segment."""
+    a, b = frames[0][axis], frames[-1][axis]
+    span = b - a
+    if abs(span) < 20:
+        return None
+    t0 = frames[0]["t"]
+    pts = [(f["t"] - t0, (f[axis] - a) / span) for f in frames]
+    best = None
+    for offset in (-0.016, -0.008, 0.0, 0.008, 0.016):
+        for ri in range(15, 91):
+            response = ri / 100
+            for zi in range(40, 131, 2):
+                zeta = zi / 100
+                err = 0.0
+                for t, y in pts:
+                    d = spring_value(t - offset, response, zeta) - y
+                    err += d * d
+                if best is None or err < best[0]:
+                    best = (err, response, zeta, offset)
+    err, response, zeta, offset = best
+    rms = math.sqrt(err / len(pts))
+    return {"response": response, "damping": zeta, "offset_ms": round(offset * 1000), "rms": round(rms, 4)}
+
+
 def describe(seg, events):
     fs = seg["frames"]
     start, end = fs[0], fs[-1]
@@ -75,6 +115,10 @@ def describe(seg, events):
         "trigger": f'{trigger["action"]} {trigger["detail"]}'.strip() if trigger else None,
         "latency_ms": round((t0 - trigger["t"]) * 1000, 1) if trigger else None,
     }
+    for axis in ("w", "h"):
+        fit = fit_spring(fs, axis)
+        if fit:
+            res[f"fit_{axis}"] = fit
     for axis, key in (("w", 0), ("h", 1)):
         a, b = start[axis], end[axis]
         span = b - a
@@ -101,7 +145,11 @@ def main():
     for e in events:
         print(f"  event t={e['t']:.3f} {e['action']} {e['detail']}")
     for s in segs:
-        extra = " ".join(f"{k}={v}" for k, v in s.items() if k.startswith(("overshoot", "t50", "t90", "t98")))
+        extra = " ".join(f"{k}={v}" for k, v in s.items() if k.startswith(("overshoot", "t98")))
+        for axis in ("w", "h"):
+            fit = s.get(f"fit_{axis}")
+            if fit:
+                extra += f" fit_{axis}=(resp {fit['response']:.2f}, damp {fit['damping']:.2f}, rms {fit['rms']})"
         print(f"  seg t={s['t_start']:.3f} dur={s['duration_ms']}ms frames={s['frames']} {s['from']} -> {s['to']} "
               f"trigger=[{s['trigger']}] latency={s['latency_ms']}ms {extra}")
     if args.json:

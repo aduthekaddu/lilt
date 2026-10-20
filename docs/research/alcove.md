@@ -27,7 +27,7 @@ Alcove (`com.henrikruscon.Alcove`, build 199) is a paid ($13.99, 72-hour trial) 
 
   A new activity kind means editing the controller. There is no extension surface.
 - **Two windows per display.** A `NotchPanel` (`NSPanel`) plus a separate backdrop window for blur and backdrop luminance (`backdropWindowController`).
-- **Hover and swipes through global monitors.** `topEdgeGlobalMouseMonitor` and `NotchSwipeMonitor.globalMouseMonitor` mean the app sees every mouse and scroll event on the system. Hover expansion waits on a debounce task (`NotchView.hoverDebounce`, `hoverDuration` setting).
+- **Hover and swipes.** The controller holds global mouse monitors (`topEdgeGlobalMouseMonitor`, `NotchSwipeMonitor.globalMouseMonitor`), but they are not active at rest. Moving the mouse elsewhere for 30 s costs nothing measurable: 0.038 % CPU and 0.04 mW (**V-dynamic**). Hover waits on a debounce task (`NotchView.hoverDebounce`, `hoverDuration` setting).
 - **Managers** (one per domain):
   - `MediaManager` (79 fields): ScriptingBridge for Spotify and Music, plus a polling timer for the seek position while playing.
   - `AudioManager`: a spectrum tap on the playing process for the live waveform.
@@ -58,9 +58,18 @@ Constants recovered from 640 animation call sites. **V-static** (`tools/anim-con
 
 Content transitions combine opacity, blur radius, vertical offset and scale with per-element delays (`ExpandedActivityTransitionModifier {opacity, blurRadius, verticalOffset, delay, duration}`, `SlideBlurScaleModifier`, `DelayedBlurFadeModifier`). **V-static.** The setting `HUDSpeed` is `smooth | fast | instant`. **V-static.**
 
-**Inferred:** the silhouette morphs on a bouncy spring (bounce about 0.3–0.4) while content rides critically damped springs with blur and fade, staggered by 50–100 ms. That is the iPhone Dynamic Island recipe.
+On-screen timing on the unlocked desktop. **V-dynamic**, `research/raw/alcove/runs/`, springs fitted with `tools/analyze-run.py`:
 
-**Gap:** on-screen hover, expand and collapse timing were not captured, because the Mac locked before Alcove's turn.
+| Moment | What happens | Fitted spring |
+| --- | --- | --- |
+| Pointer arrives at the notch | Acknowledges about 60 ms later: grows 16 × 6 pt (182 → 198) in 150 ms; with media playing, 260 → 280 pt with ~15 % overshoot. Does not open on hover with current settings. | (0.35 s, 0.52) |
+| Click | Opens 52–56 ms after the click to 366–372 × 174 pt; 98 % at 267–300 ms, 8–9 % overshoot | (0.62–0.71 s, 0.60) |
+| Pointer leaves | Collapses ~150 ms after leaving, no overshoot, 98 % at ~420 ms | (0.33–0.40 s, 1.0–1.14) |
+| Track change | Peeks to 280 × 73 pt only **132 ms** after the player changes track; retracts after ~2 s | open (0.42, 0.65), close (0.36, 1.1) |
+| Rapid in/out hovering | Stays in the acknowledged state; no flicker | — |
+| Volume keys | No HUD: replacement needs the Accessibility grant, which Alcove lacks on this Mac | — |
+
+These match the statically recovered constants: `Spring(duration: 0.6, bounce: 0.4)` opens, `spring(response: 0.4, dampingFraction: 1)` and `Spring(0.35, bounce: -0.2)` close.
 
 ## Features and settings
 
@@ -89,4 +98,15 @@ From its 264 English UI strings (**V-static**) and the changelog (**Reported**).
 
 ## Performance
 
-**Gap:** not measured yet. Droppy was the running notch app when the session started, and the Mac locked before the apps were swapped. The plan and harness are in comparison.md.
+**V-dynamic**, `proc_pid_rusage` deltas (`lilt-probe rusage`).
+
+| Scenario | CPU | Energy | Idle wakeups | Interrupt wakeups | Footprint |
+| --- | --- | --- | --- | --- | --- |
+| Idle, no media (3 × 60 s) | 0.035–0.062 % | 0.023–0.059 mW | 0.25–0.33/s | ~1.1/s | 47 MB |
+| Mouse moving elsewhere (30 s) | 0.038 % | 0.040 mW | 0.20/s | 1.1/s | 48 MB |
+| Now Playing, silent track (60 s) | 0.34 % | 0.29 mW | 0.37/s | 5.7/s | 53 MB |
+
+- Alcove is very lean at rest: about 20× less energy than Droppy.
+- While media plays, its process wakes about five times more often (seek-position polling and the waveform), and the compact waveform repaints at 60 fps: 182 complete frames in 3 s in a 290 × 38 pt capture.
+- WindowServer CPU was higher with playback on than off in 4 of 4 A/B rounds (+0.6 to +2.3 points, mean +1.5).
+- The XPC helper costs nothing measurable (0 % CPU, 4 MB).

@@ -45,11 +45,19 @@ Recovered constants. **V-static** (`tools/anim-constants.py` over 14.1 M disasse
 
 Each surface has its own hand-tuned values, mostly lightly underdamped springs (damping 0.76–0.9) mixed with plain eases.
 
-On-screen timing (**V-dynamic**, `research/raw/droppy/runs/`). The Mac was **locked** during these runs, so they show Droppy's lock-screen island:
+On-screen timing on the unlocked desktop. **V-dynamic**, springs fitted with `tools/analyze-run.py`:
 
-- **Track change:** the island grows 32 pt taller 0.77 s after the player changes track. It reaches 50% in 100 ms and 98% in 167 ms, overshoots by 25%, holds for about 2.6 s, then shrinks back over 500 ms.
-- **Volume key:** the HUD starts 84 ms after the key. Width goes from 292 to 388 pt over 0.87 s; 50% is reached only at 400 ms, which suggests a two-stage handoff from the media wing. Overshoot is 10%. After about 1.65 s idle it collapses, overshooting its final width by 44%.
-- **Hover and click** did not open the shelf on the lock screen. Desktop hover timing is a gap. The user's config has `autoExpandShelf = false`, so on the desktop a click is required anyway (**V-static**, defaults).
+| Moment | What happens | Fitted spring |
+| --- | --- | --- |
+| Pointer arrives | A hover peek ~60–70 ms after arrival: 186 → 292 pt (no media) or 266 → 292 pt (media), 9–23 % overshoot | (0.46–0.54 s, 0.44–0.60) |
+| Click | Opens the shelf 56–83 ms after the click to 431 × 114 pt (the glass style fades the bottom edge, so the visible shell is taller); 98 % at ~320 ms, 8–9 % overshoot | (0.69–0.75 s, 0.60) |
+| Pointer leaves | Collapses ~60 ms after leaving; 98 % at 430–650 ms | (0.47–0.67 s, 0.88–1.0) |
+| Volume key | The HUD starts 66 ms after the key: 186 → 388 pt, 8 % overshoot, 98 % at 267 ms; collapses ~1.6 s after the last key | open (0.61, 0.62), close (0.47, 0.97) |
+| Track change | Peeks 266 × 31 → 292 × 68 pt **986 ms** after the player changes track, 22 % overshoot, holds ~2.5 s | (0.46, 0.44) |
+| Pause / play | The media wing hides 535 ms after pause and returns 571 ms after play | close (0.54, 0.96), open (0.56, 0.66) |
+| Rapid in/out hovering | Stays in the hover peek; no flicker | — |
+
+Runs taken while the Mac was locked (first session) showed the lock-screen island instead and are not used above.
 
 ## Performance
 
@@ -58,12 +66,12 @@ On-screen timing (**V-dynamic**, `research/raw/droppy/runs/`). The Mac was **loc
 | Scenario | CPU | Energy | Idle wakeups | Interrupt wakeups | Footprint |
 | --- | --- | --- | --- | --- | --- |
 | Idle, no media (3 × 60 s) | 0.22–0.38 % | 0.6–2.2 mW | ~0/s | ~2.3/s | 90 MB |
-| Now Playing, silent track (60 s) | 0.37 % | 0.7 mW | 0.7/s | 2.5/s | 93 MB |
-| Mouse moving elsewhere on screen (30 s) | **2.66 %** | **3.1 mW** | **30/s** | **55/s** | 102 MB |
+| Now Playing, silent track (60 s) | 0.36 % | 0.66 mW | 0.9/s | 2.5/s | 109 MB |
+| Mouse moving elsewhere (30 s) | **2.7–3.9 %** | **3.1–5.0 mW** | **30–53/s** | **55–101/s** | 102 MB |
 
-- **Mouse elsewhere:** Droppy does about 9× its idle CPU work for mouse movement that never comes near the notch, consistent with global mouse monitors.
-- **While media plays,** the compact island repaints at 60 fps without pause. There were 180 complete frames in 3 s in a 290 × 38 pt capture around the island, with changes confined to the visualizer bars, even for silent audio. That work is billed to WindowServer, not to Droppy. In a WindowServer A/B (paused versus playing), WindowServer CPU rose about 7 points in 2 of 3 rounds; the third showed no change. A web page animating in another pane made this noisy, so treat it as **likely, not proven**.
-- The media helper costs nothing measurable at rest (0 % CPU, 4 MB).
+- **Mouse elsewhere:** Droppy does 9–13× its idle CPU work for mouse movement that never comes near the notch, consistent with global mouse monitors.
+- **While media plays,** the compact island repaints at 60 fps without pause. There were 180 complete frames in 3 s in a 290 × 38 pt capture around the island, with changes confined to the visualizer bars, even for silent audio. That work is billed to WindowServer rather than Droppy's process: with other animated windows closed, WindowServer CPU was higher with playback on than off in 4 of 4 A/B rounds (+1.6 to +3.2 points, mean +2.4).
+- The media helper costs nothing measurable at rest (0 % CPU, 4–5 MB).
 
 ## Features (summary)
 

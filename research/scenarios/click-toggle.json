@@ -1,0 +1,58 @@
+{
+ "name": "click-toggle",
+ "capture": {
+  "rect": [
+   235,
+   0,
+   1000,
+   430
+  ],
+  "fps": 60,
+  "scale": 1,
+  "saveEvery": 3,
+  "threshold": 10
+ },
+ "steps": [
+  {
+   "at": 0.0,
+   "action": "move",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 0.6,
+   "action": "click",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 0.9,
+   "action": "click",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 2.5,
+   "action": "click",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 4.5,
+   "action": "click",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 6.0,
+   "action": "glide",
+   "x": 735,
+   "y": 620,
+   "duration": 0.15
+  },
+  {
+   "at": 9.0,
+   "action": "end"
+  }
+ ]
+}

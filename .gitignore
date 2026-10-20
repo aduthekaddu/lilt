@@ -12,3 +12,4 @@ research/raw/
 .grok/
 .gemini/
 .env*
+__pycache__/
