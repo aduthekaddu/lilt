@@ -13,6 +13,8 @@ final class Preferences {
     }
 
     private let defaults: UserDefaults
+    /// Called after any setting changes, so the app can apply it at once.
+    @ObservationIgnored var onChange: (() -> Void)?
 
     var expandOnHover: Bool { didSet { save(.expandOnHover, expandOnHover) } }
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
@@ -71,5 +73,6 @@ final class Preferences {
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)
+        onChange?()
     }
 }

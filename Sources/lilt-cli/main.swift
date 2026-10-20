@@ -12,7 +12,7 @@ usage:
   lilt activity update <id> [same options]
   lilt activity end <id> [--client <name>]
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
-  lilt open | close | toggle
+  lilt open | close | toggle | settings
   lilt state                              needs the LiltDebugInterface default
 
 Examples:
@@ -120,6 +120,8 @@ case "close", "collapse":
     post("dev.lilt.command", object: "collapse")
 case "toggle":
     post("dev.lilt.command", object: "toggle")
+case "settings":
+    post("dev.lilt.command", object: "settings")
 
 case "state":
     let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

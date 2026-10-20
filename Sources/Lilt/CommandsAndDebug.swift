@@ -8,6 +8,7 @@ final class CommandReceiver: NSObject {
     static let notificationName = "dev.lilt.command"
     private let controller: IslandController
     private let timers: TimerSource
+    var openSettings: () -> Void = {}
 
     init(controller: IslandController, timers: TimerSource) {
         self.controller = controller
@@ -25,6 +26,7 @@ final class CommandReceiver: NSObject {
         case "expand": controller.send(.command(.expand))
         case "collapse": controller.send(.command(.collapse))
         case "toggle": controller.send(.command(.toggle))
+        case "settings": openSettings()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"

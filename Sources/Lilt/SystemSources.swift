@@ -218,3 +218,65 @@ final class VolumeSource: ActivitySource {
         return value as String
     }
 }
+
+/// Reports whether the frontmost app is fullscreen on the island's display. It re-checks only
+/// when the active Space or the frontmost app changes, so it costs nothing in between.
+@MainActor
+final class FullscreenWatcher {
+    var onChange: ((Bool) -> Void)?
+    private(set) var isFullscreen = false
+    private var observers: [NSObjectProtocol] = []
+    private let screenFrame: () -> (frame: CGRect, safeTop: CGFloat)?
+
+    init(screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+        self.screenFrame = screenFrame
+    }
+
+    func start() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Let the Space switch finish before looking at windows.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { MainActor.assumeIsolated { self?.evaluate() } }
+            })
+        }
+        evaluate()
+    }
+
+    func stop() {
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers.removeAll()
+        if isFullscreen {
+            isFullscreen = false
+            onChange?(false)
+        }
+    }
+
+    func evaluate() {
+        let fullscreen = Self.frontmostCoversScreen(screenFrame())
+        guard fullscreen != isFullscreen else { return }
+        isFullscreen = fullscreen
+        onChange?(fullscreen)
+    }
+
+    /// A normal-layer window of the frontmost app spanning the screen's width and reaching from
+    /// the notch line (or the top) to the bottom edge.
+    static func frontmostCoversScreen(_ screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
+        guard let screen, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let primary = NSScreen.screens.first else { return false }
+        // CGWindowList uses top-left coordinates anchored at the primary display.
+        let top = primary.frame.maxY - screen.frame.maxY
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (window[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Double],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] else { continue }
+            let coversWidth = abs(x - screen.frame.minX) < 1 && abs(width - screen.frame.width) < 1
+            let startsAtTop = y - top <= screen.safeTop + 1
+            let reachesBottom = abs((y + height) - (top + screen.frame.height)) < 1
+            if coversWidth, startsAtTop, reachesBottom { return true }
+        }
+        return false
+    }
+}

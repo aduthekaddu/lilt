@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
+    private lazy var settings = SettingsWindowController(preferences: preferences)
+    private lazy var fullscreen = FullscreenWatcher { [weak self] in
+        guard let placement = self?.placement else { return nil }
+        return (placement.screenFrame, CGFloat(placement.notch.height))
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let placement = IslandPlacement.current()
@@ -41,6 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         power.start()
         updateVisualizerMode()
         commands = CommandReceiver(controller: controller, timers: timers)
+        commands?.openSettings = { [weak self] in self?.settings.show() }
+        window.host.contextMenu = makeIslandMenu()
+        fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
+        if preferences.hideInFullscreen { fullscreen.start() }
+        preferences.onChange = { [weak self] in self?.applyPreferences() }
 
         if preferences.debugInterface {
             let debug = DebugInterface(controller: controller, window: window)
@@ -64,6 +74,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }
         }
+    }
+
+    private func applyPreferences() {
+        controller.send(.setBehavior(preferences.behavior))
+        controller.updateMotion(preferences.motion)
+        updateVisualizerMode()
+        if preferences.showMenuBarIcon, statusItem == nil {
+            installStatusItem()
+        } else if !preferences.showMenuBarIcon, let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+        if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
+    }
+
+    private func makeIslandMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
+        hide.target = self
+        menu.addItem(hide)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    @objc private func openSettings() {
+        settings.show()
     }
 
     /// "auto" keeps the bars moving at ~15 fps on power and holds them still in Low Power Mode.
@@ -97,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image?.isTemplate = true
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Island", action: #selector(openIsland), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
