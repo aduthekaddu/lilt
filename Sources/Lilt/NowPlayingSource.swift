@@ -48,7 +48,12 @@ final class NowPlayingSource: ActivitySource {
         case .seek(let position): object = ["cmd": "seek", "position": position]
         }
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
-        input?.write(data + Data([0x0A]))
+        // The throwing API reports a dead helper as an error instead of raising an exception.
+        do {
+            try input?.write(contentsOf: data + Data([0x0A]))
+        } catch {
+            input = nil
+        }
     }
 
     // MARK: - Helper process
@@ -68,7 +73,11 @@ final class NowPlayingSource: ActivitySource {
         process.standardError = FileHandle.nullDevice
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            // At EOF the handler keeps firing with empty data; detach it or it spins.
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data) } }
         }
         process.terminationHandler = { [weak self] _ in

@@ -52,6 +52,7 @@ final class DebugInterface: NSObject {
     private weak var window: IslandWindow?
     private(set) var eventCounts: [String: Int] = [:]
     var simulatePower: ((PowerSnapshot) -> Void)?
+    var sendMedia: ((MediaCommand) -> Void)?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -100,6 +101,13 @@ final class DebugInterface: NSObject {
         case "hud":
             if parts.count >= 3, let kind = HUDKind(rawValue: parts[1]), let level = Double(parts[2]) {
                 controller.send(.hud(HUDState(kind: kind, level: level)))
+            }
+        case "media":
+            switch parts.dropFirst().first {
+            case "toggle": sendMedia?(.togglePlayPause)
+            case "next": sendMedia?(.next)
+            case "previous": sendMedia?(.previous)
+            default: break
             }
         case "battery":
             // battery:<level>:<plugged 0|1>:<charging 0|1>[:<low power 0|1>]
