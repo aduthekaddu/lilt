@@ -131,6 +131,8 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var timers: [TimerSlot: UInt64] = [:]
     private var nextSerial: UInt64 = 1
 
+    public static let maximumActivities = 64
+
     public init(behavior: IslandBehavior = IslandBehavior()) {
         self.behavior = behavior
     }
@@ -185,6 +187,8 @@ public struct IslandModel: Equatable, Sendable {
             handleSwipe(direction, &effects)
 
         case .upsert(let activity, let alert):
+            // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
+            if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let stored = activities.upsert(activity).stored
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
@@ -286,13 +290,14 @@ public struct IslandModel: Equatable, Sendable {
         case .down:
             if !isExpanded, !isSuppressed { expand(origin: .swipe, &effects) }
         case .up:
+            // Dismiss whatever is on top, in presentation order.
             if isExpanded {
                 collapse(&effects)
-            } else if peek != nil {
-                clearPeek(&effects)
             } else if hud != nil {
                 hud = nil
                 cancel(.hud, &effects)
+            } else if peek != nil {
+                clearPeek(&effects)
             }
         case .left, .right:
             guard case .expanded(let current, let origin) = expansion else { return }

@@ -62,7 +62,8 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         try Self.check(identifier: id, field: "id")
         let clientName = client ?? "cli"
         try Self.check(identifier: clientName, field: "client")
-        return ActivityID("ext.\(clientName).\(id)")
+        // ":" and "/" cannot appear in either part, so every (client, id) pair maps to one ID.
+        return ActivityID("ext:\(clientName)/\(id)")
     }
 
     public func encoded() throws -> String {

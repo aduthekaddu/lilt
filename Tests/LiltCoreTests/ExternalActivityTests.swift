@@ -11,7 +11,7 @@ struct ExternalActivityTests {
                                               subtitle: "lilt", symbol: "hammer.fill", progress: 0.3,
                                               countdown: 90, accent: "#FF9500", priority: "urgent", expiresIn: 600)
         let activity = try request.activity(now: now)
-        #expect(activity.id == "ext.ci.build")
+        #expect(activity.id == "ext:ci/build")
         #expect(activity.priority == .urgent)
         #expect(activity.expiresAt == now.addingTimeInterval(600))
         guard case .generic(let content) = activity.content else {
@@ -50,8 +50,14 @@ struct ExternalActivityTests {
         #expect(throws: ExternalActivityRequest.ValidationError.self) { try ExternalActivityRequest.decode(huge) }
     }
 
+    @Test func clientAndIDNeverCollide() throws {
+        let a = ExternalActivityRequest(action: .end, id: "c", client: "a.b")
+        let b = ExternalActivityRequest(action: .end, id: "b.c", client: "a")
+        #expect(try a.activityID() != b.activityID())
+    }
+
     @Test func endOnlyNeedsAnID() throws {
         let request = ExternalActivityRequest(action: .end, id: "build", client: "ci")
-        #expect(try request.activityID() == "ext.ci.build")
+        #expect(try request.activityID() == "ext:ci/build")
     }
 }

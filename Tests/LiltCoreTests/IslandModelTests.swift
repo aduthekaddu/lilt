@@ -221,6 +221,28 @@ struct ActivityFlowTests {
         #expect(h.model.expansion == .expanded(page: .home, origin: .command))
     }
 
+    @Test func swipeUpDismissesTheVisibleHUDBeforeAHiddenPeek() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: true))
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .peek)
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .compact)
+    }
+
+    @Test func activityCountIsBounded() {
+        var h = Harness()
+        for i in 0..<(IslandModel.maximumActivities + 10) {
+            h.send(.upsert(activity("a\(i)"), alert: false))
+        }
+        #expect(h.model.activities.count == IslandModel.maximumActivities)
+        // Updates to existing activities still go through at the ceiling.
+        h.send(.upsert(activity("a0", .urgent), alert: false))
+        #expect(h.model.activities["a0"]?.priority == .urgent)
+    }
+
     @Test func swipesNavigatePages() {
         var h = Harness()
         h.send(.upsert(activity("a", startedAt: t0), alert: false))
