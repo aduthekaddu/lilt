@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
         if preferences.hideInFullscreen { fullscreen.start() }
         preferences.onChange = { [weak self] in self?.applyPreferences() }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityChanged),
+                                                          name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
         if preferences.debugInterface {
             let debug = DebugInterface(controller: controller, window: window)
@@ -89,6 +91,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem = nil
         }
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
+    }
+
+    @objc private func accessibilityChanged() {
+        controller.updateMotion(preferences.motion)
+        controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
 
     private func makeIslandMenu() -> NSMenu {

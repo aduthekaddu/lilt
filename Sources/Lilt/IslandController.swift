@@ -14,6 +14,7 @@ final class IslandViewState {
     var isBreathing = false
     var pages: [ExpandedPage] = []
     var visualizerMode: VisualizerMode = .smooth
+    var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var notch: NotchMetrics
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.

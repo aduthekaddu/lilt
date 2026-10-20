@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LiltCore
 import Observation
@@ -66,9 +67,10 @@ final class Preferences {
                        hudsInFullscreen: hudsInFullscreen)
     }
 
+    /// Lilt's own toggle, or the system's Reduce Motion setting.
     var motion: MotionSystem {
         let preset = MotionPreset.all.first { $0.name == motionPresetName } ?? .balanced
-        return MotionSystem(preset: preset, reduceMotion: reduceMotion)
+        return MotionSystem(preset: preset, reduceMotion: reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     private func save(_ key: Key, _ value: Any) {
