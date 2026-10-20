@@ -1,0 +1,163 @@
+import AppKit
+import LiltCore
+import Observation
+import SwiftUI
+
+/// What the SwiftUI layer reads. `geometry` changes inside spring transactions and drives
+/// the silhouette; `contentSize` changes without animation so content is laid out once at
+/// its final size and revealed by the animated clip instead of being re-laid out every frame.
+@MainActor @Observable
+final class IslandViewState {
+    var presentation: Presentation = .dormant
+    var geometry: IslandGeometry
+    var contentSize: CGSize
+    var isBreathing = false
+    var pages: [ExpandedPage] = []
+    var notch: NotchMetrics
+    var motion = MotionSystem()
+    /// Bumped on every presentation change; views use it to key content transitions.
+    var revision = 0
+
+    init(notch: NotchMetrics) {
+        self.notch = notch
+        let geometry = IslandLayout(notch: notch).geometry(for: .dormant)
+        self.geometry = geometry
+        contentSize = CGSize(width: geometry.width, height: geometry.height)
+    }
+
+    func animation(_ token: MotionToken) -> Animation {
+        let spring = motion.spring(token)
+        return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
+    }
+}
+
+/// Owns the island model and is the only thing that changes it. Turns reducer effects into
+/// timers, haptics and monitors, and publishes each new presentation with the right spring.
+@MainActor
+final class IslandController {
+    private(set) var model: IslandModel
+    let state: IslandViewState
+    private(set) var layout: IslandLayout
+    private var timers: [TimerSlot: DispatchWorkItem] = [:]
+    private var outsideClickMonitor: Any?
+    var onGeometryTarget: ((IslandGeometry) -> Void)?
+    var onEvent: ((IslandEvent) -> Void)?
+
+    init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem) {
+        model = IslandModel(behavior: behavior)
+        layout = IslandLayout(notch: notch)
+        state = IslandViewState(notch: notch)
+        state.motion = motion
+    }
+
+    func send(_ event: IslandEvent) {
+        onEvent?(event)
+        let effects = model.reduce(event, now: Date())
+        perform(effects)
+        render()
+    }
+
+    func updateNotch(_ notch: NotchMetrics) {
+        guard notch != layout.notch else { return }
+        layout = IslandLayout(notch: notch)
+        state.notch = notch
+        render(force: true)
+    }
+
+    func updateMotion(_ motion: MotionSystem) {
+        state.motion = motion
+    }
+
+    var canvasSize: CGSize {
+        let size = layout.canvasSize
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    // MARK: - Rendering
+
+    private func render(force: Bool = false) {
+        let presentation = model.presentation
+        let breathing = model.isBreathing
+        let target = layout.geometry(for: presentation, breathing: breathing)
+        let presentationChanged = presentation != state.presentation
+        guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
+            if state.pages != model.pages { state.pages = model.pages }
+            return
+        }
+
+        let oldKind = state.presentation.kind
+        let token: MotionToken
+        if oldKind != presentation.kind {
+            token = MotionSystem.token(from: oldKind, to: presentation.kind)
+        } else if breathing != state.isBreathing {
+            token = .micro
+        } else {
+            token = .shift
+        }
+
+        // Content is laid out at the final size before the silhouette starts moving.
+        var noAnimation = Transaction()
+        noAnimation.disablesAnimations = true
+        withTransaction(noAnimation) {
+            state.contentSize = CGSize(width: max(target.width, state.geometry.width), height: max(target.height, state.geometry.height))
+        }
+        withAnimation(state.animation(token)) {
+            state.presentation = presentation
+            state.isBreathing = breathing
+            state.geometry = target
+            if presentationChanged { state.revision += 1 }
+        }
+        if state.pages != model.pages { state.pages = model.pages }
+        // Once the shape has settled, shrink the content frame to the shape again.
+        let settle = state.motion.spring(token).settlingTime()
+        let revision = state.revision
+        DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [weak self] in
+            guard let self, self.state.revision == revision else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) {
+                self.state.contentSize = CGSize(width: self.state.geometry.width, height: self.state.geometry.height)
+            }
+        }
+        onGeometryTarget?(target)
+    }
+
+    // MARK: - Effects
+
+    private func perform(_ effects: [IslandEffect]) {
+        for effect in effects {
+            switch effect {
+            case .schedule(let token, let delay):
+                timers[token.slot]?.cancel()
+                let item = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.send(.timerFired(token)) }
+                }
+                timers[token.slot] = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+            case .cancel(let slot):
+                timers.removeValue(forKey: slot)?.cancel()
+            case .haptic(let kind):
+                let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
+                case .expand: .alignment
+                case .alert: .generic
+                case .levelEdge: .levelChange
+                }
+                NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+            case .watchOutsideClicks(let on):
+                watchOutsideClicks(on)
+            }
+        }
+    }
+
+    /// A global monitor exists only while the island is expanded, so idle costs nothing.
+    private func watchOutsideClicks(_ on: Bool) {
+        if on, outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.send(.clickedOutside) }
+            }
+        } else if !on, let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+    }
+}

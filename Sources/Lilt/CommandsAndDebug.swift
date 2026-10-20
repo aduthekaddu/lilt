@@ -1,0 +1,140 @@
+import AppKit
+import LiltCore
+
+/// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
+/// These are harmless, so they are always on.
+@MainActor
+final class CommandReceiver: NSObject {
+    static let notificationName = "dev.lilt.command"
+    private let controller: IslandController
+    private let timers: TimerSource
+
+    init(controller: IslandController, timers: TimerSource) {
+        self.controller = controller
+        self.timers = timers
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func received(_ notification: Notification) {
+        guard let command = notification.object as? String else { return }
+        let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
+        switch parts.first {
+        case "expand": controller.send(.command(.expand))
+        case "collapse": controller.send(.command(.collapse))
+        case "toggle": controller.send(.command(.toggle))
+        case "timer":
+            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
+            let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
+            timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
+        default: break
+        }
+    }
+}
+
+/// Diagnostics for development and proof runs, enabled only with the `LiltDebugInterface`
+/// default. It dumps the island state to a fixed file and can inject events.
+@MainActor
+final class DebugInterface: NSObject {
+    static let notificationName = "dev.lilt.debug"
+    static var stateURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
+            .appendingPathComponent("debug-state.json")
+    }
+
+    private let controller: IslandController
+    private weak var window: IslandWindow?
+    private(set) var eventCounts: [String: Int] = [:]
+    private let launched = Date()
+
+    init(controller: IslandController, window: IslandWindow) {
+        self.controller = controller
+        self.window = window
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    func record(_ event: IslandEvent) {
+        let name: String
+        switch event {
+        case .pointerEntered: name = "pointerEntered"
+        case .pointerExited: name = "pointerExited"
+        case .clicked: name = "clicked"
+        case .clickedOutside: name = "clickedOutside"
+        case .swipe(let d): name = "swipe.\(d.rawValue)"
+        case .escape: name = "escape"
+        case .upsert: name = "upsert"
+        case .end: name = "end"
+        case .hud: name = "hud"
+        case .timerFired: name = "timerFired"
+        case .suppress: name = "suppress"
+        case .command: name = "command"
+        case .selectPage: name = "selectPage"
+        case .setBehavior: name = "setBehavior"
+        }
+        eventCounts[name, default: 0] += 1
+    }
+
+    @objc private func received(_ notification: Notification) {
+        guard let command = notification.object as? String else { return }
+        let parts = command.split(separator: ":").map(String.init)
+        switch parts.first {
+        case "event":
+            switch parts.dropFirst().first {
+            case "enter": controller.send(.pointerEntered)
+            case "exit": controller.send(.pointerExited)
+            case "click": controller.send(.clicked)
+            case "outside": controller.send(.clickedOutside)
+            case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
+            default: break
+            }
+        case "hud":
+            if parts.count >= 3, let kind = HUDKind(rawValue: parts[1]), let level = Double(parts[2]) {
+                controller.send(.hud(HUDState(kind: kind, level: level)))
+            }
+        case "suppress":
+            if parts.count >= 3, let reason = Suppression(rawValue: parts[1]) { controller.send(.suppress(reason, parts[2] == "1")) }
+        default:
+            break
+        }
+        writeState()
+    }
+
+    func writeState() {
+        let model = controller.model
+        let state = controller.state
+        let g = state.geometry
+        var json: [String: Any] = [
+            "presentation": state.presentation.kind.rawValue,
+            "breathing": state.isBreathing,
+            "pointer": model.pointer.rawValue,
+            "expanded": model.isExpanded,
+            "activities": model.activities.ranked.map { ["id": $0.id.rawValue, "template": $0.content.template.rawValue, "priority": $0.priority.rawValue] },
+            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] } as Any,
+            "peek": model.peek?.rawValue as Any,
+            "suppressions": model.suppressions.map(\.rawValue).sorted(),
+            "liveTimers": model.timers.count,
+            "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
+            "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
+            "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
+            "eventCounts": eventCounts,
+            "uptime": Date().timeIntervalSince(launched),
+            "pid": ProcessInfo.processInfo.processIdentifier,
+        ]
+        if let panel = window?.panel {
+            json["panel"] = ["x": panel.frame.minX, "y": panel.frame.minY, "width": panel.frame.width, "height": panel.frame.height,
+                             "level": panel.level.rawValue, "visible": panel.isVisible]
+        }
+        if case .expanded(let page, _) = model.expansion { json["page"] = String(describing: page) }
+        let url = Self.stateURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}

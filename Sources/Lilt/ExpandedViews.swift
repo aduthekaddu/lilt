@@ -1,0 +1,301 @@
+import LiltCore
+import SwiftUI
+
+/// The open island: a header row beside the notch, then the page body below it.
+struct ExpandedView: View {
+    let page: ExpandedPage
+    let activity: Activity?
+    let notch: NotchMetrics
+    let send: (IslandEvent) -> Void
+    @Environment(\.islandPages) private var pages
+
+    var body: some View {
+        let size = IslandLayout.expandedSize(for: activity?.content.template, notch: notch)
+        VStack(spacing: 0) {
+            header(width: size.width)
+            Group {
+                if let activity {
+                    switch activity.content {
+                    case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
+                    case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
+                    case .battery(let battery): BatteryExpanded(battery: battery)
+                    case .generic(let generic): GenericExpanded(activity: activity, content: generic)
+                    }
+                } else {
+                    HomeExpanded()
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    private func header(width: Double) -> some View {
+        let wing = (width - notch.width) / 2
+        return HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
+                Text(headerTitle).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(LiltStyle.secondary)
+            .lineLimit(1)
+            .frame(width: max(0, wing - 22), alignment: .leading)
+            .padding(.leading, 22)
+            Spacer(minLength: notch.width)
+            PageDots(pages: pages, current: page) { send(.selectPage($0)) }
+                .frame(width: max(0, wing - 22), alignment: .trailing)
+                .padding(.trailing, 22)
+        }
+        .frame(height: notch.height)
+    }
+
+    private var headerTitle: String {
+        guard let activity else { return "Lilt" }
+        switch activity.content {
+        case .nowPlaying: return "Now Playing"
+        case .timer(let t): return t.label
+        case .battery: return "Battery"
+        case .generic(let g): return g.subtitle == nil ? "Activity" : g.title
+        }
+    }
+
+    private var headerSymbol: String {
+        guard let activity else { return "sparkles" }
+        switch activity.content {
+        case .nowPlaying: return "waveform"
+        case .timer: return "timer"
+        case .battery(let b): return b.isCharging ? "bolt.fill" : "battery.75percent"
+        case .generic(let g): return g.symbol
+        }
+    }
+}
+
+struct PageDots: View {
+    let pages: [ExpandedPage]
+    let current: ExpandedPage
+    let select: (ExpandedPage) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if pages.count > 1 {
+                ForEach(pages, id: \.self) { page in
+                    Capsule()
+                        .fill(page == current ? LiltStyle.primary : LiltStyle.tertiary)
+                        .frame(width: page == current ? 12 : 5, height: 5)
+                        .contentShape(Rectangle().inset(by: -4))
+                        .onTapGesture { select(page) }
+                }
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: current)
+    }
+}
+
+/// A round, quiet control that brightens on hover and dips on press.
+struct IslandButtonStyle: ButtonStyle {
+    var size: CGFloat = 30
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledIslandButton(configuration: configuration, size: size, prominent: prominent)
+    }
+
+    private struct StyledIslandButton: View {
+        let configuration: ButtonStyleConfiguration
+        let size: CGFloat
+        let prominent: Bool
+        @LocalState private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(LiltStyle.primary)
+                .frame(width: size, height: size)
+                .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
+                .scaleEffect(configuration.isPressed ? 0.88 : 1)
+                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .onHover { hovering = $0 }
+                .contentShape(Circle())
+        }
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(LiltStyle.primary)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.11)))
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+struct HomeExpanded: View {
+    @Environment(\.islandActions) private var actions
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            TimelineView(.everyMinute) { context in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.date, format: .dateTime.hour().minute())
+                        .font(.system(size: 34, weight: .light, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(LiltStyle.primary)
+                    Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 8) {
+                Text("Timer")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(LiltStyle.tertiary)
+                HStack(spacing: 6) {
+                    ForEach([5, 10, 25], id: \.self) { minutes in
+                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                    }
+                }
+            }
+            .layoutPriority(1)
+        }
+    }
+}
+
+struct GenericExpanded: View {
+    let activity: Activity
+    let content: GenericContent
+    @Environment(\.islandActions) private var actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: content.symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(LiltStyle.accent(content.accent))
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    if let subtitle = content.subtitle {
+                        Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                if let target = content.countdownTo {
+                    Text(timerInterval: Date()...max(Date(), target), countsDown: true)
+                        .font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(LiltStyle.accent(content.accent))
+                }
+                Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(IslandButtonStyle(size: 26))
+                    .help("Dismiss")
+            }
+            if let progress = content.progress {
+                ProgressBar(progress: progress, color: LiltStyle.accent(content.accent))
+                    .frame(height: 5)
+            }
+        }
+    }
+}
+
+struct ProgressBar: View {
+    let progress: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(LiltStyle.track)
+                Capsule().fill(color).frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 1), value: progress)
+    }
+}
+
+struct TimerExpanded: View {
+    let activity: Activity
+    let timer: TimerContent
+    @Environment(\.islandActions) private var actions
+
+    var body: some View {
+        HStack(spacing: 16) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: 5)
+                    .frame(width: 52, height: 52)
+                    .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 16, weight: .bold)).foregroundStyle(LiltStyle.timer))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                TimerText(timer: timer)
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(LiltStyle.primary)
+                Text(timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
+            }
+            Spacer(minLength: 8)
+            if !timer.isFinished {
+                Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
+                    .buttonStyle(IslandButtonStyle(size: 32))
+                    .help("Add a minute")
+                Button { actions?.toggleTimer(activity.id) } label: {
+                    Image(systemName: timer.pausedRemaining == nil ? "pause.fill" : "play.fill")
+                }
+                .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
+            }
+            Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
+                .buttonStyle(IslandButtonStyle(size: 32))
+                .help("Stop")
+        }
+    }
+}
+
+struct BatteryExpanded: View {
+    let battery: BatteryContent
+
+    var body: some View {
+        HStack(spacing: 16) {
+            BatteryGlyph(battery: battery).scaleEffect(1.9).frame(width: 52, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(Int((battery.level * 100).rounded()))%")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(LiltStyle.primary)
+                Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+            }
+            Spacer()
+        }
+    }
+
+    private var status: String {
+        let time = battery.minutesRemaining.map { $0 >= 60 ? "\($0 / 60) h \($0 % 60) min" : "\($0) min" }
+        if battery.isCharging { return time.map { "Charging, \($0) until full" } ?? "Charging" }
+        if battery.isPluggedIn { return "Plugged in, not charging" }
+        let base = battery.isLowPowerMode ? "Low Power Mode" : "On battery"
+        return time.map { "\(base), \($0) left" } ?? base
+    }
+}
+
+private struct IslandPagesKey: EnvironmentKey {
+    static let defaultValue: [ExpandedPage] = []
+}
+
+extension EnvironmentValues {
+    var islandPages: [ExpandedPage] {
+        get { self[IslandPagesKey.self] }
+        set { self[IslandPagesKey.self] = newValue }
+    }
+}

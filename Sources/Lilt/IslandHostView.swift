@@ -1,0 +1,154 @@
+import AppKit
+import LiltCore
+import SwiftUI
+
+/// Hosting view that takes the first click: the panel is never key, and the first click on
+/// the island should act rather than just focus the window.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The panel's content view. It owns the tracking area that turns the pointer into hover
+/// events. Because the window server only routes mouse movement to the island's opaque
+/// pixels, these events cost nothing while the pointer is elsewhere.
+final class IslandHostView: NSView {
+    private let controller: IslandController
+    private let hosting: FirstMouseHostingView<IslandEnvironment>
+    private var trackingArea: NSTrackingArea?
+    private var target: IslandGeometry
+    private var scrollMonitor: Any?
+    private var swipe = SwipeAccumulator()
+
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+        self.controller = controller
+        target = controller.state.geometry
+        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork) { [weak controller] event in
+            controller?.send(event)
+        })
+        super.init(frame: .zero)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        // Scroll events only reach this app while the pointer is over the island's pixels,
+        // so a local monitor is free the rest of the time.
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
+            return event
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+    }
+
+    func setTarget(_ geometry: IslandGeometry) {
+        let oldRect = islandRect
+        target = geometry
+        if islandRect != oldRect { updateTrackingAreas() }
+    }
+
+    /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
+    var islandRect: NSRect {
+        let width = target.width + 2 * target.topRadius
+        return NSRect(x: bounds.midX - width / 2, y: bounds.maxY - target.height, width: width, height: target.height)
+    }
+
+    override func updateTrackingAreas() {
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: islandRect.insetBy(dx: -1, dy: -1),
+                                  options: [.mouseEnteredAndExited, .activeAlways],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+        super.updateTrackingAreas()
+    }
+
+    /// While the island is not open, a press anywhere on it opens it immediately (on mouse
+    /// down, not up). Once open, clicks go to the SwiftUI controls inside.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if controller.state.presentation.kind != .expanded {
+            return islandRect.contains(local) ? self : nil
+        }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        controller.send(.clicked)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let menu = contextMenu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+    }
+
+    var contextMenu: NSMenu?
+
+    override func mouseEntered(with event: NSEvent) {
+        controller.send(.pointerEntered)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        controller.send(.pointerExited)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Supplies the environment the island's views read.
+struct IslandEnvironment: View {
+    let state: IslandViewState
+    let actions: IslandActions
+    let artwork: ArtworkProvider
+    let send: (IslandEvent) -> Void
+
+    var body: some View {
+        IslandRootView(state: state, send: send)
+            .environment(\.islandActions, actions)
+            .environment(\.artwork, artwork)
+            .environment(\.islandPages, state.pages)
+            .environment(\.islandMotion, state.motion)
+    }
+}
+
+/// Turns a two-finger trackpad gesture into at most one swipe per gesture.
+struct SwipeAccumulator {
+    private var dx: CGFloat = 0
+    private var dy: CGFloat = 0
+    private var fired = false
+
+    mutating func consume(_ event: NSEvent) -> SwipeDirection? {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return nil }
+        if event.phase.contains(.began) {
+            dx = 0
+            dy = 0
+            fired = false
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            fired = false
+            return nil
+        }
+        // Normalize to finger movement regardless of the natural scrolling setting.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        dx += event.scrollingDeltaX * sign
+        dy += event.scrollingDeltaY * sign
+        guard !fired else { return nil }
+        if abs(dy) > 26, abs(dy) > abs(dx) * 1.2 {
+            fired = true
+            return dy > 0 ? .down : .up
+        }
+        if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
+            fired = true
+            return dx > 0 ? .right : .left
+        }
+        return nil
+    }
+}

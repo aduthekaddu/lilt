@@ -1,0 +1,75 @@
+#!/bin/sh
+# Build Lilt.app from the Swift package: the app, the media bridge helper and the CLI.
+# usage: scripts/build-app.sh [debug|release]   (default: release)
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+config=${1:-release}
+version=${LILT_VERSION:-0.1.0}
+build_number=${LILT_BUILD:-$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)}
+
+cd "$root"
+swift build -c "$config" --product Lilt
+swift build -c "$config" --product LiltMediaBridge
+swift build -c "$config" --product LiltCLI
+bin=$(swift build -c "$config" --show-bin-path)
+
+app="$root/build/Lilt.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
+cp "$bin/Lilt" "$app/Contents/MacOS/Lilt"
+cp "$bin/LiltCLI" "$app/Contents/Helpers/lilt"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.lilt.Lilt</string>
+  <key>CFBundleName</key><string>Lilt</string>
+  <key>CFBundleDisplayName</key><string>Lilt</string>
+  <key>CFBundleExecutable</key><string>Lilt</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Lilt uses this to control the app that is playing music.</string>
+</dict>
+</plist>
+PLIST
+
+# The bridge's bundle ID must start with com.apple.: MediaRemote only answers callers
+# whose identifier does (verified on macOS 27, see docs/research/comparison.md).
+bridge="$app/Contents/Helpers/LiltMediaBridge.app"
+mkdir -p "$bridge/Contents/MacOS"
+cp "$bin/LiltMediaBridge" "$bridge/Contents/MacOS/LiltMediaBridge"
+cat > "$bridge/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.apple.lilt.media-bridge</string>
+  <key>CFBundleName</key><string>LiltMediaBridge</string>
+  <key>CFBundleExecutable</key><string>LiltMediaBridge</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSBackgroundOnly</key><true/>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+PLIST
+
+if [ -f "$root/Resources/AppIcon.icns" ]; then
+    cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+fi
+
+# Sign inside out: helpers first, then the app.
+codesign --force --sign - --identifier com.apple.lilt.media-bridge "$bridge" >/dev/null
+codesign --force --sign - --identifier dev.lilt.cli "$app/Contents/Helpers/lilt" >/dev/null
+codesign --force --sign - --identifier dev.lilt.Lilt "$app" >/dev/null
+echo "$app"

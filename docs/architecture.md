@@ -1,0 +1,127 @@
+# Lilt architecture
+
+Lilt is a Dynamic Island for the Mac notch: *a little motion, a lot of magic*. This page is the design contract for v1. It is derived from what we measured in [research/](research/comparison.md).
+
+## Goals and budgets
+
+| Goal | Budget we test against |
+| --- | --- |
+| Motion that feels physical and coherent | Every surface uses the named springs below. Interrupting any transition retargets without a jump. No missed frames during morphs at 60 Hz. |
+| Negligible idle cost | Idle: < 0.1 % CPU, < 0.5 mW, < 1 wakeup/s. Mouse moving elsewhere: no measurable increase. Idle footprint < 60 MB. |
+| Predictable behaviour | Every state transition is a pure function with unit tests, including rapid hover in/out and events arriving mid-morph. |
+| Open to extension | Any local process can show a live activity without loading code into Lilt. |
+
+## Usage (the spec)
+
+For people: hover or click the notch to open it, and swipe or move away to close it. Live activities (music, timers, charging, anything a script publishes) sit in the wings beside the notch. Volume and brightness show as HUDs in the island.
+
+For scripts, through the bundled CLI:
+
+```sh
+lilt activity start build --title "Building Lilt" --symbol hammer --progress 0.3
+lilt activity update build --progress 0.8
+lilt activity end build
+lilt timer 10m "Tea"
+lilt state            # current island state as JSON
+```
+
+For contributors adding a built-in source:
+
+```swift
+@MainActor final class BatterySource: ActivitySource {
+    func start(_ host: ActivityHost) {
+        monitor.onChange = { snapshot in
+            host.upsert(Activity(id: "battery", priority: .ambient,
+                                 content: .battery(snapshot), alert: snapshot.didStartCharging))
+        }
+    }
+    func stop() { monitor.cancel() }
+}
+```
+
+## Shape
+
+```
+LiltCore   (pure Swift, no AppKit; fully unit-tested)
+  Activity, ActivityContent      what wants to be shown, as data
+  ActivityStore                  ordered by priority, then recency; picks primary and secondary
+  IslandModel + reduce()         (model, event) -> effects; timers are effects with tokens
+  Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
+  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow)
+  MotionSpec / Spring            named springs, analytic overshoot and settle time
+  ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
+
+Lilt (app)
+  IslandController               owns the model, runs effects, feeds events in
+  IslandPanel + IslandHostView   one non-activating panel per island; tracking area on the island's own pixels
+  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages
+  Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External
+  Settings window, status item, debug interface
+
+LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
+  MediaRemote -> JSON lines on stdout; commands on stdin. Exits when Lilt closes the pipe.
+
+lilt (CLI)  posts ExternalActivityRequest as a distributed notification.
+```
+
+### State lives in one place
+
+`IslandModel` holds:
+- the activities;
+- the active HUD;
+- the active peek;
+- the pointer (`outside`, `hovering`, `pressed`);
+- the user's expansion (`collapsed` or `expanded(page)`);
+- suppressions (fullscreen, user-hidden);
+- the live timer tokens.
+
+Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `reduce(_:_:now:)` returns effects (schedule or cancel a timer, play a haptic), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
+
+Precedence: suppressed → hidden; user expansion → expanded; HUD → hud; peek → peek; any activity → compact; else dormant.
+
+### Motion
+
+| Spring | Response | Damping ratio | Overshoot | Used for |
+| --- | --- | --- | --- | --- |
+| `open` | 0.40 s | 0.74 | ~3 % | silhouette growing to peek or expanded |
+| `close` | 0.34 s | 0.95 | ~0 % | silhouette shrinking: decisive, no wobble |
+| `shift` | 0.36 s | 0.80 | ~1.5 % | compact width changes, activity swaps |
+| `hud` | 0.30 s | 0.78 | ~2 % | HUD in and out |
+| `content` | 0.28 s | 1.00 | 0 % | content position, scale and blur |
+| `micro` | 0.22 s | 0.72 | ~3.5 % | hover breathing, button press |
+
+Content enters 40 ms after the silhouette starts growing (opacity, blur 6 → 0, scale 0.94 → 1) and leaves at the start of a collapse (0.12 s ease-out), so text never stretches with the shape. Presets (Gentle, Balanced, Lively) change response and damping together. Reduce Motion swaps springs for short cross-fades. SwiftUI's springs keep velocity when a transition is retargeted mid-flight.
+
+### Windows and input
+
+- One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
+- Hit testing is the window server's: transparent pixels pass clicks through to the menu bar, and the island's own black pixels receive them. The dormant island is an opaque shape exactly under the hardware notch: invisible, but it receives the pointer.
+- Hover uses an `NSTrackingArea` on the island's bounds, so Lilt hears about the pointer only while it is over the island. There are no global mouse monitors. An outside-click monitor exists only while expanded.
+- Hover intent: the island "breathes" (a micro grow) at once, opens after the hover delay, and stays open across brief exits (collapse delay). All three are reducer timers.
+
+### Extensibility
+
+- Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `timer`, `battery`, `generic`) that the app knows how to render at fixed sizes.
+- External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
+- No third-party code ever runs inside Lilt.
+
+## Decisions and the alternatives that lost
+
+| Decision | Picked | Lost, and why |
+| --- | --- | --- |
+| Island state | Pure reducer with tokened timers | Observable controller with flags (Alcove): invalid combinations are representable, and interruption logic scatters. Phase enum inside a view (Droppy): cannot be tested away from the UI. |
+| Motion engine | SwiftUI springs on an `Animatable` shape, with content in the same transaction | Custom integrator on a display link: needs a second animation system kept in sync with SwiftUI content. Core Animation springs: smooth under main-thread load, but retargeting needs presentation-layer reads and velocity estimates, and content would run on another timeline. Revisit only if captures show jank. |
+| Hover | Tracking area on the island's own pixels | Global mouse monitors: measured ~9× idle CPU and 50+ wakeups/s while the mouse moves anywhere (Droppy). Polling: wakes constantly. |
+| Extensions | Declarative activities over IPC | In-process dylibs (Droppy): a crash in one takes down the island, and library validation must be disabled. |
+| Now Playing | `com.apple.`-prefixed helper streaming JSON lines | Perl-hosted adapter: works today but depends on a system interpreter and an extra framework; same gate either way. |
+| Packaging | SwiftPM targets plus a bundling script | Xcode project: not installed on the build machine, and harder for agents and contributors to drive from a terminal. |
+
+## Slices
+
+1. **Core:** `LiltCore` model, reducer, store, layout, springs, request schema, with unit tests.
+2. **Shell:** the app bundle, panel, shape, hover and click, dormant ↔ expanded, debug interface. Proved with on-screen captures and energy runs.
+3. **Now Playing:** the bridge helper, the source, compact, peek and expanded views. Proved with the test player.
+4. **HUDs:** volume (CoreAudio, passive; a key tap when trusted) and brightness.
+5. **Activities:** timer, battery and external (CLI).
+6. **Settings:** preferences, motion presets with a live preview, display choice, launch at login, status item.
+7. **Measurement:** side-by-side motion and energy numbers against Alcove and Droppy.
