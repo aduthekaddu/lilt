@@ -402,7 +402,9 @@ struct CoverArt: View {
     private func wakeTurn() {
         guard var next = turn else { return }
         let now = Date()
-        guard let outcome = next.wake(at: now) else { return }
+        let motion = motion ?? MotionSystem()
+        guard let outcome = next.wake(at: now, reduceMotion: motion.reduceMotion, flip: motion.spring(.flip),
+                                      fadeDuration: MotionSystem.artworkCrossFade) else { return }
         apply(next, outcome, at: now)
     }
 
@@ -410,13 +412,16 @@ struct CoverArt: View {
         // Pin before anything else can arrive, so the next image stored cannot evict these faces.
         schedule.changed(next, at: now)
         syncPins()
-        // The card only ever moves on the flip spring and each fade channel only on its own
-        // ease-in-out, which is what `CoverTurn` predicts. A queued change moves nothing yet.
-        let flip = (motion ?? MotionSystem()).spring(.flip)
+        // Animate with exactly the spring and fade length the turn stored when it started, which
+        // is what `CoverTurn` predicts. A queued change moves nothing yet.
         switch outcome {
-        case .fade: withAnimation(.easeInOut(duration: MotionSystem.artworkCrossFade)) { turn = next }
-        case .flip: withAnimation(.spring(response: flip.response, dampingFraction: flip.dampingRatio)) { turn = next }
-        case .queued: turn = next
+        case .fade:
+            withAnimation(.easeInOut(duration: next.fadeDuration ?? MotionSystem.artworkCrossFade)) { turn = next }
+        case .flip:
+            let flip = next.flipSpring ?? (motion ?? MotionSystem()).spring(.flip)
+            withAnimation(.spring(response: flip.response, dampingFraction: flip.dampingRatio)) { turn = next }
+        case .queued:
+            turn = next
         }
     }
 

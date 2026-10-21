@@ -216,7 +216,7 @@ struct CoverTurnTests {
             if wake.action == .startPending, time >= wake.date {
                 let before = run.turn.weights(at: time)
                 let face = run.turn.pending!.face
-                let outcome = run.turn.wake(at: time)
+                let outcome = run.turn.wake(at: time, reduceMotion: reduceMotion, flip: flip, fadeDuration: fadeTime)
                 #expect(outcome != nil && outcome != .queued)
                 if let outcome { run.outcomes.append((face, outcome)) }
                 #expect(close(run.turn.weights(at: time), before, 1e-9), "queued change started at \(t)")
@@ -303,7 +303,7 @@ struct CoverTurnTests {
         #expect(change(&turn, to: c, fading: false, at: later(0.15)) == .queued)
         #expect(turn.nextWake.action == .startPending)
         #expect(turn.nextWake.date == later(fadeTime))
-        #expect(turn.wake(at: later(fadeTime)) == .flip)
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: false, flip: flip, fadeDuration: fadeTime) == .flip)
         #expect(turn.weights(at: later(fadeTime)) == [a: 1])
         #expect(turn.weights(at: later(3)) == [c: 1])
         // Queued behind a fade that started from the placeholder, a cover still turns over from
@@ -312,7 +312,29 @@ struct CoverTurnTests {
         change(&other, to: .placeholder, fading: false, at: now)
         change(&other, to: b, fading: false, at: later(0.05))
         #expect(change(&other, to: c, fading: false, at: later(0.1)) == .queued)
-        #expect(other.wake(at: later(0.05 + fadeTime)) == .flip)
+        #expect(other.wake(at: later(0.05 + fadeTime), reduceMotion: false, flip: flip, fadeDuration: fadeTime) == .flip)
+    }
+
+    // From review: a flip queued under one preset starts after the preset changed. The turn takes
+    // the spring current when it starts, and predicts the card with exactly that spring.
+    @Test func aQueuedFlipUsesTheSpringCurrentWhenItStarts() {
+        let gentle = MotionSystem(preset: .gentle).spring(.flip)
+        let lively = MotionSystem(preset: .lively).spring(.flip)
+        #expect(gentle != lively)
+        var turn = CoverTurn(resting: .placeholder)
+        turn.change(to: a, reduceMotion: false, flip: gentle, fadeDuration: fadeTime, at: now)
+        #expect(turn.change(to: b, reduceMotion: false, flip: gentle, fadeDuration: fadeTime, at: later(0.1)) == .queued)
+        // The preset changed while the flip waited.
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: false, flip: lively, fadeDuration: fadeTime) == .flip)
+        #expect(turn.flipSpring == lively)
+        // The model's angle follows the stored spring's step response from rest.
+        for t in stride(from: 0.0, through: 0.6, by: 0.05) {
+            let expected = 180 * lively.value(at: t)
+            #expect(abs(turn.flipState(at: later(fadeTime + t)).angle - expected) < 1e-3, "t \(t): \(turn.flipState(at: later(fadeTime + t)).angle) vs \(expected)")
+        }
+        // A later preset change does not touch a turn already running.
+        let settle = turn.settleDate
+        #expect(turn.flipSpring == lively && turn.settleDate == settle)
     }
 
     @Test func theViewWakesOnlyWhenSomethingIsDue() {
@@ -322,11 +344,11 @@ struct CoverTurnTests {
         change(&turn, to: c, fading: true, at: later(0.1))
         #expect(turn.nextWake.action == .startPending && turn.nextWake.date == later(fadeTime))
         // Woken a moment early, nothing starts and the change still waits.
-        #expect(turn.wake(at: later(fadeTime - 0.001)) == nil)
+        #expect(turn.wake(at: later(fadeTime - 0.001), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == nil)
         #expect(turn.pending?.face == c)
-        #expect(turn.wake(at: later(fadeTime)) == .fade)
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == .fade)
         #expect(turn.nextWake.action == .settled && turn.nextWake.date == later(2 * fadeTime))
-        #expect(turn.wake(at: later(1)) == nil)
+        #expect(turn.wake(at: later(1), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == nil)
     }
 
     @Test func aFadeInterruptedEarlyQueuesTheNextCover() {
@@ -339,9 +361,9 @@ struct CoverTurnTests {
         // The running fade carries on untouched: `a` stays dominant and `c` waits.
         #expect(close(turn.weights(at: moment), before))
         #expect(turn.weights(at: later(0.2))[c] == nil)
-        #expect(turn.wake(at: later(0.2)) == nil)
+        #expect(turn.wake(at: later(0.2), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == nil)
         #expect(turn.weights(at: later(fadeTime)) == [b: 1])
-        #expect(turn.wake(at: later(fadeTime)) == .fade)
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == .fade)
         #expect(turn.weights(at: later(fadeTime)) == [b: 1])
         #expect(turn.weights(at: later(2 * fadeTime)) == [c: 1])
     }
@@ -354,7 +376,7 @@ struct CoverTurnTests {
         #expect(before[b, default: 0] > 0.5)
         #expect(change(&turn, to: c, fading: true, at: moment) == .queued)
         #expect(close(turn.weights(at: moment), before))
-        #expect(turn.wake(at: later(fadeTime)) == .fade)
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: true, flip: flip, fadeDuration: fadeTime) == .fade)
         // The queued fade starts from `b` alone; `a` is no longer part of the blend.
         let mid = turn.weights(at: later(fadeTime * 1.5))
         #expect(mid[a] == nil && mid[b, default: 0] > 0 && mid[c, default: 0] > 0)
@@ -368,7 +390,7 @@ struct CoverTurnTests {
         change(&turn, to: d, fading: true, at: later(0.1))
         #expect(turn.pending?.face == d)
         #expect(turn.needed(at: later(0.1)).contains(d))
-        turn.wake(at: later(fadeTime))
+        turn.wake(at: later(fadeTime), reduceMotion: true, flip: flip, fadeDuration: fadeTime)
         #expect(turn.pending == nil)
         #expect(turn.weights(at: later(2 * fadeTime)) == [d: 1])
     }
@@ -377,7 +399,7 @@ struct CoverTurnTests {
         var turn = CoverTurn(resting: .placeholder)
         change(&turn, to: a, fading: true, at: now)
         #expect(change(&turn, to: b, fading: false, at: later(0.1)) == .queued)
-        #expect(turn.wake(at: later(fadeTime)) == .flip)
+        #expect(turn.wake(at: later(fadeTime), reduceMotion: false, flip: flip, fadeDuration: fadeTime) == .flip)
         #expect(turn.weights(at: later(fadeTime)) == [a: 1])
         #expect(turn.weights(at: later(3)) == [b: 1])
     }

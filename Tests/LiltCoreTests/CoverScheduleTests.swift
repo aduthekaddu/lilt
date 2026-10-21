@@ -35,7 +35,7 @@ struct CoverScheduleTests {
         #expect(schedule.step(turn, cancelled: false, at: later(fade - 0.002)) == .sleep(until: later(fade)))
         #expect(turn.pending?.face == c)
         #expect(schedule.step(turn, cancelled: false, at: later(fade)) == .startPending)
-        #expect(turn.wake(at: later(fade)) == .fade)
+        #expect(turn.wake(at: later(fade), reduceMotion: true, flip: MotionSystem().spring(.flip), fadeDuration: fade) == .fade)
         schedule.changed(turn, at: later(fade))
         #expect(schedule.pinned.isSuperset(of: [b, c]))
     }
@@ -58,7 +58,7 @@ struct CoverScheduleTests {
         var (turn, schedule) = queued()
         #expect(schedule.step(turn, cancelled: true, at: later(fade)) == .stop)
         #expect(turn.pending?.face == c)
-        #expect(turn.wake(at: later(fade - 0.01)) == nil)
+        #expect(turn.wake(at: later(fade - 0.01), reduceMotion: true, flip: MotionSystem().spring(.flip), fadeDuration: fade) == nil)
     }
 
     @Test func settlingReleasesTheFacesNoLongerShown() {

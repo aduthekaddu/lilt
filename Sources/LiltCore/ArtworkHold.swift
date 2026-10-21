@@ -103,9 +103,15 @@ public struct CoverTurn: Equatable, Sendable {
         case settled
     }
 
-    /// A change waiting for the running fade to finish. Its transition is chosen when it starts.
+    /// A change waiting for the running fade to finish. Its transition, spring and fade length
+    /// are all chosen when it starts, from the motion settings then (`wake`).
     public struct Pending: Equatable, Sendable {
         public var face: Face
+    }
+
+    /// The motion settings a change starts with. Stored with the animation it starts, so the
+    /// model predicts it with exactly what the view animates (`flipSpring`, `fadeDuration`).
+    struct Motion: Equatable, Sendable {
         var reduceMotion: Bool
         var spring: SpringSpec
         var fadeDuration: Double
@@ -253,30 +259,36 @@ public struct CoverTurn: Equatable, Sendable {
     /// Moves to `face`, now or, during a fade to a real cover, once that fade has finished.
     @discardableResult
     public mutating func change(to face: Face, reduceMotion: Bool, flip spring: SpringSpec, fadeDuration: Double, at now: Date) -> Outcome {
-        let change = Pending(face: face, reduceMotion: reduceMotion, spring: spring, fadeDuration: fadeDuration)
         // A real cover never waits for the placeholder to finish appearing.
         if isFading(at: now), !(incoming == .placeholder && face.isArtwork) {
-            pending = change
+            pending = Pending(face: face)
             return .queued
         }
         pending = nil
-        return start(change, at: now)
+        return start(face, Motion(reduceMotion: reduceMotion, spring: spring, fadeDuration: fadeDuration), at: now)
     }
 
     /// Does what `nextWake` scheduled: starts the pending change once the fade it waits for has
-    /// finished. Returns nil if nothing was due.
-    public mutating func wake(at now: Date) -> Outcome? {
+    /// finished, with the motion settings current now (a preset changed while it waited applies).
+    /// Returns nil if nothing was due.
+    public mutating func wake(at now: Date, reduceMotion: Bool, flip spring: SpringSpec, fadeDuration: Double) -> Outcome? {
         guard let pending, !isFading(at: now) else { return nil }
         self.pending = nil
-        return start(pending, at: now)
+        return start(pending.face, Motion(reduceMotion: reduceMotion, spring: spring, fadeDuration: fadeDuration), at: now)
     }
 
-    private mutating func start(_ change: Pending, at now: Date) -> Outcome {
+    /// The spring of the turn running now (or that ran last), as the view must animate it.
+    public var flipSpring: SpringSpec? { release?.spring }
+
+    /// The length of the fade of `incoming`, as the view must animate it.
+    public var fadeDuration: Double? { runs[fadeChannel]?.duration }
+
+    private mutating func start(_ face: Face, _ change: Motion, at now: Date) -> Outcome {
         let flipNow = flipState(at: now)
         let fadeNow = fadeValue(at: now)
         let onScreen = weights(angle: flipNow.angle, fade: fadeNow)
         let cardAtRest = abs(flipNow.angle - angle) < Self.restAngle
-        let fades = change.reduceMotion || !change.face.isArtwork || onScreen[.placeholder] != nil
+        let fades = change.reduceMotion || !face.isArtwork || onScreen[.placeholder] != nil
             || isFading(at: now) || (incoming != nil && !cardAtRest)
         if fades {
             // Freeze the blend on screen over the card and fade the new face in over it.
@@ -286,7 +298,7 @@ public struct CoverTurn: Equatable, Sendable {
             if let opaque = layers.lastIndex(where: { $0.opacity >= 1 }) { layers.removeFirst(opaque) }
             layers.removeAll { $0.opacity <= 0 }
             under = layers
-            incoming = change.face
+            incoming = face
             // The other channel finished at least one fade length ago, so it is at rest.
             fadeChannel = 1 - fadeChannel
             let from = fadeTargets[fadeChannel]
@@ -302,7 +314,7 @@ public struct CoverTurn: Equatable, Sendable {
         }
         // Replace the face turned away; the one facing the viewer stays.
         let shown = Self.visibleHalfTurn(at: flipNow.angle)
-        if (shown + 1) % 2 == 0 { even = change.face } else { odd = change.face }
+        if (shown + 1) % 2 == 0 { even = face } else { odd = face }
         release = FlipRelease(angle: flipNow.angle, velocity: flipNow.velocity, at: now, spring: change.spring)
         angle = Double(shown + 1) * 180
         return .flip
