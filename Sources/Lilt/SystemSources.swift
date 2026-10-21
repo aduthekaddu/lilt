@@ -606,8 +606,9 @@ final class LevelKeys {
             if !plan.writes.isEmpty {
                 var mutedFrom: Bool?
                 if case .known(let muted) = basis.mute { mutedFrom = muted }
-                self.output.wrote(device: output.device, elements: elements, from: basis.levels, to: plan.levels,
-                                  mutedFrom: mutedFrom, mutedTo: output.hasMute ? plan.isMuted : nil, now: writeStart)
+                // Only the setters this press called: a mute-only press leaves the channels alone.
+                self.output.wrote(device: output.device, elements: elements, basis: basis.levels, mutedBasis: mutedFrom,
+                                  writes: plan.writes, now: writeStart)
             }
             return .applied(HUDState(kind: .volume, level: plan.level, isMuted: plan.isMuted, target: output.name, stretch: stretch(plan)))
         case .uncertain:
@@ -626,7 +627,7 @@ final class LevelKeys {
         switch outcome {
         case .applied:
             if !plan.writes.isEmpty, let basis {
-                brightness.wrote(device: display, elements: [0], from: [basis], to: plan.levels, mutedFrom: nil, mutedTo: nil, now: writeStart)
+                brightness.wrote(device: display, elements: [0], basis: [basis], mutedBasis: nil, writes: plan.writes, now: writeStart)
             }
             return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
         case .uncertain:

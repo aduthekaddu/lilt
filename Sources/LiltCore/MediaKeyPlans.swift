@@ -143,25 +143,31 @@ public struct LevelObservation: Equatable, Sendable {
 /// some time after accepting it, may store a slightly different value than it was given, and
 /// brightness ramps through values on its way.
 ///
-/// Writes are resolved by observation (`observe`), per channel and for the mute:
-/// - a value within the tolerance of the latest intended one resolves every pending write,
-///   unless that value was also written earlier in the burst (then it is ambiguous, and counts
-///   as still landing);
-/// - a value inside the span the pending writes cover (from the level before them through every
+/// Each property (each volume channel, the mute, brightness) is tracked on its own: its intended
+/// value, its history, its latest write, its window and the latest observation applied to it.
+/// A property is tracked from the first setter Lilt submits for it; a transaction advances only
+/// the properties it wrote, so a mute-only press leaves the channels' state and window as they were.
+///
+/// Writes are resolved by observation (`observe`):
+/// - a value within the tolerance of the latest intended one resolves the property's pending
+///   writes, unless that value was also written earlier in the burst (then it is ambiguous, and
+///   counts as still landing);
+/// - a value inside the span the pending writes cover (from the value before them through every
 ///   target since, with the tolerance) is a write still landing;
-/// - any other value, or a value on a resolved channel or mute that is not its intended one,
-///   is an external change (a slider, another app) and clears the intent.
+/// - any other value, or a value on a resolved property that is not its intended one, is an
+///   external change (a slider, another app) and stops tracking it. The volume channels stop
+///   together, since a slider moves them together and planning half from intent and half from
+///   readings would break their balance; the mute stops alone.
 ///
-/// Observations sampled before the latest write, or before the latest observation already
-/// applied to that channel or mute, are stale and ignored.
+/// An observation sampled before the latest write of its own property, or before the latest
+/// observation already applied to it, is stale and ignored.
 ///
-/// A press plans from the intended (canonical) level while a channel's writes are unresolved
+/// A press plans from the intended (canonical) value while the property's writes are unresolved
 /// and the reading lies in their span, and also once resolved while the reading stays within
 /// the tolerance of it, so a rounded or nearly finished write never costs the next key its step.
-/// Otherwise it plans from the reading, and a reading that contradicts the intent clears it.
-/// Likewise the intended mute while a mute write is unresolved. Unresolved writes are trusted
-/// only for a second after the last write: after that they must read as their intended value,
-/// or the intent clears.
+/// Otherwise it plans from the reading, and a reading that contradicts the intent stops tracking
+/// that property. Unresolved writes are trusted only for a second after the property's own
+/// latest write: after that they must read as their intended value, or tracking stops.
 public struct PendingIntent: Equatable, Sendable {
     public static let window: TimeInterval = 1
     /// Devices round what they are given; a value this close counts as the same.
@@ -172,15 +178,18 @@ public struct PendingIntent: Equatable, Sendable {
         /// The level before the pending writes, then every target since.
         var history: [Double]
         var unresolved = false
+        /// When Lilt last called this property's setter.
+        var lastWrite: TimeInterval
         var lastObserved = -Double.infinity
 
-        init(_ level: Double, lastObserved: Double = -.infinity) {
+        init(_ level: Double, lastWrite: TimeInterval, lastObserved: Double = -.infinity) {
             intended = level
             history = [level]
+            self.lastWrite = lastWrite
             self.lastObserved = lastObserved
         }
 
-        var resolved: Channel { Channel(intended, lastObserved: lastObserved) }
+        var resolved: Channel { Channel(intended, lastWrite: lastWrite, lastObserved: lastObserved) }
 
         var low: Double { history.min() ?? intended }
         var high: Double { history.max() ?? intended }
@@ -195,63 +204,75 @@ public struct PendingIntent: Equatable, Sendable {
         var isAmbiguous: Bool {
             history.dropLast().contains { abs($0 - intended) <= PendingIntent.tolerance }
         }
+
+        func trustsPending(at now: TimeInterval) -> Bool {
+            unresolved && now >= lastWrite && now - lastWrite <= PendingIntent.window
+        }
     }
 
     private struct Mute: Equatable, Sendable {
         var intended: Bool
         var history: [Bool]
         var unresolved = false
+        var lastWrite: TimeInterval
         var lastObserved = -Double.infinity
 
-        init(_ muted: Bool, lastObserved: Double = -.infinity) {
+        init(_ muted: Bool, lastWrite: TimeInterval, lastObserved: Double = -.infinity) {
             intended = muted
             history = [muted]
+            self.lastWrite = lastWrite
             self.lastObserved = lastObserved
         }
 
-        var resolved: Mute { Mute(intended, lastObserved: lastObserved) }
+        var resolved: Mute { Mute(intended, lastWrite: lastWrite, lastObserved: lastObserved) }
         var isAmbiguous: Bool { history.dropLast().contains(intended) }
+
+        func trustsPending(at now: TimeInterval) -> Bool {
+            unresolved && now >= lastWrite && now - lastWrite <= PendingIntent.window
+        }
     }
 
     private var device: UInt32?
     private var elements: [UInt32] = []
-    private var channels: [Channel] = []
+    /// One per element; nil for a channel Lilt is not tracking.
+    private var channels: [Channel?] = []
     private var mute: Mute?
-    private var lastWrite: TimeInterval?
 
     public init() {}
 
-    public var isEmpty: Bool { lastWrite == nil }
+    public var isEmpty: Bool { mute == nil && channels.allSatisfy { $0 == nil } }
 
     /// Whether any write is still waiting to be seen.
-    public var isUnresolved: Bool { channels.contains(where: \.unresolved) || mute?.unresolved == true }
+    public var isUnresolved: Bool { channels.contains { $0?.unresolved == true } || mute?.unresolved == true }
 
-    /// Applies one value a listener observed. Values for another device, or sampled too early, are ignored.
+    /// Applies one value a listener observed. Values for another device, or sampled before the
+    /// latest write of their own property, are ignored.
     public mutating func observe(_ observation: LevelObservation) {
-        guard let lastWrite, observation.device == device, observation.time >= lastWrite else { return }
+        guard device != nil, observation.device == device else { return }
         switch observation.value {
         case .level(let element, let value):
-            guard let index = elements.firstIndex(of: element), observation.time >= channels[index].lastObserved else { return }
-            var channel = channels[index]
+            guard let index = elements.firstIndex(of: element), var channel = channels[index],
+                  observation.time >= channel.lastWrite, observation.time >= channel.lastObserved else { return }
             channel.lastObserved = observation.time
             if channel.unresolved {
                 if channel.isIntended(value), !channel.isAmbiguous {
                     channel = channel.resolved
                 } else if !channel.inSpan(value) {
-                    return clear()
+                    return stopChannels()
                 }
             } else if !channel.isIntended(value) {
-                return clear()
+                return stopChannels()
             }
             channels[index] = channel
         case .mute(let muted):
-            guard var state = mute, observation.time >= state.lastObserved else { return }
+            guard var state = mute, observation.time >= state.lastWrite, observation.time >= state.lastObserved else { return }
             state.lastObserved = observation.time
             if state.unresolved {
                 // Both states are in a pending mute's span; only an unambiguous match resolves it.
                 if muted == state.intended, !state.isAmbiguous { state = state.resolved }
             } else if muted != state.intended {
-                return clear()
+                mute = nil
+                return
             }
             mute = state
         }
@@ -260,70 +281,89 @@ public struct PendingIntent: Equatable, Sendable {
     /// What to plan from, given what was just read on `device`.
     public mutating func basis(device: UInt32, elements: [UInt32], levels read: [Double], mute: MuteReading,
                                now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
-        guard let lastWrite, now >= lastWrite, device == self.device,
-              elements == self.elements, read.count == channels.count else {
+        guard device == self.device, elements == self.elements, read.count == channels.count else {
             clear()
             return (read, mute)
         }
-        // Past the window, unresolved writes are no longer trusted to be landing.
-        let trustsPending = now - lastWrite <= Self.window
-        let contradicted = zip(read, channels).contains { value, channel in
-            channel.unresolved && trustsPending ? !channel.inSpan(value) : !channel.isIntended(value)
+        // The channels, as a group: any contradiction stops them all.
+        let contradicted = zip(read, channels).contains { value, tracked in
+            guard let channel = tracked else { return false }
+            return channel.trustsPending(at: now) ? !channel.inSpan(value) : !channel.isIntended(value)
         }
-        var muteContradicted = false
-        if case .known(let muted) = mute, let state = self.mute, !(state.unresolved && trustsPending), muted != state.intended {
-            muteContradicted = true
+        var levels = read
+        if contradicted {
+            stopChannels()
+        } else {
+            for index in channels.indices {
+                guard var channel = channels[index] else { continue }
+                // Past its own window, a value that reads as intended has landed.
+                if channel.unresolved, !channel.trustsPending(at: now) { channel = channel.resolved }
+                channels[index] = channel
+                levels[index] = channel.intended
+            }
         }
-        if contradicted || muteContradicted {
-            clear()
-            return (read, mute)
+        // The mute on its own. One that cannot be read stays unread: the press goes to macOS.
+        guard case .known(let muted) = mute, var state = self.mute else { return (levels, mute) }
+        if state.trustsPending(at: now) { return (levels, .known(state.intended)) }
+        guard muted == state.intended else {
+            self.mute = nil
+            return (levels, mute)
         }
-        if !trustsPending {
-            // Every value reads as intended: whatever was pending has landed.
-            channels = channels.map(\.resolved)
-            self.mute = self.mute?.resolved
-        }
-        let levels = channels.map(\.intended)
-        // A mute that cannot be read stays unread: the press goes to macOS rather than guess.
-        if case .known = mute, let state = self.mute { return (levels, .known(state.intended)) }
-        return (levels, mute)
+        state = state.resolved
+        self.mute = state
+        return (levels, .known(state.intended))
     }
 
-    /// Lilt's writes moved the control from `basis` to `targets`, and the mute from `mutedFrom`
-    /// to `mutedTo` (both nil when the output has none). `now` is when the first setter was
-    /// called: observations sampled before it describe the device before these writes.
-    public mutating func wrote(device: UInt32, elements: [UInt32], from basis: [Double], to targets: [Double],
-                               mutedFrom: Bool?, mutedTo: Bool?, now: TimeInterval) {
-        guard basis.count == targets.count, elements.count == targets.count else { return clear() }
-        if lastWrite == nil || device != self.device || elements != self.elements || channels.count != targets.count {
+    /// Lilt submitted `writes` (every setter it called, all accepted) on `device`, planned from
+    /// `basis` (one level per element) and `mutedBasis` (nil when the output has none). `now` is
+    /// when the first setter was called: an observation of a written property sampled before it
+    /// describes the device before this write. Properties not written are left as they were.
+    public mutating func wrote(device: UInt32, elements: [UInt32], basis: [Double], mutedBasis: Bool?,
+                               writes: [LevelWrite], now: TimeInterval) {
+        guard basis.count == elements.count else { return clear() }
+        if device != self.device || elements != self.elements || channels.count != elements.count {
             self = PendingIntent()
             self.device = device
             self.elements = elements
-            channels = basis.map { Channel($0) }
+            channels = Array(repeating: nil, count: elements.count)
         }
-        for index in targets.indices {
-            var channel = channels[index]
-            if !channel.unresolved { channel = Channel(basis[index], lastObserved: channel.lastObserved) }
-            if abs(targets[index] - channel.intended) > 1e-9 {
-                channel.history.append(targets[index])
-                channel.intended = targets[index]
-                channel.unresolved = true
-            }
-            channels[index] = channel
-        }
-        if let mutedTo {
-            var state = mute.flatMap { $0.unresolved ? $0 : nil }
-                ?? Mute(mutedFrom ?? mutedTo, lastObserved: mute?.lastObserved ?? -.infinity)
-            if mutedTo != state.intended {
-                state.history.append(mutedTo)
-                state.intended = mutedTo
+        for write in writes {
+            switch write.control {
+            case .volume(let element):
+                guard let index = elements.firstIndex(of: element) else { continue }
+                record(write.to, at: index, from: basis[index], now: now)
+            case .brightness:
+                guard !elements.isEmpty else { continue }
+                record(write.to, at: 0, from: basis[0], now: now)
+            case .mute:
+                let target = write.to >= 0.5
+                var state = mute.flatMap { $0.unresolved ? $0 : nil }
+                    ?? Mute(mutedBasis ?? !target, lastWrite: now, lastObserved: mute?.lastObserved ?? -.infinity)
+                if target != state.intended {
+                    state.history.append(target)
+                    state.intended = target
+                }
                 state.unresolved = true
+                state.lastWrite = now
+                mute = state
             }
-            mute = state
-        } else {
-            mute = nil
         }
-        lastWrite = now
+    }
+
+    private mutating func record(_ target: Double, at index: Int, from basis: Double, now: TimeInterval) {
+        var channel = channels[index].flatMap { $0.unresolved ? $0 : nil }
+            ?? Channel(basis, lastWrite: now, lastObserved: channels[index]?.lastObserved ?? -.infinity)
+        if abs(target - channel.intended) > 1e-9 {
+            channel.history.append(target)
+            channel.intended = target
+        }
+        channel.unresolved = true
+        channel.lastWrite = now
+        channels[index] = channel
+    }
+
+    private mutating func stopChannels() {
+        channels = Array(repeating: nil, count: channels.count)
     }
 
     public mutating func clear() {

@@ -1,5 +1,18 @@
+import Foundation
 import Testing
 @testable import LiltCore
+
+extension PendingIntent {
+    /// For these tests: the setters a press calls are the values it changes.
+    mutating func wrote(device: UInt32, elements: [UInt32], from basis: [Double], to targets: [Double],
+                        mutedFrom: Bool?, mutedTo: Bool?, now: TimeInterval) {
+        var writes = zip(elements, zip(basis, targets)).compactMap { element, pair in
+            abs(pair.0 - pair.1) > 1e-9 ? LevelWrite(.volume(element: element), to: pair.1) : nil
+        }
+        if let mutedTo, mutedTo != mutedFrom { writes.append(LevelWrite(.mute, to: mutedTo ? 1 : 0)) }
+        wrote(device: device, elements: elements, basis: basis, mutedBasis: mutedFrom, writes: writes, now: now)
+    }
+}
 
 @Suite("Media key plans")
 struct MediaKeyPlansTests {
@@ -158,7 +171,8 @@ struct MediaKeyPlansTests {
             #expect(burst(ups, from: [0.5], lag: lag, observing: false) == expected)
         }
         let three = burst([.brightnessUp, .brightnessUp, .brightnessUp], from: [0.25], lag: .writes(2))
-        #expect(three == [[5.0 / 16], [6.0 / 16], [7.0 / 16]])
+        let stepped: [[Double]] = [[5.0 / 16], [6.0 / 16], [7.0 / 16]]
+        #expect(three == stepped)
     }
 
     @Test func mixedUpsAndDownsNeverMoveBackward() {
@@ -380,10 +394,13 @@ struct MediaKeyPlansTests {
         #expect(!intent.isEmpty && intent.isUnresolved)
         let basis = intent.basis(device: device, elements: [0], levels: [0.5625], mute: .unsupported, now: 10.1)
         #expect(LevelStep.next(channels: basis.levels, .up, steps: 16) == [0.625])
-        // A mute sampled before the write is ignored too.
+        // A mute sampled before its own write is ignored too: resolved at 10.05, a sample from
+        // 9.95 saying unmuted is not an external unmute.
         var muting = PendingIntent()
-        muting.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: false, mutedTo: false, now: 10)
-        muting.observe(muted(true, at: 9.95))
+        muting.wrote(device: device, elements: [0], from: [0.5], to: [0.5], mutedFrom: false, mutedTo: true, now: 10)
+        muting.observe(muted(true, at: 10.05))
+        muting.observe(muted(false, at: 9.95))
+        #expect(muting.basis(device: device, elements: [0], levels: [0.5], mute: .known(true), now: 10.1).mute == .known(true))
         #expect(!muting.isEmpty)
     }
 
@@ -407,6 +424,88 @@ struct MediaKeyPlansTests {
         // Still in the old span but not the target: an external change.
         #expect(intent.basis(device: device, elements: [0], levels: [0.53], mute: .unsupported, now: 12.5).levels == [0.53])
         #expect(intent.isEmpty)
+    }
+
+    // MARK: Per-property writes
+
+    /// The reviewer's interleaving: Up asks for 9/16; a Mute press reads while the volume listener
+    /// samples the landed 9/16, then calls only the mute's setter; the slider moves volume back to
+    /// 1/2; Down must lower the real 1/2 to 7/16 (and unmute), not write 1/2 again.
+    @Test func aMuteOnlyWriteLeavesAVolumeSampleFresh() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
+                     writes: [LevelWrite(.volume(element: 0), to: 0.5625)], now: 10)
+        // The Mute press: its reads see 9/16 and unmuted; the listener samples 9/16 at 10.05,
+        // posted after the drain; the mute setter is called at 10.06.
+        let muteBasis = intent.basis(device: device, elements: [0], levels: [0.5625], mute: .known(false), now: 10.04)
+        #expect(muteBasis.levels == [0.5625])
+        intent.wrote(device: device, elements: [0], basis: muteBasis.levels, mutedBasis: false,
+                     writes: [LevelWrite(.mute, to: 1)], now: 10.06)
+        // The next drain: the volume sample predates the mute write but not the volume's own.
+        intent.observe(level(0.5625, at: 10.05))
+        intent.observe(level(0.5, at: 10.3))
+        let basis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(true), now: 10.4)
+        #expect(basis.levels == [0.5])
+        let plan = KeyPlan.volume(.soundDown, readings: [ChannelReading(element: 0, level: basis.levels[0])],
+                                  mute: basis.mute, muteSettable: true, steps: 16)
+        #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.4375)])
+    }
+
+    /// The mirror: Mute unmutes a muted output at 10; an Up at 10.3 (planned as unmuted) calls
+    /// only the volume's setter; the listener's sample of the unmute landing, taken at 10.2, is
+    /// drained after. It is fresh, so it resolves the mute, and a mute from Control Center read at
+    /// 10.5 is seen as external: the next Up unmutes instead of stepping silently.
+    @Test func aVolumeOnlyWriteLeavesAMuteSampleFresh() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: true,
+                     writes: [LevelWrite(.mute, to: 0)], now: 10)
+        let upBasis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(true), now: 10.29)
+        #expect(upBasis.mute == .known(false))
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
+                     writes: [LevelWrite(.volume(element: 0), to: 0.5625)], now: 10.3)
+        intent.observe(muted(false, at: 10.2))
+        intent.observe(level(0.5625, at: 10.35))
+        let basis = intent.basis(device: device, elements: [0], levels: [0.5625], mute: .known(true), now: 10.5)
+        #expect(basis.mute == .known(true))
+        let plan = KeyPlan.volume(.soundUp, readings: [ChannelReading(element: 0, level: basis.levels[0])],
+                                  mute: basis.mute, muteSettable: true, steps: 16)
+        #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.625)])
+    }
+
+    @Test func aMuteWriteDoesNotExtendTheVolumeWindow() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
+                     writes: [LevelWrite(.volume(element: 0), to: 0.5625)], now: 10)
+        intent.wrote(device: device, elements: [0], basis: [0.5625], mutedBasis: false,
+                     writes: [LevelWrite(.mute, to: 1)], now: 10.9)
+        // 1.5 s after the volume's write: its unresolved write is no longer trusted, though the
+        // mute's is. A reading in the old span but not the target is external.
+        let basis = intent.basis(device: device, elements: [0], levels: [0.53], mute: .known(false), now: 11.5)
+        #expect(basis.levels == [0.53])
+        #expect(basis.mute == .known(true))
+    }
+
+    @Test func aMuteOnlyWriteStartsNoChannelIntent() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
+                     writes: [LevelWrite(.mute, to: 1)], now: 10)
+        // A channel Lilt never wrote follows the reading, whatever was observed.
+        intent.observe(level(0.2, at: 10.1))
+        let basis = intent.basis(device: device, elements: [0], levels: [0.2], mute: .known(false), now: 10.2)
+        #expect(basis.levels == [0.2])
+        #expect(basis.mute == .known(true))
+    }
+
+    @Test func anExternalMuteStopsOnlyTheMute() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
+                     writes: [LevelWrite(.volume(element: 0), to: 0.5625), LevelWrite(.mute, to: 1)], now: 10)
+        intent.observe(muted(true, at: 10.05))
+        intent.observe(muted(false, at: 10.1))
+        // The volume write is still landing; the mute follows the reading.
+        let basis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.2)
+        #expect(basis.levels == [0.5625])
+        #expect(basis.mute == .known(false))
     }
 
     @Test func clearingForgetsTheIntent() {
