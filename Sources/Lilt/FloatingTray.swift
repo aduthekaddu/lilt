@@ -490,6 +490,7 @@ enum FileCompressor {
             return false
         case .otherVolume:
             guard let partial = copyBeside(archive, in: folder) else { return false }
+            defer { PartialArchiveLedger.shared.forget(partial) }
             if publish(partial, in: folder, as: name) == .placed { return true }
             unlink(partial)
             return false
@@ -511,23 +512,88 @@ enum FileCompressor {
     }
 
     /// Copies `archive` to a new hidden file in `folder` (so on its volume) and returns its path,
-    /// or nil, with nothing left behind, if any part of the copy fails.
+    /// or nil, with nothing left behind, if any part of the copy fails. The file is recorded in
+    /// `PartialArchiveLedger` from the moment it exists; the caller forgets it once it is
+    /// published or removed.
     static func copyBeside(_ archive: URL, in folder: URL) -> String? {
-        var template = Array(folder.appendingPathComponent(".lilt-archive-XXXXXX").path.utf8CString)
+        var template = Array(folder.appendingPathComponent(PartialArchives.prefix + "XXXXXX").path.utf8CString)
         // mkstemp creates the file exclusively; nothing else can have that name.
         let out = mkstemp(&template)
         guard out >= 0 else { return nil }
         let path = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        PartialArchiveLedger.shared.record(path)
         let input = open(archive.path, O_RDONLY)
-        var ok = input >= 0 && fcopyfile(input, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
+        var ok = input >= 0
+        // mkstemp makes the file private. The archive takes the mode `ditto` gave it, which
+        // already reflects the user's umask, as any file they create would.
+        var info = stat()
+        ok = ok && fstat(input, &info) == 0
+        ok = ok && fcopyfile(input, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
         if input >= 0 { close(input) }
-        // mkstemp makes the file private; the archive should read like the user's other files.
-        ok = ok && fchmod(out, 0o644) == 0 && fsync(out) == 0
+        ok = ok && fchmod(out, info.st_mode & 0o777) == 0 && fsync(out) == 0
         ok = close(out) == 0 && ok
         guard ok else {
             unlink(path)
+            PartialArchiveLedger.shared.forget(path)
             return nil
         }
         return path
+    }
+}
+
+/// Owns the hidden partial archives on disk. Each is recorded (and saved) as soon as it is
+/// created and forgotten once published or removed. At quit the live ones are removed; at the
+/// next launch, those an earlier run recorded but never forgot (a crash or force quit) are.
+/// Only recorded paths that still name a regular `.lilt-archive-` file are ever unlinked.
+final class PartialArchiveLedger: @unchecked Sendable {
+    static let shared = PartialArchiveLedger()
+    private static let key = "partialArchives"
+
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private var archives: PartialArchives
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        archives = PartialArchives(saved: defaults.stringArray(forKey: Self.key) ?? [])
+    }
+
+    func record(_ path: String) {
+        change { $0.record(path) }
+    }
+
+    func forget(_ path: String) {
+        change { $0.forget(path) }
+    }
+
+    /// Removes what an earlier run left behind, off the main thread.
+    func removeLeftovers() {
+        let paths = change { $0.takeLeftovers() }
+        guard !paths.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async { paths.forEach(Self.remove) }
+    }
+
+    /// Removes this run's unfinished copies; called as the app quits.
+    func removeLive() {
+        change { $0.takeLive() }.forEach(Self.remove)
+    }
+
+    @discardableResult
+    private func change<T>(_ body: (inout PartialArchives) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        let result = body(&archives)
+        let saved = archives.saved
+        if saved.isEmpty { defaults.removeObject(forKey: Self.key) } else { defaults.set(saved, forKey: Self.key) }
+        return result
+    }
+
+    /// Unlinks `path` only if its name is still a partial archive's and it is a regular file
+    /// (not a folder, and not a symbolic link someone put in its place).
+    private static func remove(_ path: String) {
+        guard PartialArchives.isPartial(path) else { return }
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+        unlink(path)
     }
 }

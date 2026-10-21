@@ -5,16 +5,17 @@ import Foundation
 /// shown, which is true while the tray that took it is the one on screen.
 public struct TrayDrops: Sendable {
     public struct Ticket: Hashable, Sendable {
-        public let drop: UInt64
+        /// Unique across every `TrayDrops` in the process (and beyond), so a ticket from one
+        /// instance can never match a drop in another.
+        public let drop: UUID
         public let presentation: UInt64
     }
 
     /// Bumped each time the tray is summoned.
     public private(set) var presentation: UInt64 = 0
-    public private(set) var inFlight: Set<UInt64> = []
+    public private(set) var inFlight: Set<UUID> = []
     /// Accepted drops whose files are still being read.
-    public private(set) var loading: Set<UInt64> = []
-    private var nextDrop: UInt64 = 1
+    public private(set) var loading: Set<UUID> = []
 
     public init() {}
 
@@ -23,8 +24,7 @@ public struct TrayDrops: Sendable {
     }
 
     public mutating func accept() -> Ticket {
-        let ticket = Ticket(drop: nextDrop, presentation: presentation)
-        nextDrop += 1
+        let ticket = Ticket(drop: UUID(), presentation: presentation)
         inFlight.insert(ticket.drop)
         loading.insert(ticket.drop)
         return ticket

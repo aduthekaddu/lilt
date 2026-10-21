@@ -11,16 +11,25 @@ enum Input {
     private static let source = CGEventSource(stateID: .hidSystemState)
     private static let lock = NSRecursiveLock()
     private static var halted = false
-    private static var held = false
+    enum Button: Equatable {
+        case left, right
+    }
+
+    /// The button this process has pressed and not yet released, and whether that press is a drag.
+    private static var held: Button?
     private static var heldForDrag = false
 
-    /// Posts `event` and records its effect, unless input has been halted.
-    private static func post(_ event: CGEvent?, _ effect: () -> Void = {}) {
+    /// Posts `event` and then records its effect, unless input has been halted. Returns whether
+    /// it was posted: an event that could not be created changes no state. `force` is for the
+    /// releases `halt()` makes after input has stopped.
+    @discardableResult
+    private static func post(_ event: CGEvent?, force: Bool = false, _ effect: () -> Void = {}) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !halted else { return }
-        event?.post(tap: .cghidEventTap)
+        guard !halted || force, let event else { return false }
+        event.post(tap: .cghidEventTap)
         effect()
+        return true
     }
 
     private static func locked<T>(_ body: () -> T) -> T {
@@ -53,66 +62,83 @@ enum Input {
     }
 
     /// Whether this process has posted a left-button down without its up.
-    static var buttonHeld: Bool { locked { held } }
+    static var buttonHeld: Bool { locked { held == .left } }
     /// Whether the held button belongs to a drag, so releasing it would drop something.
-    static var dragHeld: Bool { locked { held && heldForDrag } }
+    static var dragHeld: Bool { locked { held == .left && heldForDrag } }
 
     static func mouseDown(at point: CGPoint, drag: Bool = false) {
         post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)) {
-            held = true
+            held = .left
             heldForDrag = drag
         }
     }
 
     static func mouseUp(at point: CGPoint) {
-        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)) {
-            held = false
-            heldForDrag = false
+        release(.left, at: point)
+    }
+
+    /// Posts the up for `button` and, only once it was posted, forgets that the button is held.
+    /// If the event cannot be created the button stays held, so `halt()` tries again.
+    @discardableResult
+    private static func release(_ button: Button, at point: CGPoint, force: Bool = false) -> Bool {
+        let type: CGEventType = button == .left ? .leftMouseUp : .rightMouseUp
+        let mouseButton: CGMouseButton = button == .left ? .left : .right
+        return post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: mouseButton), force: force) {
+            if held == button {
+                held = nil
+                heldForDrag = false
+            }
         }
     }
 
     /// Ends a held drag without dropping: Escape makes the system cancel the drag session (the
     /// item snaps back to its source), then the button is released where the cursor is.
-    static func cancelDrag() {
+    @discardableResult
+    private static func cancelDrag(force: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         for down in [true, false] {
-            post(CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down))
+            post(CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down), force: force)
             usleep(30_000)
         }
         usleep(200_000)
-        mouseUp(at: cursor)
+        return release(.left, at: cursor, force: force)
     }
 
     enum Release: Equatable {
         case nothing, released, cancelledDrag
+        /// The release could not be posted; the button may still be down.
+        case stillHeld
     }
 
-    /// Lets go of anything held (a drag is cancelled, a plain press released) and then drops
-    /// every later event. Used at the end of every scenario and when the probe is interrupted.
+    /// Lets go of whichever button is held (a drag is cancelled, a plain press released) and
+    /// then drops every later event. Used at the end of every scenario and when the probe is
+    /// interrupted. A release that cannot be posted is retried a few times, and again by any
+    /// later call, since the button stays recorded as held.
     @discardableResult
     static func halt() -> Release {
         lock.lock()
         defer { lock.unlock() }
-        var release = Release.nothing
-        if held {
-            if heldForDrag {
-                cancelDrag()
-                release = .cancelledDrag
-            } else {
-                mouseUp(at: cursor)
-                release = .released
-            }
-        }
         halted = true
-        return release
+        guard let button = held else { return .nothing }
+        let drag = button == .left && heldForDrag
+        for attempt in 0..<3 {
+            if attempt > 0 { usleep(50_000) }
+            let ok = drag ? cancelDrag(force: true) : release(button, at: cursor, force: true)
+            if ok { return drag ? .cancelledDrag : .released }
+        }
+        return .stillHeld
     }
 
     static func click(at point: CGPoint, right: Bool = false) {
         if right {
-            post(CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point, mouseButton: .right))
+            let down = post(CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point, mouseButton: .right)) {
+                held = .right
+                heldForDrag = false
+            }
+            guard down else { return }
             usleep(40_000)
-            post(CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: point, mouseButton: .right))
+            release(.right, at: point)
             return
         }
         mouseDown(at: point)

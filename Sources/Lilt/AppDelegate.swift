@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PartialArchiveLedger.shared.removeLeftovers()
         let placement = IslandPlacement.current()
         self.placement = placement
         let notch = placement?.notch ?? .simulated(menuBarHeight: 24)
@@ -94,6 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.host.dragExitIsWatched = { [weak self] in self?.dragWatcher.decidesDragExit ?? false }
         dragWatcher.options = preferences.dragOptions
         dragWatcher.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // A Compress copy still being written to another volume must not outlive the app.
+        PartialArchiveLedger.shared.removeLive()
     }
 
     private func wireActions() {

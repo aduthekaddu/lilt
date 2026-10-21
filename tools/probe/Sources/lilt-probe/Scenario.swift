@@ -154,6 +154,7 @@ final class ScenarioRunner {
         case .nothing: break
         case .released: record(elapsed, "release", "button released at \(cursor)")
         case .cancelledDrag: record(elapsed, "cancel", "escape then release at \(cursor)")
+        case .stillHeld: record(elapsed, "release-failed", "could not post the release at \(cursor); the button may still be down")
         }
     }
 

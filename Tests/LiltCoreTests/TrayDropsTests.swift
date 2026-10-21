@@ -43,6 +43,23 @@ struct TrayDropsTests {
         #expect(shown6)
     }
 
+    @Test func aTicketFromAnotherInstanceNeverCompletesADrop() {
+        var first = TrayDrops()
+        first.present()
+        let stale = first.accept()
+        var second = TrayDrops()
+        second.present()
+        let fresh = second.accept()
+        #expect(stale != fresh && stale.drop != fresh.drop)
+        // The earlier instance's ticket matches nothing here, even with the same presentation.
+        let loaded = second.finishLoading(stale)
+        let completed = second.complete(stale)
+        #expect(!loaded && !completed)
+        #expect(second.inFlight == [fresh.drop] && second.loading == [fresh.drop])
+        let own = second.complete(fresh)
+        #expect(own)
+    }
+
     @Test func aTimedOutDropIgnoresFilesThatArriveLate() {
         var drops = TrayDrops()
         drops.present()
