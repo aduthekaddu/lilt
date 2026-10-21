@@ -40,8 +40,8 @@ private struct MorphNamespaceKey: EnvironmentKey {
     static let defaultValue: Namespace.ID? = nil
 }
 
-private struct MorphFocusKey: EnvironmentKey {
-    static let defaultValue: MorphFocus? = nil
+private struct MorphSourcesKey: EnvironmentKey {
+    static let defaultValue = MorphSources()
 }
 
 private struct ReportsMorphFramesKey: EnvironmentKey {
@@ -55,12 +55,11 @@ extension EnvironmentValues {
         set { self[MorphNamespaceKey.self] = newValue }
     }
 
-    /// The presentation on screen's activity and stage. Only slots at the focus are sources; the
-    /// root sets it in the same transaction as the presentation, and views fading out still see
-    /// the new value, so an outgoing slot stops being a source the moment the incoming one starts.
-    var morphFocus: MorphFocus? {
-        get { self[MorphFocusKey.self] }
-        set { self[MorphFocusKey.self] = newValue }
+    /// Which anchor each shared element follows (`MorphSources`), set as each presentation renders,
+    /// so slots fading out see a change in the same update.
+    var morphSources: MorphSources {
+        get { self[MorphSourcesKey.self] }
+        set { self[MorphSourcesKey.self] = newValue }
     }
 
     /// Whether shared elements report where they are drawn (debug interface only).
@@ -116,17 +115,19 @@ struct SharedSlot: View {
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.islandMotion) private var motion
     @Environment(\.reportsMorphFrames) private var reportsFrames
-    @Environment(\.morphFocus) private var focus
+    @Environment(\.morphSources) private var sources
 
     var body: some View {
         if let namespace, motion?.reduceMotion != true {
             let id = MorphID(activity: activity.id, role: role)
             let anchor = MorphAnchor(id, stage: stage)
-            // Exactly one slot per element is the source: the one in the presentation on screen.
-            // Toggling `isSource` keeps the slot's identity, so a reversed transition simply hands
-            // the source back and the element retargets on the spring from where it is.
+            // Exactly one slot per element is the source: the rendered presentation's, or while an
+            // element fades out with no counterpart, the one it followed in the last presentation
+            // that rendered (never one that was skipped, so never a slot that did not mount). Toggling
+            // `isSource` keeps the slot's identity, so a reversed transition hands the source back
+            // and the element retargets on the spring from where it is.
             sizing.opacity(0)
-                .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: anchor.isSource(focus: focus))
+                .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: sources.isSource(anchor))
                 .preference(key: MorphAnchorsKey.self, value: [anchor])
                 .accessibilityHidden(true)
         } else {
@@ -371,9 +372,9 @@ struct CoverArt: View {
                 schedule.disappeared()
                 syncPins()
             }
-            .task(id: turn) {
-                // A new turn cancels this task and starts another. SwiftUI also cancels it when the
-                // view goes away, and `schedule` stops on its own once the view has disappeared, so
+            .task(id: CoverTaskKey(turn: turn, motion: motion ?? MotionSystem())) {
+                // A new turn, or new motion settings, cancel this task and start another that sees
+                // the current settings (`CoverTaskKey`). SwiftUI also cancels it when the view goes away, and `schedule` stops on its own once the view has disappeared, so
                 // a sleeping task can never start a change or pin images after that. Each step runs
                 // on the main actor with no suspension between the check and the action.
                 while let turn {
@@ -406,7 +407,9 @@ struct CoverArt: View {
     private func wakeTurn() {
         guard var next = turn else { return }
         let now = Date()
-        guard let outcome = next.wake(at: now) else { return }
+        let motion = motion ?? MotionSystem()
+        guard let outcome = next.wake(at: now, reduceMotion: motion.reduceMotion, flip: motion.spring(.flip),
+                                      fadeDuration: MotionSystem.artworkCrossFade) else { return }
         apply(next, outcome, at: now)
     }
 
@@ -414,13 +417,16 @@ struct CoverArt: View {
         // Pin before anything else can arrive, so the next image stored cannot evict these faces.
         schedule.changed(next, at: now)
         syncPins()
-        // The card only ever moves on the flip spring and each fade channel only on its own
-        // ease-in-out, which is what `CoverTurn` predicts. A queued change moves nothing yet.
-        let flip = (motion ?? MotionSystem()).spring(.flip)
+        // Animate with exactly the spring and fade length the turn stored when it started, which
+        // is what `CoverTurn` predicts. A queued change moves nothing yet.
         switch outcome {
-        case .fade: withAnimation(.easeInOut(duration: MotionSystem.artworkCrossFade)) { turn = next }
-        case .flip: withAnimation(.spring(response: flip.response, dampingFraction: flip.dampingRatio)) { turn = next }
-        case .queued: turn = next
+        case .fade:
+            withAnimation(.easeInOut(duration: next.fadeDuration ?? MotionSystem.artworkCrossFade)) { turn = next }
+        case .flip:
+            let flip = next.flipSpring ?? (motion ?? MotionSystem()).spring(.flip)
+            withAnimation(.spring(response: flip.response, dampingFraction: flip.dampingRatio)) { turn = next }
+        case .queued:
+            turn = next
         }
     }
 
