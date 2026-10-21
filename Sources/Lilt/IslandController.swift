@@ -12,7 +12,7 @@ final class IslandViewState {
     var geometry: IslandGeometry
     var contentSize: CGSize
     var isBreathing = false
-    var pages: [ExpandedPage] = []
+    var pages: [PageLabel] = []
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var notch: NotchMetrics
@@ -56,11 +56,27 @@ final class IslandController {
         state.motion = motion
     }
 
+    /// Events sent while another is being handled (rendering moves the tracking area, which
+    /// can report the pointer) wait their turn, so each one sees a settled model.
+    private var queued: [IslandEvent] = []
+    private var isSending = false
+    /// Times the island has opened, for the debug interface.
+    private(set) var expansionCount = 0
+
     func send(_ event: IslandEvent) {
-        onEvent?(event)
-        let effects = model.reduce(event, now: Date())
-        perform(effects)
-        render()
+        queued.append(event)
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        while !queued.isEmpty {
+            let next = queued.removeFirst()
+            onEvent?(next)
+            let wasExpanded = model.isExpanded
+            let effects = model.reduce(next, now: Date())
+            if !wasExpanded, model.isExpanded { expansionCount += 1 }
+            perform(effects)
+            render()
+        }
     }
 
     func updateNotch(_ notch: NotchMetrics) {
@@ -74,8 +90,11 @@ final class IslandController {
         state.motion = motion
     }
 
-    /// Scheduled work items still pending, for leak checks in the debug state.
-    var pendingTimerCount: Int { timers.count }
+    /// Reducer timers and render-settling callbacks still pending, for leak checks in the debug state.
+    var pendingWork: Int { timers.count + pendingSettles }
+
+    /// Render-settling callbacks scheduled and not yet run.
+    private var pendingSettles = 0
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -89,8 +108,9 @@ final class IslandController {
         let breathing = model.isBreathing
         let target = layout.geometry(for: presentation, breathing: breathing)
         let presentationChanged = presentation != state.presentation
+        let pages = PageLabel.labels(for: model)
         guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
-            if state.pages != model.pages { state.pages = model.pages }
+            if state.pages != pages { state.pages = pages }
             return
         }
 
@@ -116,12 +136,15 @@ final class IslandController {
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         }
-        if state.pages != model.pages { state.pages = model.pages }
+        if state.pages != pages { state.pages = pages }
         // Once the shape has settled, shrink the content frame to the shape again.
         let settle = state.motion.spring(token).settlingTime()
         let revision = state.revision
+        pendingSettles += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [weak self] in
-            guard let self, self.state.revision == revision else { return }
+            guard let self else { return }
+            self.pendingSettles -= 1
+            guard self.state.revision == revision else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) {

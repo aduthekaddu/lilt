@@ -8,8 +8,9 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion
+        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
+        case shakeForTray, shakeSensitivity, openShelfOnApproach
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -21,6 +22,7 @@ final class Preferences {
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
     var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
     var haptics: Bool { didSet { save(.haptics, haptics) } }
+    var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
@@ -29,15 +31,20 @@ final class Preferences {
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
     /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
+    var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
+    /// A `ShakeSensitivity` raw value.
+    var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
+    var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
             Key.expandOnHover.rawValue: true,
-            Key.hoverDelay.rawValue: 0.22,
+            Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
             Key.collapseDelay.rawValue: 0.3,
             Key.haptics.rawValue: true,
+            Key.swipeGestures.rawValue: true,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -45,12 +52,18 @@ final class Preferences {
             Key.replaceSystemHUD.rawValue: true,
             Key.showMenuBarIcon.rawValue: true,
             Key.visualizer.rawValue: "auto",
+            Key.shakeForTray.rawValue: true,
+            Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
+            Key.openShelfOnApproach.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
-        hoverDelay = defaults.double(forKey: Key.hoverDelay.rawValue)
+        // Earlier versions allowed shorter delays; bring a saved value into today's range.
+        let delayRange = IslandBehavior.hoverDelayRange
+        hoverDelay = min(delayRange.upperBound, max(delayRange.lowerBound, defaults.double(forKey: Key.hoverDelay.rawValue)))
         collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
         haptics = defaults.bool(forKey: Key.haptics.rawValue)
+        swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -58,13 +71,22 @@ final class Preferences {
         replaceSystemHUD = defaults.bool(forKey: Key.replaceSystemHUD.rawValue)
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon.rawValue)
         visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
+        shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
+        shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
+        openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
     var behavior: IslandBehavior {
-        IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(0, min(2, hoverDelay)),
-                       collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
-                       hudsInFullscreen: hudsInFullscreen)
+        let range = IslandBehavior.hoverDelayRange
+        return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
+                              collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
+                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures)
+    }
+
+    var dragOptions: DragWatcher.Options {
+        DragWatcher.Options(shake: shakeForTray, sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                            approach: openShelfOnApproach)
     }
 
     /// Lilt's own toggle, or the system's Reduce Motion setting.

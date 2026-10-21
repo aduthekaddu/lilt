@@ -75,7 +75,7 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
-        switch template {
+        let size: (width: Double, height: Double) = switch template {
         case .nowPlaying: (430, notch.height + 150)
         case .shelf: (430, notch.height + 122)
         case .timer: (390, notch.height + 104)
@@ -83,6 +83,13 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: (390, notch.height + 100)
         case nil: (390, notch.height + 112)
         }
+        // Beside a very wide notch, keep room for one page button (the overflow menu) in each wing.
+        return (max(size.width, minimumExpandedWidth(notch: notch)), size.height)
+    }
+
+    /// The narrowest open island that still fits one page button beside the notch.
+    public static func minimumExpandedWidth(notch: NotchMetrics) -> Double {
+        notch.width + 2 * (pageButtonEdgeInset + pageButtonNotchClearance + pageButtonWidth)
     }
 
     public func geometry(for presentation: Presentation, breathing: Bool = false) -> IslandGeometry {
@@ -115,6 +122,42 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     private var compactRadius: Double { (notch.height * 0.42).rounded() }
+
+    // MARK: - Page buttons
+
+    public static let pageButtonWidth = 18.0
+    public static let maximumPageButtons = 5
+    /// Space between the last page button and the island's right edge.
+    public static let pageButtonEdgeInset = 12.0
+    /// The least space between the first page button and the notch.
+    public static let pageButtonNotchClearance = 8.0
+
+    /// How many page buttons, the overflow menu included, fit in the right wing of the
+    /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
+    /// never narrower than `minimumExpandedWidth`, so there is always at least one.
+    public static func pageButtonSlots(notch: NotchMetrics) -> Int {
+        let templates: [ActivityContent.Template?] = [nil] + ActivityContent.Template.allCases.map { $0 }
+        let narrowest = templates.map { expandedSize(for: $0, notch: notch).width }.min() ?? 0
+        let room = (narrowest - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
+        // The epsilon keeps an exact fit from rounding down to one fewer.
+        return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
+    }
+
+    /// Of `pageCount` pages, how many get a button of their own, and whether the rest are
+    /// listed in an overflow menu that takes the last slot. One page shows nothing.
+    public static func pageButtonSplit(pageCount: Int, slots: Int) -> (direct: Int, overflow: Bool) {
+        guard pageCount > 1, slots > 0 else { return (0, false) }
+        if pageCount <= slots { return (pageCount, false) }
+        return (slots - 1, true)
+    }
+
+    /// The x range the page buttons take on a page `pageWidth` wide, from its left edge.
+    public static func pageButtonRow(pageWidth: Double, pageCount: Int, notch: NotchMetrics) -> ClosedRange<Double> {
+        let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch))
+        let count = Double(split.direct + (split.overflow ? 1 : 0))
+        let maxX = pageWidth - pageButtonEdgeInset
+        return (maxX - count * pageButtonWidth)...maxX
+    }
 
     /// At rest the island sits exactly under the hardware notch, which hides it; on displays
     /// without a notch it is a thin sliver that still catches the pointer.

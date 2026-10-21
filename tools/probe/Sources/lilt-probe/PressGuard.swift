@@ -26,11 +26,17 @@ enum Owner: CustomStringConvertible {
 enum PressGuard {
     enum ScreenState: Equatable {
         case clear
+        case locked
         case missionControlOpen
         case unknown(String)
     }
 
     static func screenState() -> ScreenState {
+        // While the screen is locked, no app can receive input; say so rather than report a missing target.
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else {
+            return .unknown("no window server session")
+        }
+        if (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue == true { return .locked }
         // Window names, which identify Mission Control, are only visible with Screen Recording.
         guard CGPreflightScreenCaptureAccess() else { return .unknown("cannot check the screen without Screen Recording") }
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -43,6 +49,7 @@ enum PressGuard {
         guard let owner else { return "a press needs an owner: pass --owner or --owner-pid, or set owner on the step" }
         switch screenState() {
         case .clear: break
+        case .locked: return "the screen is locked"
         case .missionControlOpen: return "Mission Control is open"
         case .unknown(let reason): return reason
         }

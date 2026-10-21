@@ -14,9 +14,16 @@ struct Step: Codable {
     var command: String?
     var note: String?
     /// The app (its display name) a press step must reach. Any process id (this step's `ownerPid`
-    /// or `--owner-pid`) wins over a name.
+    /// or `--owner-pid`) wins over a name. An `up` that ends a drag is a drop and accepts only a
+    /// pid: `ownerPid`, else `--owner-pid`.
     var owner: String?
     var ownerPid: Int32?
+    /// For `dragto`: an accessibility label to aim at, looked up in `labelPid`'s windows when the
+    /// step runs, so a target that only exists mid-drag (a tray summoned by a shake) can be hit.
+    var label: String?
+    var labelPid: Int32?
+    /// For notify steps: the one process the notification is for.
+    var pid: Int32?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -36,12 +43,15 @@ final class ScenarioRunner {
     let scenario: Scenario
     let outDir: URL
     /// Owner for press steps that do not give a process id: `--owner-pid` first, then (after a
-    /// step's own `owner` name) `--owner`.
+    /// step's own `owner` name) `--owner`. Drops use only `--owner-pid`.
     let defaultOwnerPid: pid_t?
     let defaultOwnerName: String?
-    /// Set when the guard stopped the scenario before a press.
+    /// Set when the guard stopped the scenario before a press or a drop.
     private(set) var aborted: String?
     private var events: [String] = ["t,action,detail"]
+    /// Guards `events` and `start`, which the signal handlers read from their own queue.
+    private let lock = NSLock()
+    private var start: Double?
 
     init(scenario: Scenario, outDir: URL, defaultOwnerPid: pid_t? = nil, defaultOwnerName: String? = nil) {
         self.scenario = scenario
@@ -50,12 +60,14 @@ final class ScenarioRunner {
         self.defaultOwnerName = defaultOwnerName
     }
 
-    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
-    /// while the button is already down, or a button still down at the end. Checked before any
-    /// input, so a refused press never leaves the button held.
-    static func problems(in scenario: Scenario) -> [String] {
+    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
+    /// pid that is not positive, a press while the button is already down, a drop without an
+    /// owner pid, or a button still down at the end. Checked before any input, so a refused step
+    /// never leaves the button held.
+    static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil) -> [String] {
         var problems: [String] = []
         var buttonDown = false
+        var dragging = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
             switch step.action {
             case "click", "rightclick", "down", "drag":
@@ -67,12 +79,24 @@ final class ScenarioRunner {
                     }
                 }
                 if step.action == "down" || step.action == "drag" { buttonDown = true }
+                if step.action == "drag" { dragging = true }
             case "up":
+                if dragging, step.ownerPid == nil, defaultOwnerPid == nil {
+                    problems.append("step \(i): an up that ends a drag is a drop and needs ownerPid or --owner-pid")
+                }
                 buttonDown = false
+                dragging = false
+            case "dragto":
+                // Only a `drag` step starts one, so the up that ends it is checked as a drop.
+                if !dragging { problems.append("step \(i): dragto needs a drag in progress") }
+                if step.label == nil, step.x == nil || step.y == nil { problems.append("step \(i): dragto needs a label or x and y") }
+                if step.label != nil, step.labelPid == nil { problems.append("step \(i): dragto with a label needs labelPid") }
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
-            case "move", "glide", "shell", "notify", "mark", "end":
+            case "notify":
+                if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
+            case "move", "glide", "shell", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")
@@ -86,6 +110,7 @@ final class ScenarioRunner {
     func run() async throws {
         try FileManager.default.createDirectory(at: outDir.appendingPathComponent("frames"), withIntermediateDirectories: true)
         let start = Clock.now() + 0.3
+        lock.withLock { self.start = start }
         var recorder: RegionRecorder?
         if let spec = scenario.capture {
             let r = RegionRecorder(spec: spec, outDir: outDir, startTime: start)
@@ -99,18 +124,16 @@ final class ScenarioRunner {
             do {
                 detail = try perform(step)
             } catch let refused as PressRefused {
-                events.append(String(format: "%.5f,abort,%@", fired, refused.reason.replacingOccurrences(of: ",", with: ";")))
+                record(fired, "abort", refused.reason)
                 aborted = refused.reason
                 break
             }
-            events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
+            record(fired, step.action, detail)
             if step.action == "end" { break }
         }
-        // Validation keeps refusals outside a press, but never leave the button held on any exit.
-        if Input.buttonHeld { Input.mouseUp(at: Input.cursor) }
+        releaseInput()
         await recorder?.stop()
-        let text = events.joined(separator: "\n") + "\n"
-        try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
+        try writeEvents()
         let meta: [String: Any] = [
             "scenario": scenario.name,
             "start_mach_seconds": start,
@@ -121,6 +144,39 @@ final class ScenarioRunner {
         ]
         let data = try JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: outDir.appendingPathComponent("meta.json"))
+    }
+
+    /// Never leaves the button held, on any exit: a drag that stops early, or whose drop was
+    /// refused, is cancelled rather than dropped wherever the pointer happens to be. No input
+    /// is posted after this.
+    private func releaseInput() {
+        let cursor = Input.cursor
+        let elapsed = lock.withLock { start.map { Clock.now() - $0 } } ?? 0
+        switch Input.halt() {
+        case .nothing: break
+        case .released: record(elapsed, "release", "button released at \(cursor)")
+        case .cancelledDrag: record(elapsed, "cancel", "escape then release at \(cursor)")
+        case .stillHeld: record(elapsed, "release-failed", "could not post the release at \(cursor); the button may still be down")
+        }
+    }
+
+    /// Stops the scenario from a signal handler: the same release as a normal end, then the
+    /// events so far are written. The caller exits.
+    func interrupt(_ name: String) {
+        releaseInput()
+        let elapsed = lock.withLock { start.map { Clock.now() - $0 } } ?? 0
+        record(elapsed, "interrupt", name)
+        try? writeEvents()
+    }
+
+    private func record(_ time: Double, _ action: String, _ detail: String) {
+        let line = String(format: "%.5f,%@,%@", time, action, detail.replacingOccurrences(of: ",", with: ";"))
+        lock.withLock { events.append(line) }
+    }
+
+    private func writeEvents() throws {
+        let text = lock.withLock { events.joined(separator: "\n") } + "\n"
+        try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
     }
 
     private func point(_ step: Step) -> CGPoint {
@@ -157,8 +213,21 @@ final class ScenarioRunner {
             Input.mouseDown(at: target)
             return "\(target)"
         case "up":
-            Input.mouseUp(at: point(step))
-            return "\(point(step))"
+            let target = point(step)
+            guard Input.dragHeld else {
+                Input.mouseUp(at: target)
+                return "\(target)"
+            }
+            // Releasing a drag drops it, so the release point gets the same check as a press,
+            // and only a pid will do as its owner.
+            guard let pid = step.ownerPid ?? defaultOwnerPid else {
+                throw PressRefused(reason: "a drop needs ownerPid or --owner-pid")
+            }
+            if let reason = PressGuard.refusal(at: target, owner: .pid(pid)) {
+                throw PressRefused(reason: "drop refused: \(reason)")
+            }
+            Input.mouseUp(at: target)
+            return "drop at \(target) on pid \(pid)"
         case "drag":
             // The path was validated before the scenario started: two or more [x, y] points.
             let pts = (step.path ?? []).map { CGPoint(x: $0[0], y: $0[1]) }
@@ -166,11 +235,25 @@ final class ScenarioRunner {
             Input.move(to: first)
             usleep(30_000)
             try check(first, step)
-            Input.mouseDown(at: first)
+            Input.mouseDown(at: first, drag: true)
             usleep(60_000)
             let segment = (step.duration ?? 0.6) / Double(max(1, pts.count - 1))
             for p in pts.dropFirst() { Input.glide(to: p, duration: segment, dragging: true) }
             return "path of \(pts.count) points (mouse still down)"
+        case "dragto":
+            let target: CGPoint
+            if let label = step.label, let pid = step.labelPid {
+                let hit: AXFind.Element
+                switch AXFind.single(pid: pid, matching: label) {
+                case .success(let element): hit = element
+                case .failure(let problem): throw PressRefused(reason: problem.reason)
+                }
+                target = CGPoint(x: hit.frame.midX, y: hit.frame.midY)
+            } else {
+                target = point(step)
+            }
+            Input.glide(to: target, duration: step.duration ?? 0.4, dragging: true)
+            return "\(target) (mouse still down)"
         case "swipe":
             Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2)
             return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0)"
@@ -184,6 +267,7 @@ final class ScenarioRunner {
             guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
             switch PressGuard.screenState() {
             case .clear: break
+            case .locked: throw PressRefused(reason: "the screen is locked")
             case .missionControlOpen: throw PressRefused(reason: "Mission Control is open")
             case .unknown(let reason): throw PressRefused(reason: reason)
             }
@@ -197,8 +281,8 @@ final class ScenarioRunner {
             try? process.run()
             return command
         case "notify":
-            DistributedNotificationCenter.default().postNotificationName(Notification.Name(step.command ?? ""), object: step.note, userInfo: nil, deliverImmediately: true)
-            return "\(step.command ?? "") \(step.note ?? "")"
+            Notify.post(step.command ?? "", object: step.note, pid: step.pid)
+            return "\(step.command ?? "") \(step.note ?? "")" + (step.pid.map { " pid=\($0)" } ?? "")
         case "mark", "end":
             return step.note ?? ""
         default:

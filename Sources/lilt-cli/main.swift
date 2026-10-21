@@ -15,6 +15,11 @@ usage:
   lilt open | close | toggle | settings
   lilt state                              needs the LiltDebugInterface default
 
+Global option, anywhere in the arguments:
+  --pid <pid>    address the command to the Lilt with this process id; other running
+                 instances ignore it. Without it, LILT_PID is used if set; otherwise
+                 every running Lilt hears the command.
+
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
   lilt activity update build --progress 0.8 --subtitle "Linking"
@@ -51,37 +56,41 @@ func duration(_ text: String) -> Double? {
 }
 
 func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil) {
+    var info = userInfo ?? [:]
+    if let target { info[CommandAddress.key] = Int(target) }
     DistributedNotificationCenter.default().postNotificationName(Notification.Name(name), object: object,
-                                                                 userInfo: userInfo, deliverImmediately: true)
+                                                                 userInfo: info.isEmpty ? nil : info, deliverImmediately: true)
     // Give the notification a moment to leave before the process exits.
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 }
 
-func options(_ args: ArraySlice<String>) -> [String: String] {
-    var result: [String: String] = [:]
-    var iterator = args.makeIterator()
-    while let arg = iterator.next() {
-        guard arg.hasPrefix("--") else { fail("unexpected argument '\(arg)'") }
-        let key = String(arg.dropFirst(2))
-        if key == "quiet" {
-            result[key] = "1"
-            continue
-        }
-        guard let value = iterator.next() else { fail("--\(key) needs a value") }
-        result[key] = value
-    }
-    return result
+// Global and command options in one pass (`CommandLineOptions`), so an option's value is
+// never mistaken for `--pid`.
+let parsed: CommandLineOptions
+do {
+    parsed = try CommandLineOptions.parse(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    fail(error.description)
 }
-
-let args = Array(CommandLine.arguments.dropFirst())
+if parsed.wantsHelp {
+    print(usage)
+    exit(0)
+}
+let args = parsed.positional
+let opts = parsed.options
+var target = parsed.pid
+if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.environmentVariable], !text.isEmpty {
+    guard let value = CommandAddress.parse(text) else { fail("\(CommandAddress.environmentVariable) is not a process id") }
+    target = value
+}
 guard let command = args.first else { print(usage); exit(0) }
 
 switch command {
 case "activity":
     guard args.count >= 3 else { fail("activity needs an action and an id\n\n\(usage)") }
+    guard args.count == 3 else { fail("unexpected argument '\(args[3])'") }
     let action = args[1]
     let id = args[2]
-    let opts = options(args[3...])
     var request = ExternalActivityRequest(action: action == "end" ? .end : .upsert, id: id, client: opts["client"])
     if action != "end" {
         guard action == "start" || action == "update" else { fail("unknown action '\(action)'") }
@@ -140,9 +149,6 @@ case "state":
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
     fail("no answer; is Lilt running with `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`?")
-
-case "help", "-h", "--help":
-    print(usage)
 
 default:
     fail("unknown command '\(command)'\n\n\(usage)")
