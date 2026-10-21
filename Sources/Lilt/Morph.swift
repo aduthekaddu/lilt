@@ -367,9 +367,9 @@ struct CoverArt: View {
                 schedule.disappeared()
                 syncPins()
             }
-            .task(id: turn) {
-                // A new turn cancels this task and starts another. SwiftUI also cancels it when the
-                // view goes away, and `schedule` stops on its own once the view has disappeared, so
+            .task(id: CoverTaskKey(turn: turn, motion: motion ?? MotionSystem())) {
+                // A new turn, or new motion settings, cancel this task and start another that sees
+                // the current settings (`CoverTaskKey`). SwiftUI also cancels it when the view goes away, and `schedule` stops on its own once the view has disappeared, so
                 // a sleeping task can never start a change or pin images after that. Each step runs
                 // on the main actor with no suspension between the check and the action.
                 while let turn {

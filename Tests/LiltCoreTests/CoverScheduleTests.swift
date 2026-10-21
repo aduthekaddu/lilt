@@ -87,4 +87,40 @@ struct CoverScheduleTests {
         schedule.appeared(turn, at: later(1))
         #expect(schedule.isOnScreen && schedule.pinned == [a, b])
     }
+
+    // From review: the preset changes while a flip is queued. The task restarts, and the restarted
+    // task neither skips nor repeats the wake, and starts the flip with the new spring.
+    @Test func aPresetChangeRestartsTheTaskWithoutSkippingOrRepeating() {
+        let gentle = MotionSystem(preset: .gentle)
+        let lively = MotionSystem(preset: .lively)
+        var turn = CoverTurn(resting: .placeholder)
+        var schedule = CoverSchedule()
+        schedule.appeared(turn, at: now)
+        _ = turn.change(to: a, reduceMotion: false, flip: gentle.spring(.flip), fadeDuration: fade, at: now)
+        #expect(turn.change(to: b, reduceMotion: false, flip: gentle.spring(.flip), fadeDuration: fade, at: later(0.1)) == .queued)
+        schedule.changed(turn, at: later(0.1))
+        // The same turn under another preset is another task; the same preset is the same task.
+        #expect(CoverTaskKey(turn: turn, motion: gentle) == CoverTaskKey(turn: turn, motion: gentle))
+        #expect(CoverTaskKey(turn: turn, motion: gentle) != CoverTaskKey(turn: turn, motion: lively))
+        #expect(CoverTaskKey(turn: turn, motion: gentle) != CoverTaskKey(turn: turn, motion: MotionSystem(preset: .gentle, reduceMotion: true)))
+        // The old task was asleep; the restarted one sleeps until the same moment.
+        let before = schedule.step(turn, cancelled: false, at: later(0.12))
+        #expect(schedule.step(turn, cancelled: true, at: later(0.15)) == .stop)
+        #expect(schedule.step(turn, cancelled: false, at: later(0.15)) == before)
+        #expect(before == .sleep(until: later(fade)))
+        // It wakes once, and the flip takes the settings current now.
+        #expect(schedule.step(turn, cancelled: false, at: later(fade)) == .startPending)
+        #expect(turn.wake(at: later(fade), reduceMotion: lively.reduceMotion, flip: lively.spring(.flip), fadeDuration: fade) == .flip)
+        #expect(turn.flipSpring == lively.spring(.flip))
+        schedule.changed(turn, at: later(fade))
+        // A further restart for the started turn waits for it to settle; nothing starts again.
+        #expect(schedule.step(turn, cancelled: false, at: later(fade + 0.01)) == .sleep(until: turn.settleDate))
+        #expect(turn.wake(at: later(fade + 0.01), reduceMotion: false, flip: gentle.spring(.flip), fadeDuration: fade) == nil)
+        #expect(turn.flipSpring == lively.spring(.flip))
+        // Releasing after settling is the same however often the task restarts.
+        #expect(schedule.step(turn, cancelled: false, at: turn.settleDate) == .released)
+        let pinned = schedule.pinned
+        #expect(schedule.step(turn, cancelled: false, at: turn.settleDate) == .released)
+        #expect(schedule.pinned == pinned && pinned == [b])
+    }
 }
