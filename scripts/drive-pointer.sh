@@ -9,10 +9,14 @@
 # A base build hears every command whatever its pid, so before each one the drive checks that
 # the only Lilt running is its own; a Lilt started in the instant between that check and the
 # command could still hear it. An interrupt (INT, TERM, HUP) still cleans up, then exits 128+signal.
-# `lilt-probe launch` prints each pid as soon as the instance exists, into launch-*.txt in the
-# out-dir; cleanup reads it from there if a signal arrived before the drive recorded it. Each
-# launched process is identified by pid, start time and executable, and is signalled only while
-# all three still match; a pid that now belongs to something else counts as already stopped.
+# `lilt-probe launch` prints "<pid> <start>" as soon as the instance exists, into launch-*.txt in
+# the out-dir, with the kernel's start time for that pid. The drive adopts a process only when
+# `lilt-probe identity` reports that same start time and an executable inside the launched app,
+# so a pid reused before adoption is never adopted; cleanup recovers a pid or identity a signal
+# kept it from recording. A launched process is signalled only while its pid, start time and
+# executable still match; a pid that now belongs to something else counts as already stopped.
+# A locked screen is not a failed check: the drive refuses to start while the screen is locked
+# and stops with "could not run: the screen is locked" if it locks during the run.
 # usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>" >&2; exit 2; }
@@ -31,7 +35,7 @@ rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt" \
 # What this run started; cleanup acts on these and nothing else.
 lilt_pid=
 player_pid=
-# "<start time>|<executable>" of each, recorded as soon as its pid is known.
+# "<start> <executable>" of each, as `lilt-probe identity` prints it, recorded with its pid.
 lilt_id=
 player_id=
 created=
@@ -43,28 +47,34 @@ cleaning=0
 lilt_pids() { pgrep -x Lilt; }
 player_pids() { pgrep -f LiltTestPlayer.app/Contents/MacOS; }
 
-# identity <pid>: "<start time>|<executable>" of the process with this pid, or nothing.
-identity() {
-    started=$(ps -o lstart= -p "$1" 2> /dev/null)
-    exe=$(ps -o comm= -p "$1" 2> /dev/null)
-    [ -n "$started" ] && [ -n "$exe" ] && printf '%s|%s\n' "$started" "$exe"
-}
+# identity <pid>: "<start> <executable>" from the kernel, or nothing when there is no such process.
+identity() { "$probe" identity "$1" 2> /dev/null; }
 
-# adopt <pid> <executable prefix>: the identity of a process this run launched, or nothing when
-# the pid is gone or runs another executable (it exited, and the pid may have been reused).
+# adopt <pid> <announced start> <executable prefix>: the identity of the process this run
+# launched, or nothing when the pid now has another start time (it was reused) or runs another
+# executable.
 adopt() {
+    [ -n "$1" ] && [ -n "$2" ] || return 0
     id=$(identity "$1")
-    case "$id" in *"|$2"*) printf '%s\n' "$id" ;; esac
+    [ "${id%% *}" = "$2" ] || return 0
+    case "${id#* }" in "$3"*) printf '%s\n' "$id" ;; esac
 }
 
 # owned <pid> <identity>: the pid is still the process recorded with that identity.
 owned() { [ -n "$1" ] && [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]; }
 
-# launched_pid <file>: the pid `lilt-probe launch` printed as its first line, if any.
+# launched_pid <file> / launched_start <file>: the fields of the first line `lilt-probe launch` printed.
 launched_pid() {
-    value=$(head -n 1 "$1" 2> /dev/null)
+    value=$(head -n 1 "$1" 2> /dev/null | cut -d ' ' -f 1)
     case "$value" in '' | *[!0-9]*) return 1 ;; esac
     printf '%s\n' "$value"
+}
+launched_start() { head -n 1 "$1" 2> /dev/null | cut -s -d ' ' -f 2; }
+
+# locked: the probe's guard reports a locked screen.
+locked() {
+    "$probe" guard > /dev/null 2>&1
+    [ $? = 5 ]
 }
 
 lilt_exe="$app/Contents/MacOS/"
@@ -102,13 +112,16 @@ stop() {
     echo "cleanup: $3 (pid $1) still exists after SIGKILL" >> "$out/cleanup.txt"
 }
 
-# recover: pids a launch printed before a signal stopped the drive from recording them.
+# recover: a pid, or an identity for a known pid, that a launch printed before a signal kept
+# the drive from recording it.
 recover() {
-    if [ -z "$player_pid" ] && player_pid=$(launched_pid "$out/launch-player.txt"); then
-        player_id=$(adopt "$player_pid" "$player_exe")
+    [ -n "$player_pid" ] || player_pid=$(launched_pid "$out/launch-player.txt")
+    if [ -n "$player_pid" ] && [ -z "$player_id" ]; then
+        player_id=$(adopt "$player_pid" "$(launched_start "$out/launch-player.txt")" "$player_exe")
     fi
-    if [ -z "$lilt_pid" ] && lilt_pid=$(launched_pid "$out/launch-lilt.txt"); then
-        lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+    [ -n "$lilt_pid" ] || lilt_pid=$(launched_pid "$out/launch-lilt.txt")
+    if [ -n "$lilt_pid" ] && [ -z "$lilt_id" ]; then
+        lilt_id=$(adopt "$lilt_pid" "$(launched_start "$out/launch-lilt.txt")" "$lilt_exe")
     fi
 }
 
@@ -196,14 +209,20 @@ setup() {
 failed=0
 check() {
     # check <name> <ok:0|1> <detail>
-    if [ "$2" = 0 ]; then echo "PASS $1: $3" >> "$out/checks.txt"; else echo "FAIL $1: $3" >> "$out/checks.txt"; failed=1; fi
+    if [ "$2" = 0 ]; then echo "PASS $1: $3" >> "$out/checks.txt"; return; fi
+    # A check that failed because the screen locked says nothing about the island.
+    locked && finish "could not run: the screen is locked" 3
+    echo "FAIL $1: $3" >> "$out/checks.txt"
+    failed=1
 }
 
 run() {
     # run <name> <json> [extra probe args]
     name=$1; shift
     printf '%s\n' "$1" > "$out/$name.json"; shift
-    "$probe" scenario "$out/$name.json" --out "$out/$name" "$@" > "$out/$name.log" 2>&1 || finish "could not run $name: $(cat "$out/$name.log")" 3
+    "$probe" scenario "$out/$name.json" --out "$out/$name" "$@" > "$out/$name.log" 2>&1 && return
+    locked && finish "could not run: the screen is locked" 3
+    finish "could not run $name: $(cat "$out/$name.log")" 3
 }
 
 # --- Preconditions: nothing of ours may be running ----------------------------------------
@@ -216,15 +235,23 @@ running=$(player_pids | tr '\n' ' ')
 # `help` posts nothing; a CLI without --pid rejects the option.
 "$cli" --pid 1 help > /dev/null 2>&1 || refuse "$cli does not support --pid (rebuild the app in this checkout)"
 [ -x "$probe" ] || refuse "no probe at $probe (build it with swift build -c release in tools/probe)"
-"$probe" guard > "$out/guard.txt" || refuse "$(cat "$out/guard.txt")"
+"$probe" guard > "$out/guard.txt"
+case $? in
+    0) ;;
+    5) refuse "the screen is locked" ;;
+    *) refuse "$(cat "$out/guard.txt")" ;;
+esac
 run away '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}'
 
 # --- Setup ---------------------------------------------------------------------------------
-# Each launch prints its pid into launch-*.txt as soon as the instance exists; the drive records
-# it with the process's identity. A failed launch has already terminated its instance.
+# Each launch prints "<pid> <start>" into launch-*.txt as soon as the instance exists; the drive
+# adopts it only if its identity matches. A failed launch has already terminated its instance.
 "$probe" launch "$app" > "$out/launch-lilt.txt" 2> "$out/launch-lilt.err"
 status=$?
-lilt_pid=$(launched_pid "$out/launch-lilt.txt") && lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+# Both into locals, then assigned in one command, so a signal sees both or neither.
+new_pid=$(launched_pid "$out/launch-lilt.txt")
+new_id=$(adopt "$new_pid" "$(launched_start "$out/launch-lilt.txt")" "$lilt_exe")
+lilt_pid=$new_pid lilt_id=$new_id
 [ "$status" = 0 ] && [ -n "$lilt_id" ] || finish "setup failed: could not launch $app (status $status): $(cat "$out/launch-lilt.err")" 3
 [ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 2.5
@@ -233,7 +260,9 @@ state launch
 
 "$probe" launch "$player" --background -- --silent --gap 0.3 > "$out/launch-player.txt" 2> "$out/launch-player.err"
 status=$?
-player_pid=$(launched_pid "$out/launch-player.txt") && player_id=$(adopt "$player_pid" "$player_exe")
+new_pid=$(launched_pid "$out/launch-player.txt")
+new_id=$(adopt "$new_pid" "$(launched_start "$out/launch-player.txt")" "$player_exe")
+player_pid=$new_pid player_id=$new_id
 [ "$status" = 0 ] && [ -n "$player_id" ] || finish "setup failed: could not launch $player (status $status): $(cat "$out/launch-player.err")" 3
 [ "$(player_pids)" = "$player_pid" ] || finish "setup failed: another test player started alongside this run's" 3
 sleep 4
