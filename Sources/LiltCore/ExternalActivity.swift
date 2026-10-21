@@ -68,7 +68,9 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
 
     /// The most UTF-8 bytes a serialized request may have. A request is checked against it
     /// where it is written (`encoded()`) and where it is read (`decode(_:)`), so the sender
-    /// refuses exactly what the receiver would drop.
+    /// refuses every payload the receiver would drop for its size. That is the only drop it
+    /// can predict: the receiver may still drop a valid request for its rate limits, its
+    /// per-activity throttling or its capacity of 16 activities.
     public static let maximumPayloadBytes = 4096
 
     private static func check(payload text: String) throws {

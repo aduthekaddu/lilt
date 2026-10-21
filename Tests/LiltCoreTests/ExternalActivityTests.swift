@@ -56,14 +56,31 @@ struct ExternalActivityTests {
 
     private static let byteLimit = 4096
 
-    /// A request whose JSON is exactly `bytes` long, with a title that mixes 1-, 2-, 3- and
-    /// 4-byte characters and needs no JSON escaping.
+    /// A request whose JSON is exactly `bytes` long and that stays within the character limits
+    /// (a title of 80 characters at most), so only its size can make the receiver refuse it.
+    /// The title is three or four characters of 1, 2, 3 and 4 bytes followed by combining
+    /// marks, which add 2 bytes each to the JSON but no characters. It needs no JSON escaping.
     private static func request(encodedBytes bytes: Int, alert: Bool) throws -> ExternalActivityRequest {
         let empty = try ExternalActivityRequest(action: .upsert, id: "x", title: "", alert: alert).encoded().utf8.count
         let titleBytes = bytes - empty
-        let unit = "é日😀"  // 2 + 3 + 4 bytes
-        let title = String(repeating: unit, count: titleBytes / 9) + String(repeating: "a", count: titleBytes % 9)
+        let bases = "é日😀"  // 2 + 3 + 4 bytes, an odd total
+        // The marks are 2 bytes each, so an "a" corrects the parity when the room left is even.
+        let parity = titleBytes % 2 == 0 ? "a" : ""
+        let marks = (titleBytes - bases.utf8.count - parity.utf8.count) / 2
+        let title = bases + parity + String(repeating: "\u{0301}", count: marks)
         return ExternalActivityRequest(action: .upsert, id: "x", title: title, alert: alert)
+    }
+
+    /// Turns `request` into an activity the way the receiver does and checks that the title
+    /// arrived whole: nothing about the request is wrong except, possibly, its size.
+    private static func expectAccepted(_ request: ExternalActivityRequest, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect((request.title?.count ?? 0) <= 80, sourceLocation: sourceLocation)
+        let activity = try request.activity(now: now)
+        guard case .generic(let content) = activity.content else {
+            Issue.record("expected generic content", sourceLocation: sourceLocation)
+            return
+        }
+        #expect(content.title == request.title, sourceLocation: sourceLocation)
     }
 
     /// JSON as the encoder writes it, without the size check under test.
@@ -130,11 +147,18 @@ struct ExternalActivityTests {
     @Test(arguments: [true, false])
     func theEncodedLimitIsExactlyTheReceiversLimit(alert: Bool) throws {
         let atLimit = try Self.request(encodedBytes: Self.byteLimit, alert: alert)
+        // Within the character limits, so the receiver accepts it as an activity...
+        try Self.expectAccepted(atLimit)
+        // ...and at exactly 4096 bytes it is written, read and turned into an activity.
         let payload = try atLimit.encoded()
         #expect(payload.utf8.count == Self.byteLimit)
-        #expect(try ExternalActivityRequest.decode(payload) == atLimit)
+        let decoded = try ExternalActivityRequest.decode(payload)
+        #expect(decoded == atLimit)
+        try Self.expectAccepted(decoded)
 
+        // One byte more is refused for its size alone: it passes every character limit.
         let oneOver = try Self.request(encodedBytes: Self.byteLimit + 1, alert: alert)
+        try Self.expectAccepted(oneOver)
         let oversized = try Self.rawJSON(oneOver)
         #expect(oversized.utf8.count == Self.byteLimit + 1)
         expectPayloadTooLarge(oneOver)
