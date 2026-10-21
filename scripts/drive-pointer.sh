@@ -284,8 +284,18 @@ PY
 # --- 1. A peek grows under a still pointer: it must never open the island ------------------
 state growth-before
 run growth-peek "{\"name\":\"growth-peek\",\"steps\":[{\"at\":0.0,\"action\":\"move\",\"x\":735,\"y\":58},{\"at\":1.0,\"action\":\"notify\",\"command\":\"dev.lilt.testplayer.command\",\"note\":\"next\",\"pid\":$player_pid},{\"at\":1.5,\"action\":\"end\"}]}"
-state growth-peek
-p=$(get "$out/state-growth-peek.json" presentation)
+# The player clears its Now Playing info for its --gap after `next`, so the peek comes about
+# 0.84 s later, after the scenario has ended. Poll for it for up to 3 s without touching the
+# pointer, which stays where the scenario left it; state-growth-peek.json is the state that
+# showed the peek, or the last one read.
+poll_end=$(python3 -I -c 'import time; print(time.monotonic() + 3)')
+while :; do
+    state growth-peek
+    p=$(get "$out/state-growth-peek.json" presentation)
+    [ "$p" = peek ] && break
+    python3 -I -c 'import sys, time; sys.exit(0 if time.monotonic() < float(sys.argv[1]) else 1)' "$poll_end" || break
+    sleep 0.1
+done
 if [ "$p" != peek ]; then
     check "peek-under-still-pointer" 1 "precondition failed: no peek appeared (presentation=$p), so growth was not tested"
 else
