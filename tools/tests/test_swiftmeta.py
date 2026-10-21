@@ -71,8 +71,11 @@ class SwiftmetaTests(unittest.TestCase):
         source = cls.root / "Fixture.swift"
         source.write_text(FIXTURE, encoding="utf-8")
         cls.binary = cls.root / "libFixture.dylib"
+        # The decoder reads arm64 (thin, or the arm64 slice of a universal file), so the fixture
+        # is built for arm64 on every Mac; without a target an Intel Mac would build x86_64.
         process = subprocess.run(
-            ["swiftc", "-emit-library", "-enable-library-evolution", "-module-name",
+            ["swiftc", "-target", "arm64-apple-macosx14.0", "-emit-library",
+             "-enable-library-evolution", "-module-name",
              "SwiftmetaFixture", "-module-cache-path", str(cls.root / "cache"),
              str(source), "-o", str(cls.binary)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)

@@ -63,16 +63,21 @@ struct Scrubber: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: content.isPlaying ? 1 : 3600)) { context in
             let duration = content.duration ?? 0
+            // Without a duration there is nothing to seek within: no scrubbing, no time left.
+            let canSeek = duration > 0
+            let dragging = canSeek ? dragFraction : nil
             let position = content.position(at: context.date)
-            let fraction = dragFraction ?? (duration > 0 ? position / duration : 0)
+            let fraction = dragging ?? (canSeek ? position / duration : 0)
+            // While dragging, both labels and the bar preview the seek position.
+            let shown = dragging.map { $0 * duration } ?? position
             HStack(spacing: 8) {
-                Text(Self.format(dragFraction.map { $0 * duration } ?? position))
+                Text(Self.format(shown))
                     .frame(width: 36, alignment: .leading)
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(LiltStyle.track).frame(height: dragFraction == nil ? 4 : 6)
-                        Capsule().fill(dragFraction == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
-                            .frame(width: max(4, proxy.size.width * fraction), height: dragFraction == nil ? 4 : 6)
+                        Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
+                        Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
+                            .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
                     }
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -81,14 +86,18 @@ struct Scrubber: View {
                         .onEnded { _ in
                             if let dragFraction, duration > 0 { seek(dragFraction * duration) }
                             dragFraction = nil
-                        })
-                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragFraction == nil)
+                        }, including: canSeek ? .all : .none)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
                 }
-                Text(duration > 0 ? "-" + Self.format(max(0, duration - position)) : "")
+                Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
                     .frame(width: 40, alignment: .trailing)
             }
             .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(LiltStyle.tertiary)
+        }
+        // A drag cut short by the duration going away must not come back with it.
+        .onChange(of: content.duration) { _, duration in
+            if (duration ?? 0) <= 0 { dragFraction = nil }
         }
     }
 

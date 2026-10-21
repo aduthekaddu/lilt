@@ -60,6 +60,8 @@ final class DebugInterface: NSObject {
     private(set) var eventCounts: [String: Int] = [:]
     var simulatePower: ((PowerSnapshot) -> Void)?
     var sendMedia: ((MediaCommand) -> Void)?
+    /// The pid of the media helper whose report the Now Playing activity shows.
+    var mediaHelper: (() -> pid_t?)?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -151,8 +153,9 @@ final class DebugInterface: NSObject {
                 if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }
                 return entry
             },
-            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] } as Any,
-            "peek": model.peek?.rawValue as Any,
+            // Absent values are an explicit NSNull, never a Swift Optional boxed in Any.
+            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] as [String: Any] } ?? NSNull(),
+            "peek": model.peek.map { $0.rawValue as Any } ?? NSNull(),
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
             // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.
@@ -177,7 +180,8 @@ final class DebugInterface: NSObject {
             json["origin"] = origin.rawValue
         }
         if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
-            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying]
+            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying,
+                                  "reportedByHelper": mediaHelper?().map { Int($0) as Any } ?? NSNull()]
         }
         let url = Self.stateURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

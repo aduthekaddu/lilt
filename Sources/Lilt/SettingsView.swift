@@ -155,7 +155,8 @@ private struct MotionPreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: motion) {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.4))
+                // A cancelled sleep throws; stop there rather than toggle once more.
+                do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
                 let spring = motion.spring(open ? .close : .open)
                 withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) { open.toggle() }
             }

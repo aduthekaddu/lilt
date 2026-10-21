@@ -10,6 +10,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 out=$1; shift
 [ $# -eq 0 ] && set -- hover-click-leave hover-jitter mouse-elsewhere click-path
 probe="$root/tools/probe/.build/release/lilt-probe"
+# Scenario shell steps (features.json) run the CLI through this variable.
+LILT_CLI=${LILT_CLI:-$root/build/Lilt.app/Contents/Helpers/lilt}
+export LILT_CLI
 state_file="$HOME/Library/Caches/dev.lilt.Lilt/debug-state.json"
 mkdir -p "$out"
 rm -f "$out/.done" "$out/failures.txt"
