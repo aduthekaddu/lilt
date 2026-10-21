@@ -30,6 +30,45 @@ final class BrightnessKeyPasses: @unchecked Sendable {
     }
 }
 
+/// Values the volume and brightness listeners observed, waiting for the key tap's session to
+/// read them before its next key (`PendingIntent.observe`). Posted from Core Audio's and
+/// DisplayServices' callback threads, drained on the tap's thread. Collects only while a session
+/// runs, and keeps at most `capacity` values (the oldest go first).
+final class ObservationInbox: @unchecked Sendable {
+    static let capacity = 256
+    private let lock = NSLock()
+    private var collecting = false
+    private var values: [LevelObservation] = []
+
+    var isCollecting: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return collecting
+    }
+
+    func post(_ observation: LevelObservation) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard collecting else { return }
+        values.append(observation)
+        if values.count > Self.capacity { values.removeFirst(values.count - Self.capacity) }
+    }
+
+    func drain() -> [LevelObservation] {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { values.removeAll() }
+        return values
+    }
+
+    func setCollecting(_ on: Bool) {
+        lock.lock()
+        collecting = on
+        values.removeAll()
+        lock.unlock()
+    }
+}
+
 /// An active event tap for the volume and brightness keys. It asks only for system-defined
 /// events, so the window server wakes it for those and nothing else; every event that is not
 /// one of Lilt's keys goes back unchanged.
@@ -47,6 +86,8 @@ final class MediaKeyTap: @unchecked Sendable {
     var onLost: (@MainActor () -> Void)?
     /// Told when the tap passes a brightness key, and whether a tap runs. Set before `start`.
     var brightnessPasses: BrightnessKeyPasses?
+    /// Where the sources post what their listeners observe. Set before `start`.
+    var observations: ObservationInbox?
 
     /// How long a tap the window server disabled stays off before Lilt turns it back on. A
     /// stalled driver gets the timeout; keys go to macOS meanwhile, and Lilt never spins.
@@ -113,6 +154,11 @@ final class MediaKeyTap: @unchecked Sendable {
               let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return false }
         session.port = port
         session.source = source
+        // Everything main will know about this session is published before its thread can run
+        // a callback; afterwards main reads only what the session publishes under the lock.
+        publish(session.initialOwnership)
+        observations?.setCollecting(true)
+        brightnessPasses?.setRunning(true)
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread {
             session.loop = CFRunLoopGetCurrent()
@@ -124,8 +170,6 @@ final class MediaKeyTap: @unchecked Sendable {
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
-        publish(session.ownership)
-        brightnessPasses?.setRunning(true)
         CGEvent.tapEnable(tap: port, enable: true)
         self.session = session
         return true
@@ -138,7 +182,7 @@ final class MediaKeyTap: @unchecked Sendable {
         self.session = nil
         stopping = session
         publish(nil)
-        brightnessPasses?.setRunning(false)
+        observations?.setCollecting(false)
         session.beginStopping { [weak self, weak session] in
             guard let self, let session, self.stopping === session else { return }
             self.stopping = nil
@@ -163,12 +207,15 @@ private final class TapSession: @unchecked Sendable {
     private var isStopping = false
     private var reenablePending = false
 
+    /// The ownership the session starts with, published by main before the thread starts. After
+    /// that, `decider` is the tap thread's alone.
+    let initialOwnership: KeyOwnership
+
     init(tap: MediaKeyTap, now: TimeInterval) {
         self.tap = tap
         decider = MediaKeyDecider(now: now, outputGeneration: tap.currentSnapshot().outputGeneration)
+        initialOwnership = decider.ownership
     }
-
-    var ownership: KeyOwnership { decider.ownership }
 
     private var stopping: Bool {
         lock.lock()
@@ -189,6 +236,8 @@ private final class TapSession: @unchecked Sendable {
         guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue),
               let system = NSEvent(cgEvent: event),
               let press = MediaKeyPress(subtype: Int(system.subtype.rawValue), data1: system.data1) else { return false }
+        // What the listeners saw since the last key resolves or clears Lilt's pending writes first.
+        for observation in tap.observations?.drain() ?? [] { keys.observe(observation) }
         let snapshot = tap.currentSnapshot()
         let outcome = decider.handle(press, modifiers: Self.modifiers(event.flags), snapshot: snapshot,
                                      now: MediaKeyTap.now) { key, steps in
@@ -225,29 +274,37 @@ private final class TapSession: @unchecked Sendable {
     }
 
     /// The window server disabled the tap: a callback took too long (a stalled driver), or
-    /// secure input is on. Keys go to macOS while it is off. A second later, on the tap's thread,
-    /// Lilt turns it back on and starts a new generation of every control, unless the session is
-    /// stopping or the permission is gone.
+    /// secure input is on. Keys go to macOS unseen while it is off, so brightness observation
+    /// treats the tap as not running (the heuristic applies to them). A second later, on the tap's
+    /// thread, Lilt turns it back on and starts a new generation of every control, unless the
+    /// session is stopping or the permission is gone. The running flag changes only under the
+    /// session's lock, together with the stopping check, so a stop cannot be overtaken.
     private func scheduleReenable() {
         lock.lock()
         let schedule = !isStopping && !reenablePending
+        if !isStopping { tap.brightnessPasses?.setRunning(false) }
         if schedule { reenablePending = true }
         lock.unlock()
         guard schedule else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + MediaKeyTap.reenableDelay) { [self] in
             perform { [self] in
+                guard let port else { return }
+                guard AXIsProcessTrusted() else {
+                    lock.lock()
+                    reenablePending = false
+                    lock.unlock()
+                    if let onLost = tap.onLost { DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } } }
+                    return
+                }
                 lock.lock()
                 reenablePending = false
                 let live = !isStopping
+                if live { tap.brightnessPasses?.setRunning(true) }
                 lock.unlock()
-                guard live, let port else { return }
-                if AXIsProcessTrusted() {
-                    decider.restartAll(now: MediaKeyTap.now)
-                    tap.publish(decider.ownership)
-                    CGEvent.tapEnable(tap: port, enable: true)
-                } else if let onLost = tap.onLost {
-                    DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } }
-                }
+                guard live else { return }
+                decider.restartAll(now: MediaKeyTap.now)
+                tap.publish(decider.ownership)
+                CGEvent.tapEnable(tap: port, enable: true)
             }
         }
     }
@@ -258,6 +315,7 @@ private final class TapSession: @unchecked Sendable {
     func beginStopping(_ ended: @escaping @MainActor () -> Void) {
         lock.lock()
         isStopping = true
+        tap.brightnessPasses?.setRunning(false)
         lock.unlock()
         perform { [self] in
             if let port {

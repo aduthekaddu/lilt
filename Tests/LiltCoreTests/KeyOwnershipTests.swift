@@ -200,6 +200,33 @@ struct KeyOwnershipTests {
         #expect(keys.handle(down(.soundUp), modifiers: [], snapshot: snap, now: 11.6, apply: applied()) == .consumed("hud"))
     }
 
+    @Test func anOutputThatMovedUnseenPassesAndStartsAGeneration() {
+        var snap = snapshot()
+        var keys = decider(snap)
+        let moved: (MediaKey, Int) -> KeyTransaction<String> = { _, _ in KeyTransaction(.outputChanged) }
+        #expect(keys.handle(down(.soundUp), modifiers: [], snapshot: snap, now: 2, apply: applied()) == .consumed("hud"))
+        // AirPods became the default before main heard: the held key's repeat goes to macOS.
+        #expect(keys.handle(held(.soundUp), modifiers: [], snapshot: snap, now: 2.1, apply: moved) == .passed)
+        #expect(!keys.ownership.isLatched(.output))
+        #expect(keys.handle(up(.soundUp), modifiers: [], snapshot: snap, now: 2.15, apply: never) == .passed)
+        // The output is macOS's for a second, restarted when main's snapshot catches up.
+        #expect(keys.handle(down(.soundUp), modifiers: [], snapshot: snap, now: 2.8, apply: never) == .passed)
+        snap.setOutput(.init(device: 77, name: "AirPods", elements: [0], hasMute: true, muteSettable: true), now: 3)
+        #expect(keys.handle(down(.soundUp), modifiers: [], snapshot: snap, now: 3.5, apply: never) == .passed)
+        #expect(keys.handle(down(.soundUp), modifiers: [], snapshot: snap, now: 4.6, apply: applied()) == .consumed("hud"))
+        // Brightness was not affected.
+        #expect(keys.handle(down(.brightnessUp), modifiers: [], snapshot: snap, now: 2.2, apply: applied()) == .consumed("hud"))
+    }
+
+    @Test func aSetterErrorConsumesAndLatches() {
+        let snap = snapshot()
+        var keys = decider(snap)
+        let failed: (MediaKey, Int) -> KeyTransaction<String> = { _, _ in KeyTransaction(.uncertain(nil)) }
+        #expect(keys.handle(down(.mute), modifiers: [], snapshot: snap, now: 2, apply: failed) == .consumed(nil))
+        #expect(keys.ownership.isLatched(.output))
+        #expect(keys.handle(up(.mute), modifiers: [], snapshot: snap, now: 2.1, apply: never) == .passed)
+    }
+
     @Test func aGenerationDropsClaimsOnItsControl() {
         var snap = snapshot()
         var keys = decider(snap)

@@ -125,18 +125,24 @@ public struct MediaKeyDecider: Equatable, Sendable {
                                       apply: (MediaKey, Int) -> KeyTransaction<Change>) -> MediaKeyOutcome<Change> {
         let transaction = apply(key, steps)
         let control = key.control
-        if transaction.duration > KeyOwnership.slowTransaction { latch(control) }
+        let outcome: MediaKeyOutcome<Change>
         switch transaction.result {
         case .applied(let change):
-            return .consumed(change)
+            outcome = .consumed(change)
         case .uncertain(let change):
-            // Something was submitted: passing the key now would apply it twice.
+            // A setter was called: passing the key now could apply it twice.
             latch(control)
-            return .consumed(change)
+            outcome = .consumed(change)
         case .unchanged:
             latch(control)
-            return pass(control, now: now)
+            outcome = pass(control, now: now)
+        case .outputChanged:
+            // The default output moved before main heard: a new generation, macOS's for a second.
+            ownership.newGeneration(control, at: now)
+            outcome = pass(control, now: now)
         }
+        if transaction.duration > KeyOwnership.slowTransaction { latch(control) }
+        return outcome
     }
 
     private mutating func pass<Change>(_ control: KeyControl, now: TimeInterval) -> MediaKeyOutcome<Change> {
@@ -160,10 +166,13 @@ public struct KeyTransaction<Change> {
     public enum Result {
         /// Every write was accepted. Show `Change`.
         case applied(Change)
-        /// Nothing was submitted: a read failed, there was no plan, or the first write was refused.
+        /// No setter was called: a read failed, or there was no plan.
         case unchanged
-        /// A write was refused after an earlier one was accepted. Show the level read back, if any.
+        /// A setter reported an error, which may still have changed the device. Show the level
+        /// read back, if any.
         case uncertain(Change?)
+        /// The default output is no longer the snapshot's device; nothing was read or written.
+        case outputChanged
     }
 
     public var result: Result

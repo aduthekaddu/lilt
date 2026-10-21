@@ -213,6 +213,12 @@ final class VolumeSource: ActivitySource {
     private(set) var keyOutput: MediaKeySnapshot.Output?
     var onKeyOutputChange: ((MediaKeySnapshot.Output?) -> Void)?
     private var deviceName: String?
+    /// Where the listener posts each value it observes for the key tap, from Core Audio's queue.
+    nonisolated let observations: ObservationInbox
+
+    init(observations: ObservationInbox = ObservationInbox()) {
+        self.observations = observations
+    }
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -251,7 +257,21 @@ final class VolumeSource: ActivitySource {
         refreshControls()
         lastLevel = device.volume()
         lastMuted = device.mute()
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let inbox = observations
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
+            // Read here, on Core Audio's queue, as each change is reported: the key tap resolves
+            // its pending writes from these (see `PendingIntent`). Only while a tap runs.
+            if inbox.isCollecting {
+                let time = ProcessInfo.processInfo.systemUptime
+                for index in 0..<Int(count) {
+                    let address = addresses[index]
+                    if address.mSelector == kAudioDevicePropertyVolumeScalar, let level = device.scalar(address.mElement) {
+                        inbox.post(LevelObservation(.output, device: device.id, .level(element: address.mElement, Double(level)), time: time))
+                    } else if address.mSelector == kAudioDevicePropertyMute, let muted = device.mute() {
+                        inbox.post(LevelObservation(.output, device: device.id, .mute(muted), time: time))
+                    }
+                }
+            }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged() } }
         }
         volumeListener = listener
@@ -436,9 +456,12 @@ final class BrightnessSource: ActivitySource {
     var onKeyDisplayChange: ((CGDirectDisplayID?) -> Void)?
     /// When the key tap last passed a brightness key to macOS, shared with the tap's thread.
     nonisolated let keyPasses: BrightnessKeyPasses
+    /// Where the DisplayServices callback posts each value it reports for the key tap.
+    nonisolated let observations: ObservationInbox
 
-    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses()) {
+    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses(), observations: ObservationInbox = ObservationInbox()) {
         self.keyPasses = keyPasses
+        self.observations = observations
     }
 
     func start(_ host: ActivityHost) {
@@ -460,7 +483,11 @@ final class BrightnessSource: ActivitySource {
             let value = (userInfo as NSDictionary?)?["value"] as? Float
             let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
             let tap = source.keyPasses.read()
-            let sample = ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: ProcessInfo.processInfo.systemUptime,
+            let time = ProcessInfo.processInfo.systemUptime
+            if let value, source.observations.isCollecting, let display = DisplayBrightness.builtInDisplay() {
+                source.observations.post(LevelObservation(.brightness, device: display, .level(element: 0, Double(value)), time: time))
+            }
+            let sample = ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: time,
                                         tapRunning: tap.running, lastPassedKey: tap.lastPass)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { source.changed(value, sample) }
@@ -515,14 +542,23 @@ final class BrightnessSource: ActivitySource {
 }
 
 /// Applies the volume and brightness keys Lilt took, as macOS would. One per tap session, used
-/// only on the tap's thread, inside its callback. Each press reads what it needs, reconciles the
-/// reading with what Lilt last asked for (`PendingIntent`), plans its writes (`KeyPlan`) and
-/// submits them in order; there is no undo (`WriteOutcome`). The output's device, name and
-/// capabilities come from the snapshot, so the only Core Audio calls are the press's own.
+/// only on the tap's thread, inside its callback. Each press checks the default output is still
+/// the snapshot's device, reads what it needs, reconciles the reading with Lilt's unresolved
+/// writes (`PendingIntent`, resolved by what the listeners observed), plans its writes
+/// (`KeyPlan`) and submits them in order; there is no undo (`WriteOutcome`). The output's name
+/// and capabilities come from the snapshot.
 final class LevelKeys {
     private var output = PendingIntent()
     private var brightness = PendingIntent()
     private var stretches = 0
+
+    /// A value a listener observed, drained from the inbox before the next key.
+    func observe(_ observation: LevelObservation) {
+        switch observation.control {
+        case .output: output.observe(observation)
+        case .brightness: brightness.observe(observation)
+        }
+    }
 
     func press(_ key: MediaKey, steps: Int, snapshot: MediaKeySnapshot, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
         if key.isVolume {
@@ -534,12 +570,18 @@ final class LevelKeys {
     }
 
     private func volume(_ key: MediaKey, steps: Int, output: MediaKeySnapshot.Output, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
+        // One property read: the default output may have moved before main's listener ran.
+        guard OutputDevice.defaultOutput()?.id == output.device else {
+            self.output.clear()
+            return .outputChanged
+        }
         let device = OutputDevice(id: output.device)
         // The master alone, or each settable channel; every one of them, or (for up and down) none.
         let readings = output.elements.compactMap { element in device.scalar(element).map { ChannelReading(element: element, level: Double($0)) } }
         let planned = key == .mute || readings.count == output.elements.count ? readings : []
         let mute: MuteReading = output.hasMute ? device.mute().map(MuteReading.known) ?? .unreadable : .unsupported
-        let basis = self.output.basis(levels: planned.map(\.level), mute: mute, now: now)
+        let elements = planned.map(\.element)
+        let basis = self.output.basis(device: output.device, elements: elements, levels: planned.map(\.level), mute: mute, now: now)
         let channels = zip(planned, basis.levels).map { ChannelReading(element: $0.element, level: $1) }
         guard let plan = KeyPlan.volume(key, readings: channels, mute: basis.mute, muteSettable: output.muteSettable, steps: steps)
         else { return .unchanged }
@@ -553,11 +595,12 @@ final class LevelKeys {
         switch outcome {
         case .applied:
             if !plan.writes.isEmpty {
-                self.output.wrote(from: basis.levels, to: plan.levels, muted: output.hasMute ? plan.isMuted : nil, now: now)
+                var mutedFrom: Bool?
+                if case .known(let muted) = basis.mute { mutedFrom = muted }
+                self.output.wrote(device: output.device, elements: elements, from: basis.levels, to: plan.levels,
+                                  mutedFrom: mutedFrom, mutedTo: output.hasMute ? plan.isMuted : nil, now: now)
             }
             return .applied(HUDState(kind: .volume, level: plan.level, isMuted: plan.isMuted, target: output.name, stretch: stretch(plan)))
-        case .unchanged:
-            return .unchanged
         case .uncertain:
             self.output.clear()
             let level = device.volume()
@@ -567,17 +610,16 @@ final class LevelKeys {
 
     private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
         let read = DisplayBrightness.get(display).map(Double.init)
-        let basis = read.map { brightness.basis(levels: [$0], mute: .unsupported, now: now).levels.first ?? $0 }
+        let basis = read.map { brightness.basis(device: display, elements: [0], levels: [$0], mute: .unsupported, now: now).levels.first ?? $0 }
         guard let plan = KeyPlan.brightness(key, level: basis, steps: steps) else { return .unchanged }
         let outcome = WriteOutcome.perform(plan.writes) { _, value in DisplayBrightness.set(display, Float(value)) }
         switch outcome {
         case .applied:
-            if !plan.writes.isEmpty, let basis { brightness.wrote(from: [basis], to: plan.levels, muted: nil, now: now) }
+            if !plan.writes.isEmpty, let basis {
+                brightness.wrote(device: display, elements: [0], from: [basis], to: plan.levels, mutedFrom: nil, mutedTo: nil, now: now)
+            }
             return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
-        case .unchanged:
-            return .unchanged
         case .uncertain:
-            // One write per press, so this cannot happen today; handled like the output.
             brightness.clear()
             return .uncertain(DisplayBrightness.get(display).map { HUDState(kind: .brightness, level: Double($0)) })
         }

@@ -14,10 +14,11 @@ struct MediaKeyPlansTests {
         #expect(WriteOutcome.perform([]) { _, _ in Issue.record("no write expected"); return false } == .applied)
     }
 
-    @Test func aRefusedFirstWriteIsUnchanged() {
+    @Test func aSetterErrorOnTheFirstWriteIsUncertain() {
+        // A setter that reports an error may still have changed the device: never unchanged.
         var calls = 0
         let writes = [LevelWrite(.brightness, to: 0.5), LevelWrite(.brightness, to: 0.6)]
-        #expect(WriteOutcome.perform(writes) { _, _ in calls += 1; return false } == .unchanged)
+        #expect(WriteOutcome.perform(writes) { _, _ in calls += 1; return false } == .uncertain)
         #expect(calls == 1)
     }
 
@@ -40,8 +41,8 @@ struct MediaKeyPlansTests {
         #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.5625)])
         let outcome = WriteOutcome.perform(plan?.writes ?? []) { control, _ in control == .mute }
         #expect(outcome == .uncertain)
-        // The unmute itself refused: nothing was submitted.
-        #expect(WriteOutcome.perform(plan?.writes ?? []) { _, _ in false } == .unchanged)
+        // The unmute itself reported an error: still uncertain, since it may have landed.
+        #expect(WriteOutcome.perform(plan?.writes ?? []) { _, _ in false } == .uncertain)
     }
 
     // MARK: Plans
@@ -99,30 +100,51 @@ struct MediaKeyPlansTests {
 
     // MARK: Pending intent
 
+    private let device: UInt32 = 40
+    private func level(_ value: Double, element: UInt32 = 0, device: UInt32 = 40, at time: Double = 0) -> LevelObservation {
+        LevelObservation(.output, device: device, .level(element: element, value), time: time)
+    }
+    private func muted(_ value: Bool, at time: Double = 0) -> LevelObservation {
+        LevelObservation(.output, device: 40, .mute(value), time: time)
+    }
+
     /// How a device reports a level after writes: the latest, a write or two behind, or halfway
     /// between the last two (a brightness ramp).
     private enum Lag { case none, writes(Int), ramping }
 
-    /// Presses `keys` 50 ms apart on a device that starts at `start` and reports as `lag` says,
-    /// planning from the intent each time as `LevelKeys` does. Returns the level after each press.
-    private func burst(_ keys: [MediaKey], from start: [Double], lag: Lag, steps: Int = 16) -> [[Double]] {
+    /// Presses `keys` 50 ms apart on a device that starts at `start` and reports as `lag` says.
+    /// Before each key the listener's observations of what landed since the last key are drained,
+    /// then the reading is planned from, as `LevelKeys` does. Returns the level after each press.
+    private func burst(_ keys: [MediaKey], from start: [Double], lag: Lag, steps: Int = 16, observing: Bool = true) -> [[Double]] {
         var intent = PendingIntent()
-        var device = [start]
+        let elements = start.count == 1 ? [UInt32(0)] : (1...UInt32(start.count)).map { $0 }
+        var applied = [start]
+        var seen = 0
         var levels: [[Double]] = []
         for (index, key) in keys.enumerated() {
             let now = 10 + Double(index) * 0.05
             let reading: [Double]
             switch lag {
-            case .none: reading = device[device.count - 1]
-            case .writes(let behind): reading = device[max(0, device.count - 1 - behind)]
+            case .none, .writes:
+                var behind = 0
+                if case .writes(let count) = lag { behind = count }
+                let landed = max(0, applied.count - 1 - behind)
+                if observing, landed > seen {
+                    for state in applied[(seen + 1)...landed] {
+                        for (element, value) in zip(elements, state) { intent.observe(level(value, element: element, at: now)) }
+                    }
+                    seen = landed
+                }
+                reading = applied[landed]
             case .ramping:
-                let last = device[device.count - 1], before = device[max(0, device.count - 2)]
+                let last = applied[applied.count - 1], before = applied[max(0, applied.count - 2)]
                 reading = zip(last, before).map { ($0 + $1) / 2 }
+                if observing { for (element, value) in zip(elements, reading) { intent.observe(level(value, element: element, at: now)) } }
             }
-            let basis = intent.basis(levels: reading, mute: .unsupported, now: now).levels
+            let basis = intent.basis(device: device, elements: elements, levels: reading, mute: .unsupported, now: now).levels
             let next = LevelStep.next(channels: basis, key.direction!, steps: steps)
-            intent.wrote(from: basis, to: next, muted: nil, now: now)
-            device.append(next)
+            intent.wrote(device: device, elements: elements, from: basis, to: next, mutedFrom: nil, mutedTo: nil, now: now)
+            applied.append(next)
             levels.append(next)
         }
         return levels
@@ -133,6 +155,7 @@ struct MediaKeyPlansTests {
         let expected = [9.0, 10, 11, 12, 13].map { [$0 / 16] }
         for lag in [Lag.none, .writes(1), .writes(2), .ramping] {
             #expect(burst(ups, from: [0.5], lag: lag) == expected)
+            #expect(burst(ups, from: [0.5], lag: lag, observing: false) == expected)
         }
         let three = burst([.brightnessUp, .brightnessUp, .brightnessUp], from: [0.25], lag: .writes(2))
         #expect(three == [[5.0 / 16], [6.0 / 16], [7.0 / 16]])
@@ -152,69 +175,146 @@ struct MediaKeyPlansTests {
     }
 
     @Test func channelsKeepTheirBalanceThroughLag() {
-        let levels = burst([.soundUp, .soundUp, .soundUp], from: [0.25, 0.75], lag: .writes(1))
-        #expect(levels == [[0.3125, 0.8125], [0.375, 0.875], [0.4375, 0.9375]])
+        for lag in [Lag.none, .writes(1), .ramping] {
+            let levels = burst([.soundUp, .soundUp, .soundUp], from: [0.25, 0.75], lag: lag)
+            #expect(levels == [[0.3125, 0.8125], [0.375, 0.875], [0.4375, 0.9375]])
+        }
     }
 
-    @Test func aReadingOutsideTheSpanIsExternal() {
+    /// The reviewer's case: Up from 50 % lands at 56.25 %, the user drags the slider back to 50 %,
+    /// then presses Down within a second. Down steps from 50 %.
+    @Test func aSliderAfterALandedWriteWins() {
         var intent = PendingIntent()
-        intent.wrote(from: [0.5], to: [0.5625], muted: nil, now: 10)
-        intent.wrote(from: [0.5625], to: [0.625], muted: nil, now: 10.05)
-        // A slider moved it to 0.2: plan from there, and the intent restarts.
-        #expect(intent.basis(levels: [0.2], mute: .unsupported, now: 10.1).levels == [0.2])
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: false, mutedTo: false, now: 10)
+        intent.observe(level(0.5625, at: 10.05))
+        intent.observe(level(0.5, at: 10.3))
+        let basis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.4)
+        #expect(basis.levels == [0.5])
+        #expect(LevelStep.next(channels: basis.levels, .down, steps: 16) == [0.4375])
+        // The landing alone is enough: a resolved channel read at another level is external.
+        var unseen = PendingIntent()
+        unseen.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: false, mutedTo: false, now: 10)
+        unseen.observe(level(0.5625, at: 10.05))
+        #expect(unseen.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.4).levels == [0.5])
+    }
+
+    @Test func anExternalMuteAfterAnUpMakesTheNextKeyUnmute() {
+        for observed in [true, false] {
+            var intent = PendingIntent()
+            intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: false, mutedTo: false, now: 10)
+            intent.observe(level(0.5625, at: 10.05))
+            if observed { intent.observe(muted(true, at: 10.2)) }
+            let basis = intent.basis(device: device, elements: [0], levels: [0.5625], mute: .known(true), now: 10.3)
+            #expect(basis.mute == .known(true))
+            let plan = KeyPlan.volume(.soundUp, readings: [ChannelReading(element: 0, level: basis.levels[0])],
+                                      mute: basis.mute, muteSettable: true, steps: 16)
+            #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.625)])
+            #expect(plan?.isMuted == false)
+        }
+    }
+
+    @Test func anObservationEqualToTheLatestTargetResolves() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.wrote(device: device, elements: [0], from: [0.5625], to: [0.625], mutedFrom: nil, mutedTo: nil, now: 10.05)
+        // The first write landing is still within the span: pending.
+        intent.observe(level(0.5625, at: 10.06))
+        #expect(intent.isUnresolved)
+        intent.observe(level(0.625, at: 10.1))
+        #expect(!intent.isUnresolved)
+        // Resolved, the reading is the basis.
+        #expect(intent.basis(device: device, elements: [0], levels: [0.625], mute: .unsupported, now: 10.2).levels == [0.625])
+    }
+
+    @Test func aValueOutsideTheSpanIsExternal() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.wrote(device: device, elements: [0], from: [0.5625], to: [0.625], mutedFrom: nil, mutedTo: nil, now: 10.05)
+        // Observed at 0.2: a slider. The intent clears.
+        intent.observe(level(0.2, at: 10.1))
         #expect(intent.isEmpty)
-        // Above the span is external too; inside (with the tolerance) is an older observation.
-        intent.wrote(from: [0.5], to: [0.5625], muted: nil, now: 20)
-        #expect(intent.basis(levels: [0.5 - PendingIntent.tolerance / 2], mute: .unsupported, now: 20.1).levels == [0.5625])
-        #expect(intent.basis(levels: [0.7], mute: .unsupported, now: 20.2).levels == [0.7])
+        // Read at 0.7 (above the span), with nothing observed: external too.
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 20)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.7], mute: .unsupported, now: 20.1).levels == [0.7])
+        // Inside the span (within the tolerance) is a write still landing.
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 30)
+        let older = 0.5 - PendingIntent.tolerance / 2
+        #expect(intent.basis(device: device, elements: [0], levels: [older], mute: .unsupported, now: 30.1).levels == [0.5625])
+    }
+
+    @Test func anAmbiguousValueDoesNotResolve() {
+        var intent = PendingIntent()
+        // Up, Up, Down: the latest target (9/16) was also the first.
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.wrote(device: device, elements: [0], from: [0.5625], to: [0.625], mutedFrom: nil, mutedTo: nil, now: 10.05)
+        intent.wrote(device: device, elements: [0], from: [0.625], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10.1)
+        intent.observe(level(0.5625, at: 10.12))
+        #expect(intent.isUnresolved)
+        // A lagging 10/16 is still landing, so the next key plans from 9/16.
+        #expect(intent.basis(device: device, elements: [0], levels: [0.625], mute: .unsupported, now: 10.15).levels == [0.5625])
+    }
+
+    @Test func observationsOfAnotherDeviceAreIgnored() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.observe(level(0.1, device: 77, at: 10.05))
+        #expect(intent.isUnresolved)
+        // A key for another device starts over from its reading.
+        #expect(intent.basis(device: 77, elements: [0], levels: [0.3], mute: .unsupported, now: 10.1).levels == [0.3])
+        #expect(intent.isEmpty)
     }
 
     @Test func theIntentExpiresAfterASecond() {
         var intent = PendingIntent()
-        intent.wrote(from: [0.5], to: [0.5625], muted: nil, now: 10)
-        #expect(intent.basis(levels: [0.5], mute: .unsupported, now: 10.9).levels == [0.5625])
-        #expect(intent.basis(levels: [0.5], mute: .unsupported, now: 11.1).levels == [0.5])
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .unsupported, now: 10.9).levels == [0.5625])
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .unsupported, now: 11.1).levels == [0.5])
         #expect(intent.isEmpty)
     }
 
     @Test func aChannelCountChangeIsExternal() {
         var intent = PendingIntent()
-        intent.wrote(from: [0.5], to: [0.5625], muted: nil, now: 10)
-        #expect(intent.basis(levels: [0.5, 0.5], mute: .unsupported, now: 10.1).levels == [0.5, 0.5])
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        #expect(intent.basis(device: device, elements: [1, 2], levels: [0.5, 0.5], mute: .unsupported, now: 10.1).levels == [0.5, 0.5])
     }
 
     @Test func muteTogglesWithinTheWindowAlternate() {
-        var intent = PendingIntent()
-        var device = [false]
-        var states: [Bool] = []
-        for index in 0..<5 {
-            let now = 10 + Double(index) * 0.05
-            // The device reports a toggle two presses late.
-            let reading = device[max(0, device.count - 3)]
-            let basis = intent.basis(levels: [0.5], mute: .known(reading), now: now)
-            guard let plan = KeyPlan.volume(.mute, readings: [ChannelReading(element: 0, level: basis.levels[0])],
-                                            mute: basis.mute, muteSettable: true, steps: 16) else {
-                Issue.record("mute must plan")
-                return
+        for observing in [true, false] {
+            var intent = PendingIntent()
+            var device = [false]
+            var states: [Bool] = []
+            for index in 0..<5 {
+                let now = 10 + Double(index) * 0.05
+                // The device reports a toggle two presses late, and the listener says so.
+                let reading = device[max(0, device.count - 3)]
+                if observing { intent.observe(muted(reading, at: now)) }
+                let basis = intent.basis(device: self.device, elements: [0], levels: [0.5], mute: .known(reading), now: now)
+                guard case .known(let from) = basis.mute,
+                      let plan = KeyPlan.volume(.mute, readings: [ChannelReading(element: 0, level: basis.levels[0])],
+                                                mute: basis.mute, muteSettable: true, steps: 16) else {
+                    Issue.record("mute must plan")
+                    return
+                }
+                intent.wrote(device: self.device, elements: [0], from: basis.levels, to: plan.levels, mutedFrom: from,
+                             mutedTo: plan.isMuted, now: now)
+                device.append(plan.isMuted)
+                states.append(plan.isMuted)
             }
-            intent.wrote(from: basis.levels, to: plan.levels, muted: plan.isMuted, now: now)
-            device.append(plan.isMuted)
-            states.append(plan.isMuted)
+            #expect(states == [true, false, true, false, true])
         }
-        #expect(states == [true, false, true, false, true])
     }
 
     @Test func anUnreadableMuteStaysUnreadWithinTheWindow() {
         var intent = PendingIntent()
-        intent.wrote(from: [0.5], to: [0.5], muted: true, now: 10)
-        #expect(intent.basis(levels: [0.5], mute: .unreadable, now: 10.1).mute == .unreadable)
-        #expect(intent.basis(levels: [0.5], mute: .known(false), now: 10.2).mute == .known(true))
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5], mutedFrom: false, mutedTo: true, now: 10)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .unreadable, now: 10.1).mute == .unreadable)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.2).mute == .known(true))
     }
 
     @Test func clearingForgetsTheIntent() {
         var intent = PendingIntent()
-        intent.wrote(from: [0.5], to: [0.5625], muted: nil, now: 10)
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
         intent.clear()
-        #expect(intent.basis(levels: [0.5], mute: .unsupported, now: 10.1).levels == [0.5])
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .unsupported, now: 10.1).levels == [0.5])
     }
 }

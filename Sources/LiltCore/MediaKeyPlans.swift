@@ -19,21 +19,20 @@ public struct LevelWrite: Equatable, Sendable {
     }
 }
 
-/// How a press's writes came out. There is no undo: a write the device accepted may land later
-/// (Core Audio property changes can be asynchronous), so writing the old value back could race it.
+/// How a press's writes came out once at least one setter was called. There is no undo: a write
+/// the device accepted may land later (Core Audio property changes can be asynchronous), so
+/// writing the old value back could race it. A press that calls no setter (a read failed, or
+/// there was no plan) is unchanged, which `KeyTransaction` reports, not this.
 public enum WriteOutcome: Equatable, Sendable {
-    /// Every write was accepted.
+    /// Every setter reported success.
     case applied
-    /// Nothing was submitted: the first write was refused.
-    case unchanged
-    /// A write was refused after an earlier one was accepted.
+    /// A setter reported an error. It may still have changed the device, so the key is not
+    /// handed to macOS, which could apply it a second time.
     case uncertain
 
-    /// Writes in order and stops at the first refusal. No writes (a stretch at the limit) is applied.
+    /// Writes in order and stops at the first error. No writes (a stretch at the limit) is applied.
     public static func perform(_ writes: [LevelWrite], write: (LevelWrite.Control, Double) -> Bool) -> WriteOutcome {
-        for (index, change) in writes.enumerated() where !write(change.control, change.to) {
-            return index == 0 ? .unchanged : .uncertain
-        }
+        for change in writes where !write(change.control, change.to) { return .uncertain }
         return .applied
     }
 }
@@ -116,55 +115,187 @@ public struct KeyPlan: Equatable, Sendable {
     }
 }
 
-/// What Lilt last asked a control for, so a fast burst of keys plans from what it asked rather
-/// than from a reading the device has not caught up with. A device may report a write some
-/// time after accepting it, and brightness ramps through values on its way.
+/// A value a source's listener observed on a device (a volume channel, the mute, the built-in
+/// display's brightness), sent to the key tap's session and read there before the next key.
+public struct LevelObservation: Equatable, Sendable {
+    public enum Value: Equatable, Sendable {
+        /// A volume element (0 is the master), or element 0 for brightness.
+        case level(element: UInt32, Double)
+        case mute(Bool)
+    }
+
+    public var control: KeyControl
+    public var device: UInt32
+    public var value: Value
+    public var time: TimeInterval
+
+    public init(_ control: KeyControl, device: UInt32, _ value: Value, time: TimeInterval) {
+        self.control = control
+        self.device = device
+        self.value = value
+        self.time = time
+    }
+}
+
+/// What Lilt asked a control for and has not yet seen land, so a fast burst of keys plans from
+/// what it asked rather than from a reading the device has not caught up with. A device may
+/// apply a write some time after accepting it, and brightness ramps through values on its way.
 ///
-/// Within a second of the last write, a reading inside the span the outstanding writes cover
-/// (from the level before the first write in the window through every target since, with a
-/// small tolerance) is an older observation: plan from the intended level, and the intended
-/// mute. A reading outside the span is an external change (a slider, another app): plan from
-/// the reading, and the intent restarts there. After a second without writes the intent expires.
+/// Writes are resolved by observation (`observe`), per channel and for the mute:
+/// - a value equal to the latest intended one resolves every pending write, unless that value
+///   was also written earlier in the burst (then it is ambiguous, and counts as still landing);
+/// - a value inside the span the pending writes cover (from the level before them through every
+///   target since, with a small tolerance) is a write still landing;
+/// - any other value, or a different value on a resolved channel or mute, is an external change
+///   (a slider, another app) and clears the intent.
+///
+/// A press plans from the intended level only while a channel's writes are unresolved and the
+/// reading lies in their span, and from the intended mute only while a mute write is unresolved;
+/// otherwise from the reading. A reading that contradicts the intent clears it. A second after
+/// the last write the intent expires, as a backstop.
 public struct PendingIntent: Equatable, Sendable {
     public static let window: TimeInterval = 1
-    /// Devices round what they are given; a reading this close to the span counts as inside it.
+    /// Devices round what they are given; a value this close counts as the same.
     public static let tolerance = 1.0 / 128
 
-    private var levels: [Double] = []
-    private var muted: Bool?
-    private var low: [Double] = []
-    private var high: [Double] = []
+    private struct Channel: Equatable, Sendable {
+        var intended: Double
+        /// The level before the pending writes, then every target since.
+        var history: [Double]
+        var unresolved = false
+
+        init(_ level: Double) {
+            intended = level
+            history = [level]
+        }
+
+        var low: Double { history.min() ?? intended }
+        var high: Double { history.max() ?? intended }
+
+        func inSpan(_ value: Double) -> Bool {
+            value >= low - PendingIntent.tolerance && value <= high + PendingIntent.tolerance
+        }
+
+        func isIntended(_ value: Double) -> Bool { abs(value - intended) <= PendingIntent.tolerance }
+
+        /// The intended value was also an earlier value of this burst, so seeing it proves nothing.
+        var isAmbiguous: Bool {
+            history.dropLast().contains { abs($0 - intended) <= PendingIntent.tolerance }
+        }
+    }
+
+    private struct Mute: Equatable, Sendable {
+        var intended: Bool
+        var history: [Bool]
+        var unresolved = false
+
+        init(_ muted: Bool) {
+            intended = muted
+            history = [muted]
+        }
+
+        var isAmbiguous: Bool { history.dropLast().contains(intended) }
+    }
+
+    private var device: UInt32?
+    private var elements: [UInt32] = []
+    private var channels: [Channel] = []
+    private var mute: Mute?
     private var lastWrite: TimeInterval?
 
     public init() {}
 
     public var isEmpty: Bool { lastWrite == nil }
 
-    /// What to plan from, given what was just read.
-    public mutating func basis(levels read: [Double], mute: MuteReading, now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
-        guard let lastWrite, now >= lastWrite, now - lastWrite <= Self.window, read.count == levels.count,
-              zip(read, zip(low, high)).allSatisfy({ value, span in
-                  value >= span.0 - Self.tolerance && value <= span.1 + Self.tolerance
-              }) else {
+    /// Whether any write is still waiting to be seen.
+    public var isUnresolved: Bool { channels.contains(where: \.unresolved) || mute?.unresolved == true }
+
+    /// Applies one value a listener observed. Values for another device are ignored.
+    public mutating func observe(_ observation: LevelObservation) {
+        guard lastWrite != nil, observation.device == device else { return }
+        switch observation.value {
+        case .level(let element, let value):
+            guard let index = elements.firstIndex(of: element) else { return }
+            var channel = channels[index]
+            if channel.unresolved {
+                if channel.isIntended(value), !channel.isAmbiguous {
+                    channel = Channel(channel.intended)
+                } else if !channel.inSpan(value) {
+                    return clear()
+                }
+            } else if !channel.isIntended(value) {
+                return clear()
+            }
+            channels[index] = channel
+        case .mute(let muted):
+            guard var state = mute else { return }
+            if state.unresolved {
+                // Both states are in a pending mute's span; only an unambiguous match resolves it.
+                if muted == state.intended, !state.isAmbiguous { state = Mute(state.intended) }
+            } else if muted != state.intended {
+                return clear()
+            }
+            mute = state
+        }
+    }
+
+    /// What to plan from, given what was just read on `device`.
+    public mutating func basis(device: UInt32, elements: [UInt32], levels read: [Double], mute: MuteReading,
+                               now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
+        guard let lastWrite, now >= lastWrite, now - lastWrite <= Self.window, device == self.device,
+              elements == self.elements, read.count == channels.count else {
             clear()
             return (read, mute)
         }
+        let contradicted = zip(read, channels).contains { value, channel in
+            channel.unresolved ? !channel.inSpan(value) : !channel.isIntended(value)
+        }
+        var muteContradicted = false
+        if case .known(let muted) = mute, let state = self.mute, !state.unresolved, muted != state.intended {
+            muteContradicted = true
+        }
+        if contradicted || muteContradicted {
+            clear()
+            return (read, mute)
+        }
+        let levels = zip(read, channels).map { value, channel in channel.unresolved ? channel.intended : value }
         // A mute that cannot be read stays unread: the press goes to macOS rather than guess.
-        if case .known = mute, let muted { return (levels, .known(muted)) }
+        if case .known = mute, let state = self.mute, state.unresolved { return (levels, .known(state.intended)) }
         return (levels, mute)
     }
 
-    /// Lilt's writes moved the control from `basis` to `targets` (and the mute to `muted`, nil
-    /// when the output has none).
-    public mutating func wrote(from basis: [Double], to targets: [Double], muted: Bool?, now: TimeInterval) {
-        if lastWrite == nil || low.count != targets.count || basis.count != targets.count {
-            low = basis.count == targets.count ? basis : targets
-            high = low
+    /// Lilt's writes moved the control from `basis` to `targets`, and the mute from `mutedFrom`
+    /// to `mutedTo` (both nil when the output has none).
+    public mutating func wrote(device: UInt32, elements: [UInt32], from basis: [Double], to targets: [Double],
+                               mutedFrom: Bool?, mutedTo: Bool?, now: TimeInterval) {
+        guard basis.count == targets.count, elements.count == targets.count else { return clear() }
+        if lastWrite == nil || device != self.device || elements != self.elements || channels.count != targets.count {
+            self = PendingIntent()
+            self.device = device
+            self.elements = elements
+            channels = basis.map(Channel.init)
         }
-        low = zip(low, targets).map { min($0, $1) }
-        high = zip(high, targets).map { max($0, $1) }
-        levels = targets
-        self.muted = muted
+        for index in targets.indices {
+            var channel = channels[index]
+            if !channel.unresolved { channel = Channel(basis[index]) }
+            if abs(targets[index] - channel.intended) > 1e-9 {
+                channel.history.append(targets[index])
+                channel.intended = targets[index]
+                channel.unresolved = true
+            }
+            channels[index] = channel
+        }
+        if let mutedTo {
+            var state = mute.flatMap { $0.unresolved ? $0 : nil } ?? Mute(mutedFrom ?? mutedTo)
+            if mutedTo != state.intended {
+                state.history.append(mutedTo)
+                state.intended = mutedTo
+                state.unresolved = true
+            }
+            mute = state
+        } else {
+            mute = nil
+        }
         lastWrite = now
     }
 

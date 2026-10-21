@@ -15,8 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var nowPlaying = NowPlayingSource(artwork: artwork)
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
-    private let volume = VolumeSource()
-    private let brightness = BrightnessSource()
+    /// What the volume and brightness listeners observe, for the key tap's pending writes.
+    private let keyObservations = ObservationInbox()
+    private lazy var volume = VolumeSource(observations: keyObservations)
+    private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource()
     private let drives = DriveSource()
@@ -136,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
         tap.brightnessPasses = brightness.keyPasses
+        tap.observations = keyObservations
         // What the tap's thread needs, as the main thread knows it, so it never asks the island
         // or looks up the output device. Switching a HUD off stops its source, which then reports
         // no output or display, so those keys are macOS's.
