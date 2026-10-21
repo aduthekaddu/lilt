@@ -149,6 +149,7 @@ final class VolumeSource: ActivitySource {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
               id != kAudioObjectUnknown else { return }
         device = id
+        refreshControls()
         lastLevel = readVolume()
         lastMuted = readMute()
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
@@ -173,9 +174,11 @@ final class VolumeSource: ActivitySource {
         }
         listenedAddresses.removeAll()
         device = AudioObjectID(kAudioObjectUnknown)
+        controls = Controls()
     }
 
     private func volumeChanged() {
+        refreshControls()
         guard let level = readVolume() else { return }
         let muted = readMute() ?? false
         defer {
@@ -189,77 +192,109 @@ final class VolumeSource: ActivitySource {
 
     // MARK: - Keys (when Lilt replaces the system HUD)
 
+    /// What the default output lets Lilt change. Read when the device is attached and whenever
+    /// it reports a change, so the key tap can decide without asking Core Audio.
+    private struct Controls {
+        /// The master (element 0) volume is settable.
+        var master = false
+        /// Settable channels, used only without a master control.
+        var channels: [AudioObjectPropertyElement] = []
+        var mute = false
+
+        var volume: Bool { master || !channels.isEmpty }
+    }
+
+    private var controls = Controls()
     private var stretches = 0
 
-    /// Whether the default output can take this key: a settable volume, or a settable mute.
-    func handles(_ key: MediaKey) -> Bool {
+    /// Whether the default output can take this key: a settable volume for up and down, a
+    /// settable mute for mute. Cached state only; called from the key tap's callback.
+    func canTake(_ key: MediaKey) -> Bool {
         guard key.isVolume, device != kAudioObjectUnknown else { return false }
-        return key == .mute ? muteAddress() != nil : !volumeAddresses().isEmpty
+        return key == .mute ? controls.mute : controls.volume
     }
 
-    /// Applies a volume key as macOS would and shows the HUD.
-    func press(_ key: MediaKey, steps: Int) {
-        guard handles(key), let level = readVolume() else { return }
-        let muted = readMute() ?? false
-        let change = LevelChange.press(key, level: Double(level), isMuted: muted, steps: steps)
-        if change.level != Double(level) { writeVolume(Float(change.level)) }
-        if change.isMuted != muted { writeMute(change.isMuted) }
-        // The listener will report this change too; it is already shown.
-        lastLevel = readVolume() ?? Float(change.level)
-        lastMuted = change.isMuted
-        stretches += change.stretch == nil ? 0 : 1
-        host?.hud(HUDState(kind: .volume, level: change.level, isMuted: change.isMuted, target: deviceName(),
-                           stretch: change.stretch.map { HUDStretch(direction: $0, serial: stretches) }))
-    }
-
-    /// The main element if its volume is settable, otherwise each settable channel.
-    private func volumeAddresses() -> [AudioObjectPropertyAddress] {
-        var addresses: [AudioObjectPropertyAddress] = []
-        for element in [kAudioObjectPropertyElementMain, 1, 2] {
-            var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
-                                                      mScope: kAudioDevicePropertyScopeOutput, mElement: element)
-            var settable: DarwinBoolean = false
-            guard AudioObjectHasProperty(device, &property),
-                  AudioObjectIsPropertySettable(device, &property, &settable) == noErr, settable.boolValue else { continue }
-            if element == kAudioObjectPropertyElementMain { return [property] }
-            addresses.append(property)
+    private func refreshControls() {
+        var next = Controls()
+        if device != kAudioObjectUnknown {
+            next.master = isSettable(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain)
+            if !next.master { next.channels = [1, 2].filter { isSettable(kAudioDevicePropertyVolumeScalar, $0) } }
+            next.mute = isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain)
         }
-        return addresses
+        controls = next
     }
 
-    private func muteAddress() -> AudioObjectPropertyAddress? {
+    /// Applies a volume key as macOS would and shows the HUD. False if nothing changed, so the
+    /// key goes back to the system.
+    func press(_ key: MediaKey, steps: Int) -> Bool {
+        guard canTake(key) else { return false }
+        let muted = readMute()
+        if key == .mute {
+            // Mute needs no volume control: toggle it and show whatever level can be read.
+            guard let muted, writeMute(!muted) else { return false }
+            lastMuted = !muted
+            showHUD(level: readVolume().map(Double.init) ?? Double(lastLevel ?? 0), muted: !muted, stretch: nil)
+            return true
+        }
+        // The master alone, or each channel from its own value so their balance holds.
+        let elements = controls.master ? [kAudioObjectPropertyElementMain] : controls.channels
+        let readings = elements.compactMap { element in readScalar(element).map { (element, $0) } }
+        guard !readings.isEmpty else { return false }
+        let change = LevelChange.press(key, levels: readings.map { Double($0.1) }, isMuted: muted ?? false, steps: steps)
+        var changed = false
+        for ((element, old), new) in zip(readings, change.levels) where abs(new - Double(old)) > 1e-6 {
+            if writeScalar(element, Float(new)) { changed = true }
+        }
+        let unmuted = muted == true && !change.isMuted && controls.mute && writeMute(false)
+        guard changed || unmuted || change.stretch != nil else { return false }
+        // The listener will report this change too; it is already shown.
+        lastLevel = readVolume()
+        lastMuted = muted == true && !unmuted
+        showHUD(level: lastLevel.map(Double.init) ?? change.level, muted: lastMuted ?? false,
+                stretch: changed || unmuted ? nil : change.stretch)
+        return true
+    }
+
+    private func showHUD(level: Double, muted: Bool, stretch: LevelDirection?) {
+        if stretch != nil { stretches += 1 }
+        host?.hud(HUDState(kind: .volume, level: level, isMuted: muted, target: deviceName(),
+                           stretch: stretch.map { HUDStretch(direction: $0, serial: stretches) }))
+    }
+
+    private func isSettable(_ selector: AudioObjectPropertySelector, _ element: AudioObjectPropertyElement) -> Bool {
+        var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+        var settable: DarwinBoolean = false
+        return AudioObjectHasProperty(device, &property)
+            && AudioObjectIsPropertySettable(device, &property, &settable) == noErr && settable.boolValue
+    }
+
+    private func readScalar(_ element: AudioObjectPropertyElement) -> Float? {
+        var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectHasProperty(device, &property),
+              AudioObjectGetPropertyData(device, &property, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    private func writeScalar(_ element: AudioObjectPropertyElement, _ level: Float) -> Bool {
+        var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+        var value = Float32(level)
+        return AudioObjectSetPropertyData(device, &property, 0, nil, UInt32(MemoryLayout<Float32>.size), &value) == noErr
+    }
+
+    private func writeMute(_ muted: Bool) -> Bool {
         var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
                                                   mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
-        var settable: DarwinBoolean = false
-        guard AudioObjectHasProperty(device, &property),
-              AudioObjectIsPropertySettable(device, &property, &settable) == noErr, settable.boolValue else { return nil }
-        return property
-    }
-
-    private func writeVolume(_ level: Float) {
-        for var property in volumeAddresses() {
-            var value = Float32(level)
-            AudioObjectSetPropertyData(device, &property, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
-        }
-    }
-
-    private func writeMute(_ muted: Bool) {
-        guard var property = muteAddress() else { return }
         var value: UInt32 = muted ? 1 : 0
-        AudioObjectSetPropertyData(device, &property, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+        return AudioObjectSetPropertyData(device, &property, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 
+    /// The master volume, or without one the loudest channel (as the HUD shows it).
     private func readVolume() -> Float? {
-        for element in [kAudioObjectPropertyElementMain, 1] {
-            var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
-                                                      mScope: kAudioDevicePropertyScopeOutput, mElement: element)
-            var value: Float32 = 0
-            var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioObjectHasProperty(device, &property), AudioObjectGetPropertyData(device, &property, 0, nil, &size, &value) == noErr {
-                return value
-            }
-        }
-        return nil
+        readScalar(kAudioObjectPropertyElementMain) ?? [1, 2].compactMap(readScalar).max()
     }
 
     private func readMute() -> Bool? {
@@ -358,6 +393,9 @@ final class FullscreenWatcher {
     }
 }
 
+/// `kCGAnyInputEventType`, which Swift does not import.
+private let anyInputEventType = CGEventType(rawValue: ~0)!
+
 /// Shows the brightness HUD when the user changes the built-in display's brightness, through
 /// DisplayServices' change notifications, and applies brightness keys when Lilt replaces the
 /// system HUD. If the private symbols are missing it does nothing.
@@ -374,14 +412,17 @@ final class BrightnessSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         display = Self.builtInDisplay() ?? CGMainDisplayID()
+        refreshAvailability()
         guard let symbol = dlsym(Self.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
         let register = unsafeBitCast(symbol, to: Register.self)
         let observer = UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
         registered = register(display, observer, { _, observer, _, _, userInfo in
             guard let observer else { return }
+            // Sampled here, not on the main thread: a delay on the way must not age a real press.
+            let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
             let value = (userInfo as NSDictionary?)?["value"] as? Float
             let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { source.changed(value) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { source.changed(value, inputAge: inputAge) } }
         }) == 0
     }
 
@@ -391,19 +432,15 @@ final class BrightnessSource: ActivitySource {
         registered = false
     }
 
-    private func changed(_ value: Float?) {
+    private func changed(_ value: Float?, inputAge: TimeInterval) {
         guard let value else { return }
         defer { lastValue = value }
         if let lastValue, abs(lastValue - value) < 0.001 { return }
         // Automatic changes (ambient light, dimming before sleep, the ramp after unlock) come
         // with no input; only a change right after input is the user's.
-        let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: Self.anyInput)
-        guard ObservedBrightness.showsHUD(secondsSinceInput: idle) else { return }
+        guard ObservedBrightness.showsHUD(inputAgeAtChange: inputAge) else { return }
         host?.hud(HUDState(kind: .brightness, level: Double(value)))
     }
-
-    /// `kCGAnyInputEventType`, which Swift does not import.
-    private static let anyInput = CGEventType(rawValue: ~0)!
 
     // MARK: - Keys (when Lilt replaces the system HUD)
 
@@ -412,27 +449,37 @@ final class BrightnessSource: ActivitySource {
     private static let getBrightness = dlsym(handle, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: GetBrightness.self) }
     private static let setBrightness = dlsym(handle, "DisplayServicesSetBrightness").map { unsafeBitCast($0, to: SetBrightness.self) }
     private var stretches = 0
+    /// A built-in display is online and DisplayServices can read and set its brightness. Read on
+    /// start and when displays change, so the key tap can decide without asking.
+    private var isAvailable = false
 
-    /// Whether a built-in display is online and DisplayServices can set its brightness.
-    func handles(_ key: MediaKey) -> Bool {
-        !key.isVolume && Self.getBrightness != nil && Self.setBrightness != nil && Self.builtInDisplay() != nil
+    func refreshAvailability() {
+        isAvailable = Self.getBrightness != nil && Self.setBrightness != nil && Self.builtInDisplay() != nil
     }
 
-    /// Applies a brightness key to the built-in display and shows the HUD.
-    func press(_ key: MediaKey, steps: Int) {
+    /// Cached state only; called from the key tap's callback.
+    func canTake(_ key: MediaKey) -> Bool {
+        !key.isVolume && isAvailable
+    }
+
+    /// Applies a brightness key to the built-in display and shows the HUD. False if nothing
+    /// changed, so the key goes back to the system.
+    func press(_ key: MediaKey, steps: Int) -> Bool {
         guard !key.isVolume, let get = Self.getBrightness, let set = Self.setBrightness,
-              let display = Self.builtInDisplay() else { return }
+              let display = Self.builtInDisplay() else { return false }
         var current: Float = 0
-        guard get(display, &current) == 0 else { return }
+        guard get(display, &current) == 0 else { return false }
         let change = LevelChange.press(key, level: Double(current), isMuted: false, steps: steps)
         if change.stretch == nil {
-            guard set(display, Float(change.level)) == 0 else { return }
+            guard set(display, Float(change.level)) == 0 else { return false }
             // DisplayServices will report this change too; it is already shown.
             lastValue = Float(change.level)
+        } else {
+            stretches += 1
         }
-        stretches += change.stretch == nil ? 0 : 1
         host?.hud(HUDState(kind: .brightness, level: change.level,
                            stretch: change.stretch.map { HUDStretch(direction: $0, serial: stretches) }))
+        return true
     }
 
     private static func builtInDisplay() -> CGDirectDisplayID? {

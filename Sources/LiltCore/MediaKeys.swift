@@ -52,38 +52,85 @@ public struct MediaKeyPress: Equatable, Sendable {
     }
 }
 
-/// Keeps each press whole: once Lilt takes a key down it takes that press's repeats and its
-/// key up too, and once it lets a key down through it lets the rest of the press through, so
-/// the system never sees half a press.
+/// Modifier keys held with a media key.
+public struct MediaKeyModifiers: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let shift = MediaKeyModifiers(rawValue: 1 << 0)
+    public static let option = MediaKeyModifiers(rawValue: 1 << 1)
+    public static let control = MediaKeyModifiers(rawValue: 1 << 2)
+    public static let command = MediaKeyModifiers(rawValue: 1 << 3)
+
+    /// Presses macOS gives another meaning, which stay the system's: Option alone opens Sound or
+    /// Displays settings, Control with the brightness keys adjusts an external display, and
+    /// Command with brightness down toggles mirroring. Any Control or Command press passes.
+    public var isSystemShortcut: Bool {
+        contains(.control) || contains(.command) || (contains(.option) && !contains(.shift))
+    }
+
+    /// Sixteenths, or sixty-fourths with Shift and Option held.
+    public var steps: Int {
+        contains(.shift) && contains(.option) ? LevelStep.fine : LevelStep.coarse
+    }
+}
+
+/// Keeps each press whole, so a key always does what macOS would have done, by Lilt or by the
+/// system. Lilt takes a new press only when it can apply the key and show its HUD; it keeps a
+/// taken press (its repeats and key up) only while that stays true, and gives the rest of the
+/// press to the system as soon as it does not. A press is numbered when taken, so a change that
+/// fails later can hand the press back: its queued events are re-posted to the system.
 public struct MediaKeyClaims: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Consume the event and change the level.
-        case apply
+        case apply(press: Int)
         /// Consume the event and change nothing (a key up).
-        case consume
+        case consume(press: Int)
         /// Leave the event to the system.
         case pass
     }
 
-    private var claimed: Set<MediaKey> = []
+    private var claimed: [MediaKey: Int] = [:]
+    private var returned: Set<Int> = []
+    private var lastPress = 0
+    /// Returned presses remembered until their key up drains; a key up that never comes
+    /// cannot grow the set past this.
+    static let returnedLimit = 16
 
     public init() {}
 
-    /// `canTake` matters only for a new press: whether Lilt can change this level and show its HUD now.
-    public mutating func decide(_ press: MediaKeyPress, canTake: Bool) -> Decision {
-        switch (press.isDown, press.isRepeat) {
-        case (true, false):
-            if canTake {
-                claimed.insert(press.key)
-                return .apply
-            }
-            claimed.remove(press.key)
-            return .pass
-        case (true, true):
-            return claimed.contains(press.key) ? .apply : .pass
-        case (false, _):
-            return claimed.remove(press.key) != nil ? .consume : .pass
+    /// `eligible`: whether Lilt can apply this key and show its HUD now, asked of every event.
+    public mutating func decide(_ press: MediaKeyPress, modifiers: MediaKeyModifiers, eligible: Bool) -> Decision {
+        if press.isDown, !press.isRepeat {
+            claimed[press.key] = nil
+            guard eligible, !modifiers.isSystemShortcut else { return .pass }
+            lastPress += 1
+            claimed[press.key] = lastPress
+            return .apply(press: lastPress)
         }
+        guard let serial = claimed[press.key] else { return .pass }
+        guard eligible else {
+            // The HUD can no longer show: the rest of this press is the system's.
+            claimed[press.key] = nil
+            return .pass
+        }
+        if press.isDown { return .apply(press: serial) }
+        claimed[press.key] = nil
+        return .consume(press: serial)
+    }
+
+    /// A change for `press` failed: its later events pass, and those already taken are re-posted.
+    public mutating func handBack(_ press: Int) {
+        if let key = claimed.first(where: { $0.value == press })?.key { claimed[key] = nil }
+        returned.insert(press)
+        while returned.count > Self.returnedLimit, let oldest = returned.min() { returned.remove(oldest) }
+    }
+
+    public func isReturned(_ press: Int) -> Bool { returned.contains(press) }
+
+    /// The press's key up has been handled; nothing more of it is queued.
+    public mutating func settle(_ press: Int) {
+        returned.remove(press)
     }
 }
 
@@ -97,16 +144,6 @@ public enum LevelStep {
     public static let coarse = 16
     public static let fine = 64
 
-    public static func steps(shift: Bool, option: Bool) -> Int {
-        shift && option ? fine : coarse
-    }
-
-    /// Option alone with a volume or brightness key opens Sound or Displays settings in macOS;
-    /// that press stays the system's.
-    public static func isSystemShortcut(shift: Bool, option: Bool) -> Bool {
-        option && !shift
-    }
-
     /// The next boundary in `direction`. From an off-step value (set by a slider or another app)
     /// the first press goes to the nearest boundary that way, as macOS does: 0.30 goes up to
     /// 5/16 and down to 4/16. Values within a hair of a boundary count as on it.
@@ -117,28 +154,50 @@ public enum LevelStep {
         let target = direction == .up ? position.rounded(.down) + 1 : position.rounded(.up) - 1
         return min(count, max(0, target)) / count
     }
+
+    /// Steps channels that have no master control together, keeping their balance: the loudest
+    /// moves to its next boundary and every other channel moves by the same amount from its own
+    /// value, clamped to 0 to 1. A single level steps as `next(from:_:steps:)`.
+    public static func next(channels: [Double], _ direction: LevelDirection, steps: Int) -> [Double] {
+        let levels = channels.map { min(1, max(0, $0)) }
+        guard let loudest = levels.max() else { return [] }
+        let delta = next(from: loudest, direction, steps: steps) - loudest
+        return levels.map { min(1, max(0, $0 + delta)) }
+    }
 }
 
 /// What a press does to a level and its mute. When it changes nothing because the level is
 /// already at the limit it pressed against, the HUD stretches that way instead.
 public struct LevelChange: Equatable, Sendable {
-    public var level: Double
+    /// One value per control: the master alone, or each channel.
+    public var levels: [Double]
     public var isMuted: Bool
     public var stretch: LevelDirection?
 
-    public init(level: Double, isMuted: Bool, stretch: LevelDirection? = nil) {
-        self.level = level
+    /// What the HUD shows: the loudest channel.
+    public var level: Double { levels.max() ?? 0 }
+
+    public init(levels: [Double], isMuted: Bool, stretch: LevelDirection? = nil) {
+        self.levels = levels
         self.isMuted = isMuted
         self.stretch = stretch
     }
 
-    /// Mute toggles and keeps the level. Up and down step the level and unmute, so a press
+    public init(level: Double, isMuted: Bool, stretch: LevelDirection? = nil) {
+        self.init(levels: [level], isMuted: isMuted, stretch: stretch)
+    }
+
+    /// Mute toggles and keeps the levels. Up and down step the levels and unmute, so a press
     /// against the limit while muted still makes a change (unmuting) and does not stretch.
+    public static func press(_ key: MediaKey, levels: [Double], isMuted: Bool, steps: Int) -> LevelChange {
+        guard let direction = key.direction else { return LevelChange(levels: levels, isMuted: !isMuted) }
+        let next = LevelStep.next(channels: levels, direction, steps: steps)
+        let unchanged = zip(next, levels).allSatisfy { abs($0 - $1) < 1e-6 }
+        return LevelChange(levels: next, isMuted: false, stretch: unchanged && !isMuted ? direction : nil)
+    }
+
     public static func press(_ key: MediaKey, level: Double, isMuted: Bool, steps: Int) -> LevelChange {
-        guard let direction = key.direction else { return LevelChange(level: level, isMuted: !isMuted) }
-        let next = LevelStep.next(from: level, direction, steps: steps)
-        let atLimit = abs(next - level) < 1e-6 && !isMuted
-        return LevelChange(level: next, isMuted: false, stretch: atLimit ? direction : nil)
+        press(key, levels: [level], isMuted: isMuted, steps: steps)
     }
 }
 
@@ -164,12 +223,14 @@ public struct HUDStretch: Equatable, Sendable {
 
 /// When an observed brightness change may show the HUD. DisplayServices reports every change,
 /// including automatic ones (ambient light, dimming before sleep, the ramp back after unlock),
-/// so only a change within a second of user input counts as the user's.
+/// so only a change within a second of user input counts as the user's. The input age is
+/// sampled when DisplayServices reports the change, not when the main thread gets to it, so a
+/// delay on the way cannot cost a real press its HUD.
 public enum ObservedBrightness {
     public static let inputWindow: TimeInterval = 1
 
-    public static func showsHUD(secondsSinceInput: TimeInterval) -> Bool {
-        secondsSinceInput >= 0 && secondsSinceInput <= inputWindow
+    public static func showsHUD(inputAgeAtChange age: TimeInterval) -> Bool {
+        age >= 0 && age <= inputWindow
     }
 }
 

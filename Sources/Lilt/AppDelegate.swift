@@ -101,17 +101,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The opt-in key tap. While it runs, volume and brightness keys change the levels here and
-    /// only Lilt's HUD appears; a key Lilt cannot answer visibly (island open or hidden, no
-    /// adjustable output, no built-in display) goes to the system as before.
+    /// only Lilt's HUD appears. A key Lilt cannot answer visibly (island open or hidden, no
+    /// adjustable output, no built-in display, a system shortcut) goes to the system, and so
+    /// does one whose change fails.
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
-        tap.canTake = { [weak self] key in
+        // Asked inside the tap's callback: cached state only, no device queries.
+        tap.isEligible = { [weak self] key in
             guard let self, self.controller.model.showsHUD else { return false }
-            return key.isVolume ? self.volume.handles(key) : self.brightness.handles(key)
+            return key.isVolume ? self.volume.canTake(key) : self.brightness.canTake(key)
         }
+        // Runs on the main queue after the callback returned; false hands the key back.
         tap.apply = { [weak self] key, steps in
-            guard let self else { return }
-            if key.isVolume { self.volume.press(key, steps: steps) } else { self.brightness.press(key, steps: steps) }
+            guard let self else { return false }
+            return key.isVolume ? self.volume.press(key, steps: steps) : self.brightness.press(key, steps: steps)
         }
         hudReplacement.setWanted(preferences.replaceSystemHUD)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
@@ -197,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screensChanged() {
+        brightness.refreshAvailability()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return
