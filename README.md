@@ -6,7 +6,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 
 ## What it does
 
-- **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using six named springs. You can interrupt any transition mid-flight and it keeps its momentum. Content fades in 45 ms after the shape starts growing and fades out before it shrinks, so text never stretches.
+- **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using a handful of named springs. You can interrupt any transition mid-flight and it keeps its momentum. What you see in the small island (artwork, bars, a timer's ring and time, an activity's symbol) travels into its place in the large one on the same spring as the shape; everything else fades lightly, so the island is never empty or smeared mid-change. A new track's cover turns over to the next one.
 - **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once, ignores brief exits, and closes when you move away, swipe up, press Escape or click elsewhere.
 - **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover.
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.

@@ -1,4 +1,5 @@
 import AppKit
+import LiltCore
 import QuartzCore
 import SwiftUI
 
@@ -14,12 +15,37 @@ enum VisualizerMode: String, CaseIterable, Sendable {
 struct VisualizerBars: NSViewRepresentable {
     let isPlaying: Bool
     let color: Color
+    /// How the bars move to a new tint, so they change colour with the cover.
+    var tintEase: TintEase?
     @Environment(\.visualizerMode) private var mode
 
     func makeNSView(context: Context) -> VisualizerView { VisualizerView() }
 
     func updateNSView(_ view: VisualizerView, context: Context) {
-        view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode)
+        view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode, tintEase: tintEase)
+    }
+}
+
+enum TintEase: Equatable {
+    /// The same spring as the motion it accompanies.
+    case spring(SpringSpec)
+    case fade(TimeInterval)
+
+    func animation(keyPath: String) -> CABasicAnimation {
+        switch self {
+        case .spring(let spec):
+            let animation = CASpringAnimation(keyPath: keyPath)
+            animation.mass = 1
+            animation.stiffness = spec.angularFrequency * spec.angularFrequency
+            animation.damping = 2 * spec.dampingRatio * spec.angularFrequency
+            animation.duration = animation.settlingDuration
+            return animation
+        case .fade(let duration):
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            return animation
+        }
     }
 }
 
@@ -29,6 +55,7 @@ final class VisualizerView: NSView {
     private var bars: [CALayer] = []
     private var isPlaying = false
     private var color: NSColor = .white
+    private var hasColor = false
     private var mode: VisualizerMode = .ticked
     private var link: CADisplayLink?
     private static let durations: [CFTimeInterval] = [0.48, 0.37, 0.56, 0.42]
@@ -62,7 +89,8 @@ final class VisualizerView: NSView {
             bar.cornerRadius = width / 2
         }
         CATransaction.commit()
-        apply()
+        // The bars scale about their centres, so a new size (the island morphing around them)
+        // needs no new animations; restarting them every frame of a morph would stutter.
     }
 
     override func viewDidMoveToWindow() {
@@ -70,12 +98,31 @@ final class VisualizerView: NSView {
         apply()
     }
 
-    func update(isPlaying: Bool, color: NSColor, mode: VisualizerMode) {
-        guard isPlaying != self.isPlaying || color != self.color || mode != self.mode else { return }
+    func update(isPlaying: Bool, color: NSColor, mode: VisualizerMode, tintEase: TintEase?) {
+        if color != self.color {
+            self.color = color
+            recolor(ease: hasColor && window != nil ? tintEase : nil)
+        }
+        hasColor = true
+        guard isPlaying != self.isPlaying || mode != self.mode else { return }
         self.isPlaying = isPlaying
-        self.color = color
         self.mode = mode
         apply()
+    }
+
+    private func recolor(ease: TintEase?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for bar in bars {
+            let from = bar.presentation()?.backgroundColor ?? bar.backgroundColor
+            bar.backgroundColor = color.cgColor
+            guard let ease, let from else { continue }
+            let animation = ease.animation(keyPath: "backgroundColor")
+            animation.fromValue = from
+            animation.toValue = color.cgColor
+            bar.add(animation, forKey: "tint")
+        }
+        CATransaction.commit()
     }
 
     private var moving: Bool { isPlaying && window != nil && mode != .still }
@@ -85,7 +132,7 @@ final class VisualizerView: NSView {
         CATransaction.setDisableActions(true)
         for (i, bar) in bars.enumerated() {
             bar.backgroundColor = color.cgColor
-            bar.removeAllAnimations()
+            bar.removeAnimation(forKey: "dance")
             if moving, mode == .smooth {
                 bar.transform = CATransform3DIdentity
                 bar.add(Self.smoothAnimation(i), forKey: "dance")

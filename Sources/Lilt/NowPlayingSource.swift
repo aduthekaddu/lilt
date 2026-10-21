@@ -170,6 +170,7 @@ final class NowPlayingSource: ActivitySource {
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
         }
+        artwork.want(message["artworkId"] as? String, holdPrevious: current != nil)
         let playing = message["playing"] as? Bool ?? false
         // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
         func number(_ key: String, in range: ClosedRange<Double>) -> Double? {

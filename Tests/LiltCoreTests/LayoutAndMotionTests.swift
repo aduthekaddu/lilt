@@ -125,6 +125,35 @@ struct MotionTests {
         #expect(MotionSystem.token(from: .compact, to: .hud) == .hud)
         #expect(MotionSystem.token(from: .hud, to: .dormant) == .hud)
     }
+
+    /// Content without a counterpart must be well on its way in before the silhouette is 40 %
+    /// of the way to its new shape, and must leave quickly and only lightly blurred.
+    @Test func contentFadesKeepPaceWithTheSilhouette() {
+        for preset in MotionPreset.all {
+            let motion = MotionSystem(preset: preset)
+            let fade = motion.contentFade
+            #expect(fade.blur <= 3)
+            #expect(fade.exit <= 0.12)
+            #expect(fade.enter.overshoot == 0)
+            for token in [MotionToken.open, .close, .shift, .hud] {
+                let silhouette = motion.spring(token)
+                let fortyPercent = stride(from: 0.0, to: 1, by: 0.001).first { silhouette.value(at: $0) >= 0.4 }!
+                #expect(fade.enter.value(at: fortyPercent) > 0.25, "\(preset.name) \(token)")
+            }
+        }
+    }
+
+    @Test func reduceMotionFadesWithoutBlur() {
+        #expect(MotionSystem(reduceMotion: true).contentFade.blur == 0)
+    }
+
+    @Test func aCoverTurnsOverInAboutHalfASecondWithoutRocking() {
+        for preset in MotionPreset.all {
+            let flip = MotionSystem(preset: preset).spring(.flip)
+            #expect(flip.overshoot == 0)
+            #expect((0.35...0.55).contains(flip.settlingTime()))
+        }
+    }
 }
 
 @Suite("Now Playing and timers")

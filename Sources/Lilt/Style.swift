@@ -62,19 +62,60 @@ extension EnvironmentValues {
     }
 }
 
-/// Holds decoded artwork outside the model so activities stay small and comparable.
+/// Holds decoded artwork outside the model so activities stay small and comparable, and
+/// decides which cover is on screen while a new track's artwork loads (`ArtworkHold`).
 @MainActor @Observable
 final class ArtworkProvider {
     private(set) var images: [String: NSImage] = [:]
     private(set) var tints: [String: Color] = [:]
+    /// The cover the island draws: the current track's, or the previous one while it loads.
+    private(set) var face: ArtworkHold.Face = .placeholder
+    @ObservationIgnored private var hold = ArtworkHold()
+    @ObservationIgnored private var order: [String] = []
+    @ObservationIgnored private var expiry: DispatchWorkItem?
+    /// Enough for the cover on screen, the one replacing it and one more in flight.
+    private static let kept = 3
 
     func store(_ image: NSImage, for id: String) {
-        images = [id: image]
-        tints = [id: Self.tint(of: image)]
+        images[id] = image
+        tints[id] = Self.tint(of: image)
+        order.removeAll { $0 == id }
+        order.append(id)
+        let shown: String? = if case .artwork(let shownID) = face { shownID } else { nil }
+        while order.count > Self.kept, let old = order.first(where: { $0 != shown && $0 != hold.wanted }) {
+            order.removeAll { $0 == old }
+            images[old] = nil
+            tints[old] = nil
+        }
+        update { $0.arrived(id) }
+    }
+
+    /// The current track's artwork. `holdPrevious` is false for a new player, which should not
+    /// inherit the last session's cover.
+    func want(_ id: String?, holdPrevious: Bool) {
+        let available = id.map { images[$0] != nil } ?? false
+        update { $0.want(id, available: available, now: Date(), holdPrevious: holdPrevious) }
     }
 
     func image(_ id: String?) -> NSImage? { id.flatMap { images[$0] } }
     func tint(_ id: String?) -> Color? { id.flatMap { tints[$0] } }
+
+    func tint(of face: ArtworkHold.Face) -> Color? {
+        if case .artwork(let id) = face { tints[id] } else { nil }
+    }
+
+    private func update(_ change: (inout ArtworkHold) -> Void) {
+        change(&hold)
+        if face != hold.face { face = hold.face }
+        expiry?.cancel()
+        expiry = nil
+        guard let deadline = hold.deadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.update { $0.expire(now: Date()) } }
+        }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
+    }
 
     /// A vivid colour from the artwork for bars and progress: the average of the 8×8
     /// thumbnail, lifted in saturation and brightness so it reads on black.

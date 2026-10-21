@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
         if preferences.debugInterface {
+            controller.state.reportsMorphFrames = true
             let debug = DebugInterface(controller: controller, window: window)
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }

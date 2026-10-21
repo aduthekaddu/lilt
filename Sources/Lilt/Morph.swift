@@ -1,0 +1,405 @@
+import LiltCore
+import SwiftUI
+
+// How the island's content morphs between presentations.
+//
+// Elements that an activity shows in more than one presentation (its artwork, bars, ring,
+// remaining time or symbol) are drawn once, in `MorphLayer`, above the presentation's own
+// content. Each presentation marks where they belong with a `SharedSlot`, an invisible anchor
+// keyed by activity and role. When the presentation changes inside the controller's spring
+// transaction, the anchors move and every element follows on that spring, so the silhouette
+// and its content arrive together, and an interruption retargets from where they are.
+// Everything else fades lightly (`AnyTransition.islandFade`). Titles shown by both the peek and
+// the open island are two copies that travel together while they cross-fade (`morphTitle`).
+//
+// Anchors are made invisible with `opacity(0)`, never `hidden()`: a hidden view is not
+// registered as a matched-geometry source, so every element would lose its anchor.
+// Each drawn element also has a fixed frame from `MorphMetrics` and is drawn only while the
+// current presentation has laid out its anchor, so a missing match can misplace an element
+// slightly but never let it grow over the island.
+
+extension MorphMetrics {
+    static func frame(_ role: MorphRole, _ activity: Activity, _ stage: MorphStage) -> CGSize {
+        let size = size(role, template: activity.content.template, stage: stage)
+        return CGSize(width: size.width, height: size.height)
+    }
+
+    static func artworkRadius(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 13 : 5 }
+    static func ringLineWidth(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 5 : 2.5 }
+    static func ringGlyph(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 16 : 7 }
+    static func timerPointSize(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 30 : 13 }
+    static func symbolPointSize(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 18 : 14 }
+    static func batteryScale(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 1.9 : 1 }
+
+    static func timerFont(_ stage: MorphStage) -> Font {
+        .system(size: timerPointSize(stage), weight: .semibold, design: .rounded).monospacedDigit()
+    }
+}
+
+private struct MorphNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+private struct ReportsMorphFramesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The root view's namespace for shared elements. Without it, slots draw their elements in place.
+    var morphNamespace: Namespace.ID? {
+        get { self[MorphNamespaceKey.self] }
+        set { self[MorphNamespaceKey.self] = newValue }
+    }
+
+    /// Whether shared elements report where they are drawn (debug interface only).
+    var reportsMorphFrames: Bool {
+        get { self[ReportsMorphFramesKey.self] }
+        set { self[ReportsMorphFramesKey.self] = newValue }
+    }
+}
+
+/// The anchors the presentations on screen have laid out, including any on their way out.
+struct MorphAnchorsKey: PreferenceKey {
+    static let defaultValue: Set<MorphAnchor> = []
+    static func reduce(value: inout Set<MorphAnchor>, nextValue: () -> Set<MorphAnchor>) { value.formUnion(nextValue()) }
+}
+
+/// Where each shared element is drawn, in the panel's coordinates. Reported only for the debug interface.
+struct MorphFrame: Equatable {
+    let anchor: MorphAnchor
+    let frame: CGRect
+
+    var json: [String: Any] {
+        ["role": anchor.id.role.rawValue, "activity": anchor.id.activity.rawValue, "stage": anchor.stage.rawValue,
+         "x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
+    }
+}
+
+struct MorphFramesKey: PreferenceKey {
+    static let defaultValue: [MorphFrame] = []
+    static func reduce(value: inout [MorphFrame], nextValue: () -> [MorphFrame]) { value.append(contentsOf: nextValue()) }
+}
+
+// MARK: - Slots and the layer
+
+extension Presentation {
+    /// The activity in the wings, and whether it is peeking. Both are one view, so a peek grows
+    /// out of the wings instead of replacing them.
+    var wings: (activity: Activity, peeking: Bool)? {
+        switch self {
+        case .compact(let primary, _): (primary, false)
+        case .peek(let activity): (activity, true)
+        default: nil
+        }
+    }
+}
+
+/// Where a shared element sits in one presentation. With motion, the slot is an invisible
+/// anchor and the element is drawn in `MorphLayer`. With Reduce Motion nothing travels: the
+/// element is drawn here and fades with its presentation.
+struct SharedSlot: View {
+    let activity: Activity
+    let role: MorphRole
+    let stage: MorphStage
+    @Environment(\.morphNamespace) private var namespace
+    @Environment(\.islandMotion) private var motion
+    @Environment(\.reportsMorphFrames) private var reportsFrames
+
+    var body: some View {
+        if let namespace, motion?.reduceMotion != true {
+            let id = MorphID(activity: activity.id, role: role)
+            sizing.opacity(0)
+                .matchedGeometryEffect(id: id, in: namespace, properties: .position)
+                .preference(key: MorphAnchorsKey.self, value: [MorphAnchor(id, stage: stage)])
+                .accessibilityHidden(true)
+        } else {
+            sizing.opacity(0)
+                .overlay {
+                    SharedElement(activity: activity, role: role, stage: stage)
+                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(MorphID(activity: activity.id, role: role), stage: stage)) } }
+                }
+        }
+    }
+
+    /// The slot takes the element's own size: its fixed frame for artwork, bars and the ring, and
+    /// the natural size of the text or glyph otherwise, so the visible text lands where it was.
+    @ViewBuilder private var sizing: some View {
+        switch (role, activity.content) {
+        case (.remaining, .timer(let timer)):
+            TimerText(timer: timer, font: MorphMetrics.timerFont(stage)).fixedSize()
+        case (.symbol, .battery(let battery)) where stage == .compact:
+            BatteryGlyph(battery: battery)
+        case (.symbol, .generic(let generic)) where stage == .compact:
+            Image(systemName: generic.symbol).font(.system(size: MorphMetrics.symbolPointSize(stage), weight: .semibold))
+        default:
+            let size = MorphMetrics.frame(role, activity, stage)
+            Color.clear.frame(width: size.width, height: size.height)
+        }
+    }
+}
+
+/// Draws each shared element of the activity on screen once, centred on its slot. When the slot
+/// moves, the element follows in the same transaction, on the silhouette's spring. An element
+/// whose anchor the current presentation has not laid out is not drawn.
+struct MorphLayer: View {
+    let presentation: Presentation
+    let anchors: Set<MorphAnchor>
+    let motion: MotionSystem
+    @Environment(\.morphNamespace) private var namespace
+    @Environment(\.reportsMorphFrames) private var reportsFrames
+
+    var body: some View {
+        ZStack {
+            if let namespace, !motion.reduceMotion, let subject = presentation.morphSubject {
+                ForEach(presentation.morphElements(anchors: anchors), id: \.self) { id in
+                    SharedElement(activity: subject.activity, role: id.role, stage: subject.stage)
+                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
+                        .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: false)
+                        .accessibilityHidden(subject.stage != .expanded)
+                        // Without a counterpart (to or from a HUD, or another activity) it fades like the rest.
+                        .transition(.islandFade(motion))
+                }
+            }
+        }
+    }
+}
+
+/// Reads the frame an element is drawn at. Inside the matched-geometry effect, so it sees the matched position.
+private struct FrameReporter: View {
+    let anchor: MorphAnchor
+
+    var body: some View {
+        // The hosting view fills the panel, so global coordinates are the panel's, top-left origin.
+        GeometryReader { proxy in
+            Color.clear.preference(key: MorphFramesKey.self, value: [MorphFrame(anchor: anchor, frame: proxy.frame(in: .global))])
+        }
+    }
+}
+
+/// A shared element in the style of `stage`, in a fixed frame from `MorphMetrics`. A change of
+/// stage restyles it (size, radius, scale, colour) in the same transaction that moves it, so it
+/// arrives in its new form.
+struct SharedElement: View {
+    let activity: Activity
+    let role: MorphRole
+    let stage: MorphStage
+    @Environment(\.artwork) private var artwork
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let size = MorphMetrics.frame(role, activity, stage)
+        element.frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder private var element: some View {
+        switch (role, activity.content) {
+        case (.artwork, .nowPlaying):
+            let expanded = stage == .expanded
+            CoverArt(radius: MorphMetrics.artworkRadius(stage))
+                .shadow(color: tint.opacity(expanded ? 0.35 : 0), radius: expanded ? 10 : 0, y: expanded ? 3 : 0)
+        case (.bars, .nowPlaying(let content)):
+            VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: tintEase)
+        case (.ring, .timer(let timer)):
+            TimerRing(timer: timer, stage: stage)
+        case (.remaining, .timer(let timer)):
+            TimerRemaining(timer: timer, stage: stage)
+        case (.symbol, .battery(let battery)):
+            BatteryGlyph(battery: battery)
+                .frame(width: MorphMetrics.size(.symbol, template: .battery, stage: .compact).width,
+                       height: MorphMetrics.size(.symbol, template: .battery, stage: .compact).height)
+                .scaleEffect(MorphMetrics.batteryScale(stage))
+        case (.symbol, .generic(let generic)):
+            // Drawn at the open island's size and scaled, so it grows instead of jumping between point sizes.
+            Image(systemName: generic.symbol)
+                .font(.system(size: MorphMetrics.symbolPointSize(.expanded), weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(LiltStyle.accent(generic.accent))
+                .fixedSize()
+                .scaleEffect(MorphMetrics.symbolPointSize(stage) / MorphMetrics.symbolPointSize(.expanded))
+        default:
+            EmptyView()
+        }
+    }
+
+    private var tint: Color { artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
+
+    /// The bars take the new cover's tint on the same clock as the cover turning over.
+    private var tintEase: TintEase {
+        let motion = motion ?? MotionSystem()
+        return motion.reduceMotion ? .fade(MotionSystem.artworkCrossFade) : .spring(motion.spring(.flip))
+    }
+}
+
+private struct TimerRing: View {
+    let timer: TimerContent
+    let stage: MorphStage
+
+    var body: some View {
+        let glyph = MorphMetrics.ringGlyph(.expanded)
+        // Ticks once a second, and only while a running timer is on screen.
+        TimelineView(.periodic(from: .now, by: timer.isFinished || timer.pausedRemaining != nil ? 3600 : 1)) { context in
+            ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: MorphMetrics.ringLineWidth(stage))
+        }
+        .overlay(
+            Image(systemName: timer.isFinished ? "checkmark" : "timer")
+                .font(.system(size: glyph, weight: .bold))
+                .foregroundStyle(LiltStyle.timer)
+                .fixedSize()
+                .scaleEffect(MorphMetrics.ringGlyph(stage) / glyph)
+        )
+    }
+}
+
+/// The time left, drawn at the open island's size and scaled, so it grows smoothly. Its colour
+/// cross-fades between the wings' orange and the open island's white.
+private struct TimerRemaining: View {
+    let timer: TimerContent
+    let stage: MorphStage
+
+    var body: some View {
+        let expanded = stage == .expanded
+        let font = MorphMetrics.timerFont(.expanded)
+        ZStack {
+            TimerText(timer: timer, font: font).foregroundStyle(LiltStyle.timer).opacity(expanded ? 0 : 1)
+            TimerText(timer: timer, font: font).foregroundStyle(LiltStyle.primary).opacity(expanded ? 1 : 0)
+        }
+        // Laid out at full size so the scaled text is never truncated by its smaller frame.
+        .fixedSize()
+        .scaleEffect(MorphMetrics.timerPointSize(stage) / MorphMetrics.timerPointSize(.expanded))
+    }
+}
+
+// MARK: - Fades and titles
+
+private struct LightFade: ViewModifier {
+    let blur: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content.blur(radius: blur).opacity(opacity)
+    }
+}
+
+extension AnyTransition {
+    /// Content with no counterpart in the next presentation: it fades in as the silhouette starts
+    /// moving and out ahead of a collapse, a little blurred (not at all with Reduce Motion). It is
+    /// never scaled or moved, so it cannot smear.
+    @MainActor static func islandFade(_ motion: MotionSystem) -> AnyTransition {
+        let fade = motion.contentFade
+        let hidden = LightFade(blur: fade.blur, opacity: 0)
+        let shown = LightFade(blur: 0, opacity: 1)
+        let insertion = AnyTransition.modifier(active: hidden, identity: shown)
+            .animation(.spring(response: fade.enter.response, dampingFraction: fade.enter.dampingRatio))
+        let removal = AnyTransition.modifier(active: hidden, identity: shown)
+            .animation(.easeOut(duration: fade.exit))
+        return .asymmetric(insertion: insertion, removal: removal)
+    }
+}
+
+extension View {
+    /// Marks an activity's title. Where the peek and the open island both show it, the two
+    /// copies travel between their places while they cross-fade. They are aligned at their
+    /// leading edges, so a new title replacing an old one in the same place does not slide.
+    func morphTitle(_ activity: Activity) -> some View {
+        modifier(MorphTitle(activity: activity))
+    }
+}
+
+private struct MorphTitle: ViewModifier {
+    let activity: Activity
+    @Environment(\.morphNamespace) private var namespace
+    @Environment(\.islandMotion) private var motion
+
+    func body(content: Content) -> some View {
+        if let namespace, motion?.reduceMotion != true, MorphRole.titleTravels(for: activity.content.template) {
+            content.matchedGeometryEffect(id: MorphID(activity: activity.id, role: .title), in: namespace,
+                                          properties: .position, anchor: .leading)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Artwork
+
+/// The cover on screen. A new track's cover turns over about the vertical axis on the `flip`
+/// spring. Changes to or from the placeholder, and every change with Reduce Motion, cross-fade.
+struct CoverArt: View {
+    let radius: CGFloat
+    @Environment(\.artwork) private var artwork
+    @Environment(\.islandMotion) private var motion
+    @LocalState private var turn: CoverTurn?
+
+    var body: some View {
+        let face = artwork?.face ?? .placeholder
+        let shown = turn ?? CoverTurn(resting: face)
+        CoverTurnView(angle: shown.angle, radius: radius, turn: shown)
+            .onChange(of: face) { old, new in advance(from: old, to: new) }
+    }
+
+    private func advance(from old: ArtworkHold.Face, to new: ArtworkHold.Face) {
+        let motion = motion ?? MotionSystem()
+        let flip = motion.spring(.flip)
+        let now = Date()
+        var next = turn ?? CoverTurn(resting: old)
+        let fading = motion.reduceMotion || !old.isArtwork || !new.isArtwork
+        next.turn(to: new, fading: fading, from: next.onScreenAngle(at: now, spring: flip), at: now)
+        let animation: Animation = fading
+            ? .easeInOut(duration: MotionSystem.artworkCrossFade)
+            : .spring(response: flip.response, dampingFraction: flip.dampingRatio)
+        withAnimation(animation) { turn = next }
+    }
+}
+
+/// Draws the cover at any point of a turn: the old face turns away to edge-on, then the new one
+/// turns in from the other edge. When fading, the new face fades in over the old one instead.
+private struct CoverTurnView: View, Animatable {
+    var angle: Double
+    var radius: CGFloat
+    let turn: CoverTurn
+
+    var animatableData: AnimatablePair<Double, CGFloat> {
+        get { AnimatablePair(angle, radius) }
+        set {
+            angle = newValue.first
+            radius = newValue.second
+        }
+    }
+
+    var body: some View {
+        let (from, to, t) = turn.faces(at: angle)
+        let fades = turn.fades
+        let turnedIn = !fades && t >= 0.5
+        ZStack {
+            card(turnedIn ? to : from)
+                .rotation3DEffect(.degrees(fades ? 0 : (turnedIn ? t - 1 : t) * 180), axis: (x: 0, y: 1, z: 0))
+            card(to).opacity(fades ? t : 0)
+        }
+    }
+
+    private func card(_ face: ArtworkHold.Face) -> some View {
+        CoverFace(face: face)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+private struct CoverFace: View {
+    let face: ArtworkHold.Face
+    @Environment(\.artwork) private var artwork
+
+    var body: some View {
+        if case .artwork(let id) = face, let image = artwork?.image(id) {
+            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+        } else {
+            GeometryReader { proxy in
+                ZStack {
+                    LinearGradient(colors: [Color(white: 0.28), Color(white: 0.16)], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "music.note")
+                        .font(.system(size: proxy.size.width * 0.45, weight: .semibold))
+                        .foregroundStyle(LiltStyle.secondary)
+                }
+            }
+        }
+    }
+}

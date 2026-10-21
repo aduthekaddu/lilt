@@ -55,6 +55,19 @@ public struct SpringSpec: Equatable, Sendable, Codable {
 /// makes separate surfaces feel like one object.
 public enum MotionToken: String, Sendable, CaseIterable {
     case open, close, shift, hud, content, micro
+    /// A cover turning over to the next track's artwork, and the bars easing to its tint.
+    case flip
+}
+
+/// How content with no counterpart in the next presentation enters and leaves. Elements
+/// that exist in both travel on the silhouette's spring instead.
+public struct ContentFade: Equatable, Sendable {
+    /// Blur, in points, at the start of an entrance and the end of an exit.
+    public var blur: Double
+    /// Entering content settles its opacity and blur on this spring, starting with the silhouette.
+    public var enter: SpringSpec
+    /// Leaving content eases out over this long, so it is gone before a collapse reaches it.
+    public var exit: Double
 }
 
 public struct MotionPreset: Equatable, Sendable, Codable {
@@ -93,7 +106,18 @@ public struct MotionSystem: Equatable, Sendable {
         case .hud: SpringSpec(response: 0.30, dampingRatio: 0.78)
         case .content: SpringSpec(response: 0.28, dampingRatio: 1.0)
         case .micro: SpringSpec(response: 0.22, dampingRatio: 0.72)
+        case .flip: SpringSpec(response: 0.45, dampingRatio: 1.0)
         }
+    }
+
+    /// Longest a track change keeps the previous cover on screen while its own artwork loads.
+    public static let artworkWait: TimeInterval = 1
+    /// Cover changes that do not turn over (Reduce Motion, or to or from the placeholder)
+    /// cross-fade over this long.
+    public static let artworkCrossFade: TimeInterval = 0.25
+
+    public var contentFade: ContentFade {
+        ContentFade(blur: reduceMotion ? 0 : 3, enter: spring(.content), exit: 0.12)
     }
 
     public func spring(_ token: MotionToken) -> SpringSpec {
@@ -102,9 +126,11 @@ public struct MotionSystem: Equatable, Sendable {
             return SpringSpec(response: min(base.response, 0.25), dampingRatio: 1)
         }
         // Closing and content never bounce, whatever the preset: a collapse that wobbles reads as a glitch.
+        // Nor does a cover turning over, which would show its edge rocking back and forth.
         let floor = (token == .close || token == .content) ? 0.92 : 0.5
         let damping = min(1.2, max(floor, base.dampingRatio + preset.dampingOffset))
-        return SpringSpec(response: base.response * preset.responseScale, dampingRatio: token == .content ? 1 : damping)
+        let critical = token == .content || token == .flip
+        return SpringSpec(response: base.response * preset.responseScale, dampingRatio: critical ? 1 : damping)
     }
 
     /// The spring for a change of presentation. Growing uses `open`, shrinking `close`,

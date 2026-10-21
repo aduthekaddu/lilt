@@ -20,7 +20,7 @@ struct ExpandedView: View {
                     switch activity.content {
                     case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                     case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
-                    case .battery(let battery): BatteryExpanded(battery: battery)
+                    case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                     case .generic(let generic): GenericExpanded(activity: activity, content: generic)
                     case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
                     }
@@ -188,14 +188,11 @@ struct GenericExpanded: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: content.symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(LiltStyle.accent(content.accent))
-                    .frame(width: 40, height: 40)
+                SharedSlot(activity: activity, role: .symbol, stage: .expanded)
                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                        .morphTitle(activity)
                     if let subtitle = content.subtitle {
                         Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
                     }
@@ -241,15 +238,9 @@ struct TimerExpanded: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: 5)
-                    .frame(width: 52, height: 52)
-                    .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 16, weight: .bold)).foregroundStyle(LiltStyle.timer))
-            }
+            SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
-                TimerText(timer: timer)
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    .foregroundStyle(LiltStyle.primary)
+                SharedSlot(activity: activity, role: .remaining, stage: .expanded)
                 Text(timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(LiltStyle.secondary)
@@ -272,11 +263,12 @@ struct TimerExpanded: View {
 }
 
 struct BatteryExpanded: View {
+    let activity: Activity
     let battery: BatteryContent
 
     var body: some View {
         HStack(spacing: 16) {
-            BatteryGlyph(battery: battery).scaleEffect(1.9).frame(width: 52, height: 28)
+            SharedSlot(activity: activity, role: .symbol, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(Int((battery.level * 100).rounded()))%")
                     .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()

@@ -19,6 +19,10 @@ final class IslandViewState {
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
     var revision = 0
+    /// Whether the morph layer reports where it draws shared elements (debug interface only).
+    var reportsMorphFrames = false
+    /// The last frames the morph layer reported. Not observed: writing it never re-renders.
+    @ObservationIgnored var morphFrames: [MorphFrame] = []
 
     init(notch: NotchMetrics) {
         self.notch = notch
