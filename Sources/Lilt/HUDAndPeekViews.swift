@@ -4,42 +4,94 @@ import SwiftUI
 struct HUDView: View {
     let hud: HUDState
     let notch: NotchMetrics
-    @Environment(\.islandMotion) private var motion
-
-    private var symbol: String {
-        switch hud.kind {
-        case .volume:
-            if hud.isMuted || hud.level == 0 { return "speaker.slash.fill" }
-            return hud.level < 0.34 ? "speaker.wave.1.fill" : hud.level < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
-        case .brightness:
-            return hud.level < 0.5 ? "sun.min.fill" : "sun.max.fill"
-        case .keyboardBrightness:
-            return hud.level < 0.5 ? "light.min" : "light.max"
-        }
-    }
-
-    /// The level the bar shows: a muted volume shows an empty bar whatever its level.
-    private var shownLevel: Double { hud.isMuted ? 0 : hud.level }
-
-    /// What VoiceOver reads, matching the bar: "volume muted" rather than the level under the mute.
-    private var spokenValue: String {
-        hud.isMuted ? "\(hud.kind.rawValue) muted" : "\(hud.kind.rawValue) \(Int((shownLevel * 100).rounded())) percent"
-    }
 
     var body: some View {
         WingRow(notch: notch, wing: IslandLayout.hudWing) {
-            Image(systemName: symbol)
+            Image(systemName: hud.symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 22, alignment: .leading)
         } trailing: {
-            LevelBar(level: shownLevel)
-                .frame(width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
-                .animation(motion.map { Animation.spring(response: $0.spring(.hud).response, dampingFraction: 0.86) } ?? .default, value: hud.level)
+            StretchingLevelBar(hud: hud, width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
         }
         .accessibilityElement()
-        .accessibilityLabel(Text(spokenValue))
+        .accessibilityLabel(Text(hud.spokenDescription))
+    }
+}
+
+/// The open island's header with a HUD in the title's place: the closed HUD's icon and bar,
+/// the bar as wide as the title area allows.
+struct HeaderHUD: View {
+    let hud: HUDState
+    let width: CGFloat
+
+    private static let symbolWidth: CGFloat = 16
+    private static let spacing: CGFloat = 7
+    /// Keeps the bar's stretch clear of the notch.
+    private static let trailingMargin: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            Image(systemName: hud.symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(LiltStyle.primary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Self.symbolWidth, alignment: .leading)
+            StretchingLevelBar(hud: hud, width: max(0, width - Self.symbolWidth - Self.spacing - Self.trailingMargin), height: 4)
+        }
+        .frame(width: width, alignment: .leading)
+        .accessibilityElement()
+        .accessibilityLabel(Text(hud.spokenDescription))
+    }
+}
+
+extension HUDState {
+    var symbol: String {
+        switch kind {
+        case .volume:
+            if isMuted || level == 0 { return "speaker.slash.fill" }
+            return level < 0.34 ? "speaker.wave.1.fill" : level < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+        case .brightness:
+            return level < 0.5 ? "sun.min.fill" : "sun.max.fill"
+        case .keyboardBrightness:
+            return level < 0.5 ? "light.min" : "light.max"
+        }
+    }
+
+    /// The level the bar shows: a muted volume shows an empty bar whatever its level.
+    var shownLevel: Double { isMuted ? 0 : level }
+}
+
+/// A HUD's level bar. A press against the limit changed nothing: the bar reaches past the
+/// pressed end and springs back (`HUDStretch`), keeping its far end.
+struct StretchingLevelBar: View {
+    let hud: HUDState
+    let width: CGFloat
+    let height: CGFloat
+    @Environment(\.islandMotion) private var motion
+    /// Signed stretch of the bar, in points.
+    @LocalState private var reach: CGFloat = 0
+
+    var body: some View {
+        LevelBar(level: hud.shownLevel)
+            .frame(width: width + abs(reach), height: height)
+            .offset(x: reach / 2)
+            .frame(width: width, height: height)
+            .animation(motion.map { Animation.spring(response: $0.spring(.hud).response, dampingFraction: 0.86) } ?? .default, value: hud.level)
+            .onAppear { if let stretch = hud.stretch { stretchBar(stretch) } }
+            .onChange(of: hud.stretch) { _, stretch in
+                if let stretch { stretchBar(stretch) }
+            }
+    }
+
+    private func stretchBar(_ stretch: HUDStretch) {
+        let back = (motion ?? MotionSystem()).stretchReturn
+        withAnimation(.easeOut(duration: HUDStretch.reach)) {
+            reach = stretch.offset
+        } completion: {
+            withAnimation(.spring(response: back.response, dampingFraction: back.dampingRatio)) { reach = 0 }
+        }
     }
 }
 

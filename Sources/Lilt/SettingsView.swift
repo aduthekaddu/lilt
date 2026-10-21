@@ -10,21 +10,25 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private var hosting: NSHostingController<SettingsView>?
     private let preferences: Preferences
+    private let hudReplacement: SystemHUDReplacement
 
-    init(preferences: Preferences) {
+    init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
         self.preferences = preferences
+        self.hudReplacement = hudReplacement
     }
 
     func show() {
+        // A permission granted since the window last opened takes effect now.
+        hudReplacement.refresh()
         // Measured on every show, so a change of text size since the last one is picked up.
         let width = SettingsWidth.measured()
         if let window, let hosting {
             if hosting.rootView.width != width {
-                hosting.rootView = SettingsView(preferences: preferences, width: width)
+                hosting.rootView = SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width)
                 window.setContentSize(NSSize(width: width, height: SettingsView.height))
             }
         } else {
-            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, width: width))
+            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width))
             let window = NSWindow(contentViewController: hosting)
             window.title = "Lilt Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
@@ -94,6 +98,7 @@ enum SettingsWidth {
 
 struct SettingsView: View {
     @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
     /// From `SettingsWidth.measured()`.
     let width: CGFloat
 
@@ -107,7 +112,7 @@ struct SettingsView: View {
                 .tabItem { SettingsTab.appearance.label }
             MediaSettings(preferences: preferences)
                 .tabItem { SettingsTab.nowPlaying.label }
-            ActivitySettings(preferences: preferences)
+            ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
                 .tabItem { SettingsTab.activities.label }
             GeneralSettings(preferences: preferences)
                 .tabItem { SettingsTab.general.label }
@@ -195,6 +200,31 @@ private struct IslandSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Where the replacement stands. Lilt never grants the permission itself; it only opens the pane.
+private struct HUDReplacementStatus: View {
+    let replacement: SystemHUDReplacement
+
+    var body: some View {
+        switch replacement.status {
+        case .needsAccessibility:
+            LabeledContent {
+                Button("Open Accessibility Settings") { replacement.openAccessibilitySettings() }
+            } label: {
+                Label("Needs Accessibility", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        case .unavailable:
+            Text("Lilt could not watch the keys, so the system's HUD still appears beside Lilt's.")
+                .foregroundStyle(.secondary)
+        case .active:
+            Label("On", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        case .off:
+            EmptyView()
+        }
     }
 }
 
@@ -455,6 +485,7 @@ private struct MediaSettings: View {
 
 private struct ActivitySettings: View {
     @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
 
     var body: some View {
         Form {
@@ -465,9 +496,19 @@ private struct ActivitySettings: View {
                 Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
             }
-            Section("HUDs") {
+            Section {
                 Toggle("Volume", isOn: $preferences.volumeHUD)
                 Toggle("Brightness", isOn: $preferences.brightnessHUD)
+                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
+                if preferences.replaceSystemHUD {
+                    HUDReplacementStatus(replacement: hudReplacement)
+                }
+            } header: {
+                Text("HUDs")
+            } footer: {
+                Text("Replacing the system HUD makes Lilt answer the volume and brightness keys itself, so only its HUD appears. This needs the Accessibility permission; without it, the system's HUD appears beside Lilt's. Keys for a HUD that is off stay with the system.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 Toggle("Upcoming events", isOn: $preferences.upcomingEvents)

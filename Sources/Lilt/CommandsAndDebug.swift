@@ -62,6 +62,8 @@ final class DebugInterface: NSObject {
     var sendMedia: ((MediaCommand) -> Void)?
     /// The pid of the media helper whose report the Now Playing activity shows.
     var mediaHelper: (() -> pid_t?)?
+    /// The HUD replacement's status and, while its tap runs, who owns each control.
+    var hudReplacement: (() -> (status: String, owners: [KeyControl: KeyOwner]?))?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -154,7 +156,7 @@ final class DebugInterface: NSObject {
                 return entry
             },
             // Absent values are an explicit NSNull, never a Swift Optional boxed in Any.
-            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] as [String: Any] } ?? NSNull(),
+            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level, "muted": $0.isMuted] as [String: Any] } ?? NSNull(),
             "peek": model.peek.map { $0.rawValue as Any } ?? NSNull(),
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
@@ -182,6 +184,17 @@ final class DebugInterface: NSObject {
         if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
             json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying,
                                   "reportedByHelper": mediaHelper?().map { Int($0) as Any } ?? NSNull()]
+        }
+        if let replacement = hudReplacement?() {
+            json["hudReplacement"] = replacement.status
+            if let owners = replacement.owners {
+                json["keyOwners"] = Dictionary(uniqueKeysWithValues: owners.map { control, owner -> (String, [String: Any]) in
+                    switch owner {
+                    case .lilt: (control.rawValue, ["owner": "lilt"])
+                    case .macOS(let reason): (control.rawValue, ["owner": "macOS", "reason": reason.rawValue])
+                    }
+                })
+            }
         }
         let url = Self.stateURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

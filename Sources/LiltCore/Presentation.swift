@@ -68,6 +68,15 @@ extension IslandModel {
         return .dormant
     }
 
+    /// Whether a HUD sent now would be on screen: whenever the island is not hidden. The closed
+    /// island shows it as its presentation and the open one in its header, so opening or closing
+    /// never moves keys between Lilt and macOS. Hidden means suppressed, except for HUDs kept
+    /// in fullscreen apps. Keys Lilt cannot answer visibly go to the system.
+    public var showsHUD: Bool {
+        if isSuppressed { return behavior.hudsInFullscreen && suppressions == [.fullscreen] }
+        return true
+    }
+
     /// The pointer rests on the collapsed island: it should acknowledge the hover.
     public var isBreathing: Bool {
         pointer == .inside && !isExpanded && !isSuppressed

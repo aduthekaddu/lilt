@@ -70,12 +70,27 @@ public struct HUDState: Equatable, Sendable {
     public var isMuted: Bool
     /// Output device or display name, shown when it is not the default.
     public var target: String?
+    /// Set by a key pressed against the limit, which changed nothing.
+    public var stretch: HUDStretch?
 
-    public init(kind: HUDKind, level: Double, isMuted: Bool = false, target: String? = nil) {
+    public init(kind: HUDKind, level: Double, isMuted: Bool = false, target: String? = nil, stretch: HUDStretch? = nil) {
         self.kind = kind
         self.level = min(1, max(0, level))
         self.isMuted = isMuted
         self.target = target
+        self.stretch = stretch
+    }
+}
+
+extension HUDState {
+    /// What VoiceOver reads, matching the bar: "Volume, 56 percent", or "Volume, muted".
+    public var spokenDescription: String {
+        let name = switch kind {
+        case .volume: "Volume"
+        case .brightness: "Brightness"
+        case .keyboardBrightness: "Keyboard brightness"
+        }
+        return isMuted ? "\(name), muted" : "\(name), \(Int((level * 100).rounded())) percent"
     }
 }
 

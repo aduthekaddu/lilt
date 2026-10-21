@@ -15,8 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var nowPlaying = NowPlayingSource(artwork: artwork)
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
-    private let volume = VolumeSource()
-    private let brightness = BrightnessSource()
+    /// What the volume and brightness listeners observe, for the key tap's pending writes.
+    private let keyObservations = ObservationInbox()
+    private lazy var volume = VolumeSource(observations: keyObservations)
+    private lazy var brightness = BrightnessSource(observations: keyObservations)
+    private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
@@ -32,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
-    private lazy var settings = SettingsWindowController(preferences: preferences)
+    private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -62,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         power.start()
         updateVisualizerMode()
+        wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
         window.host.contextMenu = makeIslandMenu()
@@ -77,6 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }
             debug.mediaHelper = { [weak self] in self?.nowPlaying.reportingHelper }
+            debug.hudReplacement = { [weak self] in
+                guard let self else { return (status: "off", owners: nil) }
+                return (status: self.hudReplacement.status.rawValue, owners: self.hudReplacement.tap.keyOwners())
+            }
             controller.onEvent = { [weak debug] event in debug?.record(event) }
             self.debug = debug
             debug.writeState()
@@ -120,6 +128,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.host.dragExitIsWatched = { [weak self] in self?.dragWatcher.decidesDragExit ?? false }
         dragWatcher.options = preferences.dragOptions
         dragWatcher.start()
+    }
+
+    /// The opt-in key tap. While it runs, volume and brightness keys change the levels on the tap's
+    /// thread and only Lilt's HUD appears, in the closed island or the open island's header. A key
+    /// of a control that is macOS's (its HUD switch off, the island hidden, no adjustable output
+    /// or built-in display, macOS had it within the last second, or a latch) goes to the system,
+    /// and so does a system shortcut or a press of which nothing could be submitted.
+    private func wireHUDReplacement() {
+        let tap = hudReplacement.tap
+        tap.brightnessPasses = brightness.keyPasses
+        tap.observations = keyObservations
+        // What the tap's thread needs, as the main thread knows it, so it never asks the island
+        // or looks up the output device. Switching a HUD off stops its source, which then reports
+        // no output or display, so those keys are macOS's.
+        tap.updateSnapshot {
+            $0.hudVisible = controller.model.showsHUD
+            $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
+            $0.brightnessDisplay = brightness.keyDisplay
+        }
+        controller.onModelChange = { model in
+            let visible = model.showsHUD
+            tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
+        }
+        volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
+        brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
+        // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
+        tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
+        hudReplacement.setWanted(wantsHUDReplacement)
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Returning from System Settings activates Lilt (its settings window), so a new grant is seen here.
+    @objc private func applicationActivated() {
+        hudReplacement.refresh()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -245,6 +288,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
         controller.updateOpenSize(preferences.openSize)
         updateHotKey()
+        if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement) }
+    }
+
+    /// The tap runs only if it could take some key: with both HUD switches off there is nothing
+    /// for it to answer, so it is not installed at all. Each switch also gates its own keys,
+    /// through the source's reported controls or availability (false while stopped).
+    private var wantsHUDReplacement: Bool {
+        preferences.replaceSystemHUD && (preferences.volumeHUD || preferences.brightnessHUD)
     }
 
     @objc private func accessibilityChanged() {
@@ -284,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screensChanged() {
+        brightness.refreshAvailability()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return

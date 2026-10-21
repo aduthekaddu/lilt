@@ -12,6 +12,8 @@ final class IslandViewState {
     var geometry: IslandGeometry
     var contentSize: CGSize
     var isBreathing = false
+    /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
+    var openHUD: HUDState?
     var pages: [PageLabel] = []
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -67,6 +69,8 @@ final class IslandController {
     private var outsideClickMonitor: Any?
     var onGeometryTarget: ((IslandGeometry) -> Void)?
     var onEvent: ((IslandEvent) -> Void)?
+    /// Called after every event with the new model.
+    var onModelChange: ((IslandModel) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -96,6 +100,7 @@ final class IslandController {
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
             perform(effects)
             render()
+            onModelChange?(model)
         }
     }
 
@@ -159,6 +164,8 @@ final class IslandController {
         let target = layout.geometry(for: presentation, breathing: breathing)
         let presentationChanged = presentation != state.presentation
         let pages = PageLabel.labels(for: model)
+        let openHUD = model.isExpanded ? model.hud : nil
+        if state.openHUD != openHUD { state.openHUD = openHUD }
         guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return

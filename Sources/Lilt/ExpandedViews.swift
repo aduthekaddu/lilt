@@ -7,6 +7,8 @@ import SwiftUI
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
+    /// A volume or brightness HUD shown while open, in the header in the title's place.
+    var hud: HUDState?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
@@ -54,17 +56,30 @@ struct ExpandedView: View {
 
     private func header(width: Double) -> some View {
         let wing = (width - notch.width) / 2
+        let titleWidth = max(0, wing - 22)
+        let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return HStack(spacing: 0) {
-            // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
-            InPlaceSwap(key: headerSymbol + "\n" + headerTitle, alignment: .leading) {
-                HStack(spacing: 5) {
-                    Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
-                    Text(headerTitle).font(.system(size: 11, weight: .semibold))
+            // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
+            // nothing else moves.
+            ZStack(alignment: .leading) {
+                if let hud {
+                    HeaderHUD(hud: hud, width: titleWidth)
+                        .id("hud.\(hud.kind)")
+                        .transition(fade)
+                } else {
+                    // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
+                    InPlaceSwap(key: headerSymbol + "\n" + headerTitle, alignment: .leading) {
+                        HStack(spacing: 5) {
+                            Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
+                            Text(headerTitle).font(.system(size: 11, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(LiltStyle.secondary)
+                    .lineLimit(1)
+                    .transition(fade)
                 }
             }
-            .foregroundStyle(LiltStyle.secondary)
-            .lineLimit(1)
-            .frame(width: max(0, wing - 22), alignment: .leading)
+            .frame(width: titleWidth, alignment: .leading)
             .padding(.leading, 22)
             Spacer(minLength: notch.width)
             Group {

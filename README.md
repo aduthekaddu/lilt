@@ -11,7 +11,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover.
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes), which open the new timer's own page, or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
-- **Volume and brightness HUDs** in the island.
+- **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
@@ -73,7 +73,7 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 
 ## Permissions
 
-Lilt asks for none unless you turn on Upcoming events, which asks for calendar access at that moment (never at launch). No shipped feature needs Accessibility, Screen Recording, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. The volume HUD observes Core Audio rather than intercepting keys, so the system's own HUD still appears as well (see the roadmap).
+Lilt asks for none by default. Two opt-in features ask at the moment you turn them on, never at launch: Upcoming events asks for calendar access, and "Replace the system volume and brightness HUD" asks for Accessibility. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 
 ## Known issues
 
@@ -81,7 +81,6 @@ Lilt asks for none unless you turn on Upcoming events, which asks for calendar a
 
 ## Roadmap
 
-- Replace the system volume and brightness HUD. This needs an event tap and the Accessibility permission, so it ships once it can be tested on a machine with that grant.
 - Focus and Bluetooth device activities.
 - Lock Screen presence.
 - Multiple displays: an island on each.

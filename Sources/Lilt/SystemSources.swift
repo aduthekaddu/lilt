@@ -106,12 +106,98 @@ final class BatterySource: ActivitySource {
     }
 }
 
+/// The default output device's volume and mute, through Core Audio. Not tied to a thread: the
+/// volume source reads it on the main thread, the key tap on its own thread.
+struct OutputDevice {
+    let id: AudioObjectID
+
+    static func defaultOutput() -> OutputDevice? {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
+              id != kAudioObjectUnknown else { return nil }
+        return OutputDevice(id: id)
+    }
+
+    static let channels: [AudioObjectPropertyElement] = [1, 2]
+
+    private func address(_ selector: AudioObjectPropertySelector, _ element: AudioObjectPropertyElement) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+    }
+
+    func has(_ selector: AudioObjectPropertySelector, _ element: AudioObjectPropertyElement) -> Bool {
+        var property = address(selector, element)
+        return AudioObjectHasProperty(id, &property)
+    }
+
+    func isSettable(_ selector: AudioObjectPropertySelector, _ element: AudioObjectPropertyElement) -> Bool {
+        var property = address(selector, element)
+        var settable: DarwinBoolean = false
+        return AudioObjectHasProperty(id, &property)
+            && AudioObjectIsPropertySettable(id, &property, &settable) == noErr && settable.boolValue
+    }
+
+    func scalar(_ element: AudioObjectPropertyElement) -> Float? {
+        var property = address(kAudioDevicePropertyVolumeScalar, element)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectHasProperty(id, &property),
+              AudioObjectGetPropertyData(id, &property, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    func setScalar(_ element: AudioObjectPropertyElement, _ level: Float) -> Bool {
+        var property = address(kAudioDevicePropertyVolumeScalar, element)
+        var value = Float32(level)
+        return AudioObjectSetPropertyData(id, &property, 0, nil, UInt32(MemoryLayout<Float32>.size), &value) == noErr
+    }
+
+    func mute() -> Bool? {
+        var property = address(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectHasProperty(id, &property),
+              AudioObjectGetPropertyData(id, &property, 0, nil, &size, &value) == noErr else { return nil }
+        return value != 0
+    }
+
+    func setMute(_ muted: Bool) -> Bool {
+        var property = address(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain)
+        var value: UInt32 = muted ? 1 : 0
+        return AudioObjectSetPropertyData(id, &property, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
+    }
+
+    /// The master volume, or without one the loudest channel (as the HUD shows it).
+    func volume() -> Float? {
+        scalar(kAudioObjectPropertyElementMain) ?? Self.channels.compactMap(scalar).max()
+    }
+
+    /// The elements a volume key changes: the master if it is settable, otherwise each settable channel.
+    func volumeElements() -> [AudioObjectPropertyElement] {
+        if isSettable(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain) { return [kAudioObjectPropertyElementMain] }
+        return Self.channels.filter { isSettable(kAudioDevicePropertyVolumeScalar, $0) }
+    }
+
+    func name() -> String? {
+        var property = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal,
+                                                  mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &property, 0, nil, &size, &name) == noErr, let value = name?.takeRetainedValue() else { return nil }
+        return value as String
+    }
+}
+
 /// Shows the volume HUD when the default output's volume or mute changes, from any source
-/// (keys, Control Center, scripts). Core Audio calls back on change only.
+/// (keys, Control Center, scripts). Core Audio calls back on change only. It also tells the key
+/// tap which volume keys the output can take, so the tap never has to ask Core Audio.
 @MainActor
 final class VolumeSource: ActivitySource {
     private var host: ActivityHost?
-    private var device = AudioObjectID(kAudioObjectUnknown)
+    private var device: OutputDevice?
     private let queue = DispatchQueue(label: "dev.lilt.volume")
     private var deviceListener: AudioObjectPropertyListenerBlock?
     private var volumeListener: AudioObjectPropertyListenerBlock?
@@ -121,6 +207,18 @@ final class VolumeSource: ActivitySource {
     /// False once stopped: a Core Audio callback already queued on the main thread then does nothing,
     /// so it cannot attach listeners again or show a HUD with the setting off.
     private var isRunning = false
+    /// The output as the key tap needs it: its device, name and what it lets Lilt set. Read when
+    /// the device is attached and whenever it reports a change; nil while stopped, so the key
+    /// tap leaves volume keys to macOS with the HUD switch off.
+    private(set) var keyOutput: MediaKeySnapshot.Output?
+    var onKeyOutputChange: ((MediaKeySnapshot.Output?) -> Void)?
+    private var deviceName: String?
+    /// Where the listener posts each value it observes for the key tap, from Core Audio's queue.
+    nonisolated let observations: ObservationInbox
+
+    init(observations: ObservationInbox = ObservationInbox()) {
+        self.observations = observations
+    }
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -140,6 +238,7 @@ final class VolumeSource: ActivitySource {
     func stop() {
         isRunning = false
         detach()
+        refreshControls()
         if let deviceListener {
             var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                      mScope: kAudioObjectPropertyScopeGlobal,
@@ -152,25 +251,36 @@ final class VolumeSource: ActivitySource {
     private func attachToDefaultDevice() {
         guard isRunning else { return }
         detach()
-        var id = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
-              id != kAudioObjectUnknown else { return }
-        device = id
-        lastLevel = readVolume()
-        lastMuted = readMute()
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        guard let device = OutputDevice.defaultOutput() else { return }
+        self.device = device
+        deviceName = device.name()
+        refreshControls()
+        lastLevel = device.volume()
+        lastMuted = device.mute()
+        let inbox = observations
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
+            // Read here, on Core Audio's queue, as each change is reported: the key tap resolves
+            // its pending writes from these (see `PendingIntent`). Only while a tap runs.
+            if inbox.isCollecting {
+                for index in 0..<Int(count) {
+                    let address = addresses[index]
+                    // Stamped just before the read, so a value is never dated after it was sampled.
+                    let time = ProcessInfo.processInfo.systemUptime
+                    if address.mSelector == kAudioDevicePropertyVolumeScalar, let level = device.scalar(address.mElement) {
+                        inbox.post(LevelObservation(.output, device: device.id, .level(element: address.mElement, Double(level)), time: time))
+                    } else if address.mSelector == kAudioDevicePropertyMute, let muted = device.mute() {
+                        inbox.post(LevelObservation(.output, device: device.id, .mute(muted), time: time))
+                    }
+                }
+            }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged() } }
         }
         volumeListener = listener
         for selector in [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute] {
-            for element in [kAudioObjectPropertyElementMain, 1, 2] {
+            for element in [kAudioObjectPropertyElementMain] + OutputDevice.channels {
                 var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
-                if AudioObjectHasProperty(id, &property),
-                   AudioObjectAddPropertyListenerBlock(id, &property, queue, listener) == noErr {
+                if device.has(selector, element),
+                   AudioObjectAddPropertyListenerBlock(device.id, &property, queue, listener) == noErr {
                     listenedAddresses.append(property)
                 }
             }
@@ -178,56 +288,40 @@ final class VolumeSource: ActivitySource {
     }
 
     private func detach() {
-        guard device != kAudioObjectUnknown, let volumeListener else { return }
+        guard let device, let volumeListener else { return }
         for var property in listenedAddresses {
-            AudioObjectRemovePropertyListenerBlock(device, &property, queue, volumeListener)
+            AudioObjectRemovePropertyListenerBlock(device.id, &property, queue, volumeListener)
         }
         listenedAddresses.removeAll()
-        device = AudioObjectID(kAudioObjectUnknown)
+        self.device = nil
+        refreshControls()
+    }
+
+    /// Nothing is reported while stopped, so the key tap passes volume keys with the HUD switch off.
+    private func refreshControls() {
+        var next: MediaKeySnapshot.Output?
+        if isRunning, let device {
+            next = MediaKeySnapshot.Output(device: device.id, name: deviceName, elements: device.volumeElements(),
+                                           hasMute: device.has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
+                                           muteSettable: device.isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain))
+        }
+        guard next != keyOutput else { return }
+        keyOutput = next
+        onKeyOutputChange?(next)
     }
 
     private func volumeChanged() {
-        guard isRunning, let level = readVolume() else { return }
-        let muted = readMute() ?? false
+        guard isRunning else { return }
+        refreshControls()
+        guard let device, let level = device.volume() else { return }
+        let muted = device.mute() ?? false
         defer {
             lastLevel = level
             lastMuted = muted
         }
         // Core Audio reports each channel separately; only announce a real change.
         if let lastLevel, abs(lastLevel - level) < 0.001, lastMuted == muted { return }
-        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: deviceName()))
-    }
-
-    private func readVolume() -> Float? {
-        for element in [kAudioObjectPropertyElementMain, 1] {
-            var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
-                                                      mScope: kAudioDevicePropertyScopeOutput, mElement: element)
-            var value: Float32 = 0
-            var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioObjectHasProperty(device, &property), AudioObjectGetPropertyData(device, &property, 0, nil, &size, &value) == noErr {
-                return value
-            }
-        }
-        return nil
-    }
-
-    private func readMute() -> Bool? {
-        var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
-                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectHasProperty(device, &property),
-              AudioObjectGetPropertyData(device, &property, 0, nil, &size, &value) == noErr else { return nil }
-        return value != 0
-    }
-
-    private func deviceName() -> String? {
-        var property = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal,
-                                                  mElement: kAudioObjectPropertyElementMain)
-        var name: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(device, &property, 0, nil, &size, &name) == noErr, let value = name?.takeRetainedValue() else { return nil }
-        return value as String
+        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: deviceName))
     }
 }
 
@@ -307,8 +401,46 @@ final class FullscreenWatcher {
     }
 }
 
-/// Shows the brightness HUD when the built-in display's brightness changes. Observe-only, through
-/// DisplayServices' change notifications; if the private symbol is missing it does nothing.
+/// The built-in display's brightness through DisplayServices, loaded with `dlsym`. Not tied
+/// to a thread.
+enum DisplayBrightness {
+    private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
+    static let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+    private static let getter = dlsym(handle, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: Get.self) }
+    private static let setter = dlsym(handle, "DisplayServicesSetBrightness").map { unsafeBitCast($0, to: Set.self) }
+
+    /// A built-in display is online and its brightness can be read and set.
+    static var isAvailable: Bool { getter != nil && setter != nil && builtInDisplay() != nil }
+
+    static func get(_ display: CGDirectDisplayID) -> Float? {
+        var value: Float = 0
+        guard let getter, getter(display, &value) == 0 else { return nil }
+        return value
+    }
+
+    static func set(_ display: CGDirectDisplayID, _ value: Float) -> Bool {
+        guard let setter else { return false }
+        return setter(display, value) == 0
+    }
+
+    static func builtInDisplay() -> CGDirectDisplayID? {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
+        return displays.first { CGDisplayIsBuiltin($0) != 0 }
+    }
+}
+
+/// `kCGAnyInputEventType`, which Swift does not import.
+private let anyInputEventType = CGEventType(rawValue: ~0)!
+/// `NSEvent.EventType.systemDefined` (14), the type brightness and volume keys arrive as.
+private let systemDefinedEventType = CGEventType(rawValue: 14)!
+
+/// Shows the brightness HUD when the user changes the built-in display's brightness, through
+/// DisplayServices' change notifications. If the private symbols are missing it does nothing.
+/// It also tells the key tap whether brightness keys can be taken.
 @MainActor
 final class BrightnessSource: ActivitySource {
     private typealias Register = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback?) -> Int32
@@ -319,44 +451,198 @@ final class BrightnessSource: ActivitySource {
     private var lastValue: Float?
     /// False once stopped, so a change already queued on the main thread shows no HUD.
     private var isRunning = false
-    private static let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+    /// The display the key tap may change: the built-in one while running, if its brightness can
+    /// be read and set. Read on start, on stop and when displays change.
+    private(set) var keyDisplay: CGDirectDisplayID?
+    var onKeyDisplayChange: ((CGDirectDisplayID?) -> Void)?
+    /// When the key tap last passed a brightness key to macOS, shared with the tap's thread.
+    nonisolated let keyPasses: BrightnessKeyPasses
+    /// Where the DisplayServices callback posts each value it reports for the key tap.
+    nonisolated let observations: ObservationInbox
+
+    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses(), observations: ObservationInbox = ObservationInbox()) {
+        self.keyPasses = keyPasses
+        self.observations = observations
+    }
 
     func start(_ host: ActivityHost) {
         self.host = host
         guard !isRunning else { return }
         isRunning = true
-        display = Self.builtInDisplay() ?? CGMainDisplayID()
-        guard let symbol = dlsym(Self.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
+        display = DisplayBrightness.builtInDisplay() ?? CGMainDisplayID()
+        refreshAvailability()
+        guard let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
         let register = unsafeBitCast(symbol, to: Register.self)
         let observer = UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
         registered = register(display, observer, { _, observer, _, _, userInfo in
             guard let observer else { return }
+            // Sampled here, not on the main thread: a delay on the way must not age a real press.
+            // The media key age is the precise signal, the any-input age its fallback (see
+            // `ObservedBrightness` for why both).
+            let mediaKeyAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: systemDefinedEventType)
+            let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
             let value = (userInfo as NSDictionary?)?["value"] as? Float
             let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { source.changed(value) } }
+            let tap = source.keyPasses.read()
+            let time = ProcessInfo.processInfo.systemUptime
+            // For the key tap, sample the brightness now rather than trust the notification's value,
+            // which was taken at some earlier moment: the observation's time must be its sample's.
+            if source.observations.isCollecting, let display = DisplayBrightness.builtInDisplay(),
+               let sampled = DisplayBrightness.get(display) {
+                source.observations.post(LevelObservation(.brightness, device: display, .level(element: 0, Double(sampled)), time: time))
+            }
+            let sample = ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: time,
+                                        tapRunning: tap.running, lastPassedKey: tap.lastPass)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { source.changed(value, sample) }
+            }
         }) == 0
     }
 
     func stop() {
         isRunning = false
-        guard registered, let symbol = dlsym(Self.handle, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return }
+        refreshAvailability()
+        guard registered, let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return }
         _ = unsafeBitCast(symbol, to: Unregister.self)(display, UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()))
         registered = false
     }
 
-    private func changed(_ value: Float?) {
+    func refreshAvailability() {
+        let display = isRunning && DisplayBrightness.isAvailable ? DisplayBrightness.builtInDisplay() : nil
+        guard display != keyDisplay else { return }
+        keyDisplay = display
+        onKeyDisplayChange?(display)
+    }
+
+    private var recency = ObservedBrightness()
+
+    /// What DisplayServices' callback sampled when it reported a change.
+    private struct ObservedChange {
+        let mediaKeyAge: TimeInterval
+        let inputAge: TimeInterval
+        let time: TimeInterval
+        let tapRunning: Bool
+        let lastPassedKey: TimeInterval?
+    }
+
+    private func changed(_ value: Float?, _ sample: ObservedChange) {
         guard isRunning, let value else { return }
         defer { lastValue = value }
         if let lastValue, abs(lastValue - value) < 0.001 { return }
+        // Automatic changes (ambient light, dimming before sleep, the ramp after unlock) come
+        // with no key press; only a change right after one is the user's.
+        if sample.tapRunning {
+            // The tap sees each key: only a brightness key it passed to macOS counts. Keys Lilt
+            // applied already showed their HUD. Residual: an ambient change inside the second
+            // after a passed brightness key still shows a HUD.
+            guard ObservedBrightness.tapAllows(changeAt: sample.time, lastPassedKey: sample.lastPassedKey) else { return }
+        } else {
+            // A heuristic: an automatic change within a second of another media key still shows
+            // (see `ObservedBrightness`).
+            guard recency.showsHUD(mediaKeyAge: sample.mediaKeyAge, inputAge: sample.inputAge) else { return }
+        }
         host?.hud(HUDState(kind: .brightness, level: Double(value)))
     }
+}
 
-    private static func builtInDisplay() -> CGDirectDisplayID? {
-        var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
-        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
-        return displays.first { CGDisplayIsBuiltin($0) != 0 }
+/// Applies the volume and brightness keys Lilt took, as macOS would. One per tap session, used
+/// only on the tap's thread, inside its callback. Each press reads what it needs, reconciles the
+/// reading with what Lilt asked for (`PendingIntent`, resolved by what the listeners observed),
+/// plans its writes (`KeyPlan`), checks the default output is still the snapshot's device, and
+/// submits the writes in order; there is no undo (`WriteOutcome`). The output's name
+/// and capabilities come from the snapshot.
+final class LevelKeys {
+    private var output = LevelKeyPlanner()
+    private var brightness = LevelKeyPlanner()
+    private var stretches = 0
+
+    /// The tap's clock (system uptime), the one observations are stamped with.
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// A value a listener observed, drained from the inbox before the next key.
+    func observe(_ observation: LevelObservation) {
+        switch observation.control {
+        case .output: output.observe(observation)
+        case .brightness: brightness.observe(observation)
+        }
+    }
+
+    /// Takes no transaction time: every read and setter is timed where it happens.
+    func press(_ key: MediaKey, steps: Int, snapshot: MediaKeySnapshot) -> KeyTransaction<HUDState>.Result {
+        if key.isVolume {
+            guard let output = snapshot.output else { return .unchanged }
+            return volume(key, steps: steps, output: output)
+        }
+        guard let display = snapshot.brightnessDisplay else { return .unchanged }
+        return brightness(key, steps: steps, display: display)
+    }
+
+    /// Every read and every setter is timed immediately before it: those times, not the
+    /// transaction's start, decide which listener samples are older than what the press saw.
+    private func volume(_ key: MediaKey, steps: Int, output: MediaKeySnapshot.Output) -> KeyTransaction<HUDState>.Result {
+        let device = OutputDevice(id: output.device)
+        var readTimes: [TimeInterval] = []
+        let levels = output.elements.map { element -> Double? in
+            readTimes.append(Self.now)
+            return device.scalar(element).map(Double.init)
+        }
+        let muteReadTime = Self.now
+        let mute: MuteReading = output.hasMute ? device.mute().map(MuteReading.known) ?? .unreadable : .unsupported
+        let press = self.output.volume(key, device: output.device, elements: output.elements, levels: levels, readTimes: readTimes,
+                                       mute: mute, muteReadTime: muteReadTime, muteSettable: output.muteSettable, steps: steps)
+        // One property read, after the reads and immediately before the first setter: the default
+        // output may have moved before main's listener ran, even while this press was reading.
+        guard OutputDevice.defaultOutput()?.id == output.device else {
+            self.output.reset()
+            return .outputChanged
+        }
+        guard let press else { return .unchanged }
+        let plan = press.plan
+        var setterTimes: [TimeInterval] = []
+        let outcome = WriteOutcome.perform(plan.writes) { control, value in
+            setterTimes.append(Self.now)
+            switch control {
+            case .volume(let element): return device.setScalar(element, Float(value))
+            case .mute: return device.setMute(value >= 0.5)
+            case .brightness: return false
+            }
+        }
+        switch outcome {
+        case .applied:
+            // Only the setters this press called: a mute-only press leaves the channels alone.
+            self.output.applied(press, setterTimes: setterTimes)
+            return .applied(HUDState(kind: .volume, level: plan.level, isMuted: plan.isMuted, target: output.name, stretch: stretch(plan)))
+        case .uncertain:
+            self.output.reset()
+            let level = device.volume()
+            return .uncertain(level.map { HUDState(kind: .volume, level: Double($0), isMuted: device.mute() ?? false, target: output.name) })
+        }
+    }
+
+    private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID) -> KeyTransaction<HUDState>.Result {
+        let readTime = Self.now
+        let read = DisplayBrightness.get(display).map(Double.init)
+        guard let press = brightness.brightness(key, display: display, level: read, readTime: readTime, steps: steps) else { return .unchanged }
+        let plan = press.plan
+        var setterTimes: [TimeInterval] = []
+        let outcome = WriteOutcome.perform(plan.writes) { _, value in
+            setterTimes.append(Self.now)
+            return DisplayBrightness.set(display, Float(value))
+        }
+        switch outcome {
+        case .applied:
+            brightness.applied(press, setterTimes: setterTimes)
+            return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
+        case .uncertain:
+            brightness.reset()
+            return .uncertain(DisplayBrightness.get(display).map { HUDState(kind: .brightness, level: Double($0)) })
+        }
+    }
+
+    private func stretch(_ plan: KeyPlan) -> HUDStretch? {
+        guard let direction = plan.stretch else { return nil }
+        stretches += 1
+        return HUDStretch(direction: direction, serial: stretches)
     }
 }
 
