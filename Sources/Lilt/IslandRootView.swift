@@ -45,6 +45,7 @@ struct IslandContentView: View {
         // lays out their anchors in the same update, so the source table never names an anchor
         // that did not mount (see `MorphSources`).
         let sources = state.renderMorphSources(presentation)
+        let swapsPage = state.renderSwapsPage(presentation)
         ZStack(alignment: .top) {
             if let wings = presentation.wings {
                 // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
@@ -67,7 +68,7 @@ struct IslandContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.morphSources, sources)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
-            MorphLayer(presentation: presentation, anchors: anchors, motion: motion)
+            MorphLayer(presentation: presentation, anchors: anchors, motion: motion, swapsPage: swapsPage)
                 .allowsHitTesting(false)
         }
     }
@@ -92,7 +93,20 @@ struct MorphFrameRecorder: ViewModifier {
 extension IslandViewState {
     /// Records that `presentation` is being laid out and returns the sources for this layout.
     func renderMorphSources(_ presentation: Presentation) -> MorphSources {
-        morphSources.rendered(presentation, at: Date(), removal: motion.contentFade.exit)
+        // An outgoing anchor stays the source until the slowest way out has finished: a light
+        // fade's or a page swap's.
+        morphSources.rendered(presentation, at: Date(), removal: max(motion.contentFade.exit, motion.pageSwap.exit))
         return morphSources
+    }
+
+    /// Records that `presentation` is being laid out and returns whether, against the one laid out
+    /// before it, it changed the open island's page. Laying the same presentation out again keeps
+    /// the answer, so a second pass in the same change cannot lose it.
+    func renderSwapsPage(_ presentation: Presentation) -> Bool {
+        if presentation != laidOut {
+            laidOutSwapsPage = Presentation.swapsPage(from: laidOut, to: presentation)
+            laidOut = presentation
+        }
+        return laidOutSwapsPage
     }
 }

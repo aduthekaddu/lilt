@@ -163,6 +163,8 @@ struct MorphLayer: View {
     let presentation: Presentation
     let anchors: Set<MorphAnchor>
     let motion: MotionSystem
+    /// The presentation being laid out changed the open island's page (`Presentation.swapsPage`).
+    let swapsPage: Bool
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.reportsMorphFrames) private var reportsFrames
 
@@ -174,8 +176,9 @@ struct MorphLayer: View {
                         .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
                         .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: false)
                         .accessibilityHidden(subject.stage != .expanded)
-                        // Without a counterpart (to or from a HUD, or another activity) it fades like the rest.
-                        .transition(.islandFade(motion))
+                        // Without a counterpart (to or from a HUD, another activity or another page)
+                        // it fades like the rest; on a page change, like the page body.
+                        .transition(.morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
                 }
             }
         }
@@ -308,28 +311,85 @@ extension AnyTransition {
     /// moving and out ahead of a collapse, a little blurred (not at all with Reduce Motion). It is
     /// never scaled or moved, so it cannot smear.
     @MainActor static func islandFade(_ motion: MotionSystem) -> AnyTransition {
+        .asymmetric(insertion: islandFadeIn(motion), removal: islandFadeOut(motion))
+    }
+
+    @MainActor private static func islandFadeIn(_ motion: MotionSystem) -> AnyTransition {
         let fade = motion.contentFade
-        let hidden = LightFade(blur: fade.blur, opacity: 0)
-        let shown = LightFade(blur: 0, opacity: 1)
-        let insertion = AnyTransition.modifier(active: hidden, identity: shown)
+        return lightFade(blur: fade.blur)
             .animation(.spring(response: fade.enter.response, dampingFraction: fade.enter.dampingRatio))
-        let removal = AnyTransition.modifier(active: hidden, identity: shown)
-            .animation(.easeOut(duration: fade.exit))
-        return .asymmetric(insertion: insertion, removal: removal)
+    }
+
+    @MainActor private static func islandFadeOut(_ motion: MotionSystem) -> AnyTransition {
+        let fade = motion.contentFade
+        return lightFade(blur: fade.blur).animation(.easeOut(duration: fade.exit))
     }
 
     /// Text whose words changed in place: the old words leave quickly and the new ones arrive a
     /// moment later (`MotionSystem.textReplace`), on their own short curves rather than the
     /// presentation's spring, so the two are never both fully drawn.
     @MainActor static func textReplace(_ motion: MotionSystem) -> AnyTransition {
-        let replace = motion.textReplace
-        let hidden = LightFade(blur: replace.blur, opacity: 0)
-        let shown = LightFade(blur: 0, opacity: 1)
-        let insertion = AnyTransition.modifier(active: hidden, identity: shown)
-            .animation(.easeOut(duration: replace.enter).delay(replace.enterDelay))
-        let removal = AnyTransition.modifier(active: hidden, identity: shown)
-            .animation(.easeOut(duration: replace.exit))
-        return .asymmetric(insertion: insertion, removal: removal)
+        swap(motion.textReplace)
+    }
+
+    /// One page body of the open island replacing another, on the same rule as replaced text
+    /// (`MotionSystem.pageSwap`): the old page is all but gone before the new one is half in.
+    @MainActor static func pageSwap(_ motion: MotionSystem) -> AnyTransition {
+        swap(motion.pageSwap)
+    }
+
+    /// A shared element drawn by `MorphLayer` that has no counterpart in the next presentation.
+    /// Arriving with a new page of the open island, it comes in with the page body; leaving one,
+    /// it goes with it. Otherwise it fades like the rest of its presentation (`islandFade`).
+    ///
+    /// SwiftUI takes a removal from the last update the view was in, before the update that
+    /// removes it, so the way out can depend only on where the element is: an element of the open
+    /// island leaves on the page swap's quick exit, whether its page changed or the island closed.
+    @MainActor static func morphElement(_ motion: MotionSystem, arrivesWithPage: Bool, open: Bool) -> AnyTransition {
+        .asymmetric(insertion: arrivesWithPage ? swapIn(motion.pageSwap) : islandFadeIn(motion),
+                    removal: open ? swapOut(motion.pageSwap) : islandFadeOut(motion))
+    }
+
+    @MainActor private static func swap(_ timing: ContentSwap) -> AnyTransition {
+        .asymmetric(insertion: swapIn(timing), removal: swapOut(timing))
+    }
+
+    @MainActor private static func swapIn(_ timing: ContentSwap) -> AnyTransition {
+        lightFade(blur: timing.blur).animation(.easeOut(duration: timing.enter).delay(timing.enterDelay))
+    }
+
+    @MainActor private static func swapOut(_ timing: ContentSwap) -> AnyTransition {
+        lightFade(blur: timing.blur).animation(.easeOut(duration: timing.exit))
+    }
+
+    @MainActor private static func lightFade(blur: Double) -> AnyTransition {
+        .modifier(active: LightFade(blur: blur, opacity: 0), identity: LightFade(blur: 0, opacity: 1))
+    }
+}
+
+/// Content whose words can change in place: a line of a peek or an open page, or the open
+/// island's header label. Each new `key` is a new view, so a change replaces the old content
+/// (`AnyTransition.textReplace`) instead of cross-fading into it on the presentation's spring. The
+/// container keeps its identity, so it is what travels (`morphTitle`) and holds the line's place
+/// in the layout; old and new are aligned as `alignment` says, so neither moves while they swap.
+struct InPlaceSwap<Content: View>: View {
+    let key: String
+    let alignment: Alignment
+    let content: Content
+    @Environment(\.islandMotion) private var motion
+
+    init(key: String, alignment: Alignment = .topLeading, @ViewBuilder content: () -> Content) {
+        self.key = key
+        self.alignment = alignment
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack(alignment: alignment) {
+            content
+                .id(key)
+                .transition(.textReplace(motion ?? MotionSystem()))
+        }
     }
 }
 

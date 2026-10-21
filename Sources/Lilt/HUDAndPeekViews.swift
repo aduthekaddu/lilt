@@ -97,15 +97,16 @@ struct PeekDetail: View {
 
     private func text(_ lines: (String, String?), alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 1) {
-            replacing(lines.0, alignment: alignment) { title in
-                Text(title)
+            let lineAlignment = Alignment(horizontal: alignment, vertical: .center)
+            InPlaceSwap(key: lines.0, alignment: lineAlignment) {
+                Text(lines.0)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(LiltStyle.primary)
             }
             .morphTitle(activity)
             if let second = lines.1 {
-                replacing(second, alignment: alignment) { subtitle in
-                    Text(subtitle)
+                InPlaceSwap(key: second, alignment: lineAlignment) {
+                    Text(second)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(LiltStyle.secondary)
                 }
@@ -117,19 +118,6 @@ struct PeekDetail: View {
         // Read as one element; the action beside it stays a separate button.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(Self.spoken(lines)))
-    }
-
-    /// One line of text, as a new view for every new string, so a change replaces the old words
-    /// instead of cross-fading into them. The container keeps its identity: it is what travels
-    /// (`morphTitle`), and the line's place in the layout. Old and new are aligned as the line is,
-    /// so neither moves while they swap.
-    private func replacing<Line: View>(_ string: String, alignment: HorizontalAlignment,
-                                       @ViewBuilder _ line: (String) -> Line) -> some View {
-        ZStack(alignment: Alignment(horizontal: alignment, vertical: .center)) {
-            line(string)
-                .id(string)
-                .transition(.textReplace(motion ?? MotionSystem()))
-        }
     }
 
     static func spoken(_ lines: (String, String?)) -> String {
