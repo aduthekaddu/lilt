@@ -16,6 +16,8 @@ struct Step: Codable {
     /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
     var owner: String?
     var ownerPid: Int32?
+    /// For notify steps: the one process the notification is for.
+    var pid: Int32?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -191,8 +193,8 @@ final class ScenarioRunner {
             try? process.run()
             return command
         case "notify":
-            DistributedNotificationCenter.default().postNotificationName(Notification.Name(step.command ?? ""), object: step.note, userInfo: nil, deliverImmediately: true)
-            return "\(step.command ?? "") \(step.note ?? "")"
+            Notify.post(step.command ?? "", object: step.note, pid: step.pid)
+            return "\(step.command ?? "") \(step.note ?? "")" + (step.pid.map { " pid=\($0)" } ?? "")
         case "mark", "end":
             return step.note ?? ""
         default:

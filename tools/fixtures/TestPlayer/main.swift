@@ -6,6 +6,7 @@ import MediaPlayer
 /// It synthesizes a quiet melody (so audio visualizers have signal), publishes
 /// MPNowPlayingInfoCenter metadata with generated artwork, and obeys remote commands
 /// plus `dev.lilt.testplayer.command` distributed notifications (play, pause, next, previous, quit).
+/// A notification whose userInfo names another process in "pid" is ignored.
 final class TestPlayer: NSObject, NSApplicationDelegate {
     struct Track {
         let title: String
@@ -115,6 +116,11 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
     }
 
     @objc func command(_ note: Notification) {
+        // A command naming another process (`lilt-probe notify --pid`) is not for this player.
+        if let target = note.userInfo?["pid"] {
+            let pid = (target as? NSNumber)?.int32Value ?? (target as? String).flatMap { Int32($0) }
+            guard pid == ProcessInfo.processInfo.processIdentifier else { return }
+        }
         switch note.object as? String {
         case "play": play()
         case "pause": pause()
