@@ -229,8 +229,8 @@ struct TokenBucket {
 }
 
 /// Files dropped on the island, kept across launches. A thin adapter around `ShelfLedger`,
-/// which holds every rule: this class saves to UserDefaults, runs the file checks the ledger
-/// asks for off the main thread, times them out, and publishes the shelf. A drop does no file
+/// which holds every rule: this class saves to UserDefaults, runs the per-path file checks the
+/// ledger asks for off the main thread, times them out, and publishes the shelf. A drop does no file
 /// system work (the drag source vouches for its files); existence checks run on launch and
 /// every few seconds while the shelf is open.
 @MainActor
@@ -297,39 +297,37 @@ final class ShelfSource: ActivitySource {
         case .end:
             guard !stopped else { return }
             host?.end(IslandModel.shelfID)
-        case .restore(let paths, let generation):
-            Task { [weak self] in
-                let found = await Self.existing(paths)
-                self?.send(.restoreReturned(generation: generation, found: found))
-            }
-        case .check(let paths, let generation):
+        case .check(let path, let generation):
             // A hung file system call (a dead network volume) never returns; the watchdog lets
-            // the ledger move on without it.
+            // the ledger mark the path unreachable without waiting for it.
             watchdogs[generation] = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(ShelfLedger.checkTimeout))
                 guard !Task.isCancelled, let self else { return }
                 self.watchdogs[generation] = nil
-                self.send(.checkTimedOut(generation: generation))
+                self.send(.checkTimedOut(path: path, generation: generation))
             }
             Task { [weak self] in
-                let present = Set(await Self.existing(paths).map(\.path))
+                let found = await Self.item(at: path)
                 guard let self else { return }
                 self.watchdogs.removeValue(forKey: generation)?.cancel()
-                self.send(.checkReturned(generation: generation, present: present))
+                self.send(.checkReturned(path: path, generation: generation, found: found))
             }
         case .ignored:
             break
         }
     }
 
-    /// The items whose files still exist, checked on a background thread.
-    nonisolated private static func existing(_ paths: [String]) async -> [ShelfItem] {
-        await Task.detached(priority: .utility) {
-            paths.compactMap { path -> ShelfItem? in
+    /// The item for `path` if its file exists. Runs on a Dispatch queue rather than the Swift
+    /// concurrency pool, so checks stuck on hung paths cannot starve the pool's few threads.
+    nonisolated private static func item(at path: String) async -> ShelfItem? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
                 var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
-                return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
+                let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                continuation.resume(returning: exists
+                    ? ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
+                    : nil)
             }
-        }.value
+        }
     }
 }
