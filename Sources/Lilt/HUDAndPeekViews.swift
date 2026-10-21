@@ -88,6 +88,13 @@ struct PeekDetail: View {
         }
         .lineLimit(1)
         .truncationMode(.tail)
+        // Read as one element; the action beside it stays a separate button.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(Self.spoken(lines)))
+    }
+
+    static func spoken(_ lines: (String, String?)) -> String {
+        lines.1.map { "\(lines.0), \($0)" } ?? lines.0
     }
 
     static func lines(for activity: Activity) -> (String, String?) {

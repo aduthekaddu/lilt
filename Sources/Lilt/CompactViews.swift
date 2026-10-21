@@ -13,42 +13,24 @@ struct ActivityWings: View {
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
+        // One group: the wings speak as one element, and while peeking they step aside for the
+        // peek's text (one element, title and subtitle) and its action, a button of its own. Only
+        // Bool arguments change between compact and peek, so the views keep their identity.
         VStack(spacing: 0) {
             WingRow(notch: notch, wing: IslandLayout.wing(for: activity.content.template)) {
                 CompactLeading(activity: activity, stage: .compact)
             } trailing: {
                 CompactTrailing(activity: activity, stage: .compact)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(ActivityText.title(activity)))
+            .accessibilityHidden(peeking)
             if peeking {
                 PeekDetail(activity: activity, notch: notch)
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityText))
-        .modifier(PeekActionAccessibility(activity: activity, enabled: peeking))
-    }
-
-    private var accessibilityText: String {
-        guard peeking else { return ActivityText.title(activity) }
-        let lines = PeekDetail.lines(for: activity)
-        return lines.1.map { "\(lines.0), \($0)" } ?? lines.0
-    }
-}
-
-/// The wings and the peek are one accessibility element, so the peek's button is offered as
-/// a named action on it.
-struct PeekActionAccessibility: ViewModifier {
-    let activity: Activity
-    let enabled: Bool
-    @Environment(\.islandActions) private var actions
-
-    func body(content: Content) -> some View {
-        if enabled, let action = activity.peekAction {
-            content.accessibilityAction(named: Text(action.title)) { actions?.performAction(activity.id, action.id) }
-        } else {
-            content
-        }
+        .accessibilityElement(children: .contain)
     }
 }
 

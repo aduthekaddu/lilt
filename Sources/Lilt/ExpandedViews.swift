@@ -359,12 +359,17 @@ struct ActionButton: View {
         Button { actions?.performAction(activityID, action.id) } label: {
             HStack(spacing: 5) {
                 Image(systemName: action.symbol).font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .accessibilityHidden(true)
                 Text(action.title).lineLimit(1)
             }
         }
         .buttonStyle(ActionPillStyle(destructive: action.role == .destructive, compact: compact))
         .fixedSize(horizontal: !compact, vertical: true)
+        // Its own button wherever it sits, labelled with the action's title ("Eject", "Join").
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(action.title))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { actions?.performAction(activityID, action.id) }
     }
 }
 
