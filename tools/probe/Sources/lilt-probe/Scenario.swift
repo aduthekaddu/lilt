@@ -43,9 +43,10 @@ final class ScenarioRunner {
     let defaultOwner: Owner?
     /// Set when the guard stopped the scenario before a press or a drop.
     private(set) var aborted: String?
-    /// True while the button is held by a `drag` step, so releasing it drops whatever is dragged.
-    private var dragging = false
     private var events: [String] = ["t,action,detail"]
+    /// Guards `events` and `start`, which the signal handlers read from their own queue.
+    private let lock = NSLock()
+    private var start: Double?
 
     init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
         self.scenario = scenario
@@ -105,6 +106,7 @@ final class ScenarioRunner {
     func run() async throws {
         try FileManager.default.createDirectory(at: outDir.appendingPathComponent("frames"), withIntermediateDirectories: true)
         let start = Clock.now() + 0.3
+        lock.withLock { self.start = start }
         var recorder: RegionRecorder?
         if let spec = scenario.capture {
             let r = RegionRecorder(spec: spec, outDir: outDir, startTime: start)
@@ -118,27 +120,16 @@ final class ScenarioRunner {
             do {
                 detail = try perform(step)
             } catch let refused as PressRefused {
-                events.append(String(format: "%.5f,abort,%@", fired, refused.reason.replacingOccurrences(of: ",", with: ";")))
+                record(fired, "abort", refused.reason)
                 aborted = refused.reason
                 break
             }
-            events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
+            record(fired, step.action, detail)
             if step.action == "end" { break }
         }
-        // Never leave the button held on any exit. A drag that stops early, or whose drop was
-        // refused, is cancelled rather than dropped wherever the pointer happens to be.
-        if Input.buttonHeld {
-            if dragging {
-                Input.cancelDrag()
-                dragging = false
-                events.append(String(format: "%.5f,cancel,escape then release at %@", Clock.now() - start, "\(Input.cursor)"))
-            } else {
-                Input.mouseUp(at: Input.cursor)
-            }
-        }
+        releaseInput()
         await recorder?.stop()
-        let text = events.joined(separator: "\n") + "\n"
-        try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
+        try writeEvents()
         let meta: [String: Any] = [
             "scenario": scenario.name,
             "start_mach_seconds": start,
@@ -149,6 +140,38 @@ final class ScenarioRunner {
         ]
         let data = try JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: outDir.appendingPathComponent("meta.json"))
+    }
+
+    /// Never leaves the button held, on any exit: a drag that stops early, or whose drop was
+    /// refused, is cancelled rather than dropped wherever the pointer happens to be. No input
+    /// is posted after this.
+    private func releaseInput() {
+        let cursor = Input.cursor
+        let elapsed = lock.withLock { start.map { Clock.now() - $0 } } ?? 0
+        switch Input.halt() {
+        case .nothing: break
+        case .released: record(elapsed, "release", "button released at \(cursor)")
+        case .cancelledDrag: record(elapsed, "cancel", "escape then release at \(cursor)")
+        }
+    }
+
+    /// Stops the scenario from a signal handler: the same release as a normal end, then the
+    /// events so far are written. The caller exits.
+    func interrupt(_ name: String) {
+        releaseInput()
+        let elapsed = lock.withLock { start.map { Clock.now() - $0 } } ?? 0
+        record(elapsed, "interrupt", name)
+        try? writeEvents()
+    }
+
+    private func record(_ time: Double, _ action: String, _ detail: String) {
+        let line = String(format: "%.5f,%@,%@", time, action, detail.replacingOccurrences(of: ",", with: ";"))
+        lock.withLock { events.append(line) }
+    }
+
+    private func writeEvents() throws {
+        let text = lock.withLock { events.joined(separator: "\n") } + "\n"
+        try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
     }
 
     private func point(_ step: Step) -> CGPoint {
@@ -184,7 +207,7 @@ final class ScenarioRunner {
             return "\(target)"
         case "up":
             let target = point(step)
-            guard dragging else {
+            guard Input.dragHeld else {
                 Input.mouseUp(at: target)
                 return "\(target)"
             }
@@ -197,7 +220,6 @@ final class ScenarioRunner {
                 throw PressRefused(reason: "drop refused: \(reason)")
             }
             Input.mouseUp(at: target)
-            dragging = false
             return "drop at \(target) on pid \(pid)"
         case "drag":
             // The path was validated before the scenario started: two or more [x, y] points.
@@ -206,8 +228,7 @@ final class ScenarioRunner {
             Input.move(to: first)
             usleep(30_000)
             try check(first, step)
-            Input.mouseDown(at: first)
-            dragging = true
+            Input.mouseDown(at: first, drag: true)
             usleep(60_000)
             let segment = (step.duration ?? 0.6) / Double(max(1, pts.count - 1))
             for p in pts.dropFirst() { Input.glide(to: p, duration: segment, dragging: true) }

@@ -25,7 +25,7 @@ func usage() -> Never {
     --owner-pid; a scenario with a drop that names neither is malformed.
     When a check fails, or the scenario stops while a drag is held, the drag is cancelled
     (Escape, then the button is released where the cursor is), so nothing is dropped; the
-    command exits with status 3. A malformed scenario exits with status 2 before any input.
+    command exits with status 3. SIGINT and SIGTERM get the same cleanup, then exit 130 or 143. A malformed scenario exits with status 2 before any input.
     Shell steps are not checked and must not post input.
     `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
     """)
@@ -103,6 +103,21 @@ case "scenario":
         exit(2)
     }
     let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: owner)
+    // SIGINT and SIGTERM go through the runner's own cleanup (a held drag is cancelled with
+    // Escape, a held button released) before the probe exits with 128 + the signal number.
+    // The handlers run on their own queue, because the scenario blocks its thread while it waits.
+    let signalQueue = DispatchQueue(label: "lilt-probe.signals")
+    let signalSources = [(SIGINT, "SIGINT"), (SIGTERM, "SIGTERM")].map { number, name -> DispatchSourceSignal in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: signalQueue)
+        source.setEventHandler {
+            runner.interrupt(name)
+            FileHandle.standardError.write("scenario \(scenario.name) interrupted by \(name)\n".data(using: .utf8)!)
+            exit(128 + number)
+        }
+        source.resume()
+        return source
+    }
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
     Task {
@@ -112,6 +127,7 @@ case "scenario":
     while done.wait(timeout: .now() + 0.01) == .timedOut {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
+    signalSources.forEach { $0.cancel() }
     if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
     if let aborted = runner.aborted {
         FileHandle.standardError.write("scenario \(scenario.name) stopped before a press or drop: \(aborted)\n".data(using: .utf8)!)

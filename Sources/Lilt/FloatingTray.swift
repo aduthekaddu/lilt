@@ -82,6 +82,7 @@ final class FloatingTray {
     /// Each summon is a new presentation; late UI work from an earlier one is ignored, but its
     /// accepted drops still complete.
     private var drops = TrayDrops()
+    private var presence = TrayPresence()
     private var receivedDrop = false
     private var pointerInside = false
     private var hideWork: DispatchWorkItem?
@@ -116,10 +117,11 @@ final class FloatingTray {
         }
         panel.setFrame(frame, display: false)
         panel.orderFrontRegardless()
-        let current = drops.presentation
-        // The first frame is laid out hidden, so the spring has somewhere to start from.
+        let generation = presence.show()
+        // The first frame is laid out hidden, so the spring has somewhere to start from. A hide
+        // before this runs starts a new generation, so the reveal does nothing.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.drops.presentation == current else { return }
+            guard let self, self.presence.isCurrent(generation) else { return }
             let spring = self.state.motion.spring(.hud)
             withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) {
                 self.state.isShown = true
@@ -130,12 +132,13 @@ final class FloatingTray {
     func hide() {
         cancelHide()
         watchOutsideClicks(false)
+        // Even with the panel already gone, a show still queued must not bring it back.
+        let generation = presence.hide()
         guard let panel, panel.isVisible else { return }
         withAnimation(.easeOut(duration: 0.14)) { state.isShown = false }
-        let current = drops.presentation
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.drops.presentation == current, !self.state.isShown else { return }
+                guard let self, self.presence.isCurrent(generation) else { return }
                 self.panel?.orderOut(nil)
             }
         }
@@ -171,16 +174,25 @@ final class FloatingTray {
         let ticket = drops.accept()
         // The shelf only ever looks at the newest few hundred files of a drop; the actions get all of them.
         let wanted = action == .keep ? Array(providers.suffix(4 * ShelfContent.maximumItems)) : providers
-        Task {
-            let urls = await Self.fileURLs(wanted)
+        URLCollector.load(wanted) { [weak self] urls in
+            // Files that arrive after the time limit find the drop already finished.
+            guard let self, self.drops.finishLoading(ticket) else { return }
             if action != .keep, urls.count != wanted.count {
                 self.finish(action, ticket, ok: false, reason: "Not all files")
                 return
             }
             self.perform(action, urls, ticket)
         }
+        // A provider that never answers would otherwise hold the drop, and the tray, forever.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.loadingLimit) { [weak self] in
+            guard let self, self.drops.finishLoading(ticket) else { return }
+            self.finish(action, ticket, ok: false, reason: "Couldn't read the files")
+        }
         return true
     }
+
+    /// How long a drop's files may take to arrive before the drop fails.
+    static let loadingLimit: TimeInterval = 10
 
     private func perform(_ action: TrayAction, _ urls: [URL], _ ticket: TrayDrops.Ticket) {
         guard !urls.isEmpty else {
@@ -193,8 +205,8 @@ final class FloatingTray {
                 finish(action, ticket, ok: false)
                 return
             }
-            // The files are on the shelf; a tray summoned since then has nothing of this drop to show.
-            guard drops.complete(ticket) else { return }
+            // The files are on the shelf; a tray summoned or hidden since then has nothing to show.
+            guard drops.complete(ticket), presence.isShown else { return }
             let items = urls.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
             let spring = state.motion.spring(.content)
             withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) {
@@ -235,18 +247,6 @@ final class FloatingTray {
     private func finish(_ action: TrayAction, ok: Bool, reason: String? = nil) {
         withAnimation(.easeOut(duration: 0.15)) { state.status[action] = ok ? .done : .failed(reason) }
         scheduleHide(after: ok ? 0.8 : (reason == nil ? 1.4 : 2))
-    }
-
-    private nonisolated static func fileURLs(_ providers: [NSItemProvider]) async -> [URL] {
-        var urls: [URL] = []
-        urls.reserveCapacity(providers.count)
-        for provider in providers {
-            let url: URL? = await withCheckedContinuation { continuation in
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
-            }
-            if let url, url.isFileURL { urls.append(url) }
-        }
-        return urls
     }
 
     // MARK: - Leaving
@@ -294,6 +294,50 @@ final class FloatingTray {
         panel.contentView = host
         self.panel = panel
         return panel
+    }
+}
+
+/// Reads every provider's file URL at once and reports them, in drop order, on the main thread
+/// once all have answered. A provider that never answers means no report; callers bound the wait.
+@MainActor
+final class URLCollector {
+    private var results: [URL?]
+    private var answered: [Bool]
+    private var remaining: Int
+    private var completion: (([URL]) -> Void)?
+
+    private init(count: Int, completion: @escaping ([URL]) -> Void) {
+        results = Array(repeating: nil, count: count)
+        answered = Array(repeating: false, count: count)
+        remaining = count
+        self.completion = completion
+    }
+
+    static func load(_ providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
+        let collector = URLCollector(count: providers.count, completion: completion)
+        guard !providers.isEmpty else { return collector.finish() }
+        for (index, provider) in providers.enumerated() {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { collector.record(url, at: index) }
+                }
+            }
+        }
+    }
+
+    private func record(_ url: URL?, at index: Int) {
+        // A provider answers once; a second answer changes nothing.
+        guard !answered[index] else { return }
+        answered[index] = true
+        results[index] = url.flatMap { $0.isFileURL ? $0 : nil }
+        remaining -= 1
+        if remaining == 0 { finish() }
+    }
+
+    private func finish() {
+        let completion = self.completion
+        self.completion = nil
+        completion?(results.compactMap { $0 })
     }
 }
 
@@ -431,33 +475,59 @@ enum FileCompressor {
         return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
 
-    /// Moves `archive` into `folder` as `name`, `name 2`, ..., taking the first name that does
-    /// not exist at the moment of the move. Never replaces a file.
+    enum Published {
+        case placed, otherVolume, failed
+    }
+
+    /// Moves `archive` into `folder` as `name`, `name 2`, ..., never replacing a file. A visible
+    /// name only ever points to a complete archive: across volumes the archive is first copied
+    /// to a hidden file beside the destination, which is then renamed into place the same way.
     private static func place(_ archive: URL, in folder: URL, as name: String) -> Bool {
+        switch publish(archive.path, in: folder, as: name) {
+        case .placed:
+            return true
+        case .failed:
+            return false
+        case .otherVolume:
+            guard let partial = copyBeside(archive, in: folder) else { return false }
+            if publish(partial, in: folder, as: name) == .placed { return true }
+            unlink(partial)
+            return false
+        }
+    }
+
+    /// Renames `path` to the first name in `folder` that does not exist at the moment of the rename.
+    static func publish(_ path: String, in folder: URL, as name: String) -> Published {
         for n in 1...10_000 {
             let destination = folder.appendingPathComponent(FileNaming.numbered(name, n)).path
-            if renamex_np(archive.path, destination, UInt32(RENAME_EXCL)) == 0 { return true }
+            if renamex_np(path, destination, UInt32(RENAME_EXCL)) == 0 { return .placed }
             switch errno {
-            case EEXIST:
-                continue
-            case EXDEV:
-                // Another volume: create the destination exclusively, then copy into it.
-                let out = open(destination, O_WRONLY | O_CREAT | O_EXCL, 0o644)
-                if out < 0 {
-                    if errno == EEXIST { continue }
-                    return false
-                }
-                let input = open(archive.path, O_RDONLY)
-                let copied = input >= 0 && fcopyfile(input, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
-                if input >= 0 { close(input) }
-                let closed = close(out) == 0
-                if copied, closed { return true }
-                unlink(destination)
-                return false
-            default:
-                return false
+            case EEXIST: continue
+            case EXDEV: return .otherVolume
+            default: return .failed
             }
         }
-        return false
+        return .failed
+    }
+
+    /// Copies `archive` to a new hidden file in `folder` (so on its volume) and returns its path,
+    /// or nil, with nothing left behind, if any part of the copy fails.
+    static func copyBeside(_ archive: URL, in folder: URL) -> String? {
+        var template = Array(folder.appendingPathComponent(".lilt-archive-XXXXXX").path.utf8CString)
+        // mkstemp creates the file exclusively; nothing else can have that name.
+        let out = mkstemp(&template)
+        guard out >= 0 else { return nil }
+        let path = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let input = open(archive.path, O_RDONLY)
+        var ok = input >= 0 && fcopyfile(input, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
+        if input >= 0 { close(input) }
+        // mkstemp makes the file private; the archive should read like the user's other files.
+        ok = ok && fchmod(out, 0o644) == 0 && fsync(out) == 0
+        ok = close(out) == 0 && ok
+        guard ok else {
+            unlink(path)
+            return nil
+        }
+        return path
     }
 }

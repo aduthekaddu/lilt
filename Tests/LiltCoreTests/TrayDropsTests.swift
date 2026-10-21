@@ -42,4 +42,70 @@ struct TrayDropsTests {
         let shown6 = drops.complete(b)
         #expect(shown6)
     }
+
+    @Test func aTimedOutDropIgnoresFilesThatArriveLate() {
+        var drops = TrayDrops()
+        drops.present()
+        let ticket = drops.accept()
+        #expect(drops.loading == [ticket.drop])
+        // The time limit ends the loading and the drop completes as a failure on its tray.
+        let timedOut = drops.finishLoading(ticket)
+        #expect(timedOut)
+        let shown = drops.complete(ticket)
+        #expect(shown)
+        // The files arriving afterwards do nothing.
+        let late = drops.finishLoading(ticket)
+        #expect(!late)
+        #expect(drops.inFlight.isEmpty && drops.loading.isEmpty)
+    }
+
+    @Test func filesThatArriveInTimeStopTheTimeLimit() {
+        var drops = TrayDrops()
+        drops.present()
+        let ticket = drops.accept()
+        let delivered = drops.finishLoading(ticket)
+        #expect(delivered)
+        let limit = drops.finishLoading(ticket)
+        #expect(!limit)
+        // The action is still in flight until it completes.
+        #expect(drops.inFlight == [ticket.drop])
+        let shown = drops.complete(ticket)
+        #expect(shown)
+    }
+}
+
+@Suite("Tray presence")
+struct TrayPresenceTests {
+    @Test func aHideCancelsTheRevealOfAnEarlierShow() {
+        var presence = TrayPresence()
+        let shown = presence.show()
+        let hidden = presence.hide()
+        #expect(!presence.isCurrent(shown))
+        #expect(presence.isCurrent(hidden))
+        #expect(!presence.isShown)
+    }
+
+    @Test func aShowCancelsTheOrderOutOfAnEarlierHide() {
+        var presence = TrayPresence()
+        _ = presence.show()
+        let hidden = presence.hide()
+        let shown = presence.show()
+        #expect(!presence.isCurrent(hidden))
+        #expect(presence.isCurrent(shown))
+        #expect(presence.isShown)
+    }
+
+    @Test func hidingLeavesAcceptedDropsToComplete() {
+        var presence = TrayPresence()
+        var drops = TrayDrops()
+        _ = presence.show()
+        drops.present()
+        let ticket = drops.accept()
+        _ = presence.hide()
+        let delivered = drops.finishLoading(ticket)
+        #expect(delivered)
+        let completed = drops.complete(ticket)
+        #expect(completed)
+        #expect(drops.inFlight.isEmpty)
+    }
 }
