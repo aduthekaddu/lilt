@@ -226,7 +226,7 @@ public struct ActivityColor: Equatable, Sendable, Codable {
 }
 
 /// The template external clients use: a symbol, two lines of text, and optionally a
-/// progress value or a countdown.
+/// progress value or a countdown. Built-in sources may add actions; external ones never do.
 public struct GenericContent: Equatable, Sendable {
     public var title: String
     public var subtitle: String?
@@ -234,14 +234,37 @@ public struct GenericContent: Equatable, Sendable {
     public var progress: Double?
     public var countdownTo: Date?
     public var accent: ActivityColor?
+    /// Buttons the activity offers. A press goes to the source that published the activity.
+    public var actions: [ActivityAction]
 
     public init(title: String, subtitle: String? = nil, symbol: String, progress: Double? = nil,
-                countdownTo: Date? = nil, accent: ActivityColor? = nil) {
+                countdownTo: Date? = nil, accent: ActivityColor? = nil, actions: [ActivityAction] = []) {
         self.title = title
         self.subtitle = subtitle
         self.symbol = symbol
         self.progress = progress
         self.countdownTo = countdownTo
         self.accent = accent
+        self.actions = actions
+    }
+}
+
+/// A button on a generic activity: "Eject", "Join". The source that publishes the activity
+/// decides what a press does; the island only reports which one was pressed.
+public struct ActivityAction: Equatable, Hashable, Sendable, Identifiable {
+    public enum Role: String, Sendable {
+        case normal, destructive
+    }
+
+    public var id: String
+    public var title: String
+    public var symbol: String
+    public var role: Role
+
+    public init(id: String, title: String, symbol: String, role: Role = .normal) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.role = role
     }
 }

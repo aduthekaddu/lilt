@@ -320,11 +320,14 @@ struct GenericExpanded: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
                         .morphTitle(activity)
+                        .lineLimit(1)
                     if let subtitle = content.subtitle {
+                        // A built-in source's subtitle can be the system's own explanation (why a
+                        // drive did not eject); the action row leaves room for a second line.
                         Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                            .lineLimit(activity.actions.isEmpty ? 1 : 2)
                     }
                 }
-                .lineLimit(1)
                 Spacer(minLength: 8)
                 if let target = content.countdownTo {
                     Text(timerInterval: Date()...max(Date(), target), countsDown: true)
@@ -339,7 +342,59 @@ struct GenericExpanded: View {
                 ProgressBar(progress: progress, color: accent ?? LiltStyle.accent(content.accent))
                     .frame(height: 5)
             }
+            if !activity.actions.isEmpty {
+                HStack(spacing: spacing.gap(8)) {
+                    ForEach(activity.actions) { action in
+                        ActionButton(activityID: activity.id, action: action)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
+    }
+}
+
+/// One of an activity's actions as a pill: its symbol and title, tinted red when destructive.
+/// The press goes to the source that owns the activity.
+struct ActionButton: View {
+    let activityID: ActivityID
+    let action: ActivityAction
+    var compact = false
+    @Environment(\.islandActions) private var actions
+
+    var body: some View {
+        Button { actions?.performAction(activityID, action.id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: action.symbol).font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(action.title).lineLimit(1)
+            }
+        }
+        .buttonStyle(ActionPillStyle(destructive: action.role == .destructive, compact: compact))
+        .fixedSize(horizontal: !compact, vertical: true)
+        // Its own button wherever it sits, labelled with the action's title ("Eject", "Join").
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(action.title))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { actions?.performAction(activityID, action.id) }
+    }
+}
+
+struct ActionPillStyle: ButtonStyle {
+    let destructive: Bool
+    var compact = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
+            .padding(.horizontal, compact ? 8 : 11)
+            .frame(height: compact ? IslandLayout.peekActionSize.height : 26)
+            .frame(maxWidth: compact ? .infinity : nil)
+            .background(Capsule().fill((destructive ? LiltStyle.warning : Color.white).opacity(configuration.isPressed ? 0.26 : 0.14)))
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 

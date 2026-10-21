@@ -12,9 +12,12 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island.
+- **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
+- **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
+- **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
 - **A shelf for files.** Drag files onto the notch and the island opens as a drop zone; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
-- **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+- **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and an optional keyboard shortcut to open and close the island (no permission needed).
 
 ## Build and run
@@ -69,7 +72,7 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 
 ## Permissions
 
-Lilt asks for none. No shipped feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone. The volume HUD observes Core Audio rather than intercepting keys, so the system's own HUD still appears as well (see the roadmap).
+Lilt asks for none unless you turn on Upcoming events, which asks for calendar access at that moment (never at launch). No shipped feature needs Accessibility, Screen Recording, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. The volume HUD observes Core Audio rather than intercepting keys, so the system's own HUD still appears as well (see the roadmap).
 
 ## Known issues
 
@@ -78,7 +81,7 @@ Lilt asks for none. No shipped feature needs Accessibility, Screen Recording, Ca
 ## Roadmap
 
 - Replace the system volume and brightness HUD. This needs an event tap and the Accessibility permission, so it ships once it can be tested on a machine with that grant.
-- Calendar, Focus and Bluetooth device activities.
+- Focus and Bluetooth device activities.
 - Summon the shelf from anywhere during a drag, so files need not travel to the notch.
 - Lock Screen presence.
 - Multiple displays: an island on each.

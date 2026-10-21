@@ -67,7 +67,9 @@ public struct IslandLayout: Equatable, Sendable {
     /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
     /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.
     public var canvasSize: (width: Double, height: Double) {
+        // Only generic pages carry actions, and the action row makes them taller.
         let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
+            + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, extraHeight: Self.actionRowHeight)]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * Self.peekWing)
         let tallest = largest.map(\.height).max() ?? 0
         return (widest * 1.1 + 64, tallest * 1.1 + 56)
@@ -79,13 +81,22 @@ public struct IslandLayout: Equatable, Sendable {
     /// The open island's size for a page. The shell and the content laid out inside it both use this.
     public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics,
                                     openSize: OpenSize = .standard) -> (width: Double, height: Double) {
-        expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch, openSize: openSize)
+        let template = page == .dropZone ? .shelf : activity?.content.template
+        let actionRow = page != .dropZone && activity?.actions.isEmpty == false ? actionRowHeight : 0
+        return expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: actionRow)
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics,
                                     openSize: OpenSize = .standard) -> (width: Double, height: Double) {
+        expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: 0)
+    }
+
+    /// `extraHeight` is room the standard page adds for its content (an activity's action row). It
+    /// scales with the rest of the page, as the gaps around that content do (`OpenSpacing` in the app).
+    private static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics, openSize: OpenSize,
+                                     extraHeight: Double) -> (width: Double, height: Double) {
         let base = standardExpandedSize(for: template, notch: notch)
-        let size = (width: openSize.scale(base.width), height: openSize.scale(base.height))
+        let size = (width: openSize.scale(base.width), height: openSize.scale(base.height + extraHeight))
         // Beside a very wide notch, keep room for one page button (the overflow menu) in each wing.
         return (max(size.width, minimumExpandedWidth(notch: notch)), size.height)
     }

@@ -47,6 +47,13 @@ struct NowPlayingExpanded: View {
                 Button { actions?.media(.next) } label: { Image(systemName: "forward.fill") }
                     .buttonStyle(IslandButtonStyle(size: 32))
             }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                Button { actions?.showOutputMenu() } label: { Image(systemName: "airplayaudio") }
+                    .buttonStyle(IslandButtonStyle(size: 28))
+                    .help("Output")
+                    .accessibilityLabel(Text("Audio output"))
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import LiltCore
 
 @MainActor
@@ -17,6 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let volume = VolumeSource()
     private let brightness = BrightnessSource()
     private let shelf = ShelfSource()
+    private let drives = DriveSource()
+    private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
+    private let calendar = CalendarSource()
+    /// Sources a setting can turn off, and which of them are running.
+    private var running: Set<ObjectIdentifier> = []
+    /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
+    private var upcomingEventsApplied = false
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKey = GlobalHotKey()
@@ -45,8 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external, nowPlaying, battery, volume, brightness, shelf]
+        sources = [timers, external, nowPlaying, battery, shelf, calendar]
         for source in sources { source.start(host) }
+        applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
             self?.battery.powerChanged(from: previous, to: current)
             self?.updateVisualizerMode()
@@ -130,11 +139,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
-            if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }
+            if self.timers.owns(id) {
+                self.timers.cancel(id)
+            } else if let source = self.host.activity(id)?.source, let handler = self.actionHandlers[source] {
+                handler.dismiss(id)
+            } else {
+                self.host.end(id)
+            }
+        }
+        actions.performAction = { [weak self] id, action in
+            guard let self, let target = ActivityActionRouting.resolve(activity: id, action: action, in: self.controller.model.activities)
+            else { return }
+            self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
+        }
+        actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
+    }
+
+    /// Sources whose activities offer actions, by the `source` their activities carry.
+    private var actionHandlers: [String: ActionHandling] {
+        [DriveSource.source: drives, CalendarSource.source: calendar]
+    }
+
+    /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.
+    private func applySourcePreferences(atLaunch: Bool = false) {
+        setRunning(volume, preferences.volumeHUD)
+        setRunning(brightness, preferences.brightnessHUD)
+        setRunning(drives, preferences.drives)
+        setRunning(audioOutput, preferences.audioOutputChanges)
+        nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
+        battery.isEnabled = preferences.batteryMoments
+        timers.playsSound = preferences.timerSound
+
+        let wantsEvents = preferences.upcomingEvents
+        guard wantsEvents != upcomingEventsApplied else { return }
+        upcomingEventsApplied = wantsEvents
+        guard wantsEvents else {
+            calendar.stop()
+            return
+        }
+        // Only the user turning it on may ask; at launch it starts only if access was already granted.
+        calendar.enable(mayAsk: !atLaunch) { [weak self] access in
+            guard let self else { return }
+            let note: String? = switch access {
+            case .granted: nil
+            case .notDetermined: "Turn this on again to allow calendar access."
+            case .denied: "Lilt can't read your calendars. Allow it in System Settings › Privacy & Security › Calendars."
+            case .unavailable: "This build can't ask for calendar access. Use the app bundle from make app."
+            }
+            self.preferences.calendarNote = note
+            guard access != .granted else { return }
+            // Nothing started; show the switch as off so turning it on asks again.
+            self.upcomingEventsApplied = false
+            if self.preferences.upcomingEvents { self.preferences.upcomingEvents = false }
         }
     }
 
+    private func setRunning(_ source: ActivitySource, _ on: Bool) {
+        let key = ObjectIdentifier(source)
+        if on, !running.contains(key) {
+            running.insert(key)
+            source.start(host)
+        } else if !on, running.contains(key) {
+            running.remove(key)
+            source.stop()
+        }
+    }
+
+    /// The output devices, with the current one checked; choosing one makes it the default.
+    private func showOutputMenu() {
+        let current = AudioDevices.defaultOutput()
+        let target = OutputMenuTarget { [weak self] id in self?.audioOutput.select(id) }
+        let menu = NSMenu()
+        for device in AudioDevices.outputs() {
+            let item = NSMenuItem(title: device.name, action: #selector(OutputMenuTarget.choose(_:)), keyEquivalent: "")
+            item.target = target
+            item.tag = Int(device.id)
+            item.image = NSImage(systemSymbolName: AudioOutputChange.symbol(transport: device.transport, name: device.name),
+                                 accessibilityDescription: nil)
+            item.state = device.id == current ? .on : .off
+            menu.addItem(item)
+        }
+        window.host.popUp(menu, keeping: target)
+    }
+
     private func applyPreferences() {
+        applySourcePreferences()
         controller.send(.setBehavior(preferences.behavior))
         window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
@@ -226,5 +315,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hidden = !controller.model.suppressions.contains(.userHidden)
         controller.send(.suppress(.userHidden, hidden))
         sender.title = hidden ? "Show Island" : "Hide Island"
+    }
+}
+
+/// Receives the output menu's choice; menu items need an Objective-C target.
+private final class OutputMenuTarget: NSObject {
+    let onChoose: (AudioObjectID) -> Void
+
+    init(onChoose: @escaping (AudioObjectID) -> Void) {
+        self.onChoose = onChoose
+    }
+
+    @objc func choose(_ sender: NSMenuItem) {
+        onChoose(AudioObjectID(sender.tag))
     }
 }
