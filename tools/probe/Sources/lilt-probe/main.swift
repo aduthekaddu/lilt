@@ -16,7 +16,8 @@ func usage() -> Never {
       lilt-probe launch <app> [--background] [-- <arguments...>]
       lilt-probe identity <pid>
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
-        (exits 1 when a pid could not be sampled or the CSV could not be written)
+        (--seconds above 0 and at most 3600, --interval 0.05 to 60, else exit 2; exits 1 when a
+        pid's readings do not cover the window, the pid exited, or the CSV could not be written)
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
     `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
@@ -31,11 +32,16 @@ func usage() -> Never {
     button is released where the cursor is), so nothing is dropped, and the command exits with
     status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup and exit 130, 143 or 129.
     A malformed scenario exits with status 2 before any input: among others, a notify "pid" of
-    zero or below, a duration not above 0 or over 30 s, an unknown key name, an `up` with no
-    button held by an earlier down or drag, or a capture rect without four values. A shell step may only expand variables set (and not empty) in the
-    probe's environment, and `LILT_CLI`, when used, must be an executable file; both are checked
-    before any input. Shell steps run to completion (at most 15 s); one that exits non-zero, is
-    killed or times out stops the scenario with status 3, naming the step. They must not post input.
+    zero or below, a duration not above 0 or over 30 s, a step time outside 0 to 600 s, an
+    unknown key name, an `up` with no button held by an earlier down or drag, or a capture rect
+    without four values or over 8192 pixels in either dimension after scale.
+    A scenario lists the environment variables its shell steps need in "requires" (for example
+    ["LILT_CLI"]); each must be set and not empty, and one whose name ends in _CLI or that a
+    shell step runs as its command must be an executable file, all checked before any input.
+    Each shell step runs in its own process group. One that runs past 15 s gets SIGTERM to the
+    group, then SIGKILL after 2 s, and the scenario stops once the group is gone. A shell step
+    that exits non-zero, is killed or times out stops the scenario with status 3, naming the
+    step. Shell steps must not post input.
     A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
     carries "pid", and Lilt and the test player ignore notifications naming another process.
     `launch` opens a new instance through Launch Services and, as soon as the instance exists and
@@ -99,9 +105,18 @@ case "geometry":
     }
 case "rusage":
     let pids = args.enumerated().filter { $0.offset > 0 && args[$0.offset - 1] == "--pid" }.compactMap { pid_t($0.element) }
-    let seconds = Double(value(after: "--seconds", in: args) ?? "60") ?? 60
-    let interval = Double(value(after: "--interval", in: args) ?? "1") ?? 1
-    guard !pids.isEmpty, seconds > 0, interval > 0 else { usage() }
+    // Every value is checked before sampling: `inf` would loop forever or trap in the sleep.
+    func bounded(_ flag: String, default fallback: Double, _ range: ClosedRange<Double>, _ rule: String) -> Double {
+        guard let text = value(after: flag, in: args) else { return fallback }
+        guard let number = Double(text), number.isFinite, range.contains(number) else {
+            FileHandle.standardError.write("rusage: \(flag) must be \(rule), not '\(text)'\n".data(using: .utf8)!)
+            exit(2)
+        }
+        return number
+    }
+    let seconds = bounded("--seconds", default: 60, Double.leastNonzeroMagnitude...3600, "above 0 and at most 3600")
+    let interval = bounded("--interval", default: 1, 0.05...60, "from 0.05 to 60")
+    guard !pids.isEmpty else { usage() }
     let sampled = RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
     if !sampled { exit(1) }
 case "notify":

@@ -38,11 +38,21 @@ enum RusageSampler {
         var firstFailure: Double?
         /// Set when the counters went backwards: the pid now names another process.
         var replacedAt: Double?
+        /// Whether the window's last scheduled read failed and so did a retry after the window:
+        /// the process exited (or stopped answering) before the window ended.
+        var unreadableAtEnd = false
+        /// Whether the most recent read failed (bookkeeping for `unreadableAtEnd`).
+        var lastReadFailed = false
     }
 
     /// Why `coverage` is not a measurement of the whole `seconds` window, or nil when it is. One
     /// missed interval is allowed (a single slow or failed read); anything more, a pid that was
     /// replaced, or good readings spanning less than the window minus one interval, fails.
+    ///
+    /// A process that exits mid-window fails however good its earlier readings were: every read
+    /// after the exit fails, so an exit before the last interval costs two or more reads (and
+    /// coverage), and an exit during the last interval leaves the final read and its retry failing
+    /// (`unreadableAtEnd`). Exercised by `RusageCoverageTests` in tools/probe/Tests.
     static func problem(with coverage: Coverage, seconds: Double, interval: Double) -> String? {
         let failure = coverage.firstFailure.map { String(format: ", first failed read at t=%.1f s", $0) } ?? ""
         if let replacedAt = coverage.replacedAt {
@@ -50,6 +60,10 @@ enum RusageSampler {
         }
         guard let first = coverage.first, let last = coverage.last, last.time > first.time else {
             return "no two readings (\(coverage.failedReads) failed reads\(failure))"
+        }
+        if coverage.unreadableAtEnd {
+            return String(format: "the process stopped answering before the window ended (last good reading at t=%.1f s)%@: it exited",
+                          last.time - first.time, failure)
         }
         let covered = last.time - first.time
         // Sleeps only ever overshoot, so a little slack covers rounding, never a missing interval.
@@ -91,10 +105,12 @@ enum RusageSampler {
                 guard var track = coverage[pid], track.replacedAt == nil else { continue }
                 defer { coverage[pid] = track }
                 guard let now = RusageSnapshot.read(pid: pid) else {
+                    track.lastReadFailed = true
                     track.failedReads += 1
                     if track.firstFailure == nil { track.firstFailure = Clock.now() - start }
                     continue
                 }
+                track.lastReadFailed = false
                 guard let before = track.last else {
                     // The first reading failed; the window starts here, one interval late.
                     track.first = now
@@ -114,6 +130,11 @@ enum RusageSampler {
                 rows.append(String(format: "%@,%d,%.2f,%.4f,%.2f,%.2f,%.3f,%.1f", label, pid, now.time - start, cpu, idle, intr, power, Double(now.footprintBytes) / 1048576))
                 track.last = now
             }
+        }
+        // A last read that failed gets one retry: a process that exited stays unreadable.
+        for pid in pids where coverage[pid]?.lastReadFailed == true && coverage[pid]?.replacedAt == nil {
+            usleep(UInt32(min(interval, 1) * 500_000))
+            if RusageSnapshot.read(pid: pid) == nil { coverage[pid]?.unreadableAtEnd = true }
         }
         for pid in pids {
             let track = coverage[pid] ?? Coverage()

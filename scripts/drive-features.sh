@@ -28,9 +28,18 @@ rusage() {
 }
 
 volume_before=$(osascript -e 'output volume of (get volume settings)')
+# The pid of a sampler running in the background, so `finish` can stop it on an early exit.
+sampler=
 
 # Leaves the machine as the drive found it, then records the outcome.
 finish() {
+    # A failed scenario exits through here before the sampler is awaited; never leave it running.
+    if [ -n "$sampler" ]; then
+        kill -TERM "$sampler" 2>/dev/null
+        wait "$sampler" 2>/dev/null
+        note "stopped the background sampler $sampler early"
+        sampler=
+    fi
     "$probe" notify dev.lilt.testplayer.command quit
     "$lilt" activity end fs > /dev/null 2>&1
     osascript -e "set volume output volume $volume_before"
@@ -83,10 +92,12 @@ rusage idle --seconds 60 --label lilt-idle
 scenario hover-click-leave hover-click-leave
 scenario hover-jitter hover-jitter
 scenario click-interrupt click-interrupt
-rusage mouse-elsewhere --seconds 30 --label lilt-mouse-elsewhere &
+# The probe itself runs in the background (not a subshell around it), so $! is the pid to stop.
+"$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 30 --label lilt-mouse-elsewhere > "$out/rusage-mouse-elsewhere.txt" 2>&1 &
 sampler=$!
 scenario mouse-elsewhere mouse-elsewhere
-wait "$sampler"
+wait "$sampler" || fail "rusage mouse-elsewhere: no usable sample: $(cat "$out/rusage-mouse-elsewhere.txt")"
+sampler=
 state 04-after-pointer
 
 # 4. CLI activity, a real volume change, battery moments and a CLI timer.

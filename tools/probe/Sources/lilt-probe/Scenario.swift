@@ -39,6 +39,10 @@ struct StepFailed: Error {
 struct Scenario: Codable {
     var name: String
     var capture: CaptureSpec?
+    /// Environment variables the scenario's shell steps need, such as `LILT_CLI`. Each must be set
+    /// and not empty; one whose name ends in `_CLI`, or that a shell step runs as its command,
+    /// must also name an executable file. The probe never guesses this from the shell text.
+    var requires: [String]?
     var steps: [Step]
 }
 
@@ -57,6 +61,8 @@ final class ScenarioRunner {
     /// Guards `events` and `start`, which the signal handlers read from their own queue.
     private let lock = NSLock()
     private var start: Double?
+    /// The process group of the shell step that is running, if any (guarded by `lock`).
+    private var shellGroup: pid_t?
 
     init(scenario: Scenario, outDir: URL, defaultOwnerPid: pid_t? = nil, defaultOwnerName: String? = nil) {
         self.scenario = scenario
@@ -85,10 +91,13 @@ final class ScenarioRunner {
                          environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var problems: [String] = []
         if let capture = scenario.capture { problems += Self.problems(in: capture) }
+        problems += requirementProblems(in: scenario, environment: environment)
         var buttonDown = false
         var dragging = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
-            if !step.at.isFinite || step.at < 0 { problems.append("step \(i): at must be a time of 0 or more") }
+            if !step.at.isFinite || step.at < 0 || step.at > maxStepTime {
+                problems.append("step \(i): at must be from 0 to \(Int(maxStepTime)) s, not \(step.at)")
+            }
             if let duration = step.duration, !(duration > 0 && duration <= maxDuration) {
                 problems.append("step \(i): duration must be above 0 and at most \(Int(maxDuration)) s, not \(duration)")
             }
@@ -125,7 +134,9 @@ final class ScenarioRunner {
             case "notify":
                 if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
             case "shell":
-                problems += shellProblems(step.command, step: i, environment: environment)
+                if (step.command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                    problems.append("step \(i): shell needs a command")
+                }
             case "move", "glide", "mark", "end":
                 break
             default:
@@ -140,72 +151,56 @@ final class ScenarioRunner {
     /// The longest a shell step may run before it is stopped and the scenario fails.
     static let shellTimeout = 15.0
 
-    /// A shell step needs a command, and every variable it expands must be set (and not empty) in
-    /// the probe's environment, which the shell inherits; `LILT_CLI` must also name an executable
-    /// file. Otherwise every run of the step would fail, after input had started.
-    static func shellProblems(_ command: String?, step i: Int, environment: [String: String]) -> [String] {
-        guard let command, !command.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return ["step \(i): shell needs a command"]
-        }
+    /// How long a shell step gets to stop after SIGTERM before its process group is killed.
+    static let shellGracePeriod = 2.0
+
+    /// The latest a step may be scheduled.
+    static let maxStepTime = 600.0
+
+    /// The most pixels a capture may be in either dimension, after scale.
+    static let maxCapturePixels = 8192.0
+
+    /// The scenario's `requires` list, checked against the environment the shell steps inherit.
+    static func requirementProblems(in scenario: Scenario, environment: [String: String]) -> [String] {
         var problems: [String] = []
-        for name in shellVariables(in: command) {
-            guard let value = environment[name], !value.isEmpty else {
-                problems.append("step \(i): shell uses $\(name), which is not set")
+        let commands = scenario.steps.filter { $0.action == "shell" }.compactMap(\.command)
+        for name in scenario.requires ?? [] {
+            guard isVariableName(name) else {
+                problems.append("requires: \"\(name)\" is not an environment variable name")
                 continue
             }
-            if name == "LILT_CLI" {
+            guard let value = environment[name], !value.isEmpty else {
+                problems.append("requires: \(name) is not set")
+                continue
+            }
+            let runAsCommand = commands.contains { leadingVariable(of: $0) == name }
+            if name.hasSuffix("_CLI") || runAsCommand {
                 var isDirectory: ObjCBool = false
                 if !FileManager.default.fileExists(atPath: value, isDirectory: &isDirectory) || isDirectory.boolValue
                     || !FileManager.default.isExecutableFile(atPath: value) {
-                    problems.append("step \(i): LILT_CLI is not an executable file: \(value)")
+                    problems.append("requires: \(name) is not an executable file: \(value)")
                 }
             }
         }
         return problems
     }
 
-    /// The names of the variables `command` expands (`$NAME` and `${NAME...}`), in order, once
-    /// each. Text in single quotes and backslash-escaped dollars expand nothing, so they are
-    /// skipped; positional and special parameters (`$1`, `$?`) are not names and are ignored.
-    static func shellVariables(in command: String) -> [String] {
-        let chars = Array(command)
-        var names: [String] = []
-        var inSingle = false, inDouble = false
-        var i = 0
-        func isNameStart(_ c: Character) -> Bool { c == "_" || (c.isASCII && c.isLetter) }
-        func isNamePart(_ c: Character) -> Bool { isNameStart(c) || (c.isASCII && c.isNumber) }
-        while i < chars.count {
-            let c = chars[i]
-            if inSingle {
-                if c == "'" { inSingle = false }
-                i += 1
-                continue
-            }
-            switch c {
-            case "\\":
-                i += 2
-                continue
-            case "'" where !inDouble:
-                inSingle = true
-            case "\"":
-                inDouble.toggle()
-            case "$":
-                var j = i + 1
-                if j < chars.count, chars[j] == "{" { j += 1 }
-                if j < chars.count, isNameStart(chars[j]) {
-                    var end = j
-                    while end < chars.count, isNamePart(chars[end]) { end += 1 }
-                    let name = String(chars[j..<end])
-                    if !names.contains(name) { names.append(name) }
-                    i = end
-                    continue
-                }
-            default:
-                break
-            }
-            i += 1
-        }
-        return names
+    static func isVariableName(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, first == "_" || (first.isASCII && CharacterSet.letters.contains(first)) else { return false }
+        return name.unicodeScalars.allSatisfy { $0 == "_" || ($0.isASCII && CharacterSet.alphanumerics.contains($0)) }
+    }
+
+    /// The variable a command starts with when it runs one as the program (`$X ...`, `"$X" ...`,
+    /// `${X} ...`, `"${X:-...}" ...`), or nil. Only the first word is looked at; this decides
+    /// whether a listed variable must be executable, never whether a variable is needed.
+    static func leadingVariable(of command: String) -> String? {
+        var rest = Substring(command.drop(while: { $0 == " " || $0 == "\t" }))
+        if rest.first == "\"" { rest = rest.dropFirst() }
+        guard rest.first == "$" else { return nil }
+        rest = rest.dropFirst()
+        if rest.first == "{" { rest = rest.dropFirst() }
+        let name = String(rest.prefix(while: { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }))
+        return isVariableName(name) ? name : nil
     }
 
     /// A capture region needs four finite values with a positive size, and settings the stream
@@ -217,6 +212,10 @@ final class ScenarioRunner {
             problems.append("capture: rect needs four finite values [x, y, width, height]")
         } else if capture.rect[2] <= 0 || capture.rect[3] <= 0 {
             problems.append("capture: rect width and height must be above 0")
+        } else if case let scale = capture.scale ?? 1, scale > 0, scale <= 4,
+                  capture.rect[2] * scale > maxCapturePixels || capture.rect[3] * scale > maxCapturePixels {
+            problems.append(String(format: "capture: rect is %.0f x %.0f pixels at scale %g; at most %.0f in either dimension",
+                                   capture.rect[2] * scale, capture.rect[3] * scale, scale, maxCapturePixels))
         }
         if let fps = capture.fps, !(1...240).contains(fps) { problems.append("capture: fps must be 1 to 240, not \(fps)") }
         if let scale = capture.scale, !(scale > 0 && scale <= 4) { problems.append("capture: scale must be above 0 and at most 4, not \(scale)") }
@@ -289,6 +288,12 @@ final class ScenarioRunner {
     /// events so far are written. The caller exits.
     func interrupt(_ name: String) {
         releaseInput()
+        // A shell step still running would outlive the probe; its whole group goes with it.
+        if let group = lock.withLock({ shellGroup }) {
+            killpg(group, SIGTERM)
+            usleep(200_000)
+            killpg(group, SIGKILL)
+        }
         let elapsed = lock.withLock { start.map { Clock.now() - $0 } } ?? 0
         record(elapsed, "interrupt", name)
         try? writeEvents()
@@ -401,28 +406,22 @@ final class ScenarioRunner {
             // so later steps follow its effect, and any failure stops the scenario.
             guard let command = step.command else { return "no command" }
             let name = String(format: "step %d (shell at %.2f s)", index, step.at)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", command]
-            let exited = DispatchSemaphore(value: 0)
-            process.terminationHandler = { _ in exited.signal() }
-            do {
-                try process.run()
-            } catch {
-                throw StepFailed(reason: "\(name) could not start: \(error.localizedDescription): \(command)")
+            let outcome = ShellStep.run(command, timeout: Self.shellTimeout, grace: Self.shellGracePeriod) { group in
+                self.lock.withLock { self.shellGroup = group }
             }
-            if exited.wait(timeout: .now() + Self.shellTimeout) == .timedOut {
-                process.terminate()
-                _ = exited.wait(timeout: .now() + 1)
-                throw StepFailed(reason: "\(name) did not finish within \(Int(Self.shellTimeout)) s: \(command)")
-            }
-            switch (process.terminationReason, process.terminationStatus) {
-            case (.exit, 0):
+            lock.withLock { shellGroup = nil }
+            switch outcome {
+            case .exited(0):
                 return command
-            case (.exit, let status):
+            case .exited(let status):
                 throw StepFailed(reason: "\(name) exited with status \(status): \(command)")
-            case (_, let signal):
+            case .signalled(let signal):
                 throw StepFailed(reason: "\(name) was killed by signal \(signal): \(command)")
+            case .couldNotStart(let error):
+                throw StepFailed(reason: "\(name) could not start: \(String(cString: strerror(error))): \(command)")
+            case .timedOut(let stopped):
+                throw StepFailed(reason: "\(name) did not finish within \(Int(Self.shellTimeout)) s and "
+                    + (stopped ? "its process group was stopped" : "its process group could not be stopped") + ": \(command)")
             }
         case "notify":
             Notify.post(step.command ?? "", object: step.note, pid: step.pid)
@@ -432,5 +431,77 @@ final class ScenarioRunner {
         default:
             return "unknown action"
         }
+    }
+}
+
+
+/// Runs one shell step as the leader of its own process group, so a timeout can stop everything
+/// it started: SIGTERM to the group, up to `grace` seconds to exit, then SIGKILL to the group,
+/// and only then a verdict. Signals the probe ignores (it ignores SIGINT, SIGTERM and SIGHUP while
+/// a scenario runs) are reset to their defaults in the child, so the group can be stopped.
+enum ShellStep {
+    enum Outcome: Equatable {
+        case exited(Int32)
+        case signalled(Int32)
+        case couldNotStart(Int32)
+        /// Whether the shell was reaped and no process was left in its group.
+        case timedOut(stopped: Bool)
+    }
+
+    static func run(_ command: String, timeout: Double, grace: Double, started: (pid_t) -> Void) -> Outcome {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setpgroup(&attributes, 0)
+        var everySignal = ~sigset_t(0)
+        var noSignal = sigset_t(0)
+        posix_spawnattr_setsigdefault(&attributes, &everySignal)
+        posix_spawnattr_setsigmask(&attributes, &noSignal)
+        let arguments = ["/bin/sh", "-c", command].map { strdup($0) }
+        defer { arguments.forEach { free($0) } }
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, "/bin/sh", nil, &attributes, arguments + [nil], environ)
+        guard spawned == 0 else { return .couldNotStart(spawned) }
+        started(pid)
+
+        if let status = reap(pid, until: Clock.now() + timeout) { return outcome(status) }
+        killpg(pid, SIGTERM)
+        if reap(pid, until: Clock.now() + grace) == nil {
+            killpg(pid, SIGKILL)
+            _ = reap(pid, until: Clock.now() + 1)
+        }
+        // The group is the shell's pid; it is gone once the shell is reaped and kill finds no member.
+        killpg(pid, SIGKILL)
+        let deadline = Clock.now() + 1
+        while killpg(pid, 0) == 0 || errno != ESRCH {
+            if Clock.now() > deadline { return .timedOut(stopped: false) }
+            usleep(10_000)
+        }
+        return .timedOut(stopped: reaped(pid))
+    }
+
+    /// Waits for `pid` until `deadline`, returning its wait status, or nil if it is still running.
+    private static func reap(_ pid: pid_t, until deadline: Double) -> Int32? {
+        while true {
+            var status: Int32 = 0
+            let result = waitpid(pid, &status, WNOHANG)
+            if result == pid { return status }
+            if result == -1, errno != EINTR { return nil }
+            if Clock.now() > deadline { return nil }
+            usleep(10_000)
+        }
+    }
+
+    /// True once `pid` is no longer this process's child (it was reaped).
+    private static func reaped(_ pid: pid_t) -> Bool {
+        var status: Int32 = 0
+        return waitpid(pid, &status, WNOHANG) == -1 && errno == ECHILD
+    }
+
+    private static func outcome(_ status: Int32) -> Outcome {
+        // WIFEXITED / WEXITSTATUS / WTERMSIG, which Swift does not import.
+        let signal = status & 0x7f
+        return signal == 0 ? .exited((status >> 8) & 0xff) : .signalled(signal)
     }
 }
