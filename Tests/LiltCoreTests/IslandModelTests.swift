@@ -191,6 +191,25 @@ struct ActivityFlowTests {
         #expect(h.model.presentation.kind == .expanded)
     }
 
+    /// What a timer pill on the home page sends: the timer, then its page.
+    @Test func aTimerStartedFromHomeShowsItsPage() {
+        var h = Harness()
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        let timer = Activity(id: "timer.1", source: "timer", priority: .active,
+                             content: .timer(TimerContent(label: "5 min", duration: 300, endsAt: t0.addingTimeInterval(300))),
+                             startedAt: t0)
+        h.send(.upsert(timer, alert: true))
+        h.send(.selectPage(.activity("timer.1")))
+        #expect(h.model.expansion == .expanded(page: .activity("timer.1"), origin: .click))
+        #expect(h.model.peek == nil)
+        guard case .expanded(page: .activity, activity: let shown?) = h.model.presentation else {
+            Issue.record("expected the timer's page")
+            return
+        }
+        #expect(shown.id == "timer.1")
+    }
+
     @Test func hudExtendsWithEachChange() {
         var h = Harness()
         h.send(.hud(HUDState(kind: .volume, level: 0.4)))

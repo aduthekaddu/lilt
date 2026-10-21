@@ -137,6 +137,104 @@ public struct ContentFade: Equatable, Sendable {
     public var exit: Double
 }
 
+/// How content that replaces other content in the same place swaps: a peek's or an open page's
+/// words that change (`MotionSystem.textReplace`), and one page body of the open island giving
+/// way to another (`MotionSystem.pageSwap`). On the presentation's spring old and new cross-fade
+/// together and both stay clearly drawn for a fifth of a second or more; instead the old content
+/// eases out quickly and the new one starts easing in a moment after it, while the old is mostly
+/// gone. The two overlap briefly, but at most a faint trace of the old shows under the new.
+public struct ContentSwap: Equatable, Sendable {
+    /// Blur, in points, of the content leaving at the end of its exit and of the content entering at its start.
+    public var blur: Double
+    /// The old content eases out (SwiftUI's `easeOut`) over this long.
+    public var exit: Double
+    /// The new content waits this long, then eases out to full opacity over `enter`.
+    public var enterDelay: Double
+    public var enter: Double
+
+    /// SwiftUI's `easeOut`.
+    public static let curve = TimingCurve(0, 0, 0.58, 1)
+
+    /// Opacity of the old content `t` seconds into the change.
+    public func outgoingOpacity(at t: Double) -> Double {
+        1 - Self.curve.value(at: t / exit)
+    }
+
+    /// Opacity of the new content `t` seconds into the change.
+    public func incomingOpacity(at t: Double) -> Double {
+        Self.curve.value(at: (t - enterDelay) / enter)
+    }
+
+    /// When the change is over.
+    public var duration: Double { max(exit, enterDelay + enter) }
+
+    /// Changes of one line closer together than this are a stream of updates (a script reporting
+    /// "Linking 34%", "Linking 35%"… every 50 ms), not new words to read.
+    public static let streamWindow: TimeInterval = 0.25
+
+    /// Whether a change of a line `sinceLastChange` seconds after its previous change shows at
+    /// once instead of swapping, so text that keeps changing stays readable rather than forever
+    /// waiting to fade in. nil: the line had not changed before. A negative interval means the
+    /// clock went back, and counts as a pause.
+    public static func showsAtOnce(sinceLastChange: TimeInterval?) -> Bool {
+        guard let since = sinceLastChange, since >= 0 else { return false }
+        return since < streamWindow
+    }
+
+    /// Whether a swap that started `sinceStart` seconds ago is still drawing.
+    public func isRunning(sinceStart: TimeInterval?) -> Bool {
+        guard let since = sinceStart, since >= 0 else { return false }
+        return since < duration
+    }
+}
+
+/// How a line shows words that changed in place (`TextChanges`).
+public enum TextUpdate: Equatable, Sendable {
+    /// After a pause: the old words leave quickly and the new ones start fading in a moment
+    /// after, over the last faint trace of the old (`ContentSwap`).
+    case swap
+    /// The next change of a stream while the swap that began it is still running: the new words
+    /// take the swap's place at once, at full opacity, and the half-entered words leave on the
+    /// swap's quick exit.
+    case cut
+    /// A change in a stream once nothing is fading: the words change where they are, at once.
+    case inPlace
+}
+
+/// The changes of one line of text so far, deciding how each new one shows.
+public struct TextChanges: Equatable, Sendable {
+    /// Bumped by every swap and cut; the line's view takes it as its identity, so each one is a
+    /// new view with a transition, and an in-place change keeps the view.
+    public private(set) var generation = 0
+    /// The current generation arrived by a cut, so it is inserted at once rather than faded in.
+    public private(set) var arrivesAtOnce = false
+    private var lastChange: Date?
+    private var swapStarted: Date?
+
+    public init() {}
+
+    /// The line's words changed at `now`; `timing` is the swap a change after a pause uses.
+    @discardableResult
+    public mutating func changed(at now: Date, timing: ContentSwap) -> TextUpdate {
+        defer { lastChange = now }
+        let update: TextUpdate
+        if !ContentSwap.showsAtOnce(sinceLastChange: lastChange.map { now.timeIntervalSince($0) }) {
+            update = .swap
+            swapStarted = now
+        } else if timing.isRunning(sinceStart: swapStarted.map { now.timeIntervalSince($0) }) {
+            update = .cut
+            swapStarted = nil
+        } else {
+            update = .inPlace
+        }
+        if update != .inPlace {
+            generation += 1
+            arrivesAtOnce = update == .cut
+        }
+        return update
+    }
+}
+
 public struct MotionPreset: Equatable, Sendable, Codable {
     public var name: String
     /// Multiplies every response: below 1 is quicker.
@@ -185,6 +283,20 @@ public struct MotionSystem: Equatable, Sendable {
 
     public var contentFade: ContentFade {
         ContentFade(blur: reduceMotion ? 0 : 3, enter: spring(.content), exit: 0.12)
+    }
+
+    /// Text replaced in place. The same with every preset, since it is not a movement; Reduce
+    /// Motion keeps the timing and drops the blur.
+    public var textReplace: ContentSwap {
+        ContentSwap(blur: reduceMotion ? 0 : 2, exit: 0.08, enterDelay: 0.04, enter: 0.16)
+    }
+
+    /// One page body of the open island replacing another, and the shared elements of either page
+    /// that have no counterpart on the other. Slower than a word swap, since a whole layout
+    /// changes, but on the same rule. The silhouette's resize and the elements that travel keep
+    /// their springs. The same with every preset; Reduce Motion keeps the timing and drops the blur.
+    public var pageSwap: ContentSwap {
+        ContentSwap(blur: reduceMotion ? 0 : 2, exit: 0.1, enterDelay: 0.05, enter: 0.2)
     }
 
     /// How a progress ring moves to a new value; nil sets it at once. With Reduce Motion a ring

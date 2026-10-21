@@ -145,6 +145,129 @@ struct MotionTests {
 
     @Test func reduceMotionFadesWithoutBlur() {
         #expect(MotionSystem(reduceMotion: true).contentFade.blur == 0)
+        #expect(MotionSystem(reduceMotion: true).textReplace.blur == 0)
+    }
+
+    /// Words replaced in place (a drive's "Ejecting…" becoming "Ejected"): the old text is mostly
+    /// gone before the new one is half in, the two are never both clearly visible, and the change
+    /// is over well before the quarter second the spring's cross-fade used to take.
+    @Test func replacedTextLeavesBeforeTheNewTextArrives() {
+        for reduceMotion in [false, true] {
+            let replace = MotionSystem(reduceMotion: reduceMotion).textReplace
+            let samples = stride(from: 0.0, through: replace.duration, by: 0.001)
+            for t in samples where replace.incomingOpacity(at: t) >= 0.5 {
+                #expect(replace.outgoingOpacity(at: t) <= 0.1, "t = \(t)")
+            }
+            let overlap = samples.map { min(replace.outgoingOpacity(at: $0), replace.incomingOpacity(at: $0)) }.max() ?? 1
+            #expect(overlap < 0.2)
+            #expect(replace.outgoingOpacity(at: replace.exit) == 0)
+            #expect(replace.incomingOpacity(at: replace.duration) == 1)
+            #expect(replace.duration <= 0.2)
+            #expect(replace.blur <= 2)
+        }
+    }
+
+    /// One open page replacing another (Now Playing to Home, Home to a new timer): the old page
+    /// leaves faster than the new one arrives and starts going first, at most a faint trace of it
+    /// shows under the new one, and it is gone before the new page is half in. The same with every
+    /// preset; Reduce Motion keeps the timing and drops the blur.
+    @Test func aNewPageArrivesAfterTheOldOneHasLeft() {
+        let reference = MotionSystem().pageSwap
+        for preset in MotionPreset.all {
+            for reduceMotion in [false, true] {
+                let swap = MotionSystem(preset: preset, reduceMotion: reduceMotion).pageSwap
+                #expect(swap.blur == (reduceMotion ? 0 : 2))
+                #expect(swap.exit == reference.exit && swap.enterDelay == reference.enterDelay && swap.enter == reference.enter)
+            }
+        }
+        let swap = reference
+        #expect(swap.exit < swap.enter)
+        #expect(swap.enterDelay > 0 && swap.enterDelay < swap.exit)
+        let samples = stride(from: 0.0, through: swap.duration, by: 0.001)
+        for t in samples where swap.incomingOpacity(at: t) >= 0.5 {
+            #expect(swap.outgoingOpacity(at: t) == 0, "t = \(t)")
+        }
+        let trace = samples.map { min(swap.outgoingOpacity(at: $0), swap.incomingOpacity(at: $0)) }.max() ?? 1
+        #expect(trace < 0.15)
+        #expect(swap.incomingOpacity(at: swap.enterDelay) == 0)
+        #expect(swap.incomingOpacity(at: swap.duration) == 1)
+        #expect(swap.duration <= 0.3)
+    }
+
+    /// A line that changed within about a quarter second of its last change shows the new words
+    /// at once; one that changes after a pause, or for the first time, swaps.
+    @Test func changesInQuickSuccessionShowAtOnce() {
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: nil))
+        for since in [0.0, 0.01, 0.05, 0.1, 0.2, 0.24] {
+            #expect(ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        for since in [0.25, 0.3, 1, 60] {
+            #expect(!ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        // The clock went back: no trust in the interval, so it counts as a pause.
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: -0.05))
+        // The window covers a whole swap, so a change while one is running always shows at once.
+        #expect(ContentSwap.streamWindow > MotionSystem().textReplace.duration)
+    }
+
+    /// A script updating every 50 ms ("Linking 34%", "Linking 35%"…): the first change swaps, the
+    /// next cuts that swap short, and the rest change in place, so the text is fully drawn from
+    /// the second update on. A change after a pause swaps again.
+    @Test func aStreamOfUpdatesStaysReadable() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+        #expect(changes.generation == 1 && !changes.arrivesAtOnce)
+        #expect(changes.changed(at: start.addingTimeInterval(0.05), timing: timing) == .cut)
+        #expect(changes.generation == 2 && changes.arrivesAtOnce)
+        for step in 2...60 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.05), timing: timing) == .inPlace)
+        }
+        #expect(changes.generation == 2)
+        // Three seconds later, after the stream has stopped.
+        #expect(changes.changed(at: start.addingTimeInterval(6), timing: timing) == .swap)
+        #expect(changes.generation == 3 && !changes.arrivesAtOnce)
+        // Quick again, but after this swap has finished: nothing to cut, so in place.
+        #expect(changes.changed(at: start.addingTimeInterval(6.22), timing: timing) == .inPlace)
+        #expect(changes.generation == 3)
+    }
+
+    /// Changes spaced just over the window apart each get the full swap.
+    @Test func changesAfterAPauseEachSwap() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        for step in 0..<5 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.3), timing: timing) == .swap)
+        }
+        #expect(changes.generation == 5)
+        // The clock jumping back counts as a pause.
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+    }
+
+    /// Only a change of page in an island that stays open swaps page bodies.
+    @Test func onlyAPageChangeInAnOpenIslandSwapsPages() {
+        let timer = Activity(id: "timer.1", source: "timer", priority: .active,
+                             content: .timer(TimerContent(label: "5 min", duration: 300, endsAt: Date(timeIntervalSinceReferenceDate: 300))),
+                             startedAt: Date(timeIntervalSinceReferenceDate: 0))
+        var paused = timer
+        if case .timer(var content) = paused.content {
+            content.pausedRemaining = 120
+            paused.content = .timer(content)
+        }
+        let home = Presentation.expanded(page: .home, activity: nil)
+        let timerPage = Presentation.expanded(page: .activity("timer.1"), activity: timer)
+        #expect(Presentation.swapsPage(from: home, to: timerPage))
+        #expect(Presentation.swapsPage(from: timerPage, to: home))
+        #expect(Presentation.swapsPage(from: home, to: .expanded(page: .dropZone, activity: nil)))
+        // The timer updating on its own page.
+        #expect(!Presentation.swapsPage(from: timerPage, to: .expanded(page: .activity("timer.1"), activity: paused)))
+        // Opening and closing.
+        #expect(!Presentation.swapsPage(from: .compact(primary: timer, secondary: nil), to: timerPage))
+        #expect(!Presentation.swapsPage(from: .dormant, to: home))
+        #expect(!Presentation.swapsPage(from: timerPage, to: .compact(primary: timer, secondary: nil)))
+        #expect(!Presentation.swapsPage(from: nil, to: home))
     }
 
     @Test func aCoverTurnsOverInAboutHalfASecondWithoutRocking() {
