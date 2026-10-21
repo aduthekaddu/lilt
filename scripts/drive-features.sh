@@ -8,7 +8,7 @@ set -u
 [ $# -eq 1 ] || { echo "usage: scripts/drive-features.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # Apps opened through Launch Services start in /, so the output folder must be absolute.
-mkdir -p "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
+mkdir -p -- "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
 probe="$root/tools/probe/.build/release/lilt-probe"
 lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 rm -f "$out/.done" "$out/status.txt" "$out/failures.txt"

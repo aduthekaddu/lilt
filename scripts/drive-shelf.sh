@@ -15,11 +15,12 @@ set -u
 [ $# -eq 1 ] || { echo "usage: scripts/drive-shelf.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # Apps opened through Launch Services start in /, so the output folder must be absolute.
-mkdir -p "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
+mkdir -p -- "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
 probe="$root/tools/probe/.build/release/lilt-probe"
 lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 launch_file="$out/launch-source.txt"
-rm -f "$out/cleanup.txt" "$out/.done" "$out/status.txt" "$launch_file" "$out/launch-source.err" /tmp/lilt-drag-handle.json
+handle="$out/drag-handle.json"
+rm -f "$out/cleanup.txt" "$out/.done" "$out/status.txt" "$launch_file" "$out/launch-source.err" "$handle"
 
 # What this run launched; cleanup acts on this and nothing else.
 source_pid=
@@ -102,17 +103,17 @@ if [ "$lilt_count" != 1 ] || ! "$lilt" state > "$out/state-before.json" 2> "$out
 fi
 
 # Launch the fixture; `lilt-probe launch` prints "<pid> <start>" as soon as the instance exists.
-"$probe" launch "$root/build/LiltDragSource.app" -- --report /tmp/lilt-drag-handle.json --file /tmp/lilt-shelf-sample.txt \
+"$probe" launch "$root/build/LiltDragSource.app" -- --report "$handle" --file /tmp/lilt-shelf-sample.txt \
     > "$launch_file" 2> "$out/launch-source.err"
 launch_status=$?
 read_launch
 if [ "$launch_status" -ne 0 ] || [ -z "$source_pid" ]; then
     finish "not started: could not launch the drag fixture (status $launch_status): $(cat "$out/launch-source.err")" 3
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/lilt-drag-handle.json ] && break; sleep 0.3; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$handle" ] && break; sleep 0.3; done
 sleep 0.8
-x=$(python3 -I -c "import json; print(round(json.load(open('/tmp/lilt-drag-handle.json'))['x']))")
-y=$(python3 -I -c "import json; print(round(json.load(open('/tmp/lilt-drag-handle.json'))['y']))")
+x=$(python3 -I -c "import json, sys; print(round(json.load(open(sys.argv[1]))['x']))" "$handle")
+y=$(python3 -I -c "import json, sys; print(round(json.load(open(sys.argv[1]))['y']))" "$handle")
 # The file touches the notch, which opens the drop zone, then rests inside the zone below the
 # menu bar: holding a drag at the top edge opens Mission Control.
 cat > "$out/scenario.json" <<EOF
