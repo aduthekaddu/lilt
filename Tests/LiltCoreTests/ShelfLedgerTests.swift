@@ -41,7 +41,12 @@ private final class Harness {
 
     /// Asks for a revalidation and returns the names of the files it started checking.
     func revalidate() -> [String] {
-        send(.revalidate).compactMap {
+        Self.started(send(.revalidate))
+    }
+
+    /// The names of the files whose checks `effects` started.
+    static func started(_ effects: [ShelfEffect]) -> [String] {
+        effects.compactMap {
             if case .check(let path, _) = $0 { (path as NSString).lastPathComponent } else { nil }
         }
     }
@@ -163,10 +168,10 @@ struct ShelfLedgerTests {
         try h.timeOut("dead")
         #expect(h.ledger.isRestoring)
         h.send(.drop([item("c")]))
-        // Unconfirmed saved paths come first: they are older than anything dropped now.
-        #expect(h.saved == ["dead", "a", "b", "c"].map(path))
+        // The unconfirmed saved path keeps its saved place.
+        #expect(h.saved == ["a", "dead", "b", "c"].map(path))
         h.send(.remove(path: path("b")))
-        #expect(h.saved == ["dead", "a", "c"].map(path))
+        #expect(h.saved == ["a", "dead", "c"].map(path))
         #expect(h.names == ["a", "c"])
         // The next launch still has "dead" to try.
         try h.answer("dead", exists: true)
@@ -393,6 +398,94 @@ struct ShelfLedgerTests {
         try h.answer("b", exists: true)
         #expect(h.names == ["a"] + fresh)
         #expect(h.saved == (["a"] + fresh).map(path))
+    }
+
+    /// Review finding: the saved list put a pending "b" before the restored "a", so whether "a"
+    /// or the newer "b" survived the cap depended on when "b" returned. This is the pending case.
+    @Test func aPendingSavedPathKeepsItsSavedPlaceAtTheCap() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
+        try h.answer("a", exists: true)
+        let fresh = (1...49).map { "fresh\($0)" }
+        h.send(.drop(fresh.map(item)))
+        #expect(h.saved == (["b"] + fresh).map(path))
+    }
+
+    /// The same ordering when "b" returns before the relaunch: the same list is saved.
+    @Test func aReturnedSavedPathKeepsItsSavedPlaceAtTheCap() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
+        try h.answer("a", exists: true)
+        let fresh = (1...49).map { "fresh\($0)" }
+        h.send(.drop(fresh.map(item)))
+        try h.answer("b", exists: true)
+        #expect(h.names == ["b"] + fresh)
+        #expect(h.saved == (["b"] + fresh).map(path))
+    }
+
+    /// Dropping a file the restore already put back leaves it in its saved place, so the shelf
+    /// and the saved list agree on where a later-returning saved file goes.
+    @Test func redroppingARestoredFileKeepsTheSavedOrder() throws {
+        let h = Harness()
+        h.launch(["a", "b", "c"])
+        try h.answer("a", exists: true)
+        try h.answer("b", exists: true)
+        h.send(.drop([item("a"), item("x")]))
+        #expect(h.saved == ["a", "b", "c", "x"].map(path))
+        try h.answer("c", exists: true)
+        #expect(h.names == ["a", "b", "c", "x"])
+        #expect(h.saved == ["a", "b", "c", "x"].map(path))
+    }
+
+    // MARK: Revalidation queue
+
+    /// Review finding: revalidation admitted the first four shelf files and never reached "e".
+    @Test func oneRevalidationChecksAllFiveFilesAsTheFirstFourReturn() throws {
+        let h = Harness()
+        let names = ["a", "b", "c", "d", "e"]
+        h.send(.drop(names.map(item)))
+        #expect(h.revalidate() == ["a", "b", "c", "d"])
+        let next = try h.answer("a", exists: true)
+        #expect(Harness.started(next) == ["e"])
+        for name in ["b", "c", "d"] { try h.answer(name, exists: true) }
+        try h.answer("e", exists: false)
+        #expect(h.names == ["a", "b", "c", "d"])
+        // Later rounds reach every file too.
+        #expect(h.revalidate() == ["a", "b", "c", "d"])
+        #expect(h.ledger.checking.count == ShelfLedger.maximumChecksInFlight)
+    }
+
+    @Test func queuedPathsWaitForHungSlotsAndStartAsTheyFree() throws {
+        let h = Harness()
+        let dead = (0..<ShelfLedger.maximumChecksInFlight).map { "dead\($0)" }
+        h.send(.drop(dead.map(item)))
+        #expect(h.revalidate() == dead)
+        for name in dead { try h.timeOut(name) }
+        h.send(.drop([item("x"), item("y")]))
+        #expect(h.revalidate().isEmpty)
+        // Asking again queues nothing twice.
+        #expect(h.revalidate().isEmpty)
+        #expect(Harness.started(try h.answer("dead0", exists: true)) == ["x"])
+        #expect(Harness.started(try h.answer("dead1", exists: true)) == ["y"])
+        #expect(Harness.started(try h.answer("dead2", exists: true)).isEmpty)
+        #expect(h.ledger.checking == Set(["dead3", "x", "y"].map(path)))
+    }
+
+    @Test func removingOrClearingTakesPathsOutOfTheQueue() throws {
+        let h = Harness()
+        let dead = (0..<ShelfLedger.maximumChecksInFlight).map { "dead\($0)" }
+        h.send(.drop(dead.map(item)))
+        #expect(h.revalidate() == dead)
+        for name in dead { try h.timeOut(name) }
+        h.send(.drop([item("x"), item("y")]))
+        #expect(h.revalidate().isEmpty)
+        h.send(.remove(path: path("x")))
+        #expect(Harness.started(try h.answer("dead0", exists: true)) == ["y"])
+        h.send(.drop([item("z")]))
+        #expect(h.revalidate().isEmpty)
+        h.send(.clear)
+        #expect(Harness.started(try h.answer("dead1", exists: true)).isEmpty)
+        #expect(h.ledger.checking == Set(["dead2", "dead3", "y"].map(path)))
     }
 
     // MARK: Contents

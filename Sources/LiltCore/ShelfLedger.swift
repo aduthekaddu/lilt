@@ -44,14 +44,16 @@ public enum ShelfEffect: Equatable, Sendable {
 /// - Confirmation: drops and the launch restore's findings stamp a path. A "missing" result
 ///   removes the path only if it was not confirmed after that check started.
 /// - Admission: at most `maximumChecksInFlight` checks are in flight in total, hung ones
-///   included, so distinct hung paths cannot pile up blocked calls. At the bound, revalidation
-///   skips (files stay as they are) and the launch restore queues its remaining saved paths,
-///   starting each as a slot frees.
+///   included, so distinct hung paths cannot pile up blocked calls. Paths wait in two queues,
+///   the launch restore's first, then revalidation's, and start in order as slots free.
+///   Revalidation queues each shelved path not already queued or in flight; removing a path,
+///   or Clear, takes it out of the queue. While paths wait, files stay as they are.
 /// - Launch restore: the saved paths are checked one by one; each found item joins the shelf in
-///   saved order, under anything dropped meanwhile. Edits always save. While the restore is
-///   pending, the saved list is the saved paths it has not yet confirmed or rejected (older
-///   than anything dropped this session), then the shelf, capped to the newest
-///   `ShelfContent.maximumItems`. Removing a path, or Clear, rejects it.
+///   saved order, under anything dropped meanwhile, so the shelf is always the saved paths
+///   still alive in saved order, then this session's drops. Edits always save. The saved list
+///   is that same order with the saved paths not yet confirmed or rejected in their saved
+///   places, capped to the newest `ShelfContent.maximumItems`; so it does not depend on when
+///   the restore's checks return. Removing a path, or Clear, rejects it.
 public struct ShelfLedger: Sendable {
     public static let checkTimeout: TimeInterval = 2
     public static let maximumChecksInFlight = 4
@@ -83,6 +85,8 @@ public struct ShelfLedger: Sendable {
     /// The tick each shelved path was last confirmed to exist.
     private var confirmedAt: [String: Int] = [:]
     private var restore: Restore?
+    /// Shelved paths waiting for a slot to be checked, in shelf order.
+    private var revalidationQueue: [String] = []
     /// Orders confirmations against check starts.
     private var tick = 0
     private var generation = 0
@@ -104,15 +108,17 @@ public struct ShelfLedger: Sendable {
         case .drop(let items):
             guard !items.isEmpty else { return [] }
             let updated = shelf.adding(items)
+            let wasShelved = Set(shelf.items.map(\.path))
             let onShelf = Set(updated.items.map(\.path))
             let dropped = Set(items.lazy.map(\.path).filter { onShelf.contains($0) })
             // Even a drop that changes nothing confirms its files exist.
             tick += 1
             for path in dropped { confirmedAt[path] = tick }
-            // A dropped path is confirmed, so the restore need not wait for it, and it now
-            // counts as dropped this session rather than saved.
+            // A dropped path is confirmed, so the restore need not wait for it. One that joins
+            // the shelf now goes at the end, among this session's drops, so it stops counting as
+            // saved; one already shelved keeps its place, and its saved place.
             restore?.pending.removeAll { dropped.contains($0) }
-            for path in dropped { restore?.order[path] = nil }
+            for path in dropped where !wasShelved.contains(path) { restore?.order[path] = nil }
             guard updated != shelf else { return [] }
             shelf = updated
             return changed()
@@ -123,11 +129,13 @@ public struct ShelfLedger: Sendable {
             let wasShelved = shelf.items.contains { $0.path == path }
             guard wasShelved || wasPending else { return [] }
             shelf.items.removeAll { $0.path == path }
+            revalidationQueue.removeAll { $0 == path }
             return changed(publish: wasShelved)
 
         case .clear:
             restore = nil
             shelf.items.removeAll()
+            revalidationQueue.removeAll()
             return changed()
 
         case .revalidate:
@@ -135,8 +143,10 @@ public struct ShelfLedger: Sendable {
             for (path, flight) in flights where now.timeIntervalSince(flight.startedAt) >= Self.checkTimeout {
                 flights[path]?.unreachable = true
             }
-            // The restore's queue first, then the shelf, while slots last.
-            return startQueued(now: now) + shelf.items.compactMap { startCheck($0.path, now: now) }
+            for item in shelf.items where flights[item.path] == nil && !revalidationQueue.contains(item.path) {
+                revalidationQueue.append(item.path)
+            }
+            return startQueued(now: now)
 
         case .checkReturned(let path, let generation, let found):
             guard let flight = flights[path], flight.generation == generation else {
@@ -168,9 +178,17 @@ public struct ShelfLedger: Sendable {
         return changed()
     }
 
-    /// Starts checks of queued restore paths while slots are free.
+    /// Starts checks while slots are free: queued restore paths first, then queued shelf paths.
+    /// A queued path that left the shelf, or got a check meanwhile, leaves the queue.
     private mutating func startQueued(now: Date) -> [ShelfEffect] {
-        (restore?.pending ?? []).compactMap { startCheck($0, now: now) }
+        var effects = (restore?.pending ?? []).compactMap { startCheck($0, now: now) }
+        let onShelf = Set(shelf.items.map(\.path))
+        var waiting: [String] = []
+        for path in revalidationQueue where onShelf.contains(path) && flights[path] == nil {
+            if let effect = startCheck(path, now: now) { effects.append(effect) } else { waiting.append(path) }
+        }
+        revalidationQueue = waiting
+        return effects
     }
 
     /// Asks for a check of `path` unless one is already in flight or every slot is taken.
@@ -195,11 +213,13 @@ public struct ShelfLedger: Sendable {
         if overflow > 0 { shelf.items.removeFirst(overflow) }
     }
 
-    /// The paths to save, oldest first: while restoring, the saved paths not yet confirmed or
-    /// rejected (older than anything dropped this session), then the shelf; the newest
+    /// The paths to save, oldest first: the shelf with the saved paths not yet confirmed or
+    /// rejected in their saved places (where they would go on returning), then the newest
     /// `ShelfContent.maximumItems` of them.
     public var savedPaths: [String] {
-        Array(((restore?.pending ?? []) + shelf.items.map(\.path)).suffix(ShelfContent.maximumItems))
+        var paths = shelf.items.map(\.path)
+        for path in restore?.pending ?? [] { paths.insert(path, at: restoredIndex(of: path, in: paths)) }
+        return Array(paths.suffix(ShelfContent.maximumItems))
     }
 
     private mutating func changed(publish: Bool = true) -> [ShelfEffect] {
