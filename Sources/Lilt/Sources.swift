@@ -83,11 +83,19 @@ final class TimerSource: ActivitySource {
 
     func toggle(_ id: ActivityID) {
         guard var timer = timers[id], !timer.isFinished else { return }
+        let now = Date()
         if let paused = timer.pausedRemaining {
-            timer.endsAt = Date().addingTimeInterval(paused)
+            timer.endsAt = now.addingTimeInterval(paused)
             timer.pausedRemaining = nil
         } else {
-            timer.pausedRemaining = timer.remaining(at: Date())
+            let remaining = timer.remaining(at: now)
+            // At or past the deadline, before the queued finish work has run: the timer is
+            // done. Pausing would store zero and cancel the only finish, so it would never alert.
+            guard remaining > 0 else {
+                finish(id)
+                return
+            }
+            timer.pausedRemaining = remaining
         }
         timers[id] = timer
         publish(id)
@@ -137,10 +145,10 @@ final class TimerSource: ActivitySource {
     }
 
     private func finish(_ id: ActivityID) {
-        guard var timer = timers[id] else { return }
+        guard var timer = timers[id], !timer.isFinished else { return }
         timer.isFinished = true
         timers[id] = timer
-        finishWork[id] = nil
+        finishWork.removeValue(forKey: id)?.cancel()
         publish(id, alert: true)
         if playsSound { NSSound(named: "Glass")?.play() }
         // The finished timer expires on its own; forget it once the island drops it.

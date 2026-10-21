@@ -12,6 +12,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case surfaceStyle, accentMode, accentColor, openSize, shortcut
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -47,6 +48,18 @@ final class Preferences {
     var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
     /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
     var calendarNote: String?
+    /// A `SurfaceStyle` raw value.
+    var surfaceStyle: String { didSet { save(.surfaceStyle, surfaceStyle) } }
+    /// An `AccentMode` raw value.
+    var accentMode: String { didSet { save(.accentMode, accentMode) } }
+    /// The fixed accent as `#RRGGBB`.
+    var accentHex: String { didSet { save(.accentColor, accentHex) } }
+    /// An `OpenSize` raw value.
+    var openSizeName: String { didSet { save(.openSize, openSizeName) } }
+    /// An `IslandShortcut` raw value.
+    var shortcutName: String { didSet { save(.shortcut, shortcutName) } }
+    /// Set by the app when the chosen shortcut could not be registered. Not stored.
+    var shortcutUnavailable = false
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -75,6 +88,11 @@ final class Preferences {
             Key.audioOutputChanges.rawValue: true,
             Key.upcomingEvents.rawValue: false,
             Key.timerSound.rawValue: true,
+            Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
+            Key.accentMode.rawValue: AccentMode.artwork.rawValue,
+            Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.openSize.rawValue: OpenSize.standard.rawValue,
+            Key.shortcut.rawValue: IslandShortcut.none.rawValue,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -102,8 +120,31 @@ final class Preferences {
         audioOutputChanges = defaults.bool(forKey: Key.audioOutputChanges.rawValue)
         upcomingEvents = defaults.bool(forKey: Key.upcomingEvents.rawValue)
         timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
+        surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
+        accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
+        accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
+        openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
+        shortcutName = defaults.string(forKey: Key.shortcut.rawValue) ?? IslandShortcut.none.rawValue
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
+
+    static let defaultAccentHex = ActivityColor(red: 0.36, green: 0.62, blue: 1).hex
+
+    /// Glass only where the system has it; a glass choice synced from a newer system reads as black.
+    var surface: SurfaceStyle {
+        let style = SurfaceStyle(rawValue: surfaceStyle) ?? .black
+        return style == .glass && !SurfaceStyle.glassAvailable ? .black : style
+    }
+
+    /// The fixed accent, or nil to follow the artwork.
+    var fixedAccent: ActivityColor? {
+        guard AccentMode(rawValue: accentMode) == .fixed else { return nil }
+        return ActivityColor(hex: accentHex) ?? ActivityColor(hex: Self.defaultAccentHex)
+    }
+
+    var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
+
+    var shortcut: IslandShortcut { IslandShortcut(rawValue: shortcutName) ?? .none }
 
     var behavior: IslandBehavior {
         let range = IslandBehavior.hoverDelayRange

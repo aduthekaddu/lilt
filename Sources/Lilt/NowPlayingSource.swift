@@ -22,6 +22,9 @@ final class NowPlayingSource: ActivitySource {
     private var timerSerial: UInt64 = 0
     /// A new track peeks with its cover (a setting). Off, the wings still update.
     var peeksOnTrackChange = true
+    /// The process id of the helper whose report is on screen. The debug interface shows it, so
+    /// a drive can tell a restarted helper's report from the one its dead predecessor left.
+    private(set) var reportingHelper: pid_t?
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
@@ -170,7 +173,10 @@ final class NowPlayingSource: ActivitySource {
         case "empty":
             perform(session.handle(.empty, at: Date()))
         case "state":
-            if let content = content(from: message) { perform(session.handle(.state(content), at: Date())) }
+            if let content = content(from: message) {
+                reportingHelper = process?.processIdentifier
+                perform(session.handle(.state(content), at: Date()))
+            }
         default:
             break
         }

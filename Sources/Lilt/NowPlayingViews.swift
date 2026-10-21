@@ -6,12 +6,14 @@ struct NowPlayingExpanded: View {
     let content: NowPlayingContent
     @Environment(\.islandActions) private var actions
     @Environment(\.artwork) private var artwork
+    @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
-    /// The tint of the cover on screen, which can lag the track briefly while its artwork loads.
-    private var tint: Color { artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
+    /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
+    private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: OpenSpacing(openSize).gap(10)) {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 VStack(alignment: .leading, spacing: 2) {
@@ -31,7 +33,7 @@ struct NowPlayingExpanded: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 1), value: content.title)
 
-            Scrubber(content: content, tint: tint) { position in actions?.media(.seek(position)) }
+            Scrubber(content: content, tint: tint, tintsProgress: accent != nil) { position in actions?.media(.seek(position)) }
                 .frame(height: 16)
 
             HStack(spacing: 22) {
@@ -60,22 +62,29 @@ struct NowPlayingExpanded: View {
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
+    /// With a fixed accent the fill always takes the tint; matching the artwork, only while dragging.
+    var tintsProgress = false
     let seek: (TimeInterval) -> Void
     @LocalState private var dragFraction: Double?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: content.isPlaying ? 1 : 3600)) { context in
             let duration = content.duration ?? 0
+            // Without a duration there is nothing to seek within: no scrubbing, no time left.
+            let canSeek = duration > 0
+            let dragging = canSeek ? dragFraction : nil
             let position = content.position(at: context.date)
-            let fraction = dragFraction ?? (duration > 0 ? position / duration : 0)
+            let fraction = dragging ?? (canSeek ? position / duration : 0)
+            // While dragging, both labels and the bar preview the seek position.
+            let shown = dragging.map { $0 * duration } ?? position
             HStack(spacing: 8) {
-                Text(Self.format(dragFraction.map { $0 * duration } ?? position))
+                Text(Self.format(shown))
                     .frame(width: 36, alignment: .leading)
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(LiltStyle.track).frame(height: dragFraction == nil ? 4 : 6)
-                        Capsule().fill(dragFraction == nil ? LiltStyle.primary.opacity(0.85) : tint)
-                            .frame(width: max(4, proxy.size.width * fraction), height: dragFraction == nil ? 4 : 6)
+                        Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
+                        Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
+                            .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
                     }
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -84,14 +93,18 @@ struct Scrubber: View {
                         .onEnded { _ in
                             if let dragFraction, duration > 0 { seek(dragFraction * duration) }
                             dragFraction = nil
-                        })
-                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragFraction == nil)
+                        }, including: canSeek ? .all : .none)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
                 }
-                Text(duration > 0 ? "-" + Self.format(max(0, duration - position)) : "")
+                Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
                     .frame(width: 40, alignment: .trailing)
             }
             .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(LiltStyle.tertiary)
+        }
+        // A drag cut short by the duration going away must not come back with it.
+        .onChange(of: content.duration) { _, duration in
+            if (duration ?? 0) <= 0 { dragFraction = nil }
         }
     }
 

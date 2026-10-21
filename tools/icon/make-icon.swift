@@ -4,7 +4,19 @@ import AppKit
 // soft arc of motion beneath it. usage: swift tools/icon/make-icon.swift <out.iconset>
 
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "AppIcon.iconset")
-try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+/// Reports a failure on stderr and exits non-zero, so a half-written iconset is never mistaken
+/// for a finished one.
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("make-icon: \(message)\n".utf8))
+    exit(1)
+}
+
+do {
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+} catch {
+    fail("cannot create \(out.path): \(error.localizedDescription)")
+}
 
 func render(_ pixels: Int) -> Data? {
     let size = CGFloat(pixels)
@@ -86,7 +98,12 @@ func render(_ pixels: Int) -> Data? {
 for (points, scales) in [(16, [1, 2]), (32, [1, 2]), (128, [1, 2]), (256, [1, 2]), (512, [1, 2])] {
     for scale in scales {
         let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
-        if let data = render(points * scale) { try? data.write(to: out.appendingPathComponent(name)) }
+        guard let data = render(points * scale) else { fail("cannot render \(name)") }
+        do {
+            try data.write(to: out.appendingPathComponent(name))
+        } catch {
+            fail("cannot write \(name): \(error.localizedDescription)")
+        }
     }
 }
 print(out.path)

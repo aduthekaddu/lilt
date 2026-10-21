@@ -77,6 +77,34 @@ struct ActivityActionTests {
         #expect(grown.height * 1.1 + 56 <= IslandLayout(notch: notch).canvasSize.height)
     }
 
+    @Test(arguments: OpenSize.allCases)
+    func aPageWithActionsIsTallerAndFitsTheCanvasAtEveryOpenSize(size: OpenSize) {
+        let overshoot = 1 + MotionSystem(preset: .lively).spring(.open).overshoot
+        let notches = [NotchMetrics(width: 179, height: 32, hasNotch: true), NotchMetrics(width: 185, height: 38, hasNotch: true),
+                       NotchMetrics(width: 330, height: 32, hasNotch: true), .simulated(menuBarHeight: 24)]
+        for notch in notches {
+            let plain = generic("a", actions: [])
+            let withActions = generic("b", actions: [eject])
+            let base = IslandLayout.expandedSize(for: .activity("a"), activity: plain, notch: notch, openSize: size)
+            let grown = IslandLayout.expandedSize(for: .activity("b"), activity: withActions, notch: notch, openSize: size)
+            #expect(grown.width == base.width)
+            // The row scales with the page: whole points, and its standard height times the factor.
+            #expect(grown.height == grown.height.rounded())
+            #expect(abs(grown.height - base.height - size.scale(IslandLayout.actionRowHeight)) <= 1)
+            // The layout opens at that size, and the panel (measured at Large) holds it with overshoot.
+            let layout = IslandLayout(notch: notch, openSize: size)
+            let open = layout.geometry(for: .expanded(page: .activity("b"), activity: withActions))
+            #expect(open.width == grown.width && open.height == grown.height)
+            let canvas = layout.canvasSize
+            #expect(grown.width * overshoot + 40 <= canvas.width, "\(size)")
+            #expect(grown.height * overshoot + 30 <= canvas.height, "\(size)")
+        }
+        // The drop zone never grows, whatever the shelf holds.
+        let notch = NotchMetrics(width: 179, height: 32, hasNotch: true)
+        #expect(IslandLayout.expandedSize(for: .dropZone, activity: nil, notch: notch, openSize: size).height
+            == IslandLayout.expandedSize(for: .shelf, notch: notch, openSize: size).height)
+    }
+
     @Test func thePeekButtonSitsInsideThePeekBelowTheWings() {
         let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
         let layout = IslandLayout(notch: notch)

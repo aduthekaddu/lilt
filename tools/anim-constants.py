@@ -47,7 +47,10 @@ SELECTORS = {
     "setBeginTime:", "initWithPerceptualDuration:bounce:", "setAnimationDuration:",
     "functionWithControlPoints::::", "setAllowsImplicitAnimation:",
 }
-LINE = re.compile(r"^([0-9a-f]+):\s+(\S+)\s*(.*?)\s*(?:;\s*(.*))?$")
+# "100000c48:\t01 00 00 14\tb\t0x100000c4c ; symbol stub for: _..." -- llvm-objdump --macho -d
+# prints the four instruction bytes between the address and the mnemonic unless it was given
+# --no-show-raw-insn, so they are optional here and never taken for the mnemonic.
+LINE = re.compile(r"^([0-9a-f]+):\s+(?:(?:[0-9a-f]{2} ){3}[0-9a-f]{2}\s+)?(\S+)\s*(.*?)\s*(?:;\s*(.*))?$")
 VOLATILE_X = [f"x{i}" for i in range(19)]
 VOLATILE_D = [f"d{i}" for i in range(8)] + [f"s{i}" for i in range(8)]
 
