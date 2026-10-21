@@ -141,8 +141,8 @@ public struct ContentFade: Equatable, Sendable {
 /// words that change (`MotionSystem.textReplace`), and one page body of the open island giving
 /// way to another (`MotionSystem.pageSwap`). On the presentation's spring old and new cross-fade
 /// together and both stay clearly drawn for a fifth of a second or more; instead the old content
-/// eases out quickly and the new one eases in a moment later, so at most a faint trace of the old
-/// shows under the new.
+/// eases out quickly and the new one starts easing in a moment after it, while the old is mostly
+/// gone. The two overlap briefly, but at most a faint trace of the old shows under the new.
 public struct ContentSwap: Equatable, Sendable {
     /// Blur, in points, of the content leaving at the end of its exit and of the content entering at its start.
     public var blur: Double
@@ -190,7 +190,8 @@ public struct ContentSwap: Equatable, Sendable {
 
 /// How a line shows words that changed in place (`TextChanges`).
 public enum TextUpdate: Equatable, Sendable {
-    /// After a pause: the old words leave and the new ones arrive a moment later (`ContentSwap`).
+    /// After a pause: the old words leave quickly and the new ones start fading in a moment
+    /// after, over the last faint trace of the old (`ContentSwap`).
     case swap
     /// The next change of a stream while the swap that began it is still running: the new words
     /// take the swap's place at once, at full opacity, and the half-entered words leave on the

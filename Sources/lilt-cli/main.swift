@@ -22,7 +22,7 @@ Global option, anywhere in the arguments:
 
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
-  lilt activity update build --title "Building" --progress 0.8 --subtitle "Linking"
+  lilt activity update build --title "Building" --symbol hammer.fill --progress 0.8 --subtitle "Linking"
   lilt activity end build
   lilt timer 25m Focus
 """

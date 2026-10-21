@@ -325,9 +325,9 @@ extension AnyTransition {
         return lightFade(blur: fade.blur).animation(.easeOut(duration: fade.exit))
     }
 
-    /// Text whose words changed in place: the old words leave quickly and the new ones arrive a
-    /// moment later (`MotionSystem.textReplace`), on their own short curves rather than the
-    /// presentation's spring, so the two are never both fully drawn.
+    /// Text whose words changed in place: the old words leave quickly and the new ones start
+    /// fading in a moment after (`MotionSystem.textReplace`), on their own short curves rather than
+    /// the presentation's spring. The two overlap briefly but are never both fully drawn.
     @MainActor static func textReplace(_ motion: MotionSystem) -> AnyTransition {
         swap(motion.textReplace)
     }

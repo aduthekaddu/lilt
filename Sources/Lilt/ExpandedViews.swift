@@ -19,8 +19,9 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             header(width: size.width)
             ZStack(alignment: .top) {
-                // The old page leaves quickly and the new one arrives a moment later, so the two
-                // layouts are never both drawn; the shell resizes on its own spring meanwhile.
+                // The old page leaves quickly and the new one starts fading in while the old is
+                // mostly gone, so at most a faint trace of the old page shows under the new one
+                // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
                 pageBody
                     .id(page)
                     .transition(.pageSwap(motion ?? MotionSystem()))

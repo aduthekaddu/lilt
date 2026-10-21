@@ -9,15 +9,16 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using a handful of named springs. You can interrupt any transition mid-flight and it keeps its momentum. What you see in the small island (artwork, bars, a timer's ring and time, an activity's symbol) travels into its place in the large one on the same spring as the shape; everything else fades lightly, so the island is never empty or smeared mid-change. A new track's cover turns over to the next one.
 - **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once, ignores brief exits, and closes when you move away, swipe up, press Escape or click elsewhere.
 - **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover.
-- **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
+- **Timers.** Quick timers from the open island (5, 10, 25 minutes), which open the new timer's own page, or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
-- **A shelf for files.** Drag files onto the notch and the island opens as a drop zone; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
+- **A shelf for files.** Drag files towards the notch and the island opens as a drop zone before they get there; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
+- **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail or Compress.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
-- **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+- **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, the shake tray and its sensitivity, opening the shelf as a drag approaches, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and an optional keyboard shortcut to open and close the island (no permission needed).
 
 ## Build and run
@@ -36,13 +37,13 @@ Lilt lives in the menu bar. Right-click the island for settings.
 
 ```sh
 lilt activity start build --title "Building" --symbol hammer.fill --progress 0.3
-lilt activity update build --title "Building" --progress 0.8 --subtitle "Linking"
+lilt activity update build --title "Building" --symbol hammer.fill --progress 0.8 --subtitle "Linking"
 lilt activity end build
 lilt timer 25m Focus
 lilt open | close | toggle | settings
 ```
 
-It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
+It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
 ## Measured against Alcove and Droppy
 
@@ -64,7 +65,7 @@ Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, an
 ## How it is built
 
 - `Sources/LiltCore`: the island as data. A pure reducer turns events (pointer, clicks, activities, HUDs, timers) into state and effects; timers are effects with tokens, so a stale timer can never fire into a new state. Layout and springs are pure functions. Everything here is unit-tested, including randomized event storms.
-- `Sources/Lilt`: the AppKit and SwiftUI shell. One fixed, non-activating panel per island; the window server's per-pixel hit testing passes clicks through clear pixels, and a tracking area on the island's own pixels replaces global mouse monitors.
+- `Sources/Lilt`: the AppKit and SwiftUI shell. One fixed, non-activating panel per island; the window server's per-pixel hit testing passes clicks through clear pixels, and a tracking area on the island's own pixels replaces global mouse-move monitors. File drags are followed through global monitors on the left button only, so moving the pointer never wakes Lilt.
 - `Sources/LiltMediaBridge`: reads Now Playing through MediaRemote. macOS only answers callers whose bundle ID starts with `com.apple.`, so the bridge is a separate helper with such an ID, streaming JSON lines to the app.
 - `Sources/lilt-cli`: the `lilt` command.
 
@@ -76,12 +77,11 @@ Lilt asks for none unless you turn on Upcoming events, which asks for calendar a
 
 ## Known issues
 
-- In testing, holding a dragged file at the very top edge of the screen made macOS open Mission Control within half a second, and it stayed open after the drop. Let go inside the open drop zone, below the menu bar, and it does not happen. Opening the shelf before a drag reaches the top edge is on the roadmap.
+- Holding a dragged file at the very top edge of the screen makes macOS open Mission Control within half a second, and it stays open after the drop. The drop zone now opens while a drag is still about 140 pt from it, so files can be dropped there before they reach the edge; only a drag held at the edge itself, or one made with "Open the shelf when a drag comes near the notch" turned off, still opens Mission Control. Preventing it outright needs an event tap and the Accessibility permission.
 
 ## Roadmap
 
 - Replace the system volume and brightness HUD. This needs an event tap and the Accessibility permission, so it ships once it can be tested on a machine with that grant.
 - Focus and Bluetooth device activities.
-- Summon the shelf from anywhere during a drag, so files need not travel to the notch.
 - Lock Screen presence.
 - Multiple displays: an island on each.
