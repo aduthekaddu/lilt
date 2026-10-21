@@ -27,6 +27,16 @@ struct CommandLineOptionsTests {
         #expect(parse(["timer", "25m", "Deep", "work"])?.positional == ["timer", "25m", "Deep", "work"])
     }
 
+    @Test func helpParsesInEveryForm() throws {
+        for arguments in [["--help"], ["-h"], ["help"], ["activity", "start", "build", "--help"], ["--pid", "42", "--help"]] {
+            let parsed = try CommandLineOptions.parse(arguments)
+            #expect(parsed.wantsHelp, "\(arguments)")
+        }
+        // As an option's value, or later in a timer label, it is not a request for help.
+        #expect(try CommandLineOptions.parse(["activity", "start", "x", "--title", "--help"]).wantsHelp == false)
+        #expect(try CommandLineOptions.parse(["timer", "5m", "help"]).wantsHelp == false)
+    }
+
     @Test func malformedOptionsAreProblems() {
         #expect(throws: CommandLineOptions.Problem.missingValue("title")) {
             try CommandLineOptions.parse(["activity", "start", "x", "--title"])

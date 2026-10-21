@@ -72,6 +72,10 @@ do {
 } catch {
     fail(error.description)
 }
+if parsed.wantsHelp {
+    print(usage)
+    exit(0)
+}
 let args = parsed.positional
 let opts = parsed.options
 var target = parsed.pid
@@ -145,9 +149,6 @@ case "state":
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
     fail("no answer; is Lilt running with `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`?")
-
-case "help", "-h", "--help":
-    print(usage)
 
 default:
     fail("unknown command '\(command)'\n\n\(usage)")

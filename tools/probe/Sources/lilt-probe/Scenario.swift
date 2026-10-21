@@ -267,6 +267,7 @@ final class ScenarioRunner {
             guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
             switch PressGuard.screenState() {
             case .clear: break
+            case .locked: throw PressRefused(reason: "the screen is locked")
             case .missionControlOpen: throw PressRefused(reason: "Mission Control is open")
             case .unknown(let reason): throw PressRefused(reason: reason)
             }

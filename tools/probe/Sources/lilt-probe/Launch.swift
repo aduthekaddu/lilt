@@ -34,6 +34,8 @@ enum Launcher {
 
     /// How long to keep listening for Launch Services after the timeout or an interrupt, so an
     /// instance it reports late can still be terminated rather than left running untracked.
+    /// The guarantee is bounded: a completion that arrives after this grace runs after the probe
+    /// has exited, so that instance is not terminated and may keep running untracked.
     static let lateGrace: TimeInterval = 10
 
     /// Launches a new instance and returns its pid once it has finished launching. `announce`
@@ -63,7 +65,8 @@ enum Launcher {
         spin(until: deadline) { outcome.value != nil || interrupt.value != nil }
         if outcome.value == nil {
             // Timed out or interrupted before any instance was reported. Keep listening, so one
-            // reported late is terminated here instead of running on unknown to the caller.
+            // reported late is terminated here instead of running on unknown to the caller. Only
+            // for `lateGrace`: an instance reported after that is not handled.
             spin(until: Date().addingTimeInterval(lateGrace)) { outcome.value != nil }
             let why = interrupt.value.map { "interrupted by signal \($0)" } ?? "no answer from Launch Services within \(Int(timeout)) s"
             let status = interrupt.value.map { 128 + $0 } ?? 1

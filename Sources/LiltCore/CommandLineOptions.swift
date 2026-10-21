@@ -9,7 +9,12 @@ public struct CommandLineOptions: Equatable, Sendable {
     public var pid: Int32?
 
     /// Options that take no value.
-    public static let flags: Set<String> = ["quiet"]
+    public static let flags: Set<String> = ["quiet", "help"]
+
+    /// `--help` anywhere it is an option, or `help` / `-h` as the command.
+    public var wantsHelp: Bool {
+        options["help"] != nil || positional.first == "help" || positional.first == "-h"
+    }
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
         case missingValue(String)
