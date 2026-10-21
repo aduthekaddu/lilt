@@ -64,19 +64,85 @@ extension EnvironmentValues {
     }
 }
 
-/// Holds decoded artwork outside the model so activities stay small and comparable.
+/// Holds decoded artwork outside the model so activities stay small and comparable, and
+/// decides which cover is on screen while a new track's artwork loads (`ArtworkHold`).
 @MainActor @Observable
 final class ArtworkProvider {
     private(set) var images: [String: NSImage] = [:]
     private(set) var tints: [String: Color] = [:]
+    /// The cover the island draws: the current track's, or the previous one while it loads.
+    private(set) var face: ArtworkHold.Face = .placeholder
+    @ObservationIgnored private var hold = ArtworkHold()
+    @ObservationIgnored private var retention = ArtworkRetention()
+    @ObservationIgnored private var expiry: DispatchWorkItem?
+    /// Faces each cover on screen still shows or is turning to, so they are never evicted mid-turn.
+    @ObservationIgnored private var pins: [UUID: Set<String>] = [:]
 
     func store(_ image: NSImage, for id: String) {
-        images = [id: image]
-        tints = [id: Self.tint(of: image)]
+        images[id] = image
+        tints[id] = Self.tint(of: image)
+        evict(retention.stored(id, protecting: protected))
+        update { $0.arrived(id) }
+    }
+
+    /// Keeps `faces` decoded for `owner` until it pins others or unpins.
+    func pin(_ faces: Set<ArtworkHold.Face>, owner: UUID) {
+        let ids = Set(faces.compactMap(\.artworkID))
+        guard pins[owner] != ids else { return }
+        pins[owner] = ids
+        evict(retention.trim(protecting: protected))
+    }
+
+    func unpin(owner: UUID) {
+        guard pins.removeValue(forKey: owner) != nil else { return }
+        evict(retention.trim(protecting: protected))
+    }
+
+    private var protected: Set<String> {
+        var ids = pins.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        if let shown = face.artworkID { ids.insert(shown) }
+        if let wanted = hold.wanted { ids.insert(wanted) }
+        return ids
+    }
+
+    private func evict(_ ids: [String]) {
+        for id in ids {
+            images[id] = nil
+            tints[id] = nil
+        }
+    }
+
+    /// The current track's artwork. `holdPrevious` is false for a new player, which should not
+    /// inherit the last session's cover.
+    func want(_ id: String?, holdPrevious: Bool) {
+        let available = id.map { images[$0] != nil } ?? false
+        update { $0.want(id, available: available, now: Date(), holdPrevious: holdPrevious) }
+    }
+
+    /// The player reported nothing: stop holding the previous cover.
+    func endHold() {
+        update { $0.endHold() }
     }
 
     func image(_ id: String?) -> NSImage? { id.flatMap { images[$0] } }
     func tint(_ id: String?) -> Color? { id.flatMap { tints[$0] } }
+
+    func tint(of face: ArtworkHold.Face) -> Color? {
+        if case .artwork(let id) = face { tints[id] } else { nil }
+    }
+
+    private func update(_ change: (inout ArtworkHold) -> Void) {
+        change(&hold)
+        if face != hold.face { face = hold.face }
+        expiry?.cancel()
+        expiry = nil
+        guard let deadline = hold.deadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.update { $0.expire(now: Date()) } }
+        }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
+    }
 
     /// A vivid colour from the artwork for bars and progress: the average of the 8×8
     /// thumbnail, lifted in saturation and brightness so it reads on black.

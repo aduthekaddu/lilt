@@ -7,19 +7,18 @@ struct NowPlayingExpanded: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.artwork) private var artwork
 
-    private var tint: Color { artwork?.tint(content.artworkID) ?? LiltStyle.defaultAccent }
+    /// The tint of the cover on screen, which can lag the track briefly while its artwork loads.
+    private var tint: Color { artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 13) {
-                ArtworkThumb(image: artwork?.image(content.artworkID), size: 56, radius: 13)
-                    .shadow(color: tint.opacity(0.35), radius: 10, y: 3)
-                    .id(content.artworkID ?? "none")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(content.title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(LiltStyle.primary)
+                        .morphTitle(activity)
                     Text(content.artist.isEmpty ? content.album : content.artist)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(LiltStyle.secondary)
@@ -28,8 +27,7 @@ struct NowPlayingExpanded: View {
                 .id("\(content.title)|\(content.artist)")
                 .transition(.opacity)
                 Spacer(minLength: 8)
-                VisualizerBars(isPlaying: content.isPlaying, color: tint)
-                    .frame(width: 20, height: 16)
+                SharedSlot(activity: activity, role: .bars, stage: .expanded)
             }
             .animation(.spring(response: 0.35, dampingFraction: 1), value: content.title)
 

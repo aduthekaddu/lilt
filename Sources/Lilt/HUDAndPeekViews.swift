@@ -49,45 +49,37 @@ struct LevelBar: View {
     }
 }
 
-/// A brief, taller look at an activity that just changed: the compact wings stay, and one
-/// line of detail appears below the notch.
-struct PeekView: View {
+/// The line of detail a peek adds below the wings of an activity that just changed.
+struct PeekDetail: View {
     let activity: Activity
     let notch: NotchMetrics
-    @Environment(\.artwork) private var artwork
 
     var body: some View {
-        VStack(spacing: 0) {
-            WingRow(notch: notch, wing: IslandLayout.peekWing) {
-                PeekLeading(activity: activity)
-            } trailing: {
-                CompactTrailing(activity: activity)
+        let lines = Self.lines(for: activity)
+        VStack(spacing: 1) {
+            Text(lines.0)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(LiltStyle.primary)
+                .morphTitle(activity)
+            if let second = lines.1 {
+                Text(second)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
             }
-            VStack(spacing: 1) {
-                Text(lines.0)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(LiltStyle.primary)
-                if let second = lines.1 {
-                    Text(second)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
-                }
-            }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 26)
-            .frame(width: notch.width + 2 * IslandLayout.peekWing, height: 44)
         }
-        .accessibilityElement(children: .combine)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.horizontal, 26)
+        .frame(width: notch.width + 2 * IslandLayout.peekWing, height: 44)
     }
 
-    private var lines: (String, String?) {
+    static func lines(for activity: Activity) -> (String, String?) {
         switch activity.content {
         case .nowPlaying(let c): (c.title, c.artist.isEmpty ? nil : c.artist)
         case .timer(let t): t.isFinished ? ("\(t.label) is done", "Timer finished") : (t.label, "Timer")
         case .battery(let b):
             switch b.event {
-            case .chargingStarted: ("Charging", b.minutesRemaining.map { "\(Self.duration($0)) until full" } ?? "\(Int((b.level * 100).rounded()))%")
+            case .chargingStarted: ("Charging", b.minutesRemaining.map { "\(duration($0)) until full" } ?? "\(Int((b.level * 100).rounded()))%")
             case .chargingStopped: ("On battery", "\(Int((b.level * 100).rounded()))% remaining")
             case .full: ("Fully charged", nil)
             case .low, .critical: ("Low battery", "\(Int((b.level * 100).rounded()))% remaining")
@@ -100,19 +92,6 @@ struct PeekView: View {
 
     private static func duration(_ minutes: Int) -> String {
         minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-    }
-}
-
-struct PeekLeading: View {
-    let activity: Activity
-    @Environment(\.artwork) private var artwork
-
-    var body: some View {
-        if case .nowPlaying(let content) = activity.content {
-            ArtworkThumb(image: artwork?.image(content.artworkID), size: 22, radius: 6)
-        } else {
-            CompactLeading(activity: activity)
-        }
     }
 }
 

@@ -162,6 +162,8 @@ final class DebugInterface: NSObject {
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
+            // Where each shared element is drawn, in the panel's points with a top-left origin.
+            "morph": state.morphFrames.map(\.json),
             "eventCounts": eventCounts,
             "uptime": Date().timeIntervalSince(launched),
             "pid": ProcessInfo.processInfo.processIdentifier,

@@ -19,6 +19,14 @@ final class IslandViewState {
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
     var revision = 0
+    /// Whether the morph layer reports where it draws shared elements (debug interface only).
+    var reportsMorphFrames = false
+    /// The last frames the morph layer reported. Not observed: writing it never re-renders.
+    @ObservationIgnored var morphFrames: [MorphFrame] = []
+    /// Which anchor each shared element follows. The content view updates it as it renders each
+    /// presentation; the controller does not, since it also sees presentations SwiftUI skips.
+    /// Not observed, so updating it never causes a render.
+    @ObservationIgnored var morphSources = MorphSources()
 
     init(notch: NotchMetrics) {
         self.notch = notch

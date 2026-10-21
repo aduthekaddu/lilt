@@ -72,6 +72,8 @@ final class NowPlayingSource: ActivitySource {
                 timers.removeValue(forKey: deadline)?.work.cancel()
             case .launchHelper:
                 launch()
+            case .endArtworkHold:
+                artwork.endHold()
             }
         }
     }
@@ -188,7 +190,7 @@ final class NowPlayingSource: ActivitySource {
         let now = Date().timeIntervalSince1970
         let duration = number("duration", in: 0.5...(7 * 86_400))
         let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
-        return NowPlayingContent(
+        let content = NowPlayingContent(
             title: String(title.prefix(300)),
             artist: String((message["artist"] as? String ?? "").prefix(300)),
             album: String((message["album"] as? String ?? "").prefix(300)),
@@ -199,5 +201,7 @@ final class NowPlayingSource: ActivitySource {
             elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
             rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
             artworkID: message["artworkId"] as? String)
+        artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content))
+        return content
     }
 }

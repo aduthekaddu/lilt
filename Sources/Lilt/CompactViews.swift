@@ -1,21 +1,37 @@
 import LiltCore
 import SwiftUI
 
-/// The wings beside the notch. Each template draws into fixed-width wings so the island
-/// never changes size while an activity updates.
-struct CompactView: View {
+/// The wings beside the notch and, while the activity peeks, one line of detail below them.
+/// Compact and peek are one view: when an activity peeks, the wings already on screen stay
+/// where they are, as the same views, and only the extra line fades in as the island grows.
+/// Each template draws into fixed-width wings so the island never changes size while an
+/// activity updates.
+struct ActivityWings: View {
     let activity: Activity
     let notch: NotchMetrics
-    let wing: Double
+    let peeking: Bool
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        WingRow(notch: notch, wing: wing) {
-            CompactLeading(activity: activity)
-        } trailing: {
-            CompactTrailing(activity: activity)
+        VStack(spacing: 0) {
+            WingRow(notch: notch, wing: IslandLayout.wing(for: activity.content.template)) {
+                CompactLeading(activity: activity, stage: .compact)
+            } trailing: {
+                CompactTrailing(activity: activity, stage: .compact)
+            }
+            if peeking {
+                PeekDetail(activity: activity, notch: notch)
+                    .transition(.islandFade(motion ?? MotionSystem()))
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(ActivityText.title(activity)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(accessibilityText))
+    }
+
+    private var accessibilityText: String {
+        guard peeking else { return ActivityText.title(activity) }
+        let lines = PeekDetail.lines(for: activity)
+        return lines.1.map { "\(lines.0), \($0)" } ?? lines.0
     }
 }
 
@@ -41,46 +57,34 @@ struct WingRow<Leading: View, Trailing: View>: View {
 
 struct CompactLeading: View {
     let activity: Activity
-    @Environment(\.artwork) private var artwork
+    let stage: MorphStage
 
     var body: some View {
         switch activity.content {
-        case .nowPlaying(let content):
-            ArtworkThumb(image: artwork?.image(content.artworkID), size: 20, radius: 5)
-        case .timer(let timer):
-            // Ticks once a second, and only while a running timer is on screen.
-            TimelineView(.periodic(from: .now, by: timer.isFinished || timer.pausedRemaining != nil ? 3600 : 1)) { context in
-                ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: 2.5)
-            }
-            .frame(width: 16, height: 16)
-            .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 7, weight: .bold)).foregroundStyle(LiltStyle.timer))
-        case .battery(let battery):
-            BatteryGlyph(battery: battery)
+        case .nowPlaying:
+            SharedSlot(activity: activity, role: .artwork, stage: stage)
+        case .timer:
+            SharedSlot(activity: activity, role: .ring, stage: stage)
+        case .battery, .generic:
+            SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LiltStyle.secondary)
-        case .generic(let generic):
-            Image(systemName: generic.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LiltStyle.accent(generic.accent))
-                .symbolRenderingMode(.hierarchical)
         }
     }
 }
 
 struct CompactTrailing: View {
     let activity: Activity
-    @Environment(\.artwork) private var artwork
+    let stage: MorphStage
 
     var body: some View {
         switch activity.content {
-        case .nowPlaying(let content):
-            VisualizerBars(isPlaying: content.isPlaying, color: artwork?.tint(content.artworkID) ?? LiltStyle.defaultAccent)
-                .frame(width: 18, height: 14)
-        case .timer(let timer):
-            TimerText(timer: timer)
-                .foregroundStyle(LiltStyle.timer)
+        case .nowPlaying:
+            SharedSlot(activity: activity, role: .bars, stage: stage)
+        case .timer:
+            SharedSlot(activity: activity, role: .remaining, stage: stage)
         case .battery(let battery):
             Text("\(Int((battery.level * 100).rounded()))%")
                 .font(LiltStyle.monoDigits)
@@ -106,6 +110,7 @@ struct CompactTrailing: View {
 
 struct TimerText: View {
     let timer: TimerContent
+    var font: Font = LiltStyle.monoDigits
 
     var body: some View {
         Group {
@@ -117,7 +122,7 @@ struct TimerText: View {
                 Text(timerInterval: Date()...max(Date(), timer.endsAt), countsDown: true)
             }
         }
-        .font(LiltStyle.monoDigits)
+        .font(font)
         .lineLimit(1)
     }
 }
@@ -126,6 +131,7 @@ struct ProgressRing: View {
     let progress: Double
     let color: Color
     var lineWidth: CGFloat = 3
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         ZStack {
@@ -135,7 +141,9 @@ struct ProgressRing: View {
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .animation(.spring(response: 0.4, dampingFraction: 1), value: progress)
+        // With Reduce Motion the arc jumps to each new value instead of sliding.
+        .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) },
+                   value: progress)
     }
 }
 
@@ -168,27 +176,6 @@ struct BatteryGlyph: View {
         .overlay(alignment: .trailing) {
             Capsule().fill(LiltStyle.tertiary).frame(width: 2, height: 4).offset(x: 3)
         }
-    }
-}
-
-struct ArtworkThumb: View {
-    let image: NSImage?
-    let size: CGFloat
-    let radius: CGFloat
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-            } else {
-                ZStack {
-                    LinearGradient(colors: [Color(white: 0.28), Color(white: 0.16)], startPoint: .top, endPoint: .bottom)
-                    Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 

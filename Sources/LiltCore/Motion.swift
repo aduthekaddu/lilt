@@ -49,12 +49,92 @@ public struct SpringSpec: Equatable, Sendable, Codable {
 
     /// Duration and bounce as used by `Spring(duration:bounce:)`, for display in settings.
     public var bounce: Double { dampingRatio <= 1 ? 1 - dampingRatio : 1 - 1 / dampingRatio }
+
+    /// Offset from the target and velocity `t` seconds after the spring is released `offset` from
+    /// its target while moving at `velocity`. SwiftUI retargets a running spring this way: from
+    /// where it is, keeping its velocity.
+    public func released(offset x0: Double, velocity v0: Double, after t: Double) -> (offset: Double, velocity: Double) {
+        guard t > 0 else { return (x0, v0) }
+        let w = angularFrequency
+        let z = dampingRatio
+        if z < 1 {
+            let wd = w * (1 - z * z).squareRoot()
+            let a = x0, b = (v0 + z * w * x0) / wd
+            let decay = exp(-z * w * t)
+            let c = cos(wd * t), s = sin(wd * t)
+            return (decay * (a * c + b * s), decay * (-z * w * (a * c + b * s) + wd * (b * c - a * s)))
+        }
+        if z == 1 {
+            let a = x0, b = v0 + w * x0
+            let decay = exp(-w * t)
+            return ((a + b * t) * decay, (b - w * (a + b * t)) * decay)
+        }
+        let root = (z * z - 1).squareRoot()
+        let r1 = -w * (z - root), r2 = -w * (z + root)
+        let c1 = (v0 - r2 * x0) / (r1 - r2), c2 = x0 - c1
+        return (c1 * exp(r1 * t) + c2 * exp(r2 * t), r1 * c1 * exp(r1 * t) + r2 * c2 * exp(r2 * t))
+    }
+
+    /// Time after which a spring released as in `released(offset:velocity:after:)` stays within
+    /// `within` of its target.
+    public func settlingTime(offset: Double, velocity: Double, within: Double) -> Double {
+        let step = 0.001
+        var lastOutside = 0.0
+        var t = 0.0
+        while t < 6 {
+            if abs(released(offset: offset, velocity: velocity, after: t).offset) > within { lastOutside = t }
+            t += step
+        }
+        return lastOutside + step
+    }
+}
+
+/// A cubic Bézier timing curve from (0, 0) to (1, 1), as used by SwiftUI's timing-curve animations.
+public struct TimingCurve: Equatable, Sendable {
+    public var x1: Double, y1: Double, x2: Double, y2: Double
+
+    public init(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) {
+        (self.x1, self.y1, self.x2, self.y2) = (x1, y1, x2, y2)
+    }
+
+    /// SwiftUI's `easeInOut`.
+    public static let easeInOut = TimingCurve(0.42, 0, 0.58, 1)
+
+    /// Progress (0 to 1) at `fraction` of the duration.
+    public func value(at fraction: Double) -> Double {
+        if fraction <= 0 { return 0 }
+        if fraction >= 1 { return 1 }
+        let x = fraction
+        func bezier(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
+            3 * (1 - s) * (1 - s) * s * p1 + 3 * (1 - s) * s * s * p2 + s * s * s
+        }
+        // Bisection: the curve's x is monotonic in s for control points inside the unit square.
+        var low = 0.0, high = 1.0
+        for _ in 0..<40 {
+            let mid = (low + high) / 2
+            if bezier(mid, x1, x2) < x { low = mid } else { high = mid }
+        }
+        return bezier((low + high) / 2, y1, y2)
+    }
 }
 
 /// The few springs every Lilt surface uses. Keeping the vocabulary this small is what
 /// makes separate surfaces feel like one object.
 public enum MotionToken: String, Sendable, CaseIterable {
     case open, close, shift, hud, content, micro
+    /// A cover turning over to the next track's artwork, and the bars easing to its tint.
+    case flip
+}
+
+/// How content with no counterpart in the next presentation enters and leaves. Elements
+/// that exist in both travel on the silhouette's spring instead.
+public struct ContentFade: Equatable, Sendable {
+    /// Blur, in points, at the start of an entrance and the end of an exit.
+    public var blur: Double
+    /// Entering content settles its opacity and blur on this spring, starting with the silhouette.
+    public var enter: SpringSpec
+    /// Leaving content eases out over this long, so it is gone before a collapse reaches it.
+    public var exit: Double
 }
 
 public struct MotionPreset: Equatable, Sendable, Codable {
@@ -93,7 +173,24 @@ public struct MotionSystem: Equatable, Sendable {
         case .hud: SpringSpec(response: 0.30, dampingRatio: 0.78)
         case .content: SpringSpec(response: 0.28, dampingRatio: 1.0)
         case .micro: SpringSpec(response: 0.22, dampingRatio: 0.72)
+        case .flip: SpringSpec(response: 0.45, dampingRatio: 1.0)
         }
+    }
+
+    /// Longest a track change keeps the previous cover on screen while its own artwork loads.
+    public static let artworkWait: TimeInterval = 1
+    /// Cover changes that do not turn over (Reduce Motion, or to or from the placeholder)
+    /// cross-fade over this long.
+    public static let artworkCrossFade: TimeInterval = 0.25
+
+    public var contentFade: ContentFade {
+        ContentFade(blur: reduceMotion ? 0 : 3, enter: spring(.content), exit: 0.12)
+    }
+
+    /// How a progress ring moves to a new value; nil sets it at once. With Reduce Motion a ring
+    /// that ticks every second would otherwise never stop moving.
+    public var progressSpring: SpringSpec? {
+        reduceMotion ? nil : SpringSpec(response: 0.4, dampingRatio: 1)
     }
 
     public func spring(_ token: MotionToken) -> SpringSpec {
@@ -102,9 +199,11 @@ public struct MotionSystem: Equatable, Sendable {
             return SpringSpec(response: min(base.response, 0.25), dampingRatio: 1)
         }
         // Closing and content never bounce, whatever the preset: a collapse that wobbles reads as a glitch.
+        // Nor does a cover turning over, which would show its edge rocking back and forth.
         let floor = (token == .close || token == .content) ? 0.92 : 0.5
         let damping = min(1.2, max(floor, base.dampingRatio + preset.dampingOffset))
-        return SpringSpec(response: base.response * preset.responseScale, dampingRatio: token == .content ? 1 : damping)
+        let critical = token == .content || token == .flip
+        return SpringSpec(response: base.response * preset.responseScale, dampingRatio: critical ? 1 : damping)
     }
 
     /// The spring for a change of presentation. Growing uses `open`, shrinking `close`,
