@@ -50,7 +50,9 @@ public enum ShelfEffect: Equatable, Sendable {
 ///   or Clear, takes it out of the queue. While paths wait, files stay as they are.
 /// - Launch restore: the saved paths are checked one by one; each found item joins the shelf in
 ///   saved order, under anything dropped meanwhile, so the shelf is always the saved paths
-///   still alive in saved order, then this session's drops. Edits always save. The saved list
+///   still alive in saved order, then this session's drops. A file the user drops is always a
+///   session drop, whether or not the restore had put it back: it moves to the newest end and
+///   leaves the saved order, and a later restore result for it changes nothing. Edits always save. The saved list
 ///   is that same order with the saved paths not yet confirmed or rejected in their saved
 ///   places, capped to the newest `ShelfContent.maximumItems`; so it does not depend on when
 ///   the restore's checks return. Removing a path, or Clear, rejects it.
@@ -85,6 +87,9 @@ public struct ShelfLedger: Sendable {
     /// The tick each shelved path was last confirmed to exist.
     private var confirmedAt: [String: Int] = [:]
     private var restore: Restore?
+    /// Shelved paths the launch restore put back and the user has not dropped since. They keep
+    /// their saved place until dropped, even after the restore has finished.
+    private var restoredOnShelf: Set<String> = []
     /// Shelved paths waiting for a slot to be checked, in shelf order.
     private var revalidationQueue: [String] = []
     /// Orders confirmations against check starts.
@@ -107,18 +112,23 @@ public struct ShelfLedger: Sendable {
 
         case .drop(let items):
             guard !items.isEmpty else { return [] }
-            let updated = shelf.adding(items)
-            let wasShelved = Set(shelf.items.map(\.path))
+            // A restored file dropped again becomes a session drop: taken out here, `adding` puts
+            // it back at the newest end with the rest of the drop. A file dropped earlier this
+            // session keeps its place.
+            let incoming = Set(items.lazy.map(\.path))
+            var base = shelf
+            base.items.removeAll { restoredOnShelf.contains($0.path) && incoming.contains($0.path) }
+            let updated = base.adding(items)
             let onShelf = Set(updated.items.map(\.path))
             let dropped = Set(items.lazy.map(\.path).filter { onShelf.contains($0) })
             // Even a drop that changes nothing confirms its files exist.
             tick += 1
             for path in dropped { confirmedAt[path] = tick }
-            // A dropped path is confirmed, so the restore need not wait for it. One that joins
-            // the shelf now goes at the end, among this session's drops, so it stops counting as
-            // saved; one already shelved keeps its place, and its saved place.
+            // A dropped path is confirmed, so the restore need not wait for it, and it leaves
+            // the saved order in the same step: a later restore result for it changes nothing.
             restore?.pending.removeAll { dropped.contains($0) }
-            for path in dropped where !wasShelved.contains(path) { restore?.order[path] = nil }
+            for path in dropped { restore?.order[path] = nil }
+            restoredOnShelf.subtract(incoming)
             guard updated != shelf else { return [] }
             shelf = updated
             return changed()
@@ -169,6 +179,7 @@ public struct ShelfLedger: Sendable {
             guard let found else { return changed(publish: false) }
             tick += 1
             confirmedAt[path] = tick
+            restoredOnShelf.insert(path)
             insertRestored(found)
             return changed()
         }
@@ -226,6 +237,7 @@ public struct ShelfLedger: Sendable {
         if restore?.pending.isEmpty == true { restore = nil }
         let onShelf = Set(shelf.items.map(\.path))
         confirmedAt = confirmedAt.filter { onShelf.contains($0.key) }
+        restoredOnShelf.formIntersection(onShelf)
         var effects: [ShelfEffect] = [.save(savedPaths)]
         if publish { effects.append(shelf.items.isEmpty ? .end : .publish(shelf)) }
         return effects

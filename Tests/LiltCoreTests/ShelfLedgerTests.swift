@@ -423,18 +423,62 @@ struct ShelfLedgerTests {
         #expect(h.saved == (["b"] + fresh).map(path))
     }
 
-    /// Dropping a file the restore already put back leaves it in its saved place, so the shelf
-    /// and the saved list agree on where a later-returning saved file goes.
-    @Test func redroppingARestoredFileKeepsTheSavedOrder() throws {
+    /// Review finding: whether a redropped "a" survived the cap depended on whether its restore
+    /// result came before the drop. A drop always makes it a session drop, so both timings keep
+    /// "a" and evict the older saved "b". This is the result-before-the-drop case.
+    @Test func aRedropAfterItsRestoreResultMakesItASessionDrop() throws {
         let h = Harness()
-        h.launch(["a", "b", "c"])
+        h.launch(["a", "b"])
+        try h.answer("a", exists: true)
+        h.send(.drop([item("a")]))
+        try expectSessionDropKept(h)
+    }
+
+    /// The same actions with the result for "a" arriving after the drop.
+    @Test func aRedropBeforeItsRestoreResultMakesItASessionDrop() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
+        h.send(.drop([item("a")]))
+        try h.answer("a", exists: true)
+        try expectSessionDropKept(h)
+    }
+
+    /// The rule holds after the restore has finished: a restored file dropped again still moves
+    /// to the newest end, so the same actions keep "a" and evict "b".
+    @Test func aRedropAfterTheRestoreFinishedMakesItASessionDrop() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
         try h.answer("a", exists: true)
         try h.answer("b", exists: true)
-        h.send(.drop([item("a"), item("x")]))
-        #expect(h.saved == ["a", "b", "c", "x"].map(path))
-        try h.answer("c", exists: true)
-        #expect(h.names == ["a", "b", "c", "x"])
-        #expect(h.saved == ["a", "b", "c", "x"].map(path))
+        #expect(!h.ledger.isRestoring)
+        h.send(.drop([item("a")]))
+        #expect(h.names == ["b", "a"])
+        let fresh = (1...49).map { "fresh\($0)" }
+        h.send(.drop(fresh.map(item)))
+        #expect(h.names == ["a"] + fresh)
+        #expect(h.saved == (["a"] + fresh).map(path))
+    }
+
+    /// Drops 49 fresh files after "a" was dropped again, with "b" still pending, then lets "b"
+    /// return and relaunches: "a" is kept and "b" evicted at every step.
+    private func expectSessionDropKept(_ h: Harness) throws {
+        let fresh = (1...49).map { "fresh\($0)" }
+        let expected = ["a"] + fresh
+        h.send(.drop(fresh.map(item)))
+        #expect(h.names == expected)
+        #expect(h.saved == expected.map(path))
+        try h.answer("b", exists: true)
+        #expect(h.names == expected)
+        #expect(h.saved == expected.map(path))
+        #expect(!h.ledger.isRestoring)
+
+        let relaunched = Harness()
+        relaunched.launch(try #require(h.saved).map { ($0 as NSString).lastPathComponent })
+        while let name = relaunched.pending.keys.sorted().first {
+            try relaunched.answer((name as NSString).lastPathComponent, exists: true)
+        }
+        #expect(relaunched.names == expected)
+        #expect(relaunched.saved == expected.map(path))
     }
 
     // MARK: Revalidation queue
