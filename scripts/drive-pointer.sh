@@ -6,61 +6,130 @@
 # and the test player with `lilt-probe launch`, addresses every command to their pids, and quits
 # only what it started (by pid), so the machine is left as it was found, with no Lilt running.
 # A run whose checks passed but whose processes could not be quit reports CLEANUP FAILED, exit 1.
+# A base build hears every command whatever its pid, so before each one the drive checks that
+# the only Lilt running is its own; a Lilt started in the instant between that check and the
+# command could still hear it. An interrupt (INT, TERM, HUP) still cleans up, then exits 128+signal.
+# `lilt-probe launch` prints each pid as soon as the instance exists, into launch-*.txt in the
+# out-dir; cleanup reads it from there if a signal arrived before the drive recorded it. Each
+# launched process is identified by pid, start time and executable, and is signalled only while
+# all three still match; a pid that now belongs to something else counts as already stopped.
 # usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>" >&2; exit 2; }
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 [ -x "$1/Contents/MacOS/Lilt" ] || { echo "not a Lilt app: $1" >&2; exit 2; }
-app=$(CDPATH='' cd -- "$1" && pwd)
+app=$(CDPATH='' cd -- "$1" && pwd -P)
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
 probe="$root/tools/probe/.build/release/lilt-probe"
 # The drive's own CLI, which knows --pid, so a base build without it can still be driven.
 cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 player="$root/build/LiltTestPlayer.app"
-rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt"
+rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt" \
+    "$out/launch-lilt.txt" "$out/launch-lilt.err" "$out/launch-player.txt" "$out/launch-player.err"
 
 # What this run started; cleanup acts on these and nothing else.
 lilt_pid=
 player_pid=
+# "<start time>|<executable>" of each, recorded as soon as its pid is known.
+lilt_id=
+player_id=
 created=
 cleanup_failed=0
+cleaned=0
+cleaning=0
 
 # Only to detect other instances; the run's own pids come from `lilt-probe launch`.
 lilt_pids() { pgrep -x Lilt; }
 player_pids() { pgrep -f LiltTestPlayer.app/Contents/MacOS; }
-alive() { kill -0 "$1" 2> /dev/null; }
 
-# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched.
-lilt() { "$cli" --pid "$lilt_pid" "$@"; }
+# identity <pid>: "<start time>|<executable>" of the process with this pid, or nothing.
+identity() {
+    started=$(ps -o lstart= -p "$1" 2> /dev/null)
+    exe=$(ps -o comm= -p "$1" 2> /dev/null)
+    [ -n "$started" ] && [ -n "$exe" ] && printf '%s|%s\n' "$started" "$exe"
+}
 
-# stop <pid> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Needing SIGKILL, or a
-# process that survives it, fails the run.
+# adopt <pid> <executable prefix>: the identity of a process this run launched, or nothing when
+# the pid is gone or runs another executable (it exited, and the pid may have been reused).
+adopt() {
+    id=$(identity "$1")
+    case "$id" in *"|$2"*) printf '%s\n' "$id" ;; esac
+}
+
+# owned <pid> <identity>: the pid is still the process recorded with that identity.
+owned() { [ -n "$1" ] && [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]; }
+
+# launched_pid <file>: the pid `lilt-probe launch` printed as its first line, if any.
+launched_pid() {
+    value=$(head -n 1 "$1" 2> /dev/null)
+    case "$value" in '' | *[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$value"
+}
+
+lilt_exe="$app/Contents/MacOS/"
+player_exe="$player/Contents/MacOS/"
+
+# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched. A base build
+# ignores the pid, so the command goes out only while the one running Lilt is the run's own;
+# otherwise nothing is sent and the run stops (during cleanup, the command is just skipped).
+lilt() {
+    running=$(lilt_pids | tr '\n' ' ' | sed 's/ $//')
+    if [ "$running" != "$lilt_pid" ]; then
+        [ "$cleaning" = 1 ] && return 1
+        if [ -z "$running" ]; then
+            finish "stopped: the run's Lilt (pid $lilt_pid) is no longer running" 3
+        fi
+        finish "stopped: another Lilt started during the run (running: $running; the run's: $lilt_pid)" 3
+    fi
+    "$cli" --pid "$lilt_pid" "$@"
+}
+
+# stop <pid> <identity> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Each signal
+# goes only to the recorded process: once the pid stops matching its identity, the run's
+# process has exited. Needing SIGKILL, or a process that survives it, fails the run.
 stop() {
-    alive "$1" || return 0
+    owned "$1" "$2" || return 0
     kill -TERM "$1" 2> /dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$1" || return 0; sleep 0.3; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do owned "$1" "$2" || return 0; sleep 0.3; done
+    owned "$1" "$2" || return 0
     cleanup_failed=1
     kill -KILL "$1" 2> /dev/null
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        alive "$1" || { echo "cleanup: $2 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL" >> "$out/cleanup.txt"; return 0; }
+        owned "$1" "$2" || { echo "cleanup: $3 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL" >> "$out/cleanup.txt"; return 0; }
         sleep 0.2
     done
-    echo "cleanup: $2 (pid $1) still exists after SIGKILL" >> "$out/cleanup.txt"
+    echo "cleanup: $3 (pid $1) still exists after SIGKILL" >> "$out/cleanup.txt"
+}
+
+# recover: pids a launch printed before a signal stopped the drive from recording them.
+recover() {
+    if [ -z "$player_pid" ] && player_pid=$(launched_pid "$out/launch-player.txt"); then
+        player_id=$(adopt "$player_pid" "$player_exe")
+    fi
+    if [ -z "$lilt_pid" ] && lilt_pid=$(launched_pid "$out/launch-lilt.txt"); then
+        lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+    fi
 }
 
 # A base build ignores the pid in a command, so commands go out only while the one running
 # Lilt is the one this run started.
 cleanup() {
-    [ -n "$player_pid" ] && stop "$player_pid" "the test player"
+    [ "$cleaned" = 1 ] && return 0
+    cleaned=1
+    cleaning=1
+    # Cleanup runs to the end once started; a second signal must not cut it short.
+    trap '' INT TERM HUP
+    recover
+    [ -n "$player_pid" ] && stop "$player_pid" "$player_id" "the test player"
     if [ -n "$lilt_pid" ]; then
-        if [ "$(lilt_pids)" = "$lilt_pid" ]; then
+        if owned "$lilt_pid" "$lilt_id" && [ "$(lilt_pids)" = "$lilt_pid" ]; then
             for id in $created; do lilt activity end "$id" > /dev/null 2>&1; done
             lilt close > /dev/null 2>&1
         elif [ -n "$(lilt_pids)" ]; then
             echo "cleanup: skipped ending activities: another Lilt is running ($(lilt_pids | tr '\n' ' '))" >> "$out/cleanup.txt"
         fi
-        stop "$lilt_pid" "Lilt"
+        stop "$lilt_pid" "$lilt_id" "Lilt"
     fi
 }
 
@@ -82,6 +151,14 @@ $1"
     write_status "$1"
     exit "$2"
 }
+
+# interrupted <exit status>: a signal arrived; clean up as usual and say so.
+interrupted() {
+    finish "interrupted" "$1"
+}
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+trap 'interrupted 129' HUP
 
 # refuse <reason>: nothing was started, so nothing is sent, signalled or cleaned up.
 refuse() {
@@ -143,22 +220,21 @@ running=$(player_pids | tr '\n' ' ')
 run away '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}'
 
 # --- Setup ---------------------------------------------------------------------------------
-# Each launch records the pid `lilt-probe launch` printed; anything else stops the run.
+# Each launch prints its pid into launch-*.txt as soon as the instance exists; the drive records
+# it with the process's identity. A failed launch has already terminated its instance.
 "$probe" launch "$app" > "$out/launch-lilt.txt" 2> "$out/launch-lilt.err"
-lilt_pid=$(cat "$out/launch-lilt.txt" 2> /dev/null)
-case "$lilt_pid" in
-    '' | *[!0-9]*) lilt_pid=; finish "setup failed: could not launch $app: $(cat "$out/launch-lilt.err")" 3 ;;
-esac
+status=$?
+lilt_pid=$(launched_pid "$out/launch-lilt.txt") && lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+[ "$status" = 0 ] && [ -n "$lilt_id" ] || finish "setup failed: could not launch $app (status $status): $(cat "$out/launch-lilt.err")" 3
 [ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 2.5
 state launch
 [ "$(get "$out/state-launch.json" pid)" = "$lilt_pid" ] || finish "setup failed: the debug state belongs to another process" 3
 
 "$probe" launch "$player" --background -- --silent --gap 0.3 > "$out/launch-player.txt" 2> "$out/launch-player.err"
-player_pid=$(cat "$out/launch-player.txt" 2> /dev/null)
-case "$player_pid" in
-    '' | *[!0-9]*) player_pid=; finish "setup failed: could not launch $player: $(cat "$out/launch-player.err")" 3 ;;
-esac
+status=$?
+player_pid=$(launched_pid "$out/launch-player.txt") && player_id=$(adopt "$player_pid" "$player_exe")
+[ "$status" = 0 ] && [ -n "$player_id" ] || finish "setup failed: could not launch $player (status $status): $(cat "$out/launch-player.err")" 3
 [ "$(player_pids)" = "$player_pid" ] || finish "setup failed: another test player started alongside this run's" 3
 sleep 4
 setup "start the build activity" lilt activity start build --title "Building Lilt" --progress 0.4 --priority ambient --quiet

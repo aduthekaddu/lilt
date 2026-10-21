@@ -55,28 +55,6 @@ func duration(_ text: String) -> Double? {
     return total > 0 ? total : nil
 }
 
-/// Splits off the global `--pid <pid>` wherever it appears; falls back to `LILT_PID`.
-func addressed(_ all: [String]) -> (args: [String], pid: Int32?) {
-    var rest: [String] = []
-    var pid: Int32?
-    var i = 0
-    while i < all.count {
-        if all[i] == "--pid" {
-            guard i + 1 < all.count, let value = CommandAddress.parse(all[i + 1]) else { fail("--pid needs a process id") }
-            pid = value
-            i += 2
-            continue
-        }
-        rest.append(all[i])
-        i += 1
-    }
-    if pid == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.environmentVariable], !text.isEmpty {
-        guard let value = CommandAddress.parse(text) else { fail("\(CommandAddress.environmentVariable) is not a process id") }
-        pid = value
-    }
-    return (rest, pid)
-}
-
 func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil) {
     var info = userInfo ?? [:]
     if let target { info[CommandAddress.key] = Int(target) }
@@ -86,31 +64,29 @@ func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil)
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 }
 
-func options(_ args: ArraySlice<String>) -> [String: String] {
-    var result: [String: String] = [:]
-    var iterator = args.makeIterator()
-    while let arg = iterator.next() {
-        guard arg.hasPrefix("--") else { fail("unexpected argument '\(arg)'") }
-        let key = String(arg.dropFirst(2))
-        if key == "quiet" {
-            result[key] = "1"
-            continue
-        }
-        guard let value = iterator.next() else { fail("--\(key) needs a value") }
-        result[key] = value
-    }
-    return result
+// Global and command options in one pass (`CommandLineOptions`), so an option's value is
+// never mistaken for `--pid`.
+let parsed: CommandLineOptions
+do {
+    parsed = try CommandLineOptions.parse(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    fail(error.description)
 }
-
-let (args, target) = addressed(Array(CommandLine.arguments.dropFirst()))
+let args = parsed.positional
+let opts = parsed.options
+var target = parsed.pid
+if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.environmentVariable], !text.isEmpty {
+    guard let value = CommandAddress.parse(text) else { fail("\(CommandAddress.environmentVariable) is not a process id") }
+    target = value
+}
 guard let command = args.first else { print(usage); exit(0) }
 
 switch command {
 case "activity":
     guard args.count >= 3 else { fail("activity needs an action and an id\n\n\(usage)") }
+    guard args.count == 3 else { fail("unexpected argument '\(args[3])'") }
     let action = args[1]
     let id = args[2]
-    let opts = options(args[3...])
     var request = ExternalActivityRequest(action: action == "end" ? .end : .upsert, id: id, client: opts["client"])
     if action != "end" {
         guard action == "start" || action == "update" else { fail("unknown action '\(action)'") }

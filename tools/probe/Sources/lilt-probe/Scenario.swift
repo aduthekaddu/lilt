@@ -13,8 +13,9 @@ struct Step: Codable {
     var dy: Int32?
     var command: String?
     var note: String?
-    /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
-    /// An `up` that ends a drag is a drop and accepts only a pid: `ownerPid`, else `--owner-pid`.
+    /// The app (its display name) a press step must reach. Any process id (this step's `ownerPid`
+    /// or `--owner-pid`) wins over a name. An `up` that ends a drag is a drop and accepts only a
+    /// pid: `ownerPid`, else `--owner-pid`.
     var owner: String?
     var ownerPid: Int32?
     /// For `dragto`: an accessibility label to aim at, looked up in `labelPid`'s windows when the
@@ -41,8 +42,10 @@ struct Scenario: Codable {
 final class ScenarioRunner {
     let scenario: Scenario
     let outDir: URL
-    /// Owner for press steps that do not name one.
-    let defaultOwner: Owner?
+    /// Owner for press steps that do not give a process id: `--owner-pid` first, then (after a
+    /// step's own `owner` name) `--owner`. Drops use only `--owner-pid`.
+    let defaultOwnerPid: pid_t?
+    let defaultOwnerName: String?
     /// Set when the guard stopped the scenario before a press or a drop.
     private(set) var aborted: String?
     private var events: [String] = ["t,action,detail"]
@@ -50,20 +53,17 @@ final class ScenarioRunner {
     private let lock = NSLock()
     private var start: Double?
 
-    init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
+    init(scenario: Scenario, outDir: URL, defaultOwnerPid: pid_t? = nil, defaultOwnerName: String? = nil) {
         self.scenario = scenario
         self.outDir = outDir
-        self.defaultOwner = defaultOwner
+        self.defaultOwnerPid = defaultOwnerPid
+        self.defaultOwnerName = defaultOwnerName
     }
 
-    private var defaultOwnerPid: pid_t? {
-        if case .pid(let pid) = defaultOwner { return pid }
-        return nil
-    }
-
-    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
-    /// while the button is already down, a drop without an owner pid, or a button still down at
-    /// the end. Checked before any input, so a refused step never leaves the button held.
+    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
+    /// pid that is not positive, a press while the button is already down, a drop without an
+    /// owner pid, or a button still down at the end. Checked before any input, so a refused step
+    /// never leaves the button held.
     static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil) -> [String] {
         var problems: [String] = []
         var buttonDown = false
@@ -94,7 +94,9 @@ final class ScenarioRunner {
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
-            case "move", "glide", "shell", "notify", "mark", "end":
+            case "notify":
+                if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
+            case "move", "glide", "shell", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")
@@ -183,7 +185,9 @@ final class ScenarioRunner {
 
     /// Throws unless a press at `point`, made right now, would reach the step's owner.
     private func check(_ point: CGPoint, _ step: Step) throws {
-        let owner = step.ownerPid.map { Owner.pid($0) } ?? step.owner.map(Owner.name) ?? defaultOwner
+        // A process id always beats a name: step ownerPid, --owner-pid, step owner, --owner.
+        let owner = (step.ownerPid ?? defaultOwnerPid).map { Owner.pid($0) }
+            ?? (step.owner ?? defaultOwnerName).map(Owner.name)
         if let reason = PressGuard.refusal(at: point, owner: owner) {
             throw PressRefused(reason: reason)
         }

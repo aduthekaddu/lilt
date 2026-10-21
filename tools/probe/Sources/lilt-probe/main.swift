@@ -20,18 +20,23 @@ func usage() -> Never {
     `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
     windows (an AXButton if any match; two or more equal matches stop the scenario).
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
-    accessibility hit test puts it in its owner's window (the step's "owner", else --owner or
-    --owner-pid) and Mission Control is closed. An `up` that ends a drag is a drop and gets the
-    same check at the release point, against a pid only: the step's "ownerPid", else
-    --owner-pid; a scenario with a drop that names neither is malformed.
-    When a check fails, or the scenario stops while a drag is held, the drag is cancelled
-    (Escape, then the button is released where the cursor is), so nothing is dropped; the
-    command exits with status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup, then exit 130, 143 or 129. A malformed scenario exits with status 2 before any input.
-    Shell steps are not checked and must not post input.
+    accessibility hit test puts it in its owner's window and Mission Control is closed. The owner
+    is, in order: the step's "ownerPid", --owner-pid, the step's "owner" name, --owner (a process
+    id always beats a name). An `up` that ends a drag is a drop and gets the same check at the
+    release point, against a pid only: the step's "ownerPid", else --owner-pid; a scenario with
+    a drop that names neither is malformed.
+    When a check fails, the scenario stops there: a held drag is cancelled (Escape, then the
+    button is released where the cursor is), so nothing is dropped, and the command exits with
+    status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup and exit 130, 143 or 129.
+    A malformed scenario (including a notify "pid" of zero or below) exits with status 2 before
+    any input. Shell steps are not checked and must not post input.
     A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
     carries "pid", and Lilt and the test player ignore notifications naming another process.
-    `launch` opens a new instance through Launch Services, waits for it to finish launching,
-    and prints its process id; it exits 1 with the error if the launch fails.
+    `launch` opens a new instance through Launch Services and prints its process id as the first
+    line of stdout as soon as the instance exists, before waiting for it to finish launching.
+    It exits 0 once the instance has finished launching. If the instance is not ready in time
+    (or is reported late), it is terminated first and the command exits 1; on SIGINT, SIGTERM
+    or SIGHUP it is terminated and the command exits 130, 143 or 129. The error names the pid.
     `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
     """)
     exit(2)
@@ -100,12 +105,13 @@ case "launch":
     let separator = args.firstIndex(of: "--")
     let own = Array(args[..<(separator ?? args.endIndex)])
     let passed = separator.map { Array(args[($0 + 1)...]) } ?? []
-    switch Launcher.launch(URL(fileURLWithPath: args[1]), background: own.contains("--background"), arguments: passed) {
-    case .success(let pid):
-        print(pid)
-    case .failure(let error):
-        FileHandle.standardError.write("launch failed: \(error.localizedDescription)\n".data(using: .utf8)!)
-        exit(1)
+    // Written straight to the descriptor, unbuffered, so a caller interrupted mid-launch has the pid.
+    let result = Launcher.launch(URL(fileURLWithPath: args[1]), background: own.contains("--background"), arguments: passed) { pid in
+        FileHandle.standardOutput.write("\(pid)\n".data(using: .utf8)!)
+    }
+    if case .failure(let failure) = result {
+        FileHandle.standardError.write("launch failed: \(failure.message)\n".data(using: .utf8)!)
+        exit(failure.status)
     }
 case "windows":
     listWindows(owner: value(after: "--owner", in: args), jsonPath: value(after: "--json", in: args))
@@ -113,12 +119,9 @@ case "scenario":
     guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let scenario = try JSONDecoder().decode(Scenario.self, from: data)
-    var owner: Owner?
     var ownerPid: pid_t?
-    if let name = value(after: "--owner", in: args) { owner = .name(name) }
     if let text = value(after: "--owner-pid", in: args) {
         guard let pid = pid_t(text) else { usage() }
-        owner = .pid(pid)
         ownerPid = pid
     }
     let problems = ScenarioRunner.problems(in: scenario, defaultOwnerPid: ownerPid)
@@ -126,9 +129,10 @@ case "scenario":
         FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
         exit(2)
     }
-    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: owner)
-    // SIGINT, SIGTERM and SIGHUP go through the runner's own cleanup (a held drag is cancelled with
-    // Escape, a held button released) before the probe exits with 128 + the signal number.
+    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out),
+                                defaultOwnerPid: ownerPid, defaultOwnerName: value(after: "--owner", in: args))
+    // SIGINT, SIGTERM and SIGHUP go through the runner's own cleanup (a held drag is cancelled
+    // with Escape, a held button released) before the probe exits with 128 + the signal number.
     // The handlers run on their own queue, because the scenario blocks its thread while it waits.
     let signalQueue = DispatchQueue(label: "lilt-probe.signals")
     let signalSources = [(SIGINT, "SIGINT"), (SIGTERM, "SIGTERM"), (SIGHUP, "SIGHUP")].map { number, name -> DispatchSourceSignal in
