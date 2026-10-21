@@ -93,28 +93,23 @@ struct MediaKeysTests {
         #expect(claims.decide(down(.soundDown), modifiers: [.shift], eligible: true) == .apply(press: 2))
     }
 
-    @Test func aFailedPressIsHandedBack() {
+    @Test func aHandedBackPressPasses() {
         var claims = MediaKeyClaims()
         #expect(claims.decide(down(.mute), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(held(.mute), modifiers: [], eligible: true) == .apply(press: 1))
-        // Applying the key down failed on the main queue.
         claims.handBack(1)
-        #expect(claims.isReturned(1))
-        // Later events go straight to the system; a new press is Lilt's again.
         #expect(claims.decide(held(.mute), modifiers: [], eligible: true) == .pass)
         #expect(claims.decide(up(.mute), modifiers: [], eligible: true) == .pass)
         #expect(claims.decide(down(.mute), modifiers: [], eligible: true) == .apply(press: 2))
-        #expect(!claims.isReturned(2))
-        claims.settle(1)
-        #expect(!claims.isReturned(1))
     }
 
-    @Test func returnedPressesStayBounded() {
-        var claims = MediaKeyClaims()
-        for press in 1...40 { claims.handBack(press) }
-        #expect(!claims.isReturned(1))
-        #expect(claims.isReturned(40))
-        #expect((1...40).filter(claims.isReturned).count == MediaKeyClaims.returnedLimit)
+    @Test func eligibilityFollowsTheKey() {
+        let all = MediaKeyEligibility(hudVisible: true, volume: true, mute: true, brightness: true)
+        #expect(MediaKey.allCases.allSatisfy(all.allows))
+        let muteOnly = MediaKeyEligibility(hudVisible: true, mute: true)
+        #expect(muteOnly.allows(.mute))
+        #expect(!muteOnly.allows(.soundUp) && !muteOnly.allows(.soundDown) && !muteOnly.allows(.brightnessUp))
+        let hidden = MediaKeyEligibility(hudVisible: false, volume: true, mute: true, brightness: true)
+        #expect(!MediaKey.allCases.contains(where: hidden.allows))
     }
 
     @Test func hudShowsOnlyWhereVisible() {

@@ -79,7 +79,7 @@ public struct MediaKeyModifiers: OptionSet, Sendable {
 /// system. Lilt takes a new press only when it can apply the key and show its HUD; it keeps a
 /// taken press (its repeats and key up) only while that stays true, and gives the rest of the
 /// press to the system as soon as it does not. A press is numbered when taken, so a change that
-/// fails later can hand the press back: its queued events are re-posted to the system.
+/// fails later can hand the rest of it back.
 public struct MediaKeyClaims: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Consume the event and change the level.
@@ -91,11 +91,7 @@ public struct MediaKeyClaims: Equatable, Sendable {
     }
 
     private var claimed: [MediaKey: Int] = [:]
-    private var returned: Set<Int> = []
     private var lastPress = 0
-    /// Returned presses remembered until their key up drains; a key up that never comes
-    /// cannot grow the set past this.
-    static let returnedLimit = 16
 
     public init() {}
 
@@ -119,18 +115,37 @@ public struct MediaKeyClaims: Equatable, Sendable {
         return .consume(press: serial)
     }
 
-    /// A change for `press` failed: its later events pass, and those already taken are re-posted.
+    /// The press went to the system after all: its later events pass.
     public mutating func handBack(_ press: Int) {
         if let key = claimed.first(where: { $0.value == press })?.key { claimed[key] = nil }
-        returned.insert(press)
-        while returned.count > Self.returnedLimit, let oldest = returned.min() { returned.remove(oldest) }
+    }
+}
+
+/// What Lilt can take, cached so the key tap and the queue can decide without asking a device
+/// or the main thread. Updated on the main thread when the island or the hardware changes.
+public struct MediaKeyEligibility: Equatable, Sendable {
+    /// A HUD sent now would be on screen (`IslandModel.showsHUD`).
+    public var hudVisible = false
+    /// The default output has a settable master volume or settable channels.
+    public var volume = false
+    public var mute = false
+    /// A built-in display whose brightness DisplayServices can read and set.
+    public var brightness = false
+
+    public init(hudVisible: Bool = false, volume: Bool = false, mute: Bool = false, brightness: Bool = false) {
+        self.hudVisible = hudVisible
+        self.volume = volume
+        self.mute = mute
+        self.brightness = brightness
     }
 
-    public func isReturned(_ press: Int) -> Bool { returned.contains(press) }
-
-    /// The press's key up has been handled; nothing more of it is queued.
-    public mutating func settle(_ press: Int) {
-        returned.remove(press)
+    public func allows(_ key: MediaKey) -> Bool {
+        guard hudVisible else { return false }
+        switch key {
+        case .mute: return mute
+        case .soundUp, .soundDown: return volume
+        case .brightnessUp, .brightnessDown: return brightness
+        }
     }
 }
 

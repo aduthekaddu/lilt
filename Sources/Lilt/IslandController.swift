@@ -48,6 +48,8 @@ final class IslandController {
     private var outsideClickMonitor: Any?
     var onGeometryTarget: ((IslandGeometry) -> Void)?
     var onEvent: ((IslandEvent) -> Void)?
+    /// Called after every event with the new model.
+    var onModelChange: ((IslandModel) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem) {
         model = IslandModel(behavior: behavior)
@@ -76,6 +78,7 @@ final class IslandController {
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
             perform(effects)
             render()
+            onModelChange?(model)
         }
     }
 

@@ -106,16 +106,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// does one whose change fails.
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
-        // Asked inside the tap's callback: cached state only, no device queries.
-        tap.isEligible = { [weak self] key in
-            guard let self, self.controller.model.showsHUD else { return false }
-            return key.isVolume ? self.volume.canTake(key) : self.brightness.canTake(key)
+        // What the tap and its queue may take, cached here on the main thread so neither ever
+        // asks the island or a device.
+        tap.updateEligibility {
+            $0.hudVisible = controller.model.showsHUD
+            $0.volume = volume.controls.volume
+            $0.mute = volume.controls.mute
+            $0.brightness = brightness.isAvailable
         }
-        // Runs on the main queue after the callback returned; false hands the key back.
-        tap.apply = { [weak self] key, steps in
-            guard let self else { return false }
-            return key.isVolume ? self.volume.press(key, steps: steps) : self.brightness.press(key, steps: steps)
+        controller.onModelChange = { model in
+            let visible = model.showsHUD
+            tap.updateEligibility { if $0.hudVisible != visible { $0.hudVisible = visible } }
         }
+        volume.onControlsChange = { controls in
+            tap.updateEligibility {
+                $0.volume = controls.volume
+                $0.mute = controls.mute
+            }
+        }
+        brightness.onAvailabilityChange = { available in tap.updateEligibility { $0.brightness = available } }
+        // Device work runs on the tap's worker queue; HUDs come back here in order.
+        let keys = LevelKeys()
+        tap.apply = { key, steps in keys.press(key, steps: steps) }
+        tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
         hudReplacement.setWanted(preferences.replaceSystemHUD)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
