@@ -35,7 +35,11 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var startTime: Double = 0
     private let lock = NSLock()
 
-    init(spec: CaptureSpec, outDir: URL, startTime: Double) {
+    /// Throws for a malformed region instead of trapping; `ScenarioRunner.problems(in:)` refuses
+    /// such a scenario before any input, so this is a second line of defence.
+    init(spec: CaptureSpec, outDir: URL, startTime: Double) throws {
+        let problems = ScenarioRunner.problems(in: spec)
+        guard problems.isEmpty else { throw ProbeError.message(problems.joined(separator: "; ")) }
         self.spec = spec
         self.outDir = outDir
         self.startTime = startTime

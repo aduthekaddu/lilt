@@ -16,6 +16,7 @@ func usage() -> Never {
       lilt-probe launch <app> [--background] [-- <arguments...>]
       lilt-probe identity <pid>
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
+        (exits 1 when a pid could not be sampled or the CSV could not be written)
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
     `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
@@ -29,8 +30,9 @@ func usage() -> Never {
     When a check fails, the scenario stops there: a held drag is cancelled (Escape, then the
     button is released where the cursor is), so nothing is dropped, and the command exits with
     status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup and exit 130, 143 or 129.
-    A malformed scenario (including a notify "pid" of zero or below) exits with status 2 before
-    any input. Shell steps are not checked and must not post input.
+    A malformed scenario exits with status 2 before any input: among others, a notify "pid" of
+    zero or below, a duration not above 0 or over 30 s, an unknown key name, an `up` with no
+    button held by an earlier down or drag, or a capture rect without four values. Shell steps are not checked and must not post input.
     A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
     carries "pid", and Lilt and the test player ignore notifications naming another process.
     `launch` opens a new instance through Launch Services and, as soon as the instance exists and
@@ -96,7 +98,9 @@ case "rusage":
     let pids = args.enumerated().filter { $0.offset > 0 && args[$0.offset - 1] == "--pid" }.compactMap { pid_t($0.element) }
     let seconds = Double(value(after: "--seconds", in: args) ?? "60") ?? 60
     let interval = Double(value(after: "--interval", in: args) ?? "1") ?? 1
-    RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
+    guard !pids.isEmpty, seconds > 0, interval > 0 else { usage() }
+    let sampled = RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
+    if !sampled { exit(1) }
 case "notify":
     var rest = Array(args.dropFirst())
     var pid: pid_t?

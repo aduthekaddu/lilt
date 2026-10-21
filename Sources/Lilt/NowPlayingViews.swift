@@ -61,8 +61,10 @@ struct Scrubber: View {
             let duration = content.duration ?? 0
             let position = content.position(at: context.date)
             let fraction = dragFraction ?? (duration > 0 ? position / duration : 0)
+            // While dragging, both labels and the bar preview the seek position.
+            let shown = dragFraction.map { $0 * duration } ?? position
             HStack(spacing: 8) {
-                Text(Self.format(dragFraction.map { $0 * duration } ?? position))
+                Text(Self.format(shown))
                     .frame(width: 36, alignment: .leading)
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
@@ -80,7 +82,7 @@ struct Scrubber: View {
                         })
                     .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragFraction == nil)
                 }
-                Text(duration > 0 ? "-" + Self.format(max(0, duration - position)) : "")
+                Text(duration > 0 ? "-" + Self.format(max(0, duration - shown)) : "")
                     .frame(width: 40, alignment: .trailing)
             }
             .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())

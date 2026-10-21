@@ -151,8 +151,9 @@ final class DebugInterface: NSObject {
                 if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }
                 return entry
             },
-            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] } as Any,
-            "peek": model.peek?.rawValue as Any,
+            // Absent values are an explicit NSNull, never a Swift Optional boxed in Any.
+            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] as [String: Any] } ?? NSNull(),
+            "peek": model.peek.map { $0.rawValue as Any } ?? NSNull(),
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
             // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.

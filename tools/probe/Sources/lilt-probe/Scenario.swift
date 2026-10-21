@@ -60,15 +60,32 @@ final class ScenarioRunner {
         self.defaultOwnerName = defaultOwnerName
     }
 
-    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
-    /// pid that is not positive, a press while the button is already down, a drop without an
-    /// owner pid, or a button still down at the end. Checked before any input, so a refused step
-    /// never leaves the button held.
+    /// The longest a glide, drag, dragto or swipe may take.
+    static let maxDuration = 30.0
+
+    /// The media keys a `key` step may name.
+    static let mediaKeys: [String: Input.MediaKey] = [
+        "volume_up": .volumeUp, "volume_down": .volumeDown, "mute": .mute,
+        "brightness_up": .brightnessUp, "brightness_down": .brightnessDown,
+        "play": .play, "next": .next, "previous": .previous,
+        "illumination_up": .illuminationUp, "illumination_down": .illuminationDown,
+    ]
+
+    /// What makes a scenario unsafe to start: an unknown action, a malformed capture region, a
+    /// malformed drag path, a duration that is not above 0 and at most 30 s, an unknown key name,
+    /// a notify pid that is not positive, a press while the button is already down, an `up` with
+    /// no button down, a drop without an owner pid, or a button still down at the end. Checked
+    /// before any input, so a refused step never leaves the button held.
     static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil) -> [String] {
         var problems: [String] = []
+        if let capture = scenario.capture { problems += Self.problems(in: capture) }
         var buttonDown = false
         var dragging = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
+            if !step.at.isFinite || step.at < 0 { problems.append("step \(i): at must be a time of 0 or more") }
+            if let duration = step.duration, !(duration > 0 && duration <= maxDuration) {
+                problems.append("step \(i): duration must be above 0 and at most \(Int(maxDuration)) s, not \(duration)")
+            }
             switch step.action {
             case "click", "rightclick", "down", "drag":
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
@@ -81,6 +98,8 @@ final class ScenarioRunner {
                 if step.action == "down" || step.action == "drag" { buttonDown = true }
                 if step.action == "drag" { dragging = true }
             case "up":
+                // A release with nothing held would end whatever press the user is making.
+                if !buttonDown { problems.append("step \(i): up with no button down (only down or drag holds it)") }
                 if dragging, step.ownerPid == nil, defaultOwnerPid == nil {
                     problems.append("step \(i): an up that ends a drag is a drop and needs ownerPid or --owner-pid")
                 }
@@ -94,6 +113,9 @@ final class ScenarioRunner {
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
+                if step.action == "key", mediaKeys[step.key ?? ""] == nil {
+                    problems.append("step \(i): unknown key \"\(step.key ?? "")\"; known: \(mediaKeys.keys.sorted().joined(separator: ", "))")
+                }
             case "notify":
                 if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
             case "move", "glide", "shell", "mark", "end":
@@ -107,13 +129,32 @@ final class ScenarioRunner {
         return problems
     }
 
+    /// A capture region needs four finite values with a positive size, and settings the stream
+    /// accepts; otherwise the recorder would trap or fail after input started.
+    static func problems(in capture: CaptureSpec) -> [String] {
+        var problems: [String] = []
+        let limit = 100_000.0
+        if capture.rect.count != 4 || !capture.rect.allSatisfy({ $0.isFinite && abs($0) <= limit }) {
+            problems.append("capture: rect needs four finite values [x, y, width, height]")
+        } else if capture.rect[2] <= 0 || capture.rect[3] <= 0 {
+            problems.append("capture: rect width and height must be above 0")
+        }
+        if let fps = capture.fps, !(1...240).contains(fps) { problems.append("capture: fps must be 1 to 240, not \(fps)") }
+        if let scale = capture.scale, !(scale > 0 && scale <= 4) { problems.append("capture: scale must be above 0 and at most 4, not \(scale)") }
+        if let every = capture.saveEvery, every < 0 { problems.append("capture: saveEvery must be 0 or more, not \(every)") }
+        if let threshold = capture.threshold, !(0...255).contains(threshold) {
+            problems.append("capture: threshold must be 0 to 255, not \(threshold)")
+        }
+        return problems
+    }
+
     func run() async throws {
         try FileManager.default.createDirectory(at: outDir.appendingPathComponent("frames"), withIntermediateDirectories: true)
         let start = Clock.now() + 0.3
         lock.withLock { self.start = start }
         var recorder: RegionRecorder?
         if let spec = scenario.capture {
-            let r = RegionRecorder(spec: spec, outDir: outDir, startTime: start)
+            let r = try RegionRecorder(spec: spec, outDir: outDir, startTime: start)
             try await r.start()
             recorder = r
         }
@@ -214,6 +255,9 @@ final class ScenarioRunner {
             return "\(target)"
         case "up":
             let target = point(step)
+            // Validation pairs every up with a down or drag; if that press was never posted,
+            // posting a release now would only end a press the user is making.
+            guard Input.buttonHeld else { return "\(target): no button held, nothing released" }
             guard Input.dragHeld else {
                 Input.mouseUp(at: target)
                 return "\(target)"
@@ -258,13 +302,8 @@ final class ScenarioRunner {
             Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2)
             return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0)"
         case "key":
-            let map: [String: Input.MediaKey] = [
-                "volume_up": .volumeUp, "volume_down": .volumeDown, "mute": .mute,
-                "brightness_up": .brightnessUp, "brightness_down": .brightnessDown,
-                "play": .play, "next": .next, "previous": .previous,
-                "illumination_up": .illuminationUp, "illumination_down": .illuminationDown,
-            ]
-            guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
+            // Key names were validated before the scenario started.
+            guard let name = step.key, let key = Self.mediaKeys[name] else { return "unknown key \(step.key ?? "")" }
             switch PressGuard.screenState() {
             case .clear: break
             case .locked: throw PressRefused(reason: "the screen is locked")

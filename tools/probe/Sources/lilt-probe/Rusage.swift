@@ -29,8 +29,11 @@ struct RusageSnapshot {
 }
 
 enum RusageSampler {
-    /// Prints one CSV row per interval and a summary line per pid.
-    static func run(pids: [pid_t], seconds: Double, interval: Double, label: String, csvPath: String?) {
+    /// Prints one CSV row per interval and a summary line per pid. Returns false, after saying why
+    /// on stderr, when a pid could not be read for the whole window or the CSV could not be
+    /// written, so the caller can fail instead of reporting a measurement it does not have.
+    static func run(pids: [pid_t], seconds: Double, interval: Double, label: String, csvPath: String?) -> Bool {
+        var ok = true
         var previous: [pid_t: RusageSnapshot] = [:]
         for pid in pids { previous[pid] = RusageSnapshot.read(pid: pid) }
         let first = previous
@@ -52,13 +55,26 @@ enum RusageSampler {
             }
         }
         for pid in pids {
-            guard let a = first[pid], let b = previous[pid] else { print("\(label) pid=\(pid): unreadable"); continue }
+            guard let a = first[pid], let b = previous[pid], b.time > a.time else {
+                print("\(label) pid=\(pid): unreadable")
+                FileHandle.standardError.write("rusage: pid \(pid) could not be sampled\n".data(using: .utf8)!)
+                ok = false
+                continue
+            }
             let dt = b.time - a.time
             print(String(format: "%@ pid=%d over %.0fs: cpu %.3f%%, idle wakeups %.2f/s, interrupt wakeups %.2f/s, power %.3f mW, footprint %.1f MB",
                          label, pid, dt, Double(b.cpuNanos &- a.cpuNanos) / (dt * 1e9) * 100,
                          Double(b.idleWakeups &- a.idleWakeups) / dt, Double(b.interruptWakeups &- a.interruptWakeups) / dt,
                          Double(b.energyNanojoules &- a.energyNanojoules) / dt / 1e6, Double(b.footprintBytes) / 1048576))
         }
-        if let csvPath { try? (rows.joined(separator: "\n") + "\n").write(toFile: csvPath, atomically: true, encoding: .utf8) }
+        if let csvPath {
+            do {
+                try (rows.joined(separator: "\n") + "\n").write(toFile: csvPath, atomically: true, encoding: .utf8)
+            } catch {
+                FileHandle.standardError.write("rusage: cannot write \(csvPath): \(error.localizedDescription)\n".data(using: .utf8)!)
+                ok = false
+            }
+        }
+        return ok
     }
 }

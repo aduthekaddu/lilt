@@ -11,11 +11,21 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p -- "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
 probe="$root/tools/probe/.build/release/lilt-probe"
 lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
+# Scenario shell steps run the CLI through this variable, so they work in any checkout.
+LILT_CLI=$lilt
+export LILT_CLI
 rm -f "$out/.done" "$out/status.txt" "$out/failures.txt"
 
 state() { "$lilt" state > "$out/state-$1.json" 2>&1; }
 note() { echo "$(date +%H:%M:%S) $*" >> "$out/log.txt"; }
 fail() { note "$*"; echo "$*" >> "$out/failures.txt"; }
+# Samples Lilt's energy into rusage-<name>.txt. The probe exits non-zero when it could not
+# read the process for the whole window, and that fails the step.
+rusage() {
+    name=$1; shift
+    "$probe" rusage --pid "$(pgrep -x Lilt)" "$@" > "$out/rusage-$name.txt" 2>&1 \
+        || fail "rusage $name: no usable sample: $(cat "$out/rusage-$name.txt")"
+}
 
 volume_before=$(osascript -e 'output volume of (get volume settings)')
 
@@ -63,19 +73,20 @@ scenario media-hover-click-leave media-open
 state 02-after-media
 
 # 2. Energy while music plays (default visualizer) and at rest afterwards.
-"$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 30 --label lilt-playing > "$out/rusage-playing.txt" 2>&1
+rusage playing --seconds 30 --label lilt-playing
 "$probe" notify dev.lilt.testplayer.command quit
 sleep 22
 state 03-after-player-quit
-"$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 60 --label lilt-idle > "$out/rusage-idle.txt" 2>&1
+rusage idle --seconds 60 --label lilt-idle
 
 # 3. Pointer: hover, click, leave; quick in-and-out; and mouse movement elsewhere.
 scenario hover-click-leave hover-click-leave
 scenario hover-jitter hover-jitter
 scenario click-interrupt click-interrupt
-"$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 30 --label lilt-mouse-elsewhere > "$out/rusage-mouse-elsewhere.txt" 2>&1 &
+rusage mouse-elsewhere --seconds 30 --label lilt-mouse-elsewhere &
+sampler=$!
 scenario mouse-elsewhere mouse-elsewhere
-wait
+wait "$sampler"
 state 04-after-pointer
 
 # 4. CLI activity, a real volume change, battery moments and a CLI timer.
@@ -125,10 +136,24 @@ state 08-after-shelf
 open -g "$root/build/LiltTestPlayer.app" --args --silent
 sleep 3
 old_bridge=$(pgrep -f LiltMediaBridge)
-kill -TERM "$old_bridge"
-"$probe" notify dev.lilt.debug media:toggle
-sleep 2
-echo "old_bridge=$old_bridge new_bridge=$(pgrep -f LiltMediaBridge) lilt=$(pgrep -x Lilt)" > "$out/bridge-restart.txt"
+new_bridge=
+if [ -z "$old_bridge" ]; then
+    fail "bridge: no media helper was running before the kill"
+else
+    kill -TERM $old_bridge
+    "$probe" notify dev.lilt.debug media:toggle
+    # The app restarts the helper with backoff (about a second); wait up to six for a new one.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        sleep 0.3
+        new_bridge=$(pgrep -f LiltMediaBridge)
+        [ -n "$new_bridge" ] && [ "$new_bridge" != "$old_bridge" ] && break
+    done
+    if [ -z "$new_bridge" ] || [ "$new_bridge" = "$old_bridge" ]; then
+        fail "bridge: no new media helper replaced $old_bridge"
+    fi
+fi
+pgrep -x Lilt > /dev/null || fail "bridge: Lilt is not running after the helper was killed"
+echo "old_bridge=$old_bridge new_bridge=$new_bridge lilt=$(pgrep -x Lilt)" > "$out/bridge-restart.txt"
 "$probe" notify dev.lilt.testplayer.command quit
 
 defaults delete dev.lilt.Lilt shelfPaths 2>/dev/null

@@ -8,6 +8,9 @@ set -u
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 label=$1; pid=$2; shift 2
 probe="$root/tools/probe/.build/release/lilt-probe"
+# Scenario shell steps (features.json) run the CLI through this variable.
+LILT_CLI=${LILT_CLI:-$root/build/Lilt.app/Contents/Helpers/lilt}
+export LILT_CLI
 out="$root/research/raw/$label/runs"
 mkdir -p "$out"
 rm -f "$out/.campaign-done" "$out/failures.txt"
