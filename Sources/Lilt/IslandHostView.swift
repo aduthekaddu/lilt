@@ -68,9 +68,16 @@ final class IslandHostView: NSView {
         if islandRect != oldRect || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 
-    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves.
+    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves
+    /// and a new hover delay applies to a rest already in progress.
     func behaviorChanged() {
         if wantsMoves != tracksMoves { updateTrackingAreas() }
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        // The pending check was timed for the old deadline; if the new one has already
+        // passed, this fires it now.
+        restCheck?.cancel()
+        restCheck = nil
+        deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
     }
 
     /// Mouse-moved samples only matter while resting could open the island.

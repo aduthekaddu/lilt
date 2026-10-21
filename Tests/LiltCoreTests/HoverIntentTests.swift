@@ -417,6 +417,18 @@ struct PageMemoryTests {
         #expect(p.model.expansion.page == .activity("a"))
     }
 
+    @Test func aClockThatWentBackwardsExpiresTheMemory() {
+        var p = twoActivities()
+        p.time = 1_000
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        // The clock jumps back an hour: the interval since closing is negative.
+        p.time = 1_000 - 3_600
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+    }
+
     @Test func theDropZoneIsNotRemembered() {
         var p = twoActivities()
         p.send(.dragEntered)

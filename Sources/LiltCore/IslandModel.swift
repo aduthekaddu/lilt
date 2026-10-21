@@ -363,8 +363,10 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     private func rememberedPage(now: Date) -> ExpandedPage? {
-        guard let lastPage, now.timeIntervalSince(lastPage.closedAt) < Self.pageMemoryDuration,
-              pages.contains(lastPage.page) else { return nil }
+        guard let lastPage else { return nil }
+        // A negative interval means the clock went backwards; the memory can't be trusted.
+        let age = now.timeIntervalSince(lastPage.closedAt)
+        guard age >= 0, age < Self.pageMemoryDuration, pages.contains(lastPage.page) else { return nil }
         return lastPage.page
     }
 
