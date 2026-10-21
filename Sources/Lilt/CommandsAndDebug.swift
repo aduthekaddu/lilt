@@ -148,8 +148,8 @@ final class DebugInterface: NSObject {
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
-            // Reducer timers plus the host view's rest check, so zero means nothing is scheduled.
-            "pendingWorkItems": controller.pendingTimerCount + (window?.host.pendingWorkCount ?? 0),
+            // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.
+            "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],

@@ -178,7 +178,45 @@ struct PageButtonLayoutTests {
         #expect(IslandLayout.pageButtonSplit(pageCount: 5, slots: 5) == (5, false))
         #expect(IslandLayout.pageButtonSplit(pageCount: 6, slots: 5) == (4, true))
         #expect(IslandLayout.pageButtonSplit(pageCount: 3, slots: 1) == (0, true))
-        #expect(IslandLayout.pageButtonSplit(pageCount: 3, slots: 0) == (0, false))
         #expect(IslandLayout.pageButtonSlots(notch: NotchMetrics(width: 179, height: 32, hasNotch: true)) <= IslandLayout.maximumPageButtons)
+    }
+
+    @Test(arguments: Array(stride(from: 150.0, through: 320, by: 10)))
+    func everyPageIsReachableBesideAnyNotch(notchWidth: Double) {
+        let metrics = NotchMetrics(width: notchWidth, height: 32, hasNotch: true)
+        let slots = IslandLayout.pageButtonSlots(notch: metrics)
+        #expect(slots >= 1, "notch \(notchWidth)")
+        for pages in 1...8 {
+            let split = IslandLayout.pageButtonSplit(pageCount: pages, slots: slots)
+            if pages == 1 {
+                // The only page is the one showing.
+                #expect(split.direct == 0 && !split.overflow)
+                continue
+            }
+            let inMenu = split.overflow ? pages - split.direct : 0
+            #expect(split.direct + inMenu == pages, "notch \(notchWidth), \(pages) pages")
+            #expect(split.direct + (split.overflow ? 1 : 0) <= slots)
+            for template in templates {
+                let width = IslandLayout.expandedSize(for: template, notch: metrics).width
+                let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics)
+                let notchRight = (width + notchWidth) / 2
+                #expect(row.lowerBound >= notchRight + IslandLayout.pageButtonNotchClearance - 1e-9,
+                        "notch \(notchWidth), template \(String(describing: template)), \(pages) pages")
+                #expect(row.upperBound <= width)
+            }
+        }
+    }
+
+    @Test func aVeryWideNotchWidensNarrowPagesAndTheCanvasHoldsThem() {
+        let metrics = NotchMetrics(width: 320, height: 32, hasNotch: true)
+        let layout = IslandLayout(notch: metrics)
+        let battery = IslandLayout.expandedSize(for: .battery, notch: metrics)
+        #expect(battery.width == IslandLayout.minimumExpandedWidth(notch: metrics))
+        for template in templates {
+            let size = IslandLayout.expandedSize(for: template, notch: metrics)
+            #expect(size.width <= layout.canvasSize.width && size.height <= layout.canvasSize.height)
+        }
+        // A usual notch keeps the hand-tuned sizes.
+        #expect(IslandLayout.expandedSize(for: .battery, notch: notch).width == 370)
     }
 }

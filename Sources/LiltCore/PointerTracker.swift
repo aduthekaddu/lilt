@@ -13,6 +13,9 @@ public struct PointerTracker: Equatable, Sendable {
     public private(set) var intent: HoverIntent
     /// The current tracking area's id.
     public private(set) var area: UInt64 = 0
+    /// When the pointer was last measured directly. Movement callbacks queued before then
+    /// describe positions the measurement already superseded, so they are dropped.
+    public private(set) var reconciledAt: TimeInterval = -.infinity
 
     public init(restDuration: TimeInterval) {
         intent = HoverIntent(restDuration: restDuration)
@@ -34,6 +37,7 @@ public struct PointerTracker: Equatable, Sendable {
     /// `reducer` is the model's current pointer; returns the event that corrects it, if any.
     public mutating func reconcile(pointerInside: Bool, x: Double, y: Double, at time: TimeInterval,
                                    reducer: Pointer) -> IslandEvent? {
+        reconciledAt = max(reconciledAt, time)
         if pointerInside {
             if !intent.isTracking { intent.enter(x: x, y: y, at: time) }
             return reducer == .outside ? .pointerEntered : nil
@@ -57,7 +61,8 @@ public struct PointerTracker: Equatable, Sendable {
     }
 
     public mutating func moved(x: Double, y: Double, at time: TimeInterval) -> IslandEvent? {
-        intent.move(x: x, y: y, at: time) ? .pointerRested : nil
+        guard time >= reconciledAt else { return nil }
+        return intent.move(x: x, y: y, at: time) ? .pointerRested : nil
     }
 
     public mutating func check(at time: TimeInterval) -> IslandEvent? {
