@@ -284,6 +284,8 @@ struct IslandEnvironment: View {
             .environment(\.islandPages, state.pages)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
+            .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })
+            .environment(\.islandOpenSize, state.openSize)
     }
 }
 

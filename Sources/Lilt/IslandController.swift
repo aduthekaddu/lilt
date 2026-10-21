@@ -15,6 +15,11 @@ final class IslandViewState {
     var pages: [PageLabel] = []
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    var surface = SurfaceStyle.black
+    /// The user's fixed accent; nil follows the artwork.
+    var accent: ActivityColor?
+    var openSize = OpenSize.standard
     var notch: NotchMetrics
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
@@ -35,6 +40,9 @@ final class IslandViewState {
         let spring = motion.spring(token)
         return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
     }
+
+    /// Whether the open island is glass: chosen, supported, and Reduce Transparency is off.
+    var usesGlass: Bool { surface == .glass && SurfaceStyle.glassAvailable && !reduceTransparency }
 }
 
 /// Owns the island model and is the only thing that changes it. Turns reducer effects into
@@ -49,11 +57,12 @@ final class IslandController {
     var onGeometryTarget: ((IslandGeometry) -> Void)?
     var onEvent: ((IslandEvent) -> Void)?
 
-    init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem) {
+    init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
-        layout = IslandLayout(notch: notch)
+        layout = IslandLayout(notch: notch, openSize: openSize)
         state = IslandViewState(notch: notch)
         state.motion = motion
+        state.openSize = openSize
     }
 
     /// Events sent while another is being handled (rendering moves the tracking area, which
@@ -81,9 +90,23 @@ final class IslandController {
 
     func updateNotch(_ notch: NotchMetrics) {
         guard notch != layout.notch else { return }
-        layout = IslandLayout(notch: notch)
+        layout = IslandLayout(notch: notch, openSize: layout.openSize)
         state.notch = notch
         render(force: true)
+    }
+
+    /// The canvas is sized for the largest open size, so only the shape changes: an open
+    /// island springs to its new size, a closed one is untouched.
+    func updateOpenSize(_ openSize: OpenSize) {
+        guard openSize != layout.openSize else { return }
+        layout = IslandLayout(notch: layout.notch, openSize: openSize)
+        state.openSize = openSize
+        render(force: true)
+    }
+
+    func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?) {
+        if state.surface != surface { state.surface = surface }
+        if state.accent != accent { state.accent = accent }
     }
 
     func updateMotion(_ motion: MotionSystem) {
