@@ -14,13 +14,12 @@ final class NowPlayingSource: ActivitySource {
     private var input: FileHandle?
     private var buffer = Data()
     private var current: NowPlayingContent?
-    private var idleWork: DispatchWorkItem?
+    private var presence = NowPlayingPresence()
+    private var deadlineWork: DispatchWorkItem?
     private var restartDelay: TimeInterval = 1
     private var launchedAt = Date()
     private var staleWork: DispatchWorkItem?
     private var stopped = false
-    /// How long a paused player keeps its spot before the island lets it go.
-    var pausedLinger: TimeInterval = 20
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
@@ -34,11 +33,9 @@ final class NowPlayingSource: ActivitySource {
 
     func stop() {
         stopped = true
-        idleWork?.cancel()
         process?.terminate()
         process = nil
-        if current != nil { host?.end(Self.activityID) }
-        current = nil
+        endActivity()
     }
 
     func send(_ command: MediaCommand) {
@@ -110,8 +107,7 @@ final class NowPlayingSource: ActivitySource {
                     guard let self else { return }
                     self.staleWork = nil
                     guard self.current != nil else { return }
-                    self.host?.end(Self.activityID)
-                    self.current = nil
+                    self.endActivity()
                 }
             }
             staleWork = work
@@ -146,10 +142,10 @@ final class NowPlayingSource: ActivitySource {
         case "hello":
             break
         case "empty":
+            // Players report no item for a moment between tracks; only a lasting gap ends the activity.
             confirmPlayerState()
-            idleWork?.cancel()
-            if current != nil { host?.end(Self.activityID) }
-            current = nil
+            presence.receivedEmpty(at: Date())
+            scheduleDeadline()
         case "state":
             apply(message)
         default:
@@ -161,6 +157,31 @@ final class NowPlayingSource: ActivitySource {
     private func confirmPlayerState() {
         staleWork?.cancel()
         staleWork = nil
+    }
+
+    /// Keeps one timer armed for the presence deadline, if there is one.
+    private func scheduleDeadline() {
+        deadlineWork?.cancel()
+        deadlineWork = nil
+        guard let deadline = presence.deadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.deadlineWork = nil
+                // Dispatch and wall clocks can disagree slightly; if it fired early, wait out the rest.
+                if self.presence.tick(at: Date()) { self.endActivity() } else { self.scheduleDeadline() }
+            }
+        }
+        deadlineWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
+    }
+
+    private func endActivity() {
+        deadlineWork?.cancel()
+        deadlineWork = nil
+        presence.reset()
+        if current != nil { host?.end(Self.activityID) }
+        current = nil
     }
 
     private func apply(_ message: [String: Any]) {
@@ -195,18 +216,8 @@ final class NowPlayingSource: ActivitySource {
         let isNewItem = current.map { content.isDifferentTrack(from: $0) } ?? true
         let resumed = current.map { !$0.isPlaying && playing } ?? false
         current = content
-        idleWork?.cancel()
-        if !playing {
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.current?.isPlaying == false else { return }
-                    self.host?.end(Self.activityID)
-                    self.current = nil
-                }
-            }
-            idleWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + pausedLinger, execute: work)
-        }
+        presence.received(playing: playing, at: Date())
+        scheduleDeadline()
         let activity = Activity(id: Self.activityID, source: "nowplaying", priority: playing ? .active : .ambient,
                                 content: .nowPlaying(content), startedAt: Date())
         host?.upsert(activity, alert: (isNewItem && playing) || (resumed && host?.activity(Self.activityID) == nil))
