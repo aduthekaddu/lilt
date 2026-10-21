@@ -244,9 +244,10 @@ final class ShelfSource: ActivitySource {
     private var clearedWhileRestoring = false
     private var removedWhileRestoring = Set<String>()
 
-    /// Bumped by every change, so a check that started before one is not applied after it.
+    /// Bumped by every change and every accepted drop, so a check that started before one is
+    /// not applied after it.
     private var revision = 0
-    private var checkStarted: Date?
+    private var checking = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -266,7 +267,11 @@ final class ShelfSource: ActivitySource {
             self.restoring = false
             self.clearedWhileRestoring = false
             self.removedWhileRestoring.removeAll()
-            guard !skip else { return }
+            guard !skip else {
+                // Changes made while restoring were not saved; save what the shelf holds now.
+                self.defaults.set(self.shelf.items.map(\.path), forKey: Self.key)
+                return
+            }
             // Anything dropped while the check ran is newer than what was saved.
             self.shelf = ShelfContent(items: found.filter { !removed.contains($0.path) }).adding(self.shelf.items)
             self.changed()
@@ -277,14 +282,16 @@ final class ShelfSource: ActivitySource {
         stopped = true
     }
 
-    /// Keeps dropped files. Returns whether there was a file to keep. Only the items that can
-    /// still make the shelf are built, however many files were dropped.
+    /// Keeps dropped files. Returns whether there was a file to keep. Only the last few hundred
+    /// files of a drop are looked at, and only items that can still make the shelf are built.
     @discardableResult
     func add(_ urls: [URL]) -> Bool {
-        let incoming = urls.lazy.filter(\.isFileURL).map {
+        let incoming = urls.suffix(4 * ShelfContent.maximumItems).lazy.filter(\.isFileURL).map {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
         guard !incoming.isEmpty else { return false }
+        // Even a drop that changes nothing confirms its files exist; an older check must not win.
+        revision += 1
         let updated = shelf.adding(incoming)
         if updated != shelf {
             shelf = updated
@@ -305,19 +312,17 @@ final class ShelfSource: ActivitySource {
         changed(saveNow: true)
     }
 
-    /// Forgets files that were moved or deleted since they were shelved. A check that runs into
-    /// a change is thrown away and run again; one stuck for ten seconds gives way to a new one.
+    /// Forgets files that were moved or deleted since they were shelved. One check runs at a
+    /// time; a check that runs into a change is thrown away and run again.
     func revalidate() {
-        if let started = checkStarted, Date().timeIntervalSince(started) < 10 { return }
-        guard !shelf.items.isEmpty else { return }
-        let started = Date()
-        checkStarted = started
+        guard !checking, !shelf.items.isEmpty else { return }
+        checking = true
         let paths = shelf.items.map(\.path)
         let revisionAtStart = revision
         Task { [weak self] in
             let present = Set(await Self.existing(paths).map(\.path))
-            guard let self, self.checkStarted == started else { return }
-            self.checkStarted = nil
+            guard let self else { return }
+            self.checking = false
             guard self.revision == revisionAtStart else {
                 self.revalidate()
                 return
