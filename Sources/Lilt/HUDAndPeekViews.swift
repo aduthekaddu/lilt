@@ -58,43 +58,58 @@ struct LevelBar: View {
 }
 
 /// The line of detail a peek adds below the wings of an activity that just changed.
+///
+/// One layout with and without an action, so a peek that gains or loses its button (a drive
+/// starting to eject) keeps the same text views, and the title stays the one `morphTitle` element.
+/// Words that change in place are replaced quickly (`AnyTransition.textReplace`) rather than
+/// cross-faded on the presentation's spring.
 struct PeekDetail: View {
     let activity: Activity
     let notch: NotchMetrics
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let lines = Self.lines(for: activity)
-        if let action = activity.peekAction {
-            // The button has a fixed frame (`IslandLayout.peekActionFrame`), which the host view
-            // hit-tests so a press reaches it instead of opening the island.
-            HStack(spacing: 10) {
-                text(lines, alignment: .leading)
-                    // VoiceOver can also eject from the text, without moving to the button.
-                    .namedAction(action, on: activity.id, actions)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        let action = activity.peekAction
+        let alignment: HorizontalAlignment = action == nil ? .center : .leading
+        // The button has a fixed frame (`IslandLayout.peekActionFrame`), which the host view
+        // hit-tests so a press reaches it instead of opening the island.
+        HStack(spacing: 10) {
+            text(lines, alignment: alignment)
+                // VoiceOver can also press the action from the text, without moving to the button.
+                // Always the same modifier, so gaining or losing the action keeps the text's identity.
+                .accessibilityActions {
+                    if let action {
+                        Button(action.title) { actions?.performAction(activity.id, action.id) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+            if let action {
                 ActionButton(activityID: activity.id, action: action, compact: true)
                     .frame(width: IslandLayout.peekActionSize.width, height: IslandLayout.peekActionSize.height)
+                    .transition(.islandFade(motion ?? MotionSystem()))
             }
-            .padding(.horizontal, IslandLayout.peekInset)
-            .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
-        } else {
-            text(lines, alignment: .center)
-                .padding(.horizontal, IslandLayout.peekInset)
-                .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
         }
+        .padding(.horizontal, IslandLayout.peekInset)
+        .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
     }
 
     private func text(_ lines: (String, String?), alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 1) {
-            Text(lines.0)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LiltStyle.primary)
-                .morphTitle(activity)
+            replacing(lines.0, alignment: alignment) { title in
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LiltStyle.primary)
+            }
+            .morphTitle(activity)
             if let second = lines.1 {
-                Text(second)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
+                replacing(second, alignment: alignment) { subtitle in
+                    Text(subtitle)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
             }
         }
         .lineLimit(1)
@@ -102,6 +117,19 @@ struct PeekDetail: View {
         // Read as one element; the action beside it stays a separate button.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(Self.spoken(lines)))
+    }
+
+    /// One line of text, as a new view for every new string, so a change replaces the old words
+    /// instead of cross-fading into them. The container keeps its identity: it is what travels
+    /// (`morphTitle`), and the line's place in the layout. Old and new are aligned as the line is,
+    /// so neither moves while they swap.
+    private func replacing<Line: View>(_ string: String, alignment: HorizontalAlignment,
+                                       @ViewBuilder _ line: (String) -> Line) -> some View {
+        ZStack(alignment: Alignment(horizontal: alignment, vertical: .center)) {
+            line(string)
+                .id(string)
+                .transition(.textReplace(motion ?? MotionSystem()))
+        }
     }
 
     static func spoken(_ lines: (String, String?)) -> String {

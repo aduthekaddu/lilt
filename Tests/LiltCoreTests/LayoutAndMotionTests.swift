@@ -145,6 +145,26 @@ struct MotionTests {
 
     @Test func reduceMotionFadesWithoutBlur() {
         #expect(MotionSystem(reduceMotion: true).contentFade.blur == 0)
+        #expect(MotionSystem(reduceMotion: true).textReplace.blur == 0)
+    }
+
+    /// Words replaced in place (a drive's "Ejecting…" becoming "Ejected"): the old text is mostly
+    /// gone before the new one is half in, the two are never both clearly visible, and the change
+    /// is over well before the quarter second the spring's cross-fade used to take.
+    @Test func replacedTextLeavesBeforeTheNewTextArrives() {
+        for reduceMotion in [false, true] {
+            let replace = MotionSystem(reduceMotion: reduceMotion).textReplace
+            let samples = stride(from: 0.0, through: replace.duration, by: 0.001)
+            for t in samples where replace.incomingOpacity(at: t) >= 0.5 {
+                #expect(replace.outgoingOpacity(at: t) <= 0.1, "t = \(t)")
+            }
+            let overlap = samples.map { min(replace.outgoingOpacity(at: $0), replace.incomingOpacity(at: $0)) }.max() ?? 1
+            #expect(overlap < 0.2)
+            #expect(replace.outgoingOpacity(at: replace.exit) == 0)
+            #expect(replace.incomingOpacity(at: replace.duration) == 1)
+            #expect(replace.duration <= 0.2)
+            #expect(replace.blur <= 2)
+        }
     }
 
     @Test func aCoverTurnsOverInAboutHalfASecondWithoutRocking() {

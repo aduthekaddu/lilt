@@ -137,6 +137,36 @@ public struct ContentFade: Equatable, Sendable {
     public var exit: Double
 }
 
+/// How words that change in place (a peek's title or subtitle) are replaced. On the
+/// presentation's spring the old and new text cross-fade together and both stay legible for a
+/// quarter of a second; instead the old text eases out quickly and the new one eases in a moment
+/// later, so the old is mostly gone before the new one is fully in.
+public struct TextReplace: Equatable, Sendable {
+    /// Blur, in points, of the text leaving at the end of its exit and of the text entering at its start.
+    public var blur: Double
+    /// The old text eases out (SwiftUI's `easeOut`) over this long.
+    public var exit: Double
+    /// The new text waits this long, then eases out to full opacity over `enter`.
+    public var enterDelay: Double
+    public var enter: Double
+
+    /// SwiftUI's `easeOut`.
+    public static let curve = TimingCurve(0, 0, 0.58, 1)
+
+    /// Opacity of the old text `t` seconds into the change.
+    public func outgoingOpacity(at t: Double) -> Double {
+        1 - Self.curve.value(at: t / exit)
+    }
+
+    /// Opacity of the new text `t` seconds into the change.
+    public func incomingOpacity(at t: Double) -> Double {
+        Self.curve.value(at: (t - enterDelay) / enter)
+    }
+
+    /// When the change is over.
+    public var duration: Double { max(exit, enterDelay + enter) }
+}
+
 public struct MotionPreset: Equatable, Sendable, Codable {
     public var name: String
     /// Multiplies every response: below 1 is quicker.
@@ -185,6 +215,12 @@ public struct MotionSystem: Equatable, Sendable {
 
     public var contentFade: ContentFade {
         ContentFade(blur: reduceMotion ? 0 : 3, enter: spring(.content), exit: 0.12)
+    }
+
+    /// Text replaced in place. The same with every preset, since it is not a movement; Reduce
+    /// Motion keeps the timing and drops the blur.
+    public var textReplace: TextReplace {
+        TextReplace(blur: reduceMotion ? 0 : 2, exit: 0.08, enterDelay: 0.04, enter: 0.16)
     }
 
     /// How a progress ring moves to a new value; nil sets it at once. With Reduce Motion a ring

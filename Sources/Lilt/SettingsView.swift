@@ -21,7 +21,7 @@ final class SettingsWindowController {
             window.title = "Lilt Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 560, height: 470))
+            window.setContentSize(NSSize(width: SettingsView.width, height: SettingsView.height))
             window.center()
             self.window = window
         }
@@ -38,22 +38,68 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             IslandSettings(preferences: preferences)
-                .tabItem { Label("Island", systemImage: "capsule.fill") }
+                .tabItem { SettingsTab.island.label }
             MotionSettings(preferences: preferences)
-                .tabItem { Label("Motion", systemImage: "wind") }
+                .tabItem { SettingsTab.motion.label }
             AppearanceSettings(preferences: preferences)
-                .tabItem { Label("Appearance", systemImage: "paintpalette") }
+                .tabItem { SettingsTab.appearance.label }
             MediaSettings(preferences: preferences)
-                .tabItem { Label("Now Playing", systemImage: "music.note") }
+                .tabItem { SettingsTab.nowPlaying.label }
             ActivitySettings(preferences: preferences)
-                .tabItem { Label("Activities", systemImage: "square.stack.3d.up.fill") }
+                .tabItem { SettingsTab.activities.label }
             GeneralSettings(preferences: preferences)
-                .tabItem { Label("General", systemImage: "gearshape") }
+                .tabItem { SettingsTab.general.label }
             AutomationSettings()
-                .tabItem { Label("Automation", systemImage: "terminal") }
+                .tabItem { SettingsTab.automation.label }
         }
-        .frame(width: 560, height: 470)
+        .frame(width: Self.width, height: Self.height)
     }
+
+    static let height: CGFloat = 470
+
+    /// The narrowest width the tab row fits in with every title in full at the system font size,
+    /// and never narrower than the 560 pt the pages were laid out for (at 560 pt the row cut
+    /// "Now Playing" to "Now Playi…"). The titles are measured; each tab adds its own insets and
+    /// the row its end margins, both allowed for generously so the last title is never cut.
+    static let width: CGFloat = {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let titles = SettingsTab.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
+        let perTab: CGFloat = 26
+        let rowMargins: CGFloat = 40
+        let needed = titles.reduce(0, +) + CGFloat(titles.count) * perTab + rowMargins
+        return max(560, needed.rounded(.up))
+    }()
+}
+
+/// The settings tabs, in order. Their titles also decide the window's width (`SettingsView.width`).
+private enum SettingsTab: CaseIterable {
+    case island, motion, appearance, nowPlaying, activities, general, automation
+
+    var title: String {
+        switch self {
+        case .island: "Island"
+        case .motion: "Motion"
+        case .appearance: "Appearance"
+        case .nowPlaying: "Now Playing"
+        case .activities: "Activities"
+        case .general: "General"
+        case .automation: "Automation"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .island: "capsule.fill"
+        case .motion: "wind"
+        case .appearance: "paintpalette"
+        case .nowPlaying: "music.note"
+        case .activities: "square.stack.3d.up.fill"
+        case .general: "gearshape"
+        case .automation: "terminal"
+        }
+    }
+
+    var label: Label<Text, Image> { Label(title, systemImage: symbol) }
 }
 
 private struct IslandSettings: View {

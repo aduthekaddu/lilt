@@ -317,6 +317,20 @@ extension AnyTransition {
             .animation(.easeOut(duration: fade.exit))
         return .asymmetric(insertion: insertion, removal: removal)
     }
+
+    /// Text whose words changed in place: the old words leave quickly and the new ones arrive a
+    /// moment later (`MotionSystem.textReplace`), on their own short curves rather than the
+    /// presentation's spring, so the two are never both fully drawn.
+    @MainActor static func textReplace(_ motion: MotionSystem) -> AnyTransition {
+        let replace = motion.textReplace
+        let hidden = LightFade(blur: replace.blur, opacity: 0)
+        let shown = LightFade(blur: 0, opacity: 1)
+        let insertion = AnyTransition.modifier(active: hidden, identity: shown)
+            .animation(.easeOut(duration: replace.enter).delay(replace.enterDelay))
+        let removal = AnyTransition.modifier(active: hidden, identity: shown)
+            .animation(.easeOut(duration: replace.exit))
+        return .asymmetric(insertion: insertion, removal: removal)
+    }
 }
 
 extension View {
