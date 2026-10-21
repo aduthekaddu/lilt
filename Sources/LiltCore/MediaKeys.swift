@@ -79,7 +79,7 @@ public struct MediaKeyModifiers: OptionSet, Sendable {
 /// system. Lilt takes a new press only when it can apply the key and show its HUD; it keeps a
 /// taken press (its repeats and key up) only while that stays true, and gives the rest of the
 /// press to the system as soon as it does not. A press is numbered when taken, so a change that
-/// fails later can hand the rest of it back.
+/// fails can hand the rest of it back.
 public struct MediaKeyClaims: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Consume the event and change the level.
@@ -116,13 +116,59 @@ public struct MediaKeyClaims: Equatable, Sendable {
     }
 
     /// The press went to the system after all: its later events pass.
-    public mutating func handBack(_ press: Int) {
+    mutating func handBack(_ press: Int) {
         if let key = claimed.first(where: { $0.value == press })?.key { claimed[key] = nil }
     }
 }
 
-/// What Lilt can take, cached so the key tap and the queue can decide without asking a device
-/// or the main thread. Updated on the main thread when the island or the hardware changes.
+/// Handles one media key at a time, synchronously, in the order the keys arrive: the tap calls
+/// it inside its callback and returns its answer to the window server. A key Lilt takes is
+/// applied right there; only if every write succeeds is the event consumed. Otherwise the
+/// original event goes back unchanged, so macOS handles that very key in its place in the
+/// stream, and the rest of the press goes to macOS too. Nothing is queued or re-posted, so no
+/// later key can overtake one macOS is handling.
+public struct MediaKeyDecider: Equatable, Sendable {
+    private var claims = MediaKeyClaims()
+
+    public init() {}
+
+    /// `eligible`: whether Lilt can apply this key and show its HUD at this moment. `apply`
+    /// changes the level by one step of `steps` and returns what to show, or nil if any read or
+    /// write failed (after undoing what it could).
+    public mutating func handle<Change>(_ press: MediaKeyPress, modifiers: MediaKeyModifiers, eligible: Bool,
+                                        apply: (MediaKey, _ steps: Int) -> Change?) -> MediaKeyOutcome<Change> {
+        switch claims.decide(press, modifiers: modifiers, eligible: eligible) {
+        case .pass:
+            return .passed
+        case .consume:
+            return .consumed(nil)
+        case .apply(let serial):
+            guard let change = apply(press.key, modifiers.steps) else {
+                claims.handBack(serial)
+                return .passed
+            }
+            return .consumed(change)
+        }
+    }
+}
+
+public enum MediaKeyOutcome<Change> {
+    /// Lilt handled the event: drop it, and show `change` if there is one (a key up has none).
+    case consumed(Change?)
+    /// Return the event to the window server unchanged.
+    case passed
+
+    public var isConsumed: Bool {
+        if case .consumed = self { return true }
+        return false
+    }
+}
+
+extension MediaKeyOutcome: Equatable where Change: Equatable {}
+extension MediaKeyOutcome: Sendable where Change: Sendable {}
+
+/// What Lilt can take, as the main thread last knew it, so the tap's thread can decide without
+/// asking the island. Updated on the main thread when the island or the hardware changes.
 public struct MediaKeyEligibility: Equatable, Sendable {
     /// A HUD sent now would be on screen (`IslandModel.showsHUD`).
     public var hudVisible = false
@@ -236,11 +282,12 @@ public struct HUDStretch: Equatable, Sendable {
     public var offset: Double { direction == .up ? Self.distance : -Self.distance }
 }
 
-/// When an observed brightness change may show the HUD. DisplayServices reports every change,
-/// including automatic ones (ambient light, dimming before sleep, the ramp back after unlock),
-/// so only a change within a second of a media key counts as the user's. Both ages are sampled
-/// when DisplayServices reports the change, not when the main thread gets to it, so a delay on
-/// the way cannot cost a real press its HUD.
+/// When an observed brightness change may show the HUD, while Lilt does not run the key tap
+/// (replacement off, or no Accessibility). DisplayServices reports every change, including
+/// automatic ones (ambient light, dimming before sleep, the ramp back after unlock), so only a
+/// change within a second of a media key counts as the user's. Both ages are sampled when
+/// DisplayServices reports the change, not when the main thread gets to it, so a delay on the
+/// way cannot cost a real press its HUD.
 ///
 /// Brightness keys arrive as system-defined events (type 14), so the age of the last one is the
 /// precise signal: typing or moving the mouse does not refresh it. Whether the window server
@@ -249,6 +296,10 @@ public struct HUDStretch: Equatable, Sendable {
 /// age only once it has seen it fresh (which a real key press proves); until then it falls
 /// back to the age of any input, which a real key also refreshes. Either way a real brightness
 /// key always shows the HUD; once tracking is proven, unrelated input no longer does.
+///
+/// This is a heuristic: without the tap Lilt cannot see which key was pressed, so an automatic
+/// change within a second of another media key (volume, play) still shows a brightness HUD.
+/// With the tap running, brightness keys are applied by Lilt and this rule is not used for them.
 public struct ObservedBrightness: Equatable, Sendable {
     public static let inputWindow: TimeInterval = 1
 

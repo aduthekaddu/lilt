@@ -106,8 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// does one whose change fails.
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
-        // What the tap and its queue may take, cached here on the main thread so neither ever
-        // asks the island or a device.
+        // What the tap may take, as the main thread knows it, so the tap's thread never asks the island.
         tap.updateEligibility {
             $0.hudVisible = controller.model.showsHUD
             $0.volume = volume.controls.volume
@@ -125,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         brightness.onAvailabilityChange = { available in tap.updateEligibility { $0.brightness = available } }
-        // Device work runs on the tap's worker queue; HUDs come back here in order.
+        // Device work runs on the tap's thread, inside its callback; HUDs come back here in order.
         let keys = LevelKeys()
         tap.apply = { key, steps in keys.press(key, steps: steps) }
         tap.showHUD = { [weak self] hud in self?.host.hud(hud) }

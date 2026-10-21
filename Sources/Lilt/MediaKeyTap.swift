@@ -7,76 +7,65 @@ import Observation
 /// events, so the window server wakes it for those and nothing else; every event that is not
 /// one of Lilt's keys goes back unchanged.
 ///
-/// Three places, so none can hold up another: the tap runs on its own thread and run loop and
-/// decides from cached state only (`MediaKeyEligibility`, `MediaKeyQueue`), returning at once;
-/// the device work runs on a serial worker queue, in the order the keys arrived; HUDs go to
-/// the main queue. A key Lilt cannot apply is re-posted, marked so the tap lets it through, and
-/// the system handles it as if Lilt had never seen it (`MediaKeyQueue` keeps the order).
+/// The tap runs on its own thread and run loop, asleep until a key arrives, and handles each key
+/// synchronously inside its callback, in arrival order (`MediaKeyDecider`): it decides from a
+/// snapshot of what the main thread knows, applies the change there on the tap's thread (fast
+/// Core Audio and DisplayServices calls, never on main), and consumes the event only if every
+/// write succeeded. Otherwise it returns the original event, so macOS handles that key in its
+/// place. HUDs go to the main queue, which keeps them in order. Nothing is ever pending, so
+/// stopping needs no draining.
 final class MediaKeyTap: @unchecked Sendable {
-    /// Changes the level by one step of `steps` and returns the HUD to show, or nil if it could
-    /// not (the key then goes to the system). Called on the worker queue.
+    /// Changes the level by one step of `steps` and returns the HUD to show, or nil if anything
+    /// failed (the key then goes to macOS). Called on the tap's thread. Set before `start`.
     var apply: (@Sendable (MediaKey, _ steps: Int) -> HUDState?)?
     /// Called on the main queue with each HUD, in order.
     var showHUD: (@MainActor (HUDState) -> Void)?
     /// The tap stopped working and cannot be revived (Accessibility was taken away). Main queue.
     var onLost: (@MainActor () -> Void)?
 
-    /// Everything the tap thread, the worker and the main thread share, under `lock`.
-    private struct Shared {
-        var queue = MediaKeyQueue()
-        var eligibility = MediaKeyEligibility()
-        /// Copies of queued events, by queue entry id, for re-posting.
-        var events: [Int: CGEvent] = [:]
-        var isDraining = false
-        var port: CFMachPort?
-    }
+    /// How long a tap the window server disabled stays off before Lilt turns it back on. A
+    /// stalled driver gets the timeout; keys go to macOS meanwhile, and Lilt never spins.
+    static let reenableDelay: TimeInterval = 1
 
     private let lock = NSLock()
-    private var shared = Shared()
-    private let worker = DispatchQueue(label: "dev.lilt.media-keys", qos: .userInteractive)
+    private var eligibility = MediaKeyEligibility()
     // Main thread only.
-    private var source: CFRunLoopSource?
-    private var runLoop: CFRunLoop?
-
-    /// Set in `eventSourceUserData` on events Lilt hands back, so the tap passes them ("Lilt").
-    private static let returnedMark: Int64 = 0x4C69_6C74
-
-    private func locked<T>(_ body: (inout Shared) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&shared)
-    }
-
-    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var session: TapSession?
 
     /// Called on the main thread whenever the island or the hardware changes.
     func updateEligibility(_ change: (inout MediaKeyEligibility) -> Void) {
-        locked { change(&$0.eligibility) }
+        lock.lock()
+        defer { lock.unlock() }
+        change(&eligibility)
+    }
+
+    fileprivate func snapshot() -> MediaKeyEligibility {
+        lock.lock()
+        defer { lock.unlock() }
+        return eligibility
     }
 
     /// Returns false if the window server refused the tap.
     @MainActor func start() -> Bool {
-        guard source == nil else { return true }
+        guard session == nil else { return true }
+        let session = TapSession(eligibility: { [unowned self] in self.snapshot() }, apply: apply, showHUD: showHUD, onLost: onLost)
         let mask = CGEventMask(1) << CGEventMask(NSEvent.EventType.systemDefined.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
-            let tap = Unmanaged<MediaKeyTap>.fromOpaque(context).takeUnretainedValue()
-            return tap.handle(type, event) ? nil : Unmanaged.passUnretained(event)
+            let session = Unmanaged<TapSession>.fromOpaque(context).takeUnretainedValue()
+            return session.handle(type, event) ? nil : Unmanaged.passUnretained(event)
         }
+        // The session outlives every callback: the tap thread holds it until its run loop ends.
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                            eventsOfInterest: mask, callback: callback,
-                                           userInfo: Unmanaged.passUnretained(self).toOpaque()),
+                                           userInfo: Unmanaged.passUnretained(session).toOpaque()),
               let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return false }
-        locked {
-            $0.port = port
-            $0.queue.restart()
-        }
-        // The thread sleeps in its run loop until the window server sends a key: no idle wakeups.
-        let box = RunLoopBox(source)
+        session.port = port
+        session.source = source
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread {
-            box.loop = CFRunLoopGetCurrent()
-            CFRunLoopAddSource(box.loop, box.source, .commonModes)
+            session.loop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(session.loop, session.source, .commonModes)
             ready.signal()
             CFRunLoopRun()
         }
@@ -84,68 +73,62 @@ final class MediaKeyTap: @unchecked Sendable {
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
-        runLoop = box.loop
-        self.source = source
         CGEvent.tapEnable(tap: port, enable: true)
+        self.session = session
         return true
     }
 
-    /// Events already queued still drain, to the system.
+    /// Nothing is pending: every key was answered inside its callback.
     @MainActor func stop() {
-        guard let source else { return }
-        let port = locked { shared -> CFMachPort? in
-            shared.queue.fallBack()
-            defer { shared.port = nil }
-            return shared.port
-        }
-        if let port {
-            CGEvent.tapEnable(tap: port, enable: false)
-            CFMachPortInvalidate(port)
-        }
-        if let runLoop {
-            CFRunLoopRemoveSource(runLoop, source, .commonModes)
-            CFRunLoopStop(runLoop)
-        }
-        self.source = nil
-        runLoop = nil
-        scheduleDrain()
+        guard let session else { return }
+        self.session = nil
+        session.end()
+    }
+}
+
+/// One run of the tap: its port, its thread's run loop and the press it is in the middle of.
+/// `decider` is touched only on the tap's thread.
+private final class TapSession: @unchecked Sendable {
+    var port: CFMachPort?
+    var source: CFRunLoopSource?
+    var loop: CFRunLoop?
+    private var decider = MediaKeyDecider()
+    private let eligibility: () -> MediaKeyEligibility
+    private let apply: (@Sendable (MediaKey, Int) -> HUDState?)?
+    private let showHUD: (@MainActor (HUDState) -> Void)?
+    private let onLost: (@MainActor () -> Void)?
+
+    private let lock = NSLock()
+    private var ended = false
+    private var reenablePending = false
+
+    init(eligibility: @escaping () -> MediaKeyEligibility, apply: (@Sendable (MediaKey, Int) -> HUDState?)?,
+         showHUD: (@MainActor (HUDState) -> Void)?, onLost: (@MainActor () -> Void)?) {
+        self.eligibility = eligibility
+        self.apply = apply
+        self.showHUD = showHUD
+        self.onLost = onLost
     }
 
-    // MARK: Tap thread
-
-    /// Whether to consume the event. Reads only cached state, under the lock, and returns at once.
-    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    /// Whether to consume the event. Runs on the tap's thread.
+    func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // The window server disables a tap that answered too slowly, or during secure input.
-            // Turn it back on, unless the permission it ran under is gone.
-            if AXIsProcessTrusted(), let port = locked({ $0.port }) {
-                CGEvent.tapEnable(tap: port, enable: true)
-            } else if let onLost {
-                DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } }
-            }
+            scheduleReenable()
             return false
         default:
             break
         }
-        guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue) else { return false }
-        if event.getIntegerValueField(.eventSourceUserData) == Self.returnedMark {
-            locked { $0.queue.returned(now: Self.now) }
-            return false
-        }
-        guard let system = NSEvent(cgEvent: event),
+        guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue),
+              let system = NSEvent(cgEvent: event),
               let press = MediaKeyPress(subtype: Int(system.subtype.rawValue), data1: system.data1) else { return false }
-        let modifiers = Self.modifiers(event.flags)
-        let copy = event.copy() ?? event
-        let (queued, drain) = locked { shared -> (Bool, Bool) in
-            guard let id = shared.queue.admit(press, modifiers: modifiers, eligible: shared.eligibility.allows(press.key),
-                                              now: Self.now) else { return (false, false) }
-            shared.events[id] = copy
-            defer { shared.isDraining = true }
-            return (true, !shared.isDraining)
+        let outcome = decider.handle(press, modifiers: Self.modifiers(event.flags),
+                                     eligible: eligibility().allows(press.key)) { key, steps in apply?(key, steps) }
+        guard case .consumed(let hud) = outcome else { return false }
+        if let hud, let showHUD {
+            DispatchQueue.main.async { MainActor.assumeIsolated { showHUD(hud) } }
         }
-        if drain { worker.async { self.drain() } }
-        return queued
+        return true
     }
 
     private static func modifiers(_ flags: CGEventFlags) -> MediaKeyModifiers {
@@ -157,65 +140,43 @@ final class MediaKeyTap: @unchecked Sendable {
         return modifiers
     }
 
-    // MARK: Worker queue
-
-    private func scheduleDrain() {
-        let start = locked { shared -> Bool in
-            defer { shared.isDraining = true }
-            return !shared.isDraining
-        }
-        if start { worker.async { self.drain() } }
-    }
-
-    /// Takes queued events in order until none is left. Device work happens outside the lock.
-    private func drain() {
-        while true {
-            let next = locked { shared -> (MediaKeyQueue.Step, CGEvent?)? in
-                guard let step = shared.queue.next(eligible: shared.eligibility.allows, now: Self.now) else {
-                    shared.isDraining = false
-                    return nil
-                }
-                switch step {
-                case .apply(let entry): return (step, shared.events[entry.id])
-                case .drop(let entry), .repost(let entry): return (step, shared.events.removeValue(forKey: entry.id))
-                }
-            }
-            guard let (step, event) = next else { return }
-            switch step {
-            case .drop:
-                continue
-            case .repost:
-                if let event { handBack(event) }
-            case .apply(let entry):
-                guard case .apply(_, let steps) = entry.route else { continue }
-                let hud = apply?(entry.press.key, steps)
-                if let hud, let showHUD {
-                    DispatchQueue.main.async { MainActor.assumeIsolated { showHUD(hud) } }
-                }
-                let fallback = locked { shared -> CGEvent? in
-                    let event = shared.events.removeValue(forKey: entry.id)
-                    return shared.queue.resolve(applied: hud != nil, now: Self.now) == nil ? nil : event
-                }
-                if let fallback { handBack(fallback) }
+    /// The window server disabled the tap: a callback took too long (a stalled driver), or
+    /// secure input is on. Keys go to macOS while it is off; turn it back on once, a second
+    /// later, unless the session ended or the permission is gone.
+    private func scheduleReenable() {
+        lock.lock()
+        let schedule = !ended && !reenablePending
+        if schedule { reenablePending = true }
+        lock.unlock()
+        guard schedule else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + MediaKeyTap.reenableDelay) { [self] in
+            lock.lock()
+            reenablePending = false
+            let live = !ended
+            lock.unlock()
+            guard live, let port else { return }
+            if AXIsProcessTrusted() {
+                CGEvent.tapEnable(tap: port, enable: true)
+            } else if let onLost {
+                DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } }
             }
         }
     }
 
-    /// Gives a taken event to the system after all. Posting needs the same Accessibility grant
-    /// as the tap; the mark lets it through the tap untouched.
-    private func handBack(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: Self.returnedMark)
-        event.post(tap: .cgSessionEventTap)
-    }
-}
-
-/// Hands the tap's run loop source to its thread, and the thread's run loop back.
-private final class RunLoopBox: @unchecked Sendable {
-    let source: CFRunLoopSource
-    var loop: CFRunLoop?
-
-    init(_ source: CFRunLoopSource) {
-        self.source = source
+    /// Called on the main thread. A callback already running on the tap's thread finishes first
+    /// and answers its key; nothing else is pending.
+    func end() {
+        lock.lock()
+        ended = true
+        lock.unlock()
+        if let port {
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFMachPortInvalidate(port)
+        }
+        if let loop {
+            if let source { CFRunLoopRemoveSource(loop, source, .commonModes) }
+            CFRunLoopStop(loop)
+        }
     }
 }
 

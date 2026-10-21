@@ -103,7 +103,7 @@ final class BatterySource: ActivitySource {
 }
 
 /// The default output device's volume and mute, through Core Audio. Not tied to a thread: the
-/// volume source reads it on the main thread, the key worker on its own queue.
+/// volume source reads it on the main thread, the key tap on its own thread.
 struct OutputDevice {
     let id: AudioObjectID
 
@@ -452,16 +452,17 @@ final class BrightnessSource: ActivitySource {
         defer { lastValue = value }
         if let lastValue, abs(lastValue - value) < 0.001 { return }
         // Automatic changes (ambient light, dimming before sleep, the ramp after unlock) come
-        // with no key press; only a change right after one is the user's.
+        // with no key press; only a change right after one is the user's. A heuristic: an
+        // automatic change within a second of another media key still shows (see `ObservedBrightness`).
         guard recency.showsHUD(mediaKeyAge: mediaKeyAge, inputAge: inputAge) else { return }
         host?.hud(HUDState(kind: .brightness, level: Double(value)))
     }
 }
 
 /// Applies the volume and brightness keys Lilt took, as macOS would. Runs only on the key
-/// tap's worker queue, never on the main thread or the tap's, so a slow driver delays nothing
-/// else. Every press reads what it needs, plans its writes (`KeyPlan`) and applies them all or
-/// none (`AllOrNothing`); nil means the key goes to the system.
+/// tap's thread, inside its callback, never on main. Every press reads what it needs, plans its
+/// writes (`KeyPlan`) and applies them all or none (`AllOrNothing`); nil means a read or write
+/// failed, and the tap returns the key to macOS unchanged.
 final class LevelKeys: @unchecked Sendable {
     private var stretches = 0
 
