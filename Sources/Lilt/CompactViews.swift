@@ -13,24 +13,69 @@ struct ActivityWings: View {
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        // One group: the wings speak as one element, and while peeking they step aside for the
-        // peek's text (one element, title and subtitle) and its action, a button of its own. Only
-        // Bool arguments change between compact and peek, so the views keep their identity.
+        // The wings speak as one element and, while peeking, step aside for the peek's text (one
+        // element) and its action (a button of its own). The wings' elements are an overlay the size
+        // of the wings, so their frames are where the wings are, and they can change without
+        // touching the views that draw the wings (their identity carries the morph).
         VStack(spacing: 0) {
             WingRow(notch: notch, wing: IslandLayout.wing(for: activity.content.template)) {
                 CompactLeading(activity: activity, stage: .compact)
             } trailing: {
                 CompactTrailing(activity: activity, stage: .compact)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(ActivityText.title(activity)))
-            .accessibilityHidden(peeking)
+            .accessibilityHidden(true)
+            .overlay {
+                WingsAccessibility(activity: activity, wing: CGFloat(IslandLayout.wing(for: activity.content.template)))
+                    .accessibilityHidden(peeking)
+            }
             if peeking {
                 PeekDetail(activity: activity, notch: notch)
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The wings as VoiceOver reads them: the activity in one phrase, and its first action as a
+/// button over the trailing wing. The wings draw no button, but a drive or event stays in them
+/// after its peek, and its action must stay reachable. Neither element takes clicks: the closed
+/// island claims those, and an accessibility press does not hit-test.
+private struct WingsAccessibility: View {
+    let activity: Activity
+    let wing: CGFloat
+    @Environment(\.islandActions) private var actions
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(ActivityText.title(activity)))
+                .accessibilityAddTraits(.isStaticText)
+                .namedAction(activity.actions.first, on: activity.id, actions)
+            if let action = activity.peekAction {
+                Color.clear
+                    .frame(width: wing)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(action.title))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { actions?.performAction(activity.id, action.id) }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension View {
+    /// Offers `action` as a named accessibility action that presses it, or nothing when nil.
+    @ViewBuilder
+    func namedAction(_ action: ActivityAction?, on id: ActivityID, _ actions: IslandActions?) -> some View {
+        if let action {
+            accessibilityAction(named: Text(action.title)) { actions?.performAction(id, action.id) }
+        } else {
+            self
+        }
     }
 }
 

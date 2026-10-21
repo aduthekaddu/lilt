@@ -53,6 +53,7 @@ struct LevelBar: View {
 struct PeekDetail: View {
     let activity: Activity
     let notch: NotchMetrics
+    @Environment(\.islandActions) private var actions
 
     var body: some View {
         let lines = Self.lines(for: activity)
@@ -61,6 +62,8 @@ struct PeekDetail: View {
             // hit-tests so a press reaches it instead of opening the island.
             HStack(spacing: 10) {
                 text(lines, alignment: .leading)
+                    // VoiceOver can also eject from the text, without moving to the button.
+                    .namedAction(action, on: activity.id, actions)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ActionButton(activityID: activity.id, action: action, compact: true)
                     .frame(width: IslandLayout.peekActionSize.width, height: IslandLayout.peekActionSize.height)
