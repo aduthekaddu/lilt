@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
+    private var hosting: NSHostingController<SettingsView>?
     private let preferences: Preferences
 
     init(preferences: Preferences) {
@@ -15,15 +16,23 @@ final class SettingsWindowController {
     }
 
     func show() {
-        if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences))
+        // Measured on every show, so a change of text size since the last one is picked up.
+        let width = SettingsWidth.measured()
+        if let window, let hosting {
+            if hosting.rootView.width != width {
+                hosting.rootView = SettingsView(preferences: preferences, width: width)
+                window.setContentSize(NSSize(width: width, height: SettingsView.height))
+            }
+        } else {
+            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, width: width))
             let window = NSWindow(contentViewController: hosting)
             window.title = "Lilt Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: SettingsView.width, height: SettingsView.height))
+            window.setContentSize(NSSize(width: width, height: SettingsView.height))
             window.center()
             self.window = window
+            self.hosting = hosting
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -32,8 +41,39 @@ final class SettingsWindowController {
     var windowNumber: Int? { window?.windowNumber }
 }
 
+/// How wide the settings window is: wide enough for the tab row with every title in full, as
+/// AppKit's own controls lay it out, and never narrower than the 560 pt the pages were laid out
+/// for (at 560 pt the row cut "Now Playing" to "Now Playi…").
+@MainActor
+enum SettingsWidth {
+    static let minimum: CGFloat = 560
+    /// Room on each side between the window's edge and the tab row: SwiftUI's tab view sits a
+    /// little inside the window, and the row needs a little air at its ends to show every title.
+    static let margin: CGFloat = 20
+
+    /// The fitting widths of the controls the tab row is drawn as, with the same seven titles:
+    /// a tab view's minimum size, and a segmented control at the tab view's control size and font.
+    /// Both follow the system's text and control settings, so the row cannot be cut short again.
+    static func measured() -> CGFloat {
+        let titles = SettingsTab.allCases.map(\.title)
+        let tabs = NSTabView()
+        for title in titles {
+            let item = NSTabViewItem(identifier: title)
+            item.label = title
+            tabs.addTabViewItem(item)
+        }
+        let row = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
+        row.controlSize = tabs.controlSize
+        row.font = tabs.font
+        let needed = max(row.fittingSize.width, tabs.minimumSize.width) + 2 * margin
+        return max(minimum, needed.rounded(.up))
+    }
+}
+
 struct SettingsView: View {
     @Bindable var preferences: Preferences
+    /// From `SettingsWidth.measured()`.
+    let width: CGFloat
 
     var body: some View {
         TabView {
@@ -52,26 +92,13 @@ struct SettingsView: View {
             AutomationSettings()
                 .tabItem { SettingsTab.automation.label }
         }
-        .frame(width: Self.width, height: Self.height)
+        .frame(width: width, height: Self.height)
     }
 
     static let height: CGFloat = 470
-
-    /// The narrowest width the tab row fits in with every title in full at the system font size,
-    /// and never narrower than the 560 pt the pages were laid out for (at 560 pt the row cut
-    /// "Now Playing" to "Now Playi…"). The titles are measured; each tab adds its own insets and
-    /// the row its end margins, both allowed for generously so the last title is never cut.
-    static let width: CGFloat = {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let titles = SettingsTab.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
-        let perTab: CGFloat = 26
-        let rowMargins: CGFloat = 40
-        let needed = titles.reduce(0, +) + CGFloat(titles.count) * perTab + rowMargins
-        return max(560, needed.rounded(.up))
-    }()
 }
 
-/// The settings tabs, in order. Their titles also decide the window's width (`SettingsView.width`).
+/// The settings tabs, in order. Their titles also decide the window's width (`SettingsWidth`).
 private enum SettingsTab: CaseIterable {
     case island, motion, appearance, nowPlaying, activities, general, automation
 

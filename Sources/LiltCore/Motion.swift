@@ -167,6 +167,71 @@ public struct ContentSwap: Equatable, Sendable {
 
     /// When the change is over.
     public var duration: Double { max(exit, enterDelay + enter) }
+
+    /// Changes of one line closer together than this are a stream of updates (a script reporting
+    /// "Linking 34%", "Linking 35%"… every 50 ms), not new words to read.
+    public static let streamWindow: TimeInterval = 0.25
+
+    /// Whether a change of a line `sinceLastChange` seconds after its previous change shows at
+    /// once instead of swapping, so text that keeps changing stays readable rather than forever
+    /// waiting to fade in. nil: the line had not changed before. A negative interval means the
+    /// clock went back, and counts as a pause.
+    public static func showsAtOnce(sinceLastChange: TimeInterval?) -> Bool {
+        guard let since = sinceLastChange, since >= 0 else { return false }
+        return since < streamWindow
+    }
+
+    /// Whether a swap that started `sinceStart` seconds ago is still drawing.
+    public func isRunning(sinceStart: TimeInterval?) -> Bool {
+        guard let since = sinceStart, since >= 0 else { return false }
+        return since < duration
+    }
+}
+
+/// How a line shows words that changed in place (`TextChanges`).
+public enum TextUpdate: Equatable, Sendable {
+    /// After a pause: the old words leave and the new ones arrive a moment later (`ContentSwap`).
+    case swap
+    /// The next change of a stream while the swap that began it is still running: the new words
+    /// take the swap's place at once, at full opacity, and the half-entered words leave on the
+    /// swap's quick exit.
+    case cut
+    /// A change in a stream once nothing is fading: the words change where they are, at once.
+    case inPlace
+}
+
+/// The changes of one line of text so far, deciding how each new one shows.
+public struct TextChanges: Equatable, Sendable {
+    /// Bumped by every swap and cut; the line's view takes it as its identity, so each one is a
+    /// new view with a transition, and an in-place change keeps the view.
+    public private(set) var generation = 0
+    /// The current generation arrived by a cut, so it is inserted at once rather than faded in.
+    public private(set) var arrivesAtOnce = false
+    private var lastChange: Date?
+    private var swapStarted: Date?
+
+    public init() {}
+
+    /// The line's words changed at `now`; `timing` is the swap a change after a pause uses.
+    @discardableResult
+    public mutating func changed(at now: Date, timing: ContentSwap) -> TextUpdate {
+        defer { lastChange = now }
+        let update: TextUpdate
+        if !ContentSwap.showsAtOnce(sinceLastChange: lastChange.map { now.timeIntervalSince($0) }) {
+            update = .swap
+            swapStarted = now
+        } else if timing.isRunning(sinceStart: swapStarted.map { now.timeIntervalSince($0) }) {
+            update = .cut
+            swapStarted = nil
+        } else {
+            update = .inPlace
+        }
+        if update != .inPlace {
+            generation += 1
+            arrivesAtOnce = update == .cut
+        }
+        return update
+    }
 }
 
 public struct MotionPreset: Equatable, Sendable, Codable {

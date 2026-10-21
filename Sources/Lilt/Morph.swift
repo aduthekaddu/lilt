@@ -332,6 +332,13 @@ extension AnyTransition {
         swap(motion.textReplace)
     }
 
+    /// Replaced text that arrives at once (`TextUpdate.cut`): no fade in, but the words it
+    /// replaces still leave on the swap's quick exit. SwiftUI takes a view's removal from the last
+    /// update it was in, so every generation of a line keeps the same way out.
+    @MainActor static func textCut(_ motion: MotionSystem) -> AnyTransition {
+        .asymmetric(insertion: .identity, removal: swapOut(motion.textReplace))
+    }
+
     /// One page body of the open island replacing another, on the same rule as replaced text
     /// (`MotionSystem.pageSwap`): the old page is all but gone before the new one is half in.
     @MainActor static func pageSwap(_ motion: MotionSystem) -> AnyTransition {
@@ -368,8 +375,10 @@ extension AnyTransition {
 }
 
 /// Content whose words can change in place: a line of a peek or an open page, or the open
-/// island's header label. Each new `key` is a new view, so a change replaces the old content
-/// (`AnyTransition.textReplace`) instead of cross-fading into it on the presentation's spring. The
+/// island's header label. A change after a pause is a new view, so it replaces the old content
+/// (`AnyTransition.textReplace`) instead of cross-fading into it on the presentation's spring.
+/// Changes in a stream show at once (`TextChanges`): the first of them cuts short the swap still
+/// running, and the rest change the words where they are, with no content transition. The
 /// container keeps its identity, so it is what travels (`morphTitle`) and holds the line's place
 /// in the layout; old and new are aligned as `alignment` says, so neither moves while they swap.
 struct InPlaceSwap<Content: View>: View {
@@ -377,6 +386,7 @@ struct InPlaceSwap<Content: View>: View {
     let alignment: Alignment
     let content: Content
     @Environment(\.islandMotion) private var motion
+    @LocalState private var record = InPlaceSwapRecord()
 
     init(key: String, alignment: Alignment = .topLeading, @ViewBuilder content: () -> Content) {
         self.key = key
@@ -385,11 +395,31 @@ struct InPlaceSwap<Content: View>: View {
     }
 
     var body: some View {
+        let motion = motion ?? MotionSystem()
+        // Decided as the change is laid out, in its own update, so the new generation and its
+        // transition are already in place when SwiftUI inserts it.
+        let changes = record.see(key, at: Date(), timing: motion.textReplace)
         ZStack(alignment: alignment) {
             content
-                .id(key)
-                .transition(.textReplace(motion ?? MotionSystem()))
+                // Words changed in place within a stream switch at once, not cross-faded on the spring.
+                .contentTransition(.identity)
+                .id(changes.generation)
+                .transition(changes.arrivesAtOnce ? .textCut(motion) : .textReplace(motion))
         }
+    }
+}
+
+/// The key an `InPlaceSwap` last laid out and the changes it has seen. A reference, so the view
+/// can record a change while it lays it out without a state update (and another render).
+@MainActor
+final class InPlaceSwapRecord {
+    private var key: String?
+    private(set) var changes = TextChanges()
+
+    func see(_ key: String, at now: Date, timing: ContentSwap) -> TextChanges {
+        if let shown = self.key, shown != key { changes.changed(at: now, timing: timing) }
+        self.key = key
+        return changes
     }
 }
 

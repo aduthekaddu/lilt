@@ -12,26 +12,31 @@ struct NowPlayingExpanded: View {
     /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
     private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
 
+    /// The line under the title: the artist, or the album when there is none.
+    private var byline: String { content.artist.isEmpty ? content.album : content.artist }
+
     var body: some View {
         VStack(spacing: OpenSpacing(openSize).gap(10)) {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
+                // A new track's words are replaced, as everywhere else, while its cover turns over.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(content.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(LiltStyle.primary)
-                        .morphTitle(activity)
-                    Text(content.artist.isEmpty ? content.album : content.artist)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
+                    InPlaceSwap(key: content.title) {
+                        Text(content.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(LiltStyle.primary)
+                    }
+                    .morphTitle(activity)
+                    InPlaceSwap(key: byline) {
+                        Text(byline)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(LiltStyle.secondary)
+                    }
                 }
                 .lineLimit(1)
-                .id("\(content.title)|\(content.artist)")
-                .transition(.opacity)
                 Spacer(minLength: 8)
                 SharedSlot(activity: activity, role: .bars, stage: .expanded)
             }
-            .animation(.spring(response: 0.35, dampingFraction: 1), value: content.title)
 
             Scrubber(content: content, tint: tint, tintsProgress: accent != nil) { position in actions?.media(.seek(position)) }
                 .frame(height: 16)

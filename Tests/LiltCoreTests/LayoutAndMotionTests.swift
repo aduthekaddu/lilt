@@ -194,6 +194,58 @@ struct MotionTests {
         #expect(swap.duration <= 0.3)
     }
 
+    /// A line that changed within about a quarter second of its last change shows the new words
+    /// at once; one that changes after a pause, or for the first time, swaps.
+    @Test func changesInQuickSuccessionShowAtOnce() {
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: nil))
+        for since in [0.0, 0.01, 0.05, 0.1, 0.2, 0.24] {
+            #expect(ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        for since in [0.25, 0.3, 1, 60] {
+            #expect(!ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        // The clock went back: no trust in the interval, so it counts as a pause.
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: -0.05))
+        // The window covers a whole swap, so a change while one is running always shows at once.
+        #expect(ContentSwap.streamWindow > MotionSystem().textReplace.duration)
+    }
+
+    /// A script updating every 50 ms ("Linking 34%", "Linking 35%"…): the first change swaps, the
+    /// next cuts that swap short, and the rest change in place, so the text is fully drawn from
+    /// the second update on. A change after a pause swaps again.
+    @Test func aStreamOfUpdatesStaysReadable() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+        #expect(changes.generation == 1 && !changes.arrivesAtOnce)
+        #expect(changes.changed(at: start.addingTimeInterval(0.05), timing: timing) == .cut)
+        #expect(changes.generation == 2 && changes.arrivesAtOnce)
+        for step in 2...60 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.05), timing: timing) == .inPlace)
+        }
+        #expect(changes.generation == 2)
+        // Three seconds later, after the stream has stopped.
+        #expect(changes.changed(at: start.addingTimeInterval(6), timing: timing) == .swap)
+        #expect(changes.generation == 3 && !changes.arrivesAtOnce)
+        // Quick again, but after this swap has finished: nothing to cut, so in place.
+        #expect(changes.changed(at: start.addingTimeInterval(6.22), timing: timing) == .inPlace)
+        #expect(changes.generation == 3)
+    }
+
+    /// Changes spaced just over the window apart each get the full swap.
+    @Test func changesAfterAPauseEachSwap() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        for step in 0..<5 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.3), timing: timing) == .swap)
+        }
+        #expect(changes.generation == 5)
+        // The clock jumping back counts as a pause.
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+    }
+
     /// Only a change of page in an island that stays open swaps page bodies.
     @Test func onlyAPageChangeInAnOpenIslandSwapsPages() {
         let timer = Activity(id: "timer.1", source: "timer", priority: .active,
