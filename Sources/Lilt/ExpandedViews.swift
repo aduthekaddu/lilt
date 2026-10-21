@@ -1,32 +1,24 @@
 import LiltCore
 import SwiftUI
 
-/// The open island: a header row beside the notch, then the page body below it.
+/// The open island: a header row beside the notch, then the page body below it. The header
+/// stays in place across page changes so its selection can slide; only the body cross-fades.
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch)
         VStack(spacing: 0) {
             header(width: size.width)
-            Group {
-                if page == .dropZone {
-                    ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
-                } else if let activity {
-                    switch activity.content {
-                    case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
-                    case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
-                    case .battery(let battery): BatteryExpanded(battery: battery)
-                    case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                    case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
-                    }
-                } else {
-                    HomeExpanded()
-                }
+            ZStack(alignment: .top) {
+                pageBody
+                    .id(page)
+                    .transition(.islandContent(motion ?? MotionSystem()))
             }
             .padding(.horizontal, 22)
             .padding(.top, 6)
@@ -34,6 +26,24 @@ struct ExpandedView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    private var pageBody: some View {
+        Group {
+            if page == .dropZone {
+                ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
+            } else if let activity {
+                switch activity.content {
+                case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
+                case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
+                case .battery(let battery): BatteryExpanded(battery: battery)
+                case .generic(let generic): GenericExpanded(activity: activity, content: generic)
+                case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
+                }
+            } else {
+                HomeExpanded()
+            }
+        }
     }
 
     private func header(width: Double) -> some View {
@@ -48,9 +58,14 @@ struct ExpandedView: View {
             .frame(width: max(0, wing - 22), alignment: .leading)
             .padding(.leading, 22)
             Spacer(minLength: notch.width)
-            PageDots(pages: pages, current: page) { send(.selectPage($0)) }
-                .frame(width: max(0, wing - 22), alignment: .trailing)
-                .padding(.trailing, 22)
+            Group {
+                // Pages stay put during a drag, so the drop zone shows no page buttons.
+                if page != .dropZone {
+                    PageButtons(pages: pages, current: page, room: max(0, wing - 16)) { send(.selectPage($0)) }
+                }
+            }
+            .frame(width: max(0, wing - 12), alignment: .trailing)
+            .padding(.trailing, 12)
         }
         .frame(height: notch.height)
     }
@@ -80,24 +95,138 @@ struct ExpandedView: View {
     }
 }
 
-struct PageDots: View {
-    let pages: [ExpandedPage]
+/// A page as its header button shows it: a symbol, and a title for the tooltip and VoiceOver.
+struct PageLabel: Equatable {
+    let page: ExpandedPage
+    let title: String
+    let symbol: String
+
+    init(page: ExpandedPage, activity: Activity?) {
+        self.page = page
+        switch activity?.content {
+        case nil:
+            title = "Home"
+            symbol = "house.fill"
+        case .nowPlaying:
+            title = "Now Playing"
+            symbol = "music.note"
+        case .timer(let timer):
+            title = timer.label.isEmpty ? "Timer" : timer.label
+            symbol = "timer"
+        case .battery(let battery):
+            title = "Battery"
+            symbol = battery.isCharging ? "bolt.fill" : "battery.75percent"
+        case .generic(let generic):
+            title = generic.title
+            symbol = generic.symbol
+        case .shelf:
+            title = "Shelf"
+            symbol = "tray.full.fill"
+        }
+    }
+
+    static func labels(for model: IslandModel) -> [PageLabel] {
+        model.pages.map { page in
+            if case .activity(let id) = page { return PageLabel(page: page, activity: model.activities[id]) }
+            return PageLabel(page: page, activity: nil)
+        }
+    }
+}
+
+/// One small button per page in the header's right wing. The current page sits in a capsule
+/// that slides between buttons. Past five pages, the last button is a menu of the rest.
+/// Buttons narrow to fit the wing, so the count never changes with the page's width.
+struct PageButtons: View {
+    let pages: [PageLabel]
     let current: ExpandedPage
+    /// Width available in the wing.
+    let room: Double
     let select: (ExpandedPage) -> Void
+    @Environment(\.islandMotion) private var motion
+
+    static let maximumButtons = 5
+    private static let height: CGFloat = 18
 
     var body: some View {
-        HStack(spacing: 5) {
-            if pages.count > 1 {
-                ForEach(pages, id: \.self) { page in
+        if pages.count > 1 {
+            let slots = min(Self.maximumButtons, pages.count)
+            let overflow = pages.count > slots
+            let direct = overflow ? Array(pages.prefix(slots - 1)) : pages
+            let rest = overflow ? Array(pages.dropFirst(slots - 1)) : []
+            let restSelected = rest.contains { $0.page == current }
+            let selected = direct.firstIndex { $0.page == current } ?? (restSelected ? slots - 1 : nil)
+            let width = CGFloat(max(14, min(24, room / Double(slots))))
+            ZStack(alignment: .leading) {
+                if let selected {
                     Capsule()
-                        .fill(page == current ? LiltStyle.primary : LiltStyle.tertiary)
-                        .frame(width: page == current ? 12 : 5, height: 5)
-                        .contentShape(Rectangle().inset(by: -4))
-                        .onTapGesture { select(page) }
+                        .fill(Color.white.opacity(0.17))
+                        .frame(width: width, height: Self.height)
+                        .offset(x: CGFloat(selected) * width)
+                }
+                HStack(spacing: 0) {
+                    ForEach(direct, id: \.page) { label in
+                        Button { select(label.page) } label: { Image(systemName: label.symbol) }
+                            .buttonStyle(PageButtonStyle(width: width, height: Self.height, selected: label.page == current))
+                            .help(label.title)
+                            .accessibilityLabel(Text(label.title))
+                            .accessibilityAddTraits(label.page == current ? .isSelected : [])
+                    }
+                    if overflow {
+                        Menu {
+                            ForEach(rest, id: \.page) { label in
+                                Button { select(label.page) } label: { Label(label.title, systemImage: label.symbol) }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                        }
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                        .buttonStyle(PageButtonStyle(width: width, height: Self.height, selected: restSelected))
+                        .fixedSize()
+                        .help("More pages")
+                        .accessibilityLabel(Text("More pages"))
+                    }
                 }
             }
+            .animation(slide, value: selected)
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: current)
+    }
+
+    private var slide: Animation {
+        let spring = (motion ?? MotionSystem()).spring(.shift)
+        return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
+    }
+}
+
+/// A page button: dim until hovered or current, with a faint capsule on hover.
+private struct PageButtonStyle: ButtonStyle {
+    let width: CGFloat
+    let height: CGFloat
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Styled(configuration: configuration, width: width, height: height, selected: selected)
+    }
+
+    private struct Styled: View {
+        let configuration: ButtonStyleConfiguration
+        let width: CGFloat
+        let height: CGFloat
+        let selected: Bool
+        @LocalState private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(selected || hovering ? LiltStyle.primary : LiltStyle.secondary)
+                .frame(width: width, height: height)
+                .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed ? 0.88 : 1)
+                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -297,11 +426,11 @@ struct BatteryExpanded: View {
 }
 
 private struct IslandPagesKey: EnvironmentKey {
-    static let defaultValue: [ExpandedPage] = []
+    static let defaultValue: [PageLabel] = []
 }
 
 extension EnvironmentValues {
-    var islandPages: [ExpandedPage] {
+    var islandPages: [PageLabel] {
         get { self[IslandPagesKey.self] }
         set { self[IslandPagesKey.self] = newValue }
     }

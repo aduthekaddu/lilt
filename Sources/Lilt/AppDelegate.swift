@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyPreferences() {
         controller.send(.setBehavior(preferences.behavior))
+        window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
         updateVisualizerMode()
         if preferences.showMenuBarIcon, statusItem == nil {

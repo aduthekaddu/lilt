@@ -12,7 +12,7 @@ final class IslandViewState {
     var geometry: IslandGeometry
     var contentSize: CGSize
     var isBreathing = false
-    var pages: [ExpandedPage] = []
+    var pages: [PageLabel] = []
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var notch: NotchMetrics
@@ -85,8 +85,9 @@ final class IslandController {
         let breathing = model.isBreathing
         let target = layout.geometry(for: presentation, breathing: breathing)
         let presentationChanged = presentation != state.presentation
+        let pages = PageLabel.labels(for: model)
         guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
-            if state.pages != model.pages { state.pages = model.pages }
+            if state.pages != pages { state.pages = pages }
             return
         }
 
@@ -112,7 +113,7 @@ final class IslandController {
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         }
-        if state.pages != model.pages { state.pages = model.pages }
+        if state.pages != pages { state.pages = pages }
         // Once the shape has settled, shrink the content frame to the shape again.
         let settle = state.motion.spring(token).settlingTime()
         let revision = state.revision

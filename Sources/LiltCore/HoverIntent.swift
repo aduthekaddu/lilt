@@ -1,0 +1,100 @@
+import Foundation
+
+/// Decides when a pointer that moved onto the island has come to rest on it.
+///
+/// The host feeds it the pointer's entry point and every movement sample while the pointer is
+/// over the island, with timestamps it supplies. A pointer rests once it has moved at least once
+/// since entering and has then stayed slower than `speedLimit` for `restDuration`. A fast
+/// movement restarts the clock. An island that grows under a still pointer reports an entry
+/// but no movement, so it never rests until the pointer moves.
+///
+/// Mouse-moved events stop when the pointer stops, so the host also calls `check(at:)` at
+/// `deadline`; that is how a pointer that stopped dead is seen to rest.
+public struct HoverIntent: Equatable, Sendable {
+    /// Points per second; slower counts as resting.
+    public static let speedLimit = 120.0
+    /// Speed is path length over at least this long, so single jittery events don't read as fast.
+    static let window: TimeInterval = 0.05
+
+    public var restDuration: TimeInterval
+
+    private struct Sample: Equatable, Sendable {
+        var x: Double
+        var y: Double
+        var time: TimeInterval
+    }
+
+    private var last: Sample?
+    private var segmentStart: Sample?
+    private var segmentLength = 0.0
+    private var restingSince: TimeInterval?
+    private var hasFired = false
+
+    public init(restDuration: TimeInterval) {
+        self.restDuration = restDuration
+    }
+
+    /// Whether the pointer is over the island, as far as this intent knows.
+    public var isTracking: Bool { last != nil }
+
+    /// The time at which the pointer will have rested long enough if it stays slow, or nil
+    /// when it has not moved yet or has already rested.
+    public var deadline: TimeInterval? {
+        guard !hasFired, let restingSince else { return nil }
+        return restingSince + restDuration
+    }
+
+    /// The pointer entered the island at this point. Entering is not movement.
+    public mutating func enter(x: Double, y: Double, at time: TimeInterval) {
+        let sample = Sample(x: x, y: y, time: time)
+        last = sample
+        segmentStart = sample
+        segmentLength = 0
+        restingSince = nil
+        hasFired = false
+    }
+
+    public mutating func exit() {
+        last = nil
+        segmentStart = nil
+        segmentLength = 0
+        restingSince = nil
+        hasFired = false
+    }
+
+    /// Feeds a movement sample. Returns true once, on the sample that completes a rest.
+    public mutating func move(x: Double, y: Double, at time: TimeInterval) -> Bool {
+        let sample = Sample(x: x, y: y, time: time)
+        guard let previous = last, let start = segmentStart else {
+            // A sample without an entry (AppKit can order them either way): treat it as the entry.
+            enter(x: x, y: y, at: time)
+            return false
+        }
+        last = sample
+        let step = ((x - previous.x) * (x - previous.x) + (y - previous.y) * (y - previous.y)).squareRoot()
+        guard step > 0 else { return check(at: time) }
+
+        segmentLength += step
+        let elapsed = time - start.time
+        if segmentLength > Self.speedLimit * max(elapsed, Self.window) {
+            restingSince = time
+            hasFired = false
+            segmentStart = sample
+            segmentLength = 0
+            return false
+        }
+        if restingSince == nil { restingSince = time }
+        if elapsed >= Self.window {
+            segmentStart = sample
+            segmentLength = 0
+        }
+        return check(at: time)
+    }
+
+    /// Returns true once, when called at or after `deadline`.
+    public mutating func check(at time: TimeInterval) -> Bool {
+        guard let deadline, time >= deadline - 1e-9 else { return false }
+        hasFired = true
+        return true
+    }
+}

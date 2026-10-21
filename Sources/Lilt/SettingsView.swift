@@ -60,7 +60,7 @@ private struct IslandSettings: View {
             Section("Opening") {
                 Toggle("Open when the pointer rests on the notch", isOn: $preferences.expandOnHover)
                 LabeledContent("Rest before opening") {
-                    Slider(value: $preferences.hoverDelay, in: 0.05...0.8)
+                    Slider(value: $preferences.hoverDelay, in: IslandBehavior.hoverDelayRange)
                         .frame(width: 200)
                     Text(String(format: "%.2f s", preferences.hoverDelay)).monospacedDigit().frame(width: 52, alignment: .trailing)
                 }
@@ -70,6 +70,7 @@ private struct IslandSettings: View {
                         .frame(width: 200)
                     Text(String(format: "%.2f s", preferences.collapseDelay)).monospacedDigit().frame(width: 52, alignment: .trailing)
                 }
+                Toggle("Swipe down with two fingers to open, up to dismiss", isOn: $preferences.swipeGestures)
                 Toggle("Haptic feedback when it opens", isOn: $preferences.haptics)
             }
             Section {
