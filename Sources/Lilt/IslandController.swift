@@ -52,11 +52,27 @@ final class IslandController {
         state.motion = motion
     }
 
+    /// Events sent while another is being handled (rendering moves the tracking area, which
+    /// can report the pointer) wait their turn, so each one sees a settled model.
+    private var queued: [IslandEvent] = []
+    private var isSending = false
+    /// Times the island has opened, for the debug interface.
+    private(set) var expansionCount = 0
+
     func send(_ event: IslandEvent) {
-        onEvent?(event)
-        let effects = model.reduce(event, now: Date())
-        perform(effects)
-        render()
+        queued.append(event)
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        while !queued.isEmpty {
+            let next = queued.removeFirst()
+            onEvent?(next)
+            let wasExpanded = model.isExpanded
+            let effects = model.reduce(next, now: Date())
+            if !wasExpanded, model.isExpanded { expansionCount += 1 }
+            perform(effects)
+            render()
+        }
     }
 
     func updateNotch(_ notch: NotchMetrics) {

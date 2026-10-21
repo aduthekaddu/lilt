@@ -18,10 +18,13 @@ final class IslandHostView: NSView {
     private var target: IslandGeometry
     private var scrollMonitor: Any?
     private var swipe = SwipeAccumulator()
-    private var intent = HoverIntent(restDuration: IslandBehavior().hoverDelay)
+    private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
     /// Whether the tracking area currently asks for mouse-moved events.
     private var tracksMoves = false
+    /// The current tracking area's rectangle, which `reconcilePointer` measures against.
+    private var areaRect = NSRect.zero
+    private static let areaKey = "area"
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
         self.controller = controller
@@ -65,9 +68,16 @@ final class IslandHostView: NSView {
         if islandRect != oldRect || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 
-    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves.
+    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves
+    /// and a new hover delay applies to a rest already in progress.
     func behaviorChanged() {
         if wantsMoves != tracksMoves { updateTrackingAreas() }
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        // The pending check was timed for the old deadline; if the new one has already
+        // passed, this fires it now.
+        restCheck?.cancel()
+        restCheck = nil
+        deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
     }
 
     /// Mouse-moved samples only matter while resting could open the island.
@@ -86,10 +96,42 @@ final class IslandHostView: NSView {
         tracksMoves = wantsMoves
         var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
         if tracksMoves { options.insert(.mouseMoved) }
-        let area = NSTrackingArea(rect: islandRect.insetBy(dx: -1, dy: -1), options: options, owner: self, userInfo: nil)
+        areaRect = islandRect.insetBy(dx: -1, dy: -1)
+        let area = NSTrackingArea(rect: areaRect, options: options, owner: self,
+                                  userInfo: [Self.areaKey: NSNumber(value: tracker.newArea())])
         addTrackingArea(area)
         trackingArea = area
         super.updateTrackingAreas()
+        // AppKit sends no exit when an area shrinks away from a still pointer.
+        reconcilePointer()
+    }
+
+    /// Pending work this view holds, for the debug interface's leak checks.
+    var pendingWorkCount: Int { restCheck == nil ? 0 : 1 }
+
+    /// Tells the tracker and the reducer where the pointer really is, measured against the
+    /// current tracking area. Never counts as movement.
+    private func reconcilePointer() {
+        guard let window else { return }
+        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        deliver(tracker.reconcile(pointerInside: areaRect.contains(point), x: point.x, y: point.y,
+                                  at: ProcessInfo.processInfo.systemUptime, reducer: controller.model.pointer))
+    }
+
+    /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
+    private func deliver(_ event: IslandEvent?) {
+        if let event { controller.send(event) }
+        if tracker.deadline == nil {
+            restCheck?.cancel()
+            restCheck = nil
+        } else {
+            scheduleRestCheck()
+        }
+    }
+
+    private func areaID(of event: NSEvent) -> UInt64? {
+        (event.trackingArea?.userInfo?[Self.areaKey] as? NSNumber)?.uint64Value
     }
 
     /// While the island is not open, a press anywhere on it opens it immediately (on mouse
@@ -146,47 +188,61 @@ final class IslandHostView: NSView {
         return true
     }
 
+    // Events from a replaced tracking area are ignored: AppKit gives no order between them
+    // and the new area's, and `reconcilePointer` already accounted for the replacement.
     override func mouseEntered(with event: NSEvent) {
-        // A rebuilt tracking area re-sends "entered" while the pointer never left (for example
-        // when the island breathes); restarting the intent then would lose the movement so far.
-        if !intent.isTracking {
-            intent.restDuration = controller.model.behavior.hoverDelay
-            let point = event.locationInWindow
-            intent.enter(x: point.x, y: point.y, at: event.timestamp)
-        }
-        controller.send(.pointerEntered)
+        guard let id = areaID(of: event) else { return }
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        let point = convert(event.locationInWindow, from: nil)
+        deliver(tracker.entered(area: id, x: point.x, y: point.y, at: event.timestamp))
     }
 
     override func mouseExited(with event: NSEvent) {
-        intent.exit()
-        restCheck?.cancel()
-        restCheck = nil
-        controller.send(.pointerExited)
+        guard let id = areaID(of: event) else { return }
+        deliver(tracker.exited(area: id))
     }
 
     override func mouseMoved(with event: NSEvent) {
         guard tracksMoves else { return }
-        let point = event.locationInWindow
-        if intent.move(x: point.x, y: point.y, at: event.timestamp) {
-            controller.send(.pointerRested)
-        } else {
-            scheduleRestCheck()
+        let point = convert(event.locationInWindow, from: nil)
+        // A move outside the current area means an exit went missing.
+        guard areaRect.contains(point) else { return reconcilePointer() }
+        deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
+    }
+
+    /// The page buttons' overflow menu. Popping it up here, rather than with a SwiftUI menu,
+    /// gives its exact lifetime, which the reducer needs to hold the island open meanwhile.
+    func showPageMenu(_ pages: [PageLabel], current: ExpandedPage) {
+        // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, !pages.isEmpty else { return }
+            let target = PageMenuTarget(pages: pages.map(\.page)) { [weak self] page in self?.controller.send(.selectPage(page)) }
+            let menu = NSMenu()
+            for (index, label) in pages.enumerated() {
+                let item = NSMenuItem(title: label.title, action: #selector(PageMenuTarget.choose(_:)), keyEquivalent: "")
+                item.target = target
+                item.tag = index
+                item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
+                item.state = label.page == current ? .on : .off
+                menu.addItem(item)
+            }
+            self.controller.send(.menuTracking(true))
+            let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
+            self.controller.send(.menuTracking(false))
+            self.reconcilePointer()
         }
     }
 
     /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
     /// One check is pending at a time; if the deadline moved later, it re-arms itself.
     private func scheduleRestCheck() {
-        guard restCheck == nil, let deadline = intent.deadline else { return }
+        guard restCheck == nil, let deadline = tracker.deadline else { return }
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.restCheck = nil
-                if self.intent.check(at: ProcessInfo.processInfo.systemUptime) {
-                    self.controller.send(.pointerRested)
-                } else {
-                    self.scheduleRestCheck()
-                }
+                self.deliver(self.tracker.check(at: ProcessInfo.processInfo.systemUptime))
             }
         }
         restCheck = item
@@ -194,6 +250,21 @@ final class IslandHostView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Receives the page menu's choice; menu items need an Objective-C target.
+private final class PageMenuTarget: NSObject {
+    let pages: [ExpandedPage]
+    let onChoose: (ExpandedPage) -> Void
+
+    init(pages: [ExpandedPage], onChoose: @escaping (ExpandedPage) -> Void) {
+        self.pages = pages
+        self.onChoose = onChoose
+    }
+
+    @objc func choose(_ sender: NSMenuItem) {
+        if pages.indices.contains(sender.tag) { onChoose(pages[sender.tag]) }
+    }
 }
 
 /// Supplies the environment the island's views read.

@@ -61,11 +61,11 @@ struct ExpandedView: View {
             Group {
                 // Pages stay put during a drag, so the drop zone shows no page buttons.
                 if page != .dropZone {
-                    PageButtons(pages: pages, current: page, room: max(0, wing - 16)) { send(.selectPage($0)) }
+                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch)) { send(.selectPage($0)) }
                 }
             }
-            .frame(width: max(0, wing - 12), alignment: .trailing)
-            .padding(.trailing, 12)
+            .frame(width: max(0, wing - IslandLayout.pageButtonEdgeInset), alignment: .trailing)
+            .padding(.trailing, IslandLayout.pageButtonEdgeInset)
         }
         .frame(height: notch.height)
     }
@@ -134,57 +134,47 @@ struct PageLabel: Equatable {
 }
 
 /// One small button per page in the header's right wing. The current page sits in a capsule
-/// that slides between buttons. Past five pages, the last button is a menu of the rest.
-/// Buttons narrow to fit the wing, so the count never changes with the page's width.
+/// that slides between buttons. Pages that do not fit (`IslandLayout.pageButtonSlots`) are
+/// listed in an overflow menu on the last button; the host pops it up so the island knows
+/// exactly how long it is open.
 struct PageButtons: View {
     let pages: [PageLabel]
     let current: ExpandedPage
-    /// Width available in the wing.
-    let room: Double
+    let slots: Int
     let select: (ExpandedPage) -> Void
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandActions) private var actions
 
-    static let maximumButtons = 5
+    private static let width = CGFloat(IslandLayout.pageButtonWidth)
     private static let height: CGFloat = 18
 
     var body: some View {
-        if pages.count > 1 {
-            let slots = min(Self.maximumButtons, pages.count)
-            let overflow = pages.count > slots
-            let direct = overflow ? Array(pages.prefix(slots - 1)) : pages
-            let rest = overflow ? Array(pages.dropFirst(slots - 1)) : []
-            let restSelected = rest.contains { $0.page == current }
-            let selected = direct.firstIndex { $0.page == current } ?? (restSelected ? slots - 1 : nil)
-            let width = CGFloat(max(14, min(24, room / Double(slots))))
+        let split = IslandLayout.pageButtonSplit(pageCount: pages.count, slots: slots)
+        if split.direct > 0 || split.overflow {
+            let direct = Array(pages.prefix(split.direct))
+            let rest = Array(pages.dropFirst(split.direct))
+            let restSelected = split.overflow && rest.contains { $0.page == current }
+            let selected = direct.firstIndex { $0.page == current } ?? (restSelected ? split.direct : nil)
             ZStack(alignment: .leading) {
                 if let selected {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
-                        .frame(width: width, height: Self.height)
-                        .offset(x: CGFloat(selected) * width)
+                        .frame(width: Self.width, height: Self.height)
+                        .offset(x: CGFloat(selected) * Self.width)
                 }
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
                         Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PageButtonStyle(width: width, height: Self.height, selected: label.page == current))
+                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current))
                             .help(label.title)
                             .accessibilityLabel(Text(label.title))
                             .accessibilityAddTraits(label.page == current ? .isSelected : [])
                     }
-                    if overflow {
-                        Menu {
-                            ForEach(rest, id: \.page) { label in
-                                Button { select(label.page) } label: { Label(label.title, systemImage: label.symbol) }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .menuStyle(.button)
-                        .menuIndicator(.hidden)
-                        .buttonStyle(PageButtonStyle(width: width, height: Self.height, selected: restSelected))
-                        .fixedSize()
-                        .help("More pages")
-                        .accessibilityLabel(Text("More pages"))
+                    if split.overflow {
+                        Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
+                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: restSelected))
+                            .help("More pages")
+                            .accessibilityLabel(Text("More pages"))
                     }
                 }
             }

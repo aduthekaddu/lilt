@@ -70,6 +70,7 @@ final class DebugInterface: NSObject {
         case .pointerEntered: name = "pointerEntered"
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
+        case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
         case .clicked: name = "clicked"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -147,7 +148,10 @@ final class DebugInterface: NSObject {
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
-            "pendingWorkItems": controller.pendingTimerCount,
+            // Reducer timers plus the host view's rest check, so zero means nothing is scheduled.
+            "pendingWorkItems": controller.pendingTimerCount + (window?.host.pendingWorkCount ?? 0),
+            "expansions": controller.expansionCount,
+            "menuOpen": model.isMenuOpen,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
@@ -159,7 +163,10 @@ final class DebugInterface: NSObject {
             json["panel"] = ["x": panel.frame.minX, "y": panel.frame.minY, "width": panel.frame.width, "height": panel.frame.height,
                              "level": panel.level.rawValue, "visible": panel.isVisible]
         }
-        if case .expanded(let page, _) = model.expansion { json["page"] = String(describing: page) }
+        if case .expanded(let page, let origin) = model.expansion {
+            json["page"] = String(describing: page)
+            json["origin"] = origin.rawValue
+        }
         let url = Self.stateURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
