@@ -18,13 +18,36 @@ private enum BoundedProcess {
         var errorText: String { String(decoding: standardError, as: UTF8.self) }
     }
 
-    /// The child outlived its deadline. It has been terminated and reaped by the time this is thrown.
+    /// The child outlived its deadline. `cleanup` says whether the test saw it exit afterwards.
     struct DidNotFinish: Error, CustomStringConvertible {
+        enum Cleanup: Equatable {
+            /// It exited after SIGTERM.
+            case terminated
+            /// It outlasted SIGTERM and exited after SIGKILL.
+            case killed
+            /// It was not seen to exit in the time allowed after SIGKILL. `killFailure` is the
+            /// `errno` of a SIGKILL that could not be sent, if that happened.
+            case unconfirmed(killFailure: Int32?)
+        }
+
         var name: String
         var processID: Int32
         var timeout: TimeInterval
+        var grace: TimeInterval
+        var cleanup: Cleanup
+
         var description: String {
-            "\(name) (pid \(processID)) did not exit within \(timeout) s, so the test terminated it"
+            let start = "\(name) (pid \(processID)) did not exit within \(timeout) s"
+            switch cleanup {
+            case .terminated:
+                return "\(start); the test terminated it (SIGTERM) and saw it exit"
+            case .killed:
+                return "\(start); it outlasted SIGTERM, so the test killed it (SIGKILL) and saw it exit"
+            case .unconfirmed(let killFailure):
+                let kill = killFailure.map { "SIGKILL could not be sent (errno \($0))" } ?? "SIGKILL was sent"
+                return "\(start); the test sent SIGTERM, then SIGKILL, but did not see it exit within \(grace) s of each, "
+                    + "so it may still be running (\(kill); cleanup is best-effort)"
+            }
         }
     }
 
@@ -63,13 +86,16 @@ private enum BoundedProcess {
         let processID = process.processIdentifier
 
         if exited.wait(timeout: .now() + timeout) == .timedOut {
-            // Only this child: by its own handle and its own process id.
+            // Only this child: by its own handle and its own process id. Every wait is bounded;
+            // what the error reports is what the test saw, not what it hoped for.
+            var cleanup = DidNotFinish.Cleanup.terminated
             process.terminate()
             if exited.wait(timeout: .now() + grace) == .timedOut {
-                kill(processID, SIGKILL)
-                _ = exited.wait(timeout: .now() + grace)
+                let killFailure: Int32? = kill(processID, SIGKILL) == 0 ? nil : errno
+                cleanup = exited.wait(timeout: .now() + grace) == .success ? .killed : .unconfirmed(killFailure: killFailure)
             }
-            throw DidNotFinish(name: executable.lastPathComponent, processID: processID, timeout: timeout)
+            throw DidNotFinish(name: executable.lastPathComponent, processID: processID, timeout: timeout,
+                               grace: grace, cleanup: cleanup)
         }
         return Output(status: process.terminationStatus,
                       standardOutput: try Data(contentsOf: outputURL), standardError: try Data(contentsOf: errorURL))
@@ -90,6 +116,7 @@ struct BoundedProcessTests {
             _ = try BoundedProcess.run(URL(fileURLWithPath: "/bin/sleep"), ["60"], timeout: 0.3)
             Issue.record("a 60 second sleep finished within 0.3 seconds")
         } catch let error as BoundedProcess.DidNotFinish {
+            #expect(error.cleanup == .terminated)
             #expect(error.description.contains("did not exit within"))
             #expect(!BoundedProcess.exists(error.processID))
         } catch {
@@ -104,10 +131,24 @@ struct BoundedProcessTests {
                                     timeout: 0.3, grace: 0.3)
             Issue.record("a loop that never ends finished within 0.3 seconds")
         } catch let error as BoundedProcess.DidNotFinish {
+            #expect(error.cleanup == .killed)
+            #expect(error.description.contains("SIGKILL"))
             #expect(!BoundedProcess.exists(error.processID))
         } catch {
             Issue.record("unexpected error \(error)")
         }
+    }
+
+    @Test func theErrorSaysWhenCleanupWasNotConfirmed() {
+        // The case a test cannot provoke on demand, so the wording is checked on its own.
+        let error = BoundedProcess.DidNotFinish(name: "lilt", processID: 4242, timeout: 10, grace: 2,
+                                                cleanup: .unconfirmed(killFailure: nil))
+        #expect(error.description.contains("may still be running"))
+        #expect(error.description.contains("best-effort"))
+        #expect(!error.description.contains("saw it exit"))
+        let failed = BoundedProcess.DidNotFinish(name: "lilt", processID: 4242, timeout: 10, grace: 2,
+                                                 cleanup: .unconfirmed(killFailure: EPERM))
+        #expect(failed.description.contains("SIGKILL could not be sent (errno \(EPERM))"))
     }
 
     @Test func plentyOfOutputOnBothStreamsDoesNotBlockTheChild() throws {
@@ -130,22 +171,32 @@ struct CommandBoundaryTests {
 
     private final class BundleLocator {}
 
-    /// The `LiltCLI` product, which the build puts next to the test bundle; nil when it was not built.
-    static let command: URL? = {
-        let url = Bundle(for: BundleLocator.self).bundleURL.deletingLastPathComponent().appendingPathComponent("LiltCLI")
-        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
-    }()
+    /// Where the build puts the `LiltCLI` product: next to the test bundle. The test target
+    /// depends on it, so it has to be there.
+    static let commandURL = Bundle(for: BundleLocator.self).bundleURL
+        .deletingLastPathComponent().appendingPathComponent("LiltCLI")
+
+    /// The command was not where the build puts it. A failure, not a skip: without it the
+    /// tests below would check nothing and still look green.
+    private struct CommandMissing: Error, CustomStringConvertible {
+        var path: String
+        var description: String {
+            "the lilt command is not built: looked for an executable at \(path), next to the test bundle. "
+                + "The test target depends on LiltCLI, so a build of the tests should have produced it."
+        }
+    }
 
     /// Runs `lilt` with `arguments`, with `LILT_PID` removed from the environment.
     private static func run(_ arguments: [String]) throws -> BoundedProcess.Output {
-        let command = try #require(command, "the lilt command is not built next to the tests")
+        guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
+            throw CommandMissing(path: commandURL.path)
+        }
         var environment = ProcessInfo.processInfo.environment
         environment[CommandAddress.environmentVariable] = nil
-        return try BoundedProcess.run(command, ["--pid", unusedProcessID] + arguments, environment: environment, timeout: deadline)
+        return try BoundedProcess.run(commandURL, ["--pid", unusedProcessID] + arguments, environment: environment, timeout: deadline)
     }
 
-    @Test(.enabled(if: CommandBoundaryTests.command != nil, "the lilt command is not built next to the tests"),
-          arguments: ["start", "update"])
+    @Test(arguments: ["start", "update"])
     func anOversizedActivityExitsWithTwoAndSaysWhyOnStderr(action: String) throws {
         let title = "a" + String(repeating: "\u{0301}", count: 5000)
         let output = try Self.run(["activity", action, "boundary-\(action)", "--title", title])
