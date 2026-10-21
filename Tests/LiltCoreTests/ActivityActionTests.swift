@@ -1,0 +1,91 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("Activity actions")
+struct ActivityActionTests {
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+    private let eject = ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")
+    private let erase = ActivityAction(id: "erase", title: "Erase", symbol: "trash", role: .destructive)
+
+    private func generic(_ id: ActivityID, source: String = "drives", actions: [ActivityAction]) -> Activity {
+        Activity(id: id, source: source, priority: .active,
+                 content: .generic(GenericContent(title: "Drive", symbol: "externaldrive.fill", actions: actions)), startedAt: now)
+    }
+
+    @Test func thePeekShowsTheFirstActionAndTheOpenIslandUpToThree() {
+        let more = (1...4).map { ActivityAction(id: "a\($0)", title: "A\($0)", symbol: "circle") }
+        let activity = generic("drive:/Volumes/USB", actions: [eject] + more)
+        #expect(activity.peekAction == eject)
+        #expect(activity.actions.map(\.id) == ["eject", "a1", "a2"])
+        #expect(activity.actions.count == GenericContent.maximumShownActions)
+    }
+
+    @Test func rolesAreKept() {
+        let activity = generic("drive:/Volumes/USB", actions: [eject, erase])
+        #expect(activity.actions.map(\.role) == [.normal, .destructive])
+        #expect(ActivityAction(id: "x", title: "X", symbol: "x").role == .normal)
+    }
+
+    @Test func otherTemplatesAndEmptyListsOfferNothing() {
+        let timer = Activity(id: "timer.1", source: "timer", priority: .active,
+                             content: .timer(TimerContent(label: "Tea", duration: 60, endsAt: now)), startedAt: now)
+        #expect(timer.actions.isEmpty)
+        #expect(timer.peekAction == nil)
+        #expect(generic("drive:/Volumes/USB", actions: []).peekAction == nil)
+    }
+
+    @Test func externalActivitiesNeverOfferActions() throws {
+        let request = ExternalActivityRequest(action: .upsert, id: "build", title: "Building")
+        let external = try request.activity(now: now)
+        guard case .generic(let content) = external.content else { Issue.record("not generic"); return }
+        #expect(content.actions.isEmpty)
+        // Even an activity forged to look external with actions offers none.
+        let forged = generic("ext:cli/build", source: "external:cli", actions: [eject])
+        #expect(forged.actions.isEmpty)
+        #expect(forged.peekAction == nil)
+    }
+
+    @Test func aPressRoutesToTheOwningSource() {
+        let store = ActivityStore([generic("drive:/Volumes/USB", actions: [eject]),
+                                   generic("event:abc@1", source: "calendar", actions: [UpcomingEvents.joinAction])])
+        let drive = ActivityActionRouting.resolve(activity: "drive:/Volumes/USB", action: "eject", in: store)
+        #expect(drive == ActionTarget(source: "drives", activity: "drive:/Volumes/USB", action: eject))
+        let event = ActivityActionRouting.resolve(activity: "event:abc@1", action: "join", in: store)
+        #expect(event?.source == "calendar")
+        #expect(event?.action == UpcomingEvents.joinAction)
+    }
+
+    @Test func pressesThatNoLongerApplyGoNowhere() {
+        let store = ActivityStore([generic("drive:/Volumes/USB", actions: [eject]),
+                                   generic("ext:cli/build", source: "external:cli", actions: [eject])])
+        // The action is not offered, the activity is gone, or it is external.
+        #expect(ActivityActionRouting.resolve(activity: "drive:/Volumes/USB", action: "join", in: store) == nil)
+        #expect(ActivityActionRouting.resolve(activity: "drive:/Volumes/Gone", action: "eject", in: store) == nil)
+        #expect(ActivityActionRouting.resolve(activity: "ext:cli/build", action: "eject", in: store) == nil)
+    }
+
+    @Test func theOpenIslandGrowsForTheActionRow() {
+        let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+        let plain = generic("a", actions: [])
+        let withActions = generic("b", actions: [eject])
+        let base = IslandLayout.expandedSize(for: .activity("a"), activity: plain, notch: notch)
+        let grown = IslandLayout.expandedSize(for: .activity("b"), activity: withActions, notch: notch)
+        #expect(grown.height == base.height + IslandLayout.actionRowHeight)
+        #expect(grown.width == base.width)
+        // The panel still fits the tallest page.
+        #expect(grown.height * 1.1 + 56 <= IslandLayout(notch: notch).canvasSize.height)
+    }
+
+    @Test func thePeekButtonSitsInsideThePeekBelowTheWings() {
+        let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+        let layout = IslandLayout(notch: notch)
+        let frame = layout.peekActionFrame()
+        let peek = layout.geometry(for: .peek(generic("a", actions: [eject])))
+        #expect(frame.x + frame.width <= peek.width / 2 - IslandLayout.peekInset + 1e-9)
+        #expect(frame.x > 0)
+        #expect(frame.y >= notch.height)
+        #expect(frame.y + frame.height <= peek.height)
+        #expect(frame.width == IslandLayout.peekActionSize.width)
+    }
+}

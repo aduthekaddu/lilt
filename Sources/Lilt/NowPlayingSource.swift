@@ -20,6 +20,8 @@ final class NowPlayingSource: ActivitySource {
     /// Each timer remembers its serial, so a block that was replaced does nothing if it still runs.
     private var timers: [NowPlayingSession.Deadline: (serial: UInt64, work: DispatchWorkItem)] = [:]
     private var timerSerial: UInt64 = 0
+    /// A new track peeks with its cover (a setting). Off, the wings still update.
+    var peeksOnTrackChange = true
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
@@ -62,7 +64,7 @@ final class NowPlayingSource: ActivitySource {
             case .show(let content, let peek):
                 let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
                                         content: .nowPlaying(content), startedAt: Date())
-                let alert = peek == .always || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
+                let alert = (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
                 host?.upsert(activity, alert: alert)
             case .end:
                 host?.end(Self.activityID)

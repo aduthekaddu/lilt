@@ -1,0 +1,99 @@
+import Foundation
+
+/// What the file system says about a mounted volume, read once when it mounts.
+public struct VolumeFacts: Equatable, Sendable {
+    public var path: String
+    public var name: String
+    public var isRootFileSystem: Bool
+    /// Nil when the system does not say (some disk images).
+    public var isInternal: Bool?
+    public var isRemovable: Bool
+    public var isEjectable: Bool
+    public var isLocal: Bool
+    /// False for volumes the Finder hides: system-internal disk images, snapshots, recovery.
+    public var isBrowsable: Bool
+    public var totalBytes: Int64?
+    public var availableBytes: Int64?
+
+    public init(path: String, name: String, isRootFileSystem: Bool = false, isInternal: Bool? = false,
+                isRemovable: Bool = false, isEjectable: Bool = false, isLocal: Bool = true, isBrowsable: Bool = true,
+                totalBytes: Int64? = nil, availableBytes: Int64? = nil) {
+        self.path = path
+        self.name = name
+        self.isRootFileSystem = isRootFileSystem
+        self.isInternal = isInternal
+        self.isRemovable = isRemovable
+        self.isEjectable = isEjectable
+        self.isLocal = isLocal
+        self.isBrowsable = isBrowsable
+        self.totalBytes = totalBytes
+        self.availableBytes = availableBytes
+    }
+}
+
+/// Which volumes are drives worth announcing, and how their activity reads.
+public enum Drives {
+    public static let symbol = "externaldrive.fill"
+    public static let ejectAction = ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")
+    /// The activity leaves this long after it last changed.
+    public static let linger: TimeInterval = 8
+
+    /// A removable or external volume the user would see in the Finder. Not the boot volume, not
+    /// network shares, and not what the system mounts for itself: hidden disk images (simulator
+    /// runtimes, cryptexes, installers' payloads), Time Machine snapshots and anything outside /Volumes.
+    public static func counts(_ volume: VolumeFacts) -> Bool {
+        guard !volume.isRootFileSystem, volume.isLocal, volume.isBrowsable else { return false }
+        guard volume.isInternal != true, volume.isRemovable || volume.isEjectable else { return false }
+        let components = volume.path.split(separator: "/")
+        guard components.count == 2, components[0] == "Volumes" else { return false }
+        let name = components[1]
+        // Time Machine mounts its snapshots as "/Volumes/.timemachine/…", "com.apple.TimeMachine.…"
+        // or "<date>.backup"; a backup drive itself is a real drive and counts.
+        if name.hasPrefix(".") || name.hasPrefix("com.apple.TimeMachine") || name.hasSuffix(".backup") { return false }
+        return true
+    }
+
+    public static func activityID(for path: String) -> ActivityID { ActivityID("drive:\(path)") }
+
+    public enum Stage: Equatable, Sendable {
+        case connected
+        case ejecting
+        case ejected
+        /// The system's reason, such as a file in use.
+        case failed(String)
+    }
+
+    public static func content(for volume: VolumeFacts, stage: Stage) -> GenericContent {
+        switch stage {
+        case .connected:
+            GenericContent(title: "\(volume.name) connected", subtitle: space(volume), symbol: symbol, actions: [ejectAction])
+        case .ejecting:
+            GenericContent(title: "Ejecting \(volume.name)…", subtitle: space(volume), symbol: symbol)
+        case .ejected:
+            GenericContent(title: "Ejected", subtitle: "\(volume.name) can be removed", symbol: "checkmark.circle.fill",
+                           accent: ActivityColor(red: 0.24, green: 0.86, blue: 0.36))
+        case .failed(let reason):
+            GenericContent(title: "Couldn't eject \(volume.name)", subtitle: reason, symbol: "exclamationmark.triangle.fill",
+                           accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04), actions: [ejectAction])
+        }
+    }
+
+    /// An unmount ends the activity, except the one Lilt itself asked for: then the result of
+    /// the eject decides what shows.
+    public static func endsOnUnmount(_ stage: Stage) -> Bool {
+        switch stage {
+        case .connected, .failed: true
+        case .ejecting, .ejected: false
+        }
+    }
+
+    /// "12.4 GB free of 64 GB", or nil when the volume did not report its size.
+    public static func space(_ volume: VolumeFacts) -> String? {
+        guard let total = volume.totalBytes, total > 0 else { return nil }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        let totalText = formatter.string(fromByteCount: total)
+        guard let available = volume.availableBytes, available >= 0 else { return totalText }
+        return "\(formatter.string(fromByteCount: min(available, total))) free of \(totalText)"
+    }
+}

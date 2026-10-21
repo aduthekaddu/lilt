@@ -11,6 +11,7 @@ final class Preferences {
         case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
+        case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -35,6 +36,17 @@ final class Preferences {
     /// A `ShakeSensitivity` raw value.
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
+    var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
+    var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
+    var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
+    var drives: Bool { didSet { save(.drives, drives) } }
+    var audioOutputChanges: Bool { didSet { save(.audioOutputChanges, audioOutputChanges) } }
+    /// Off by default; turning it on asks for calendar access.
+    var upcomingEvents: Bool { didSet { save(.upcomingEvents, upcomingEvents) } }
+    var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
+    /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
+    var calendarNote: String?
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -55,6 +67,14 @@ final class Preferences {
             Key.shakeForTray.rawValue: true,
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
+            Key.nowPlayingPeeks.rawValue: true,
+            Key.batteryMoments.rawValue: true,
+            Key.volumeHUD.rawValue: true,
+            Key.brightnessHUD.rawValue: true,
+            Key.drives.rawValue: true,
+            Key.audioOutputChanges.rawValue: true,
+            Key.upcomingEvents.rawValue: false,
+            Key.timerSound.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -74,6 +94,14 @@ final class Preferences {
         shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
+        nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
+        volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
+        brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)
+        drives = defaults.bool(forKey: Key.drives.rawValue)
+        audioOutputChanges = defaults.bool(forKey: Key.audioOutputChanges.rawValue)
+        upcomingEvents = defaults.bool(forKey: Key.upcomingEvents.rawValue)
+        timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

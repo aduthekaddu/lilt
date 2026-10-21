@@ -56,7 +56,26 @@ struct PeekDetail: View {
 
     var body: some View {
         let lines = Self.lines(for: activity)
-        VStack(spacing: 1) {
+        if let action = activity.peekAction {
+            // The button has a fixed frame (`IslandLayout.peekActionFrame`), which the host view
+            // hit-tests so a press reaches it instead of opening the island.
+            HStack(spacing: 10) {
+                text(lines, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ActionButton(activityID: activity.id, action: action, compact: true)
+                    .frame(width: IslandLayout.peekActionSize.width, height: IslandLayout.peekActionSize.height)
+            }
+            .padding(.horizontal, IslandLayout.peekInset)
+            .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
+        } else {
+            text(lines, alignment: .center)
+                .padding(.horizontal, IslandLayout.peekInset)
+                .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
+        }
+    }
+
+    private func text(_ lines: (String, String?), alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 1) {
             Text(lines.0)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
@@ -69,8 +88,6 @@ struct PeekDetail: View {
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .padding(.horizontal, 26)
-        .frame(width: notch.width + 2 * IslandLayout.peekWing, height: 44)
     }
 
     static func lines(for activity: Activity) -> (String, String?) {

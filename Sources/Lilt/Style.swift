@@ -38,6 +38,10 @@ final class IslandActions {
     var openSettings: () -> Void = {}
     /// Pops up a menu of these pages at the pointer, marking the current one.
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
+    /// A press on one of an activity's actions; the source that owns the activity handles it.
+    var performAction: (ActivityID, String) -> Void = { _, _ in }
+    /// Pops up the audio output devices at the pointer.
+    var showOutputMenu: () -> Void = {}
 }
 
 enum MediaCommand: Equatable {

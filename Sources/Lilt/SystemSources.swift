@@ -77,6 +77,10 @@ final class BatterySource: ActivitySource {
     private let monitor: PowerMonitor
     private var host: ActivityHost?
     private var peekDuration: TimeInterval
+    /// Off in Settings: no moments are announced, and one on screen leaves.
+    var isEnabled = true {
+        didSet { if !isEnabled { host?.end(Self.activityID) } }
+    }
 
     init(monitor: PowerMonitor, peekDuration: TimeInterval) {
         self.monitor = monitor
@@ -92,7 +96,7 @@ final class BatterySource: ActivitySource {
     }
 
     func powerChanged(from previous: PowerSnapshot?, to current: PowerSnapshot) {
-        guard let event = BatteryEvents.event(from: previous, to: current) else { return }
+        guard isEnabled, let event = BatteryEvents.event(from: previous, to: current) else { return }
         let now = Date()
         // The announcement leaves just before its peek would end, so nothing lingers in the wings.
         let activity = Activity(id: Self.activityID, source: "battery", priority: BatteryEvents.priority(for: event),
@@ -117,6 +121,7 @@ final class VolumeSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        guard deviceListener == nil else { return }
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -136,6 +141,7 @@ final class VolumeSource: ActivitySource {
                                                      mElement: kAudioObjectPropertyElementMain)
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, deviceListener)
         }
+        deviceListener = nil
     }
 
     private func attachToDefaultDevice() {
@@ -309,6 +315,7 @@ final class BrightnessSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        guard !registered else { return }
         display = Self.builtInDisplay() ?? CGMainDisplayID()
         guard let symbol = dlsym(Self.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
         let register = unsafeBitCast(symbol, to: Register.self)
@@ -340,5 +347,182 @@ final class BrightnessSource: ActivitySource {
         var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
         return displays.first { CGDisplayIsBuiltin($0) != 0 }
+    }
+}
+
+/// Announces removable and external drives as they mount, with an Eject button. Event-driven:
+/// NSWorkspace posts mount and unmount notifications, so nothing runs in between.
+@MainActor
+final class DriveSource: ActivitySource, ActionHandling {
+    static let source = "drives"
+    private var host: ActivityHost?
+    private var observers: [NSObjectProtocol] = []
+    /// Drives with an activity, by mount path.
+    private var drives: [String: (volume: VolumeFacts, stage: Drives.Stage)] = [:]
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        guard observers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] note in
+            guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            MainActor.assumeIsolated { self?.mounted(url) }
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] note in
+            guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            MainActor.assumeIsolated { self?.unmounted(url) }
+        })
+    }
+
+    func stop() {
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers.removeAll()
+        for path in drives.keys { host?.end(Drives.activityID(for: path)) }
+        drives.removeAll()
+    }
+
+    func perform(_ action: String, on id: ActivityID) {
+        guard action == Drives.ejectAction.id, let path = path(of: id), let drive = drives[path] else { return }
+        switch drive.stage {
+        case .connected, .failed: break
+        case .ejecting, .ejected: return
+        }
+        drives[path]?.stage = .ejecting
+        publish(path, alert: false)
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        // Ejecting waits for the disk to flush and spin down; it must never hold the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failure: String?
+            do {
+                try NSWorkspace.shared.unmountAndEjectDevice(at: url)
+            } catch {
+                failure = error.localizedDescription
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ejectFinished(path, failure: failure) } }
+        }
+    }
+
+    func dismiss(_ id: ActivityID) {
+        host?.end(id)
+    }
+
+    private func path(of id: ActivityID) -> String? {
+        drives.keys.first { Drives.activityID(for: $0) == id }
+    }
+
+    private func mounted(_ url: URL) {
+        // Resource reads on a just-mounted disk can take a moment; keep them off the main thread.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let facts = Self.facts(for: url)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(facts) } }
+        }
+    }
+
+    private func show(_ volume: VolumeFacts?) {
+        guard let volume, !observers.isEmpty, Drives.counts(volume) else { return }
+        drives[volume.path] = (volume, .connected)
+        publish(volume.path, alert: true)
+    }
+
+    private func unmounted(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        guard let drive = drives[path], Drives.endsOnUnmount(drive.stage) else { return }
+        drives[path] = nil
+        host?.end(Drives.activityID(for: path))
+    }
+
+    private func ejectFinished(_ path: String, failure: String?) {
+        guard let drive = drives[path], drive.stage == .ejecting else { return }
+        if let failure {
+            drives[path]?.stage = .failed(failure)
+            publish(path, alert: true)
+        } else {
+            drives[path]?.stage = .ejected
+            publish(path, alert: true)
+            // The "Ejected" activity expires on its own; the drive is gone.
+            drives[path] = nil
+        }
+    }
+
+    /// Each change restarts the activity's expiry, so it leaves `Drives.linger` after it last changed.
+    private func publish(_ path: String, alert: Bool) {
+        guard let drive = drives[path] else { return }
+        let now = Date()
+        host?.upsert(Activity(id: Drives.activityID(for: path), source: Self.source, priority: .active,
+                              content: .generic(Drives.content(for: drive.volume, stage: drive.stage)),
+                              startedAt: now, expiresAt: now.addingTimeInterval(Drives.linger)), alert: alert)
+    }
+
+    nonisolated private static func facts(for url: URL) -> VolumeFacts? {
+        let keys: Set<URLResourceKey> = [
+            .volumeLocalizedNameKey, .volumeIsRootFileSystemKey, .volumeIsInternalKey, .volumeIsRemovableKey,
+            .volumeIsEjectableKey, .volumeIsLocalKey, .volumeIsBrowsableKey, .volumeTotalCapacityKey,
+            .volumeAvailableCapacityKey,
+        ]
+        guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
+        let available = values.volumeAvailableCapacity.map(Int64.init)
+        return VolumeFacts(path: url.standardizedFileURL.path,
+                           name: values.volumeLocalizedName ?? url.lastPathComponent,
+                           isRootFileSystem: values.volumeIsRootFileSystem ?? false,
+                           isInternal: values.volumeIsInternal,
+                           isRemovable: values.volumeIsRemovable ?? false,
+                           isEjectable: values.volumeIsEjectable ?? false,
+                           isLocal: values.volumeIsLocal ?? true,
+                           isBrowsable: values.volumeIsBrowsable ?? false,
+                           totalBytes: values.volumeTotalCapacity.map(Int64.init),
+                           availableBytes: available)
+    }
+}
+
+/// Peeks when the default output device changes: AirPods connecting, a display taking over,
+/// a choice in Control Center. A Core Audio property listener calls back on change only.
+@MainActor
+final class AudioOutputSource: ActivitySource {
+    private var host: ActivityHost?
+    private let queue = DispatchQueue(label: "dev.lilt.audio-output")
+    private var listener: AudioObjectPropertyListenerBlock?
+    private var current: AudioObjectID?
+    private let peekDuration: TimeInterval
+
+    init(peekDuration: TimeInterval) {
+        self.peekDuration = peekDuration
+    }
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        guard listener == nil else { return }
+        current = AudioDevices.defaultOutput()
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.defaultChanged() } }
+        }
+        var address = AudioDevices.defaultOutputAddress
+        guard AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener) == noErr else { return }
+        self.listener = listener
+    }
+
+    func stop() {
+        if let listener {
+            var address = AudioDevices.defaultOutputAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
+        }
+        listener = nil
+        host?.end(AudioOutputChange.activityID)
+    }
+
+    /// The picker in the open island: the user already sees the choice, so it does not peek.
+    func select(_ id: AudioObjectID) {
+        if AudioDevices.setDefaultOutput(id) { current = id }
+    }
+
+    private func defaultChanged() {
+        // Core Audio may report one change more than once.
+        guard let id = AudioDevices.defaultOutput(), id != current else { return }
+        current = id
+        guard listener != nil, let device = AudioDevices.device(id) else { return }
+        let now = Date()
+        // Like battery moments, it leaves just before its peek would end.
+        host?.upsert(Activity(id: AudioOutputChange.activityID, source: "audio", priority: .ambient,
+                              content: .generic(AudioOutputChange.content(deviceName: device.name, transport: device.transport)),
+                              startedAt: now, expiresAt: now.addingTimeInterval(max(1, peekDuration - 0.05))), alert: true)
     }
 }

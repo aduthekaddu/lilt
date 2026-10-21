@@ -43,6 +43,8 @@ struct SettingsView: View {
                 .tabItem { Label("Motion", systemImage: "wind") }
             MediaSettings(preferences: preferences)
                 .tabItem { Label("Now Playing", systemImage: "music.note") }
+            ActivitySettings(preferences: preferences)
+                .tabItem { Label("Activities", systemImage: "square.stack.3d.up.fill") }
             GeneralSettings(preferences: preferences)
                 .tabItem { Label("General", systemImage: "gearshape") }
             AutomationSettings()
@@ -213,6 +215,38 @@ private struct MediaSettings: View {
                 }
             } footer: {
                 Text("Automatic moves the bars at an efficient 15 frames a second and holds them still in Low Power Mode. Smooth animates every frame at a higher cost to the window server.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct ActivitySettings: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section("Moments") {
+                Toggle("Peek when a new track starts", isOn: $preferences.nowPlayingPeeks)
+                Toggle("Battery moments", isOn: $preferences.batteryMoments)
+                Toggle("Drives connecting, with Eject", isOn: $preferences.drives)
+                Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
+                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+            }
+            Section("HUDs") {
+                Toggle("Volume", isOn: $preferences.volumeHUD)
+                Toggle("Brightness", isOn: $preferences.brightnessHUD)
+            }
+            Section {
+                Toggle("Upcoming events", isOn: $preferences.upcomingEvents)
+                if let note = preferences.calendarNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("Calendar")
+            } footer: {
+                Text("Shows an event ten minutes before it starts, with a Join button for video calls. Turning it on asks for access to your calendars; nothing leaves your Mac.")
                     .foregroundStyle(.secondary)
             }
         }

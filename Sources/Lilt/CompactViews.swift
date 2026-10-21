@@ -26,12 +26,29 @@ struct ActivityWings: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
+        .modifier(PeekActionAccessibility(activity: activity, enabled: peeking))
     }
 
     private var accessibilityText: String {
         guard peeking else { return ActivityText.title(activity) }
         let lines = PeekDetail.lines(for: activity)
         return lines.1.map { "\(lines.0), \($0)" } ?? lines.0
+    }
+}
+
+/// The wings and the peek are one accessibility element, so the peek's button is offered as
+/// a named action on it.
+struct PeekActionAccessibility: ViewModifier {
+    let activity: Activity
+    let enabled: Bool
+    @Environment(\.islandActions) private var actions
+
+    func body(content: Content) -> some View {
+        if enabled, let action = activity.peekAction {
+            content.accessibilityAction(named: Text(action.title)) { actions?.performAction(activity.id, action.id) }
+        } else {
+            content
+        }
     }
 }
 

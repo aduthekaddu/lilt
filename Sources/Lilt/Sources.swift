@@ -8,6 +8,15 @@ protocol ActivitySource: AnyObject {
     func stop()
 }
 
+/// A source whose activities offer actions. The app hands it presses on its own activities
+/// only, after checking that the activity still offers the action (`ActivityActionRouting`).
+@MainActor
+protocol ActionHandling: AnyObject {
+    func perform(_ action: String, on id: ActivityID)
+    /// The user closed the activity from the open island.
+    func dismiss(_ id: ActivityID)
+}
+
 /// The narrow surface a source may use. Sources never touch the model directly.
 @MainActor
 final class ActivityHost {
@@ -46,6 +55,8 @@ final class TimerSource: ActivitySource {
     private var timers: [ActivityID: TimerContent] = [:]
     private var finishWork: [ActivityID: DispatchWorkItem] = [:]
     private var counter = 0
+    /// Plays a chime when a timer finishes (a setting).
+    var playsSound = true
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -131,7 +142,7 @@ final class TimerSource: ActivitySource {
         timers[id] = timer
         finishWork[id] = nil
         publish(id, alert: true)
-        NSSound(named: "Glass")?.play()
+        if playsSound { NSSound(named: "Glass")?.play() }
         // The finished timer expires on its own; forget it once the island drops it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 46) { [weak self] in
             MainActor.assumeIsolated {

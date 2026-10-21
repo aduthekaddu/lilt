@@ -71,7 +71,9 @@ public struct IslandLayout: Equatable, Sendable {
 
     /// The open island's size for a page. The shell and the content laid out inside it both use this.
     public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics) -> (width: Double, height: Double) {
-        expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch)
+        var size = expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch)
+        if page != .dropZone, activity?.actions.isEmpty == false { size.height += actionRowHeight }
+        return size
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
