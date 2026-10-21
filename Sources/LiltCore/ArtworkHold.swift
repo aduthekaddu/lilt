@@ -65,19 +65,33 @@ public struct ArtworkHold: Equatable, Sendable {
 ///   its even and odd half-turns. SwiftUI retargets a running spring from where it is, keeping
 ///   its velocity, and so does the estimate here.
 /// - `fade` cross-fades a face in over the card (Reduce Motion, or to or from the placeholder)
-///   with ease-in-out. SwiftUI adds an interrupting timing curve to the one still running, so the
-///   value on screen is the sum of their runs.
+///   with ease-in-out, one fade at a time.
 ///
 /// A change never replaces a face that is visible. A flip replaces the face turned away from the
-/// viewer. A fade freezes the blend on screen (`under`) and fades the new face in over it, and a
-/// change during a fade fades too.
+/// viewer. A change that arrives while a fade is running waits (`pending`; a later change replaces
+/// an earlier one) and starts when that fade has finished, from the face it finished on. A fade
+/// therefore only ever blends the composite it started from with one incoming face, and no layer
+/// that is still visible is ever dropped.
 public struct CoverTurn: Equatable, Sendable {
     public typealias Face = ArtworkHold.Face
 
-    /// A face drawn over the card at a fixed opacity: part of the blend a fade started from.
+    /// A face drawn over the card at a fixed opacity: the face a fade started from.
     public struct Layer: Equatable, Sendable {
         public var face: Face
         public var opacity: Double
+    }
+
+    /// What a change did: turned the card, started a fade, or queued behind the running fade.
+    public enum Outcome: Equatable, Sendable {
+        case flip, fade, queued
+    }
+
+    /// A change waiting for the running fade to finish.
+    public struct Pending: Equatable, Sendable {
+        public var face: Face
+        var prefersFade: Bool
+        var spring: SpringSpec
+        var fadeDuration: Double
     }
 
     /// Where the running flip spring was released, and how fast it was turning.
@@ -88,31 +102,24 @@ public struct CoverTurn: Equatable, Sendable {
         var spring: SpringSpec
     }
 
-    /// One ease-in-out run of the fade channel, adding `delta` over `duration`.
-    struct FadeRun: Equatable, Sendable {
-        var delta: Double
-        var at: Date
-        var duration: Double
-    }
-
     /// Where the flip is heading, in degrees.
     public private(set) var angle: Double = 0
     public private(set) var even: Face
     public private(set) var odd: Face
     private var release: FlipRelease?
 
-    /// The blend on screen when the running fade began, bottom to top, drawn over the card.
+    /// The face the running fade started from, drawn opaque over the card (at most one layer).
     public private(set) var under: [Layer] = []
     /// The face fading in over everything else, if a fade has happened since the last flip.
     public private(set) var incoming: Face?
     /// Where the fade channel is heading, and where it was when the incoming face began to fade in.
     public private(set) var fade: Double = 0
     public private(set) var fadeStart: Double = 0
-    private var fadeBase: Double = 0
-    private var runs: [FadeRun] = []
+    /// When the running (or last) fade began, and how long it lasts.
+    private var fadeBegan: Date?
+    private var fadeDuration: Double = 0
+    public private(set) var pending: Pending?
 
-    /// Most faces a fade keeps frozen under the incoming one. Past this, the least visible goes.
-    static let underLimit = 2
     /// Within this many degrees of its target the card counts as at rest.
     static let restAngle = 0.5
 
@@ -143,9 +150,19 @@ public struct CoverTurn: Equatable, Sendable {
         return (angle + state.offset, state.velocity)
     }
 
+    /// When the running fade finishes, or nil if no fade has run.
+    public var fadeEnd: Date? { fadeBegan?.addingTimeInterval(fadeDuration) }
+
+    /// Whether a fade is still running at `now`.
+    public func isFading(at now: Date) -> Bool {
+        guard let fadeEnd else { return false }
+        return now < fadeEnd
+    }
+
     /// The fade channel's value on screen at `now`.
     public func fadeValue(at now: Date) -> Double {
-        fadeBase + runs.reduce(0) { $0 + $1.delta * TimingCurve.easeInOut.value(at: now.timeIntervalSince($1.at) / $1.duration) }
+        guard let fadeBegan, fadeDuration > 0 else { return fade }
+        return fadeStart + (fade - fadeStart) * TimingCurve.easeInOut.value(at: now.timeIntervalSince(fadeBegan) / fadeDuration)
     }
 
     /// The incoming face's opacity when the fade channel is at `value`.
@@ -173,21 +190,22 @@ public struct CoverTurn: Equatable, Sendable {
         weights(angle: flipState(at: now).angle, fade: fadeValue(at: now))
     }
 
-    /// When every running animation has finished.
+    /// When every running animation has finished. A pending change is not counted: it starts its
+    /// own animation when the running fade ends.
     public var settleDate: Date {
-        var date = Date.distantPast
+        var date = fadeEnd ?? .distantPast
         if let release {
             let time = release.spring.settlingTime(offset: release.angle - angle, velocity: release.velocity, within: Self.restAngle)
             date = max(date, release.at.addingTimeInterval(time))
         }
-        for run in runs { date = max(date, run.at.addingTimeInterval(run.duration)) }
         return date
     }
 
-    /// The faces whose images must stay decoded at `now`: those on screen, and while anything is
-    /// still moving, every face it may show.
+    /// The faces whose images must stay decoded at `now`: those on screen, the one waiting to
+    /// fade in, and while anything is still moving, every face it may show.
     public func needed(at now: Date) -> Set<Face> {
         var faces = Set(weights(at: now).keys)
+        if let pending { faces.insert(pending.face) }
         if now < settleDate {
             faces.formUnion([even, odd])
             faces.formUnion(under.map(\.face))
@@ -198,58 +216,55 @@ public struct CoverTurn: Equatable, Sendable {
 
     // MARK: Changing
 
-    /// Moves to `face` and returns whether the change cross-fades; otherwise it turns over. It
-    /// fades when `prefersFade`, while a fade is still running, and after a fade while the card
-    /// beneath it is still turning.
+    /// Moves to `face`. While a fade is running the change waits as `pending` (replacing any
+    /// earlier pending change) and `startPending` begins it when the fade ends. Otherwise it fades
+    /// when `prefersFade` or when a finished fade lies over a card that is still turning, and
+    /// turns the card over in every other case.
     @discardableResult
-    public mutating func change(to face: Face, prefersFade: Bool, flip spring: SpringSpec, fadeDuration: Double, at now: Date) -> Bool {
-        let flipNow = flipState(at: now)
-        let fadeNow = fadeValue(at: now)
-        let fadeRunning = incoming != nil && fadeFraction(at: fadeNow) < 1
-        let cardAtRest = abs(flipNow.angle - angle) < Self.restAngle
-        let fades = prefersFade || fadeRunning || (incoming != nil && !cardAtRest)
-        for run in runs where now.timeIntervalSince(run.at) >= run.duration { fadeBase += run.delta }
-        runs.removeAll { now.timeIntervalSince($0.at) >= $0.duration }
-
-        if fades {
-            // Freeze what is on screen and fade the new face in over it.
-            if let incoming { under.append(Layer(face: incoming, opacity: fadeFraction(at: fadeNow))) }
-            under = Self.pruned(under)
-            incoming = face
-            fadeStart = fadeNow
-            fade += 1
-            runs.append(FadeRun(delta: 1, at: now, duration: fadeDuration))
-        } else {
-            if let incoming {
-                // A finished fade covers the card, which is at rest, so the card can take its face unseen.
-                if Self.visibleHalfTurn(at: angle) % 2 == 0 { even = incoming } else { odd = incoming }
-                self.incoming = nil
-                under = []
-            }
-            // Replace the face turned away; the one facing the viewer stays.
-            let shown = Self.visibleHalfTurn(at: flipNow.angle)
-            if (shown + 1) % 2 == 0 { even = face } else { odd = face }
-            release = FlipRelease(angle: flipNow.angle, velocity: flipNow.velocity, at: now, spring: spring)
-            angle = Double(shown + 1) * 180
+    public mutating func change(to face: Face, prefersFade: Bool, flip spring: SpringSpec, fadeDuration: Double, at now: Date) -> Outcome {
+        let change = Pending(face: face, prefersFade: prefersFade, spring: spring, fadeDuration: fadeDuration)
+        if isFading(at: now) {
+            pending = change
+            return .queued
         }
-        return fades
+        pending = nil
+        return start(change, at: now)
     }
 
-    /// Drops layers hidden under an opaque one, then the least visible until at most `underLimit` remain.
-    static func pruned(_ layers: [Layer]) -> [Layer] {
-        var layers = layers
-        if let opaque = layers.lastIndex(where: { $0.opacity >= 1 }) { layers.removeFirst(opaque) }
-        while layers.count > underLimit {
-            var uncovered = 1.0
-            var shares: [Double] = []
-            for layer in layers.reversed() {
-                shares.insert(layer.opacity * uncovered, at: 0)
-                uncovered *= 1 - layer.opacity
-            }
-            let least = shares.indices.min { shares[$0] < shares[$1] }!
-            layers.remove(at: least)
+    /// Starts the pending change once the running fade has finished; nil if there is nothing to
+    /// start yet.
+    public mutating func startPending(at now: Date) -> Outcome? {
+        guard let pending, !isFading(at: now) else { return nil }
+        self.pending = nil
+        return start(pending, at: now)
+    }
+
+    private mutating func start(_ change: Pending, at now: Date) -> Outcome {
+        let flipNow = flipState(at: now)
+        let cardAtRest = abs(flipNow.angle - angle) < Self.restAngle
+        if change.prefersFade || (incoming != nil && !cardAtRest) {
+            // No fade is running, so a previous incoming face is fully opaque: it alone is the
+            // composite on screen, and the new face fades in over it.
+            under = incoming.map { [Layer(face: $0, opacity: 1)] } ?? []
+            incoming = change.face
+            fadeStart = fade
+            fade += 1
+            fadeBegan = now
+            fadeDuration = change.fadeDuration
+            return .fade
         }
-        return layers
+        if let incoming {
+            // A finished fade covers the card, which is at rest, so the card can take its face unseen.
+            if Self.visibleHalfTurn(at: angle) % 2 == 0 { even = incoming } else { odd = incoming }
+            self.incoming = nil
+            under = []
+        }
+        // Replace the face turned away; the one facing the viewer stays.
+        let shown = Self.visibleHalfTurn(at: flipNow.angle)
+        if (shown + 1) % 2 == 0 { even = change.face } else { odd = change.face }
+        release = FlipRelease(angle: flipNow.angle, velocity: flipNow.velocity, at: now, spring: change.spring)
+        angle = Double(shown + 1) * 180
+        return .flip
     }
 }
 
