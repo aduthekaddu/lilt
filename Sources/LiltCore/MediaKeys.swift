@@ -75,80 +75,103 @@ public struct MediaKeyModifiers: OptionSet, Sendable {
     }
 }
 
-/// Keeps each press whole, so a key always does what macOS would have done, by Lilt or by the
-/// system. Lilt takes a new press only when it can apply the key and show its HUD; it keeps a
-/// taken press (its repeats and key up) only while that stays true, and gives the rest of the
-/// press to the system as soon as it does not. A press is numbered when taken, so a change that
-/// fails can hand the rest of it back.
-public struct MediaKeyClaims: Equatable, Sendable {
-    public enum Decision: Equatable, Sendable {
-        /// Consume the event and change the level.
-        case apply(press: Int)
-        /// Consume the event and change nothing (a key up).
-        case consume(press: Int)
-        /// Leave the event to the system.
-        case pass
+/// Handles one media key at a time, synchronously, in the order the keys arrive: the tap calls
+/// it inside its callback and returns its answer to the window server. Nothing is queued or
+/// re-posted, so no later key can overtake one macOS is handling.
+///
+/// Which side answers a key is decided per control (`KeyOwnership`), not per key: a new press
+/// is Lilt's only while its control is Lilt's, and ownership overrides press claims, so the
+/// moment a control becomes macOS's (a passed press of it, a latch, a new generation) the rest
+/// of any press Lilt took on it goes to macOS too. A press that started with macOS stays with
+/// macOS to its key up; the repeats and key up of a press Lilt still owns follow its first decision.
+public struct MediaKeyDecider: Equatable, Sendable {
+    public private(set) var ownership: KeyOwnership
+    /// Keys whose current press Lilt took.
+    private var claimed: Set<MediaKey> = []
+
+    public init(now: TimeInterval, outputGeneration: Int = 0) {
+        ownership = KeyOwnership(now: now, outputGeneration: outputGeneration)
     }
 
-    private var claimed: [MediaKey: Int] = [:]
-    private var lastPress = 0
+    /// The window server turned the tap off and Lilt turned it back on: keys went to macOS
+    /// unseen meanwhile, so every control starts a new generation.
+    public mutating func restartAll(now: TimeInterval) {
+        ownership.newGeneration(at: now)
+        claimed.removeAll()
+    }
 
-    public init() {}
-
-    /// `eligible`: whether Lilt can apply this key and show its HUD now, asked of every event.
-    public mutating func decide(_ press: MediaKeyPress, modifiers: MediaKeyModifiers, eligible: Bool) -> Decision {
+    /// `apply` changes the level by one step of `steps` and reports the transaction. It runs only
+    /// for a key down or repeat Lilt owns.
+    public mutating func handle<Change>(_ press: MediaKeyPress, modifiers: MediaKeyModifiers, snapshot: MediaKeySnapshot,
+                                        now: TimeInterval,
+                                        apply: (MediaKey, _ steps: Int) -> KeyTransaction<Change>) -> MediaKeyOutcome<Change> {
+        let control = press.key.control
+        if ownership.sync(outputGeneration: snapshot.outputGeneration, since: snapshot.outputSince) { drop(.output) }
         if press.isDown, !press.isRepeat {
-            claimed[press.key] = nil
-            guard eligible, !modifiers.isSystemShortcut else { return .pass }
-            lastPress += 1
-            claimed[press.key] = lastPress
-            return .apply(press: lastPress)
+            claimed.remove(press.key)
+            let owner = ownership.owner(control, now: now, hudVisible: snapshot.hudVisible,
+                                        available: snapshot.allows(press.key))
+            guard owner == .lilt, !modifiers.isSystemShortcut else { return pass(control, now: now) }
+            claimed.insert(press.key)
+            return run(press.key, steps: modifiers.steps, now: now, apply: apply)
         }
-        guard let serial = claimed[press.key] else { return .pass }
-        guard eligible else {
-            // The HUD can no longer show: the rest of this press is the system's.
-            claimed[press.key] = nil
-            return .pass
-        }
-        if press.isDown { return .apply(press: serial) }
-        claimed[press.key] = nil
-        return .consume(press: serial)
+        guard claimed.contains(press.key) else { return pass(control, now: now) }
+        if press.isDown { return run(press.key, steps: modifiers.steps, now: now, apply: apply) }
+        claimed.remove(press.key)
+        return .consumed(nil)
     }
 
-    /// The press went to the system after all: its later events pass.
-    mutating func handBack(_ press: Int) {
-        if let key = claimed.first(where: { $0.value == press })?.key { claimed[key] = nil }
+    private mutating func run<Change>(_ key: MediaKey, steps: Int, now: TimeInterval,
+                                      apply: (MediaKey, Int) -> KeyTransaction<Change>) -> MediaKeyOutcome<Change> {
+        let transaction = apply(key, steps)
+        let control = key.control
+        if transaction.duration > KeyOwnership.slowTransaction { latch(control) }
+        switch transaction.result {
+        case .applied(let change):
+            return .consumed(change)
+        case .uncertain(let change):
+            // Something was submitted: passing the key now would apply it twice.
+            latch(control)
+            return .consumed(change)
+        case .unchanged:
+            latch(control)
+            return pass(control, now: now)
+        }
+    }
+
+    private mutating func pass<Change>(_ control: KeyControl, now: TimeInterval) -> MediaKeyOutcome<Change> {
+        ownership.passed(control, at: now)
+        drop(control)
+        return .passed
+    }
+
+    private mutating func latch(_ control: KeyControl) {
+        ownership.latch(control)
+        drop(control)
+    }
+
+    private mutating func drop(_ control: KeyControl) {
+        claimed = claimed.filter { $0.control != control }
     }
 }
 
-/// Handles one media key at a time, synchronously, in the order the keys arrive: the tap calls
-/// it inside its callback and returns its answer to the window server. A key Lilt takes is
-/// applied right there; only if every write succeeds is the event consumed. Otherwise the
-/// original event goes back unchanged, so macOS handles that very key in its place in the
-/// stream, and the rest of the press goes to macOS too. Nothing is queued or re-posted, so no
-/// later key can overtake one macOS is handling.
-public struct MediaKeyDecider: Equatable, Sendable {
-    private var claims = MediaKeyClaims()
+/// What one press asked of the hardware, and how long the reads, writes and readback took.
+public struct KeyTransaction<Change> {
+    public enum Result {
+        /// Every write was accepted. Show `Change`.
+        case applied(Change)
+        /// Nothing was submitted: a read failed, there was no plan, or the first write was refused.
+        case unchanged
+        /// A write was refused after an earlier one was accepted. Show the level read back, if any.
+        case uncertain(Change?)
+    }
 
-    public init() {}
+    public var result: Result
+    public var duration: TimeInterval
 
-    /// `eligible`: whether Lilt can apply this key and show its HUD at this moment. `apply`
-    /// changes the level by one step of `steps` and returns what to show, or nil if any read or
-    /// write failed (after undoing what it could).
-    public mutating func handle<Change>(_ press: MediaKeyPress, modifiers: MediaKeyModifiers, eligible: Bool,
-                                        apply: (MediaKey, _ steps: Int) -> Change?) -> MediaKeyOutcome<Change> {
-        switch claims.decide(press, modifiers: modifiers, eligible: eligible) {
-        case .pass:
-            return .passed
-        case .consume:
-            return .consumed(nil)
-        case .apply(let serial):
-            guard let change = apply(press.key, modifiers.steps) else {
-                claims.handBack(serial)
-                return .passed
-            }
-            return .consumed(change)
-        }
+    public init(_ result: Result, duration: TimeInterval = 0) {
+        self.result = result
+        self.duration = duration
     }
 }
 
@@ -167,31 +190,66 @@ public enum MediaKeyOutcome<Change> {
 extension MediaKeyOutcome: Equatable where Change: Equatable {}
 extension MediaKeyOutcome: Sendable where Change: Sendable {}
 
-/// What Lilt can take, as the main thread last knew it, so the tap's thread can decide without
-/// asking the island. Updated on the main thread when the island or the hardware changes.
-public struct MediaKeyEligibility: Equatable, Sendable {
-    /// A HUD sent now would be on screen (`IslandModel.showsHUD`).
-    public var hudVisible = false
-    /// The default output has a settable master volume or settable channels.
-    public var volume = false
-    public var mute = false
-    /// A built-in display whose brightness DisplayServices can read and set.
-    public var brightness = false
+/// What the main thread knows that the tap's thread needs, copied under a lock for each key:
+/// whether a HUD would be on screen, the default output's capabilities and the built-in
+/// display. Main updates it from the island's model and the sources' listeners.
+public struct MediaKeySnapshot: Equatable, Sendable {
+    /// The default output as the volume source last read it. Nil while the Volume HUD is off
+    /// or there is no output, so volume keys are macOS's.
+    public struct Output: Equatable, Sendable {
+        public var device: UInt32
+        public var name: String?
+        /// The settable volume elements: the master (0) alone, or each settable channel.
+        public var elements: [UInt32]
+        public var hasMute: Bool
+        public var muteSettable: Bool
 
-    public init(hudVisible: Bool = false, volume: Bool = false, mute: Bool = false, brightness: Bool = false) {
-        self.hudVisible = hudVisible
-        self.volume = volume
-        self.mute = mute
-        self.brightness = brightness
+        public init(device: UInt32, name: String? = nil, elements: [UInt32], hasMute: Bool, muteSettable: Bool) {
+            self.device = device
+            self.name = name
+            self.elements = elements
+            self.hasMute = hasMute
+            self.muteSettable = muteSettable
+        }
     }
 
-    public func allows(_ key: MediaKey) -> Bool {
-        guard hudVisible else { return false }
-        switch key {
-        case .mute: return mute
-        case .soundUp, .soundDown: return volume
-        case .brightnessUp, .brightnessDown: return brightness
+    /// A HUD sent now would be on screen (`IslandModel.showsHUD`).
+    public var hudVisible = false
+    public private(set) var output: Output?
+    /// The built-in display, while the Brightness HUD is on and its brightness can be read and set.
+    public var brightnessDisplay: UInt32?
+    /// Bumped whenever the default output device changes, at `outputSince` (the tap's clock).
+    public private(set) var outputGeneration = 0
+    public private(set) var outputSince: TimeInterval = 0
+
+    public init(hudVisible: Bool = false, output: Output? = nil, brightnessDisplay: UInt32? = nil) {
+        self.hudVisible = hudVisible
+        self.output = output
+        self.brightnessDisplay = brightnessDisplay
+    }
+
+    /// A different device (or none) starts a new generation of the output; new capabilities
+    /// of the same device do not.
+    public mutating func setOutput(_ next: Output?, now: TimeInterval) {
+        if next?.device != output?.device {
+            outputGeneration += 1
+            outputSince = now
         }
+        output = next
+    }
+
+    /// Whether the hardware lets Lilt apply this key.
+    public func allows(_ key: MediaKey) -> Bool {
+        switch key {
+        case .mute: output.map { $0.hasMute && $0.muteSettable } ?? false
+        case .soundUp, .soundDown: !(output?.elements.isEmpty ?? true)
+        case .brightnessUp, .brightnessDown: brightnessDisplay != nil
+        }
+    }
+
+    /// Whether any key of the control could be applied.
+    public func allows(_ control: KeyControl) -> Bool {
+        MediaKey.allCases.contains { $0.control == control && allows($0) }
     }
 }
 
@@ -299,7 +357,7 @@ public struct HUDStretch: Equatable, Sendable {
 ///
 /// This is a heuristic: without the tap Lilt cannot see which key was pressed, so an automatic
 /// change within a second of another media key (volume, play) still shows a brightness HUD.
-/// With the tap running, brightness keys are applied by Lilt and this rule is not used for them.
+/// With the tap running, `tapAllows(changeAt:lastPassedKey:)` decides instead.
 public struct ObservedBrightness: Equatable, Sendable {
     public static let inputWindow: TimeInterval = 1
 
@@ -318,6 +376,15 @@ public struct ObservedBrightness: Equatable, Sendable {
 
     static func isRecent(_ age: TimeInterval) -> Bool {
         age >= 0 && age <= inputWindow
+    }
+
+    /// While the key tap runs: a change shows a HUD only within a second after the tap passed a
+    /// brightness key event to macOS (`lastPassedKey`, on the tap's clock). Keys Lilt applies show
+    /// their own HUD; every other change shows none. The residual: an ambient change inside that
+    /// second still shows a HUD.
+    public static func tapAllows(changeAt time: TimeInterval, lastPassedKey: TimeInterval?) -> Bool {
+        guard let lastPassedKey else { return false }
+        return isRecent(time - lastPassedKey)
     }
 }
 

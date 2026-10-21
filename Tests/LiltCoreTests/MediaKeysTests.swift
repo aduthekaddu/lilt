@@ -38,85 +38,12 @@ struct MediaKeysTests {
 
     // MARK: Taking presses
 
-    @Test func aTakenPressIsTakenWhole() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.soundUp), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(held(.soundUp), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(up(.soundUp), modifiers: [], eligible: true) == .consume(press: 1))
-        // The press is over; a stray key up now belongs to the system.
-        #expect(claims.decide(up(.soundUp), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(down(.soundUp), modifiers: [], eligible: true) == .apply(press: 2))
-    }
-
-    @Test func aPassedPressIsPassedWhole() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.brightnessDown), modifiers: [], eligible: false) == .pass)
-        #expect(claims.decide(held(.brightnessDown), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(up(.brightnessDown), modifiers: [], eligible: true) == .pass)
-    }
-
-    @Test func pressesOfDifferentKeysAreIndependent() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.soundUp), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(down(.mute), modifiers: [], eligible: false) == .pass)
-        #expect(claims.decide(up(.mute), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(up(.soundUp), modifiers: [], eligible: true) == .consume(press: 1))
-    }
-
-    @Test func heldKeyReturnsWhenHUDHides() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.soundUp), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(held(.soundUp), modifiers: [], eligible: true) == .apply(press: 1))
-        // The island opened under the held key: the rest of the press is the system's,
-        // even if the HUD could show again before the key comes up.
-        #expect(claims.decide(held(.soundUp), modifiers: [], eligible: false) == .pass)
-        #expect(claims.decide(held(.soundUp), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(up(.soundUp), modifiers: [], eligible: true) == .pass)
-    }
-
-    @Test func keyUpPassesOnceHUDHides() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.brightnessUp), modifiers: [], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(up(.brightnessUp), modifiers: [], eligible: false) == .pass)
-    }
-
-    @Test func controlOrCommandPassThrough() {
-        var claims = MediaKeyClaims()
-        let shortcuts: [MediaKeyModifiers] = [[.control], [.command], [.control, .shift, .option], [.command, .shift], [.option]]
-        for modifiers in shortcuts {
-            #expect(claims.decide(down(.brightnessDown), modifiers: modifiers, eligible: true) == .pass)
-            #expect(claims.decide(up(.brightnessDown), modifiers: modifiers, eligible: true) == .pass)
-            #expect(claims.decide(down(.brightnessUp), modifiers: modifiers, eligible: true) == .pass)
-            #expect(claims.decide(down(.soundUp), modifiers: modifiers, eligible: true) == .pass)
-        }
-        #expect(claims.decide(down(.brightnessUp), modifiers: [.shift, .option], eligible: true) == .apply(press: 1))
-        #expect(claims.decide(down(.soundDown), modifiers: [.shift], eligible: true) == .apply(press: 2))
-    }
-
-    @Test func aHandedBackPressPasses() {
-        var claims = MediaKeyClaims()
-        #expect(claims.decide(down(.mute), modifiers: [], eligible: true) == .apply(press: 1))
-        claims.handBack(1)
-        #expect(claims.decide(held(.mute), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(up(.mute), modifiers: [], eligible: true) == .pass)
-        #expect(claims.decide(down(.mute), modifiers: [], eligible: true) == .apply(press: 2))
-    }
-
-    @Test func eligibilityFollowsTheKey() {
-        let all = MediaKeyEligibility(hudVisible: true, volume: true, mute: true, brightness: true)
-        #expect(MediaKey.allCases.allSatisfy(all.allows))
-        let muteOnly = MediaKeyEligibility(hudVisible: true, mute: true)
-        #expect(muteOnly.allows(.mute))
-        #expect(!muteOnly.allows(.soundUp) && !muteOnly.allows(.soundDown) && !muteOnly.allows(.brightnessUp))
-        let hidden = MediaKeyEligibility(hudVisible: false, volume: true, mute: true, brightness: true)
-        #expect(!MediaKey.allCases.contains(where: hidden.allows))
-    }
-
-    @Test func hudShowsOnlyWhereVisible() {
+    @Test func hudShowsUnlessHidden() {
         var model = IslandModel(behavior: IslandBehavior(hudsInFullscreen: true))
         #expect(model.showsHUD)
+        // Open, the HUD sits in the header: opening never moves keys to macOS.
         _ = model.reduce(.command(.expand), now: .now)
-        #expect(!model.showsHUD)
+        #expect(model.showsHUD)
         _ = model.reduce(.command(.collapse), now: .now)
         _ = model.reduce(.suppress(.fullscreen, true), now: .now)
         #expect(model.showsHUD)
@@ -127,7 +54,19 @@ struct MediaKeysTests {
         #expect(!model.showsHUD)
     }
 
-    // MARK: Steps
+    @Test func aHUDSentWhileOpenStaysAndTimesOut() {
+        var model = IslandModel(behavior: IslandBehavior())
+        _ = model.reduce(.command(.expand), now: .now)
+        let effects = model.reduce(.hud(HUDState(kind: .volume, level: 0.5)), now: .now)
+        #expect(model.isExpanded && model.hud?.level == 0.5)
+        #expect(effects.contains { if case .schedule(let slot, _) = $0 { slot.slot == .hud } else { false } })
+    }
+
+    @Test func hudsAreSpokenAsTheBarShows() {
+        #expect(HUDState(kind: .volume, level: 0.5625).spokenDescription == "Volume, 56 percent")
+        #expect(HUDState(kind: .brightness, level: 0.75).spokenDescription == "Brightness, 75 percent")
+        #expect(HUDState(kind: .volume, level: 0.8, isMuted: true).spokenDescription == "Volume, muted")
+    }
 
     @Test func coarseAndFineSteps() {
         #expect(MediaKeyModifiers().steps == 16)

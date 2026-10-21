@@ -82,6 +82,18 @@ public struct HUDState: Equatable, Sendable {
     }
 }
 
+extension HUDState {
+    /// What VoiceOver reads, matching the bar: "Volume, 56 percent", or "Volume, muted".
+    public var spokenDescription: String {
+        let name = switch kind {
+        case .volume: "Volume"
+        case .brightness: "Brightness"
+        case .keyboardBrightness: "Keyboard brightness"
+        }
+        return isMuted ? "\(name), muted" : "\(name), \(Int((level * 100).rounded())) percent"
+    }
+}
+
 public enum TimerSlot: Hashable, Sendable {
     case collapse
     case hud

@@ -3,59 +3,110 @@ import ApplicationServices
 import LiltCore
 import Observation
 
+/// When the key tap last passed a brightness key event to macOS, and whether a tap is running,
+/// for the brightness source's observed changes. Written on the tap's thread and on main, read
+/// on DisplayServices' callback thread.
+final class BrightnessKeyPasses: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    private var lastPass: TimeInterval?
+
+    func read() -> (running: Bool, lastPass: TimeInterval?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (running, lastPass)
+    }
+
+    func record(_ time: TimeInterval) {
+        lock.lock()
+        lastPass = time
+        lock.unlock()
+    }
+
+    func setRunning(_ on: Bool) {
+        lock.lock()
+        running = on
+        lock.unlock()
+    }
+}
+
 /// An active event tap for the volume and brightness keys. It asks only for system-defined
 /// events, so the window server wakes it for those and nothing else; every event that is not
 /// one of Lilt's keys goes back unchanged.
 ///
-/// The tap runs on its own thread and run loop, asleep until a key arrives, and handles each key
-/// synchronously inside its callback, in arrival order (`MediaKeyDecider`): it decides from a
-/// snapshot of what the main thread knows, applies the change there on the tap's thread (fast
-/// Core Audio and DisplayServices calls, never on main), and consumes the event only if every
-/// write succeeded. Otherwise it returns the original event, so macOS handles that key in its
-/// place. HUDs go to the main queue, which keeps them in order. Nothing is ever pending, so
-/// stopping needs no draining.
+/// Each run is a `TapSession` on its own thread and run loop, asleep until a key arrives. The
+/// session handles each key synchronously inside its callback, in arrival order: it decides from
+/// a snapshot of what the main thread knows (`MediaKeySnapshot`) whether the key's control is
+/// Lilt's (`MediaKeyDecider`, `KeyOwnership`); if so it applies the change there (`LevelKeys`)
+/// and consumes the event unless nothing was submitted, in which case the original event goes
+/// back to macOS in its place. HUDs go to the main queue, which keeps them in order.
 final class MediaKeyTap: @unchecked Sendable {
-    /// Changes the level by one step of `steps` and returns the HUD to show, or nil if anything
-    /// failed (the key then goes to macOS). Called on the tap's thread. Set before `start`.
-    var apply: (@Sendable (MediaKey, _ steps: Int) -> HUDState?)?
     /// Called on the main queue with each HUD, in order.
     var showHUD: (@MainActor (HUDState) -> Void)?
     /// The tap stopped working and cannot be revived (Accessibility was taken away). Main queue.
     var onLost: (@MainActor () -> Void)?
+    /// Told when the tap passes a brightness key, and whether a tap runs. Set before `start`.
+    var brightnessPasses: BrightnessKeyPasses?
 
     /// How long a tap the window server disabled stays off before Lilt turns it back on. A
     /// stalled driver gets the timeout; keys go to macOS meanwhile, and Lilt never spins.
     static let reenableDelay: TimeInterval = 1
+    /// How long `start` waits for a stopping session to finish its callback and tear down.
+    static let teardownWait: TimeInterval = 2
+
+    static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private let lock = NSLock()
-    private var eligibility = MediaKeyEligibility()
+    private var snapshot = MediaKeySnapshot()
+    /// The running session's ownership after its latest key, for the debug state.
+    private var ownership: KeyOwnership?
     // Main thread only.
     private var session: TapSession?
+    private var stopping: TapSession?
 
     /// Called on the main thread whenever the island or the hardware changes.
-    func updateEligibility(_ change: (inout MediaKeyEligibility) -> Void) {
+    func updateSnapshot(_ change: (inout MediaKeySnapshot) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        change(&eligibility)
+        change(&snapshot)
     }
 
-    fileprivate func snapshot() -> MediaKeyEligibility {
+    fileprivate func currentSnapshot() -> MediaKeySnapshot {
         lock.lock()
         defer { lock.unlock() }
-        return eligibility
+        return snapshot
     }
 
-    /// Returns false if the window server refused the tap.
+    fileprivate func publish(_ ownership: KeyOwnership?) {
+        lock.lock()
+        self.ownership = ownership
+        lock.unlock()
+    }
+
+    /// Each control's owner now, while a session runs.
+    func keyOwners() -> [KeyControl: KeyOwner]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ownership?.owners(snapshot: snapshot, now: Self.now)
+    }
+
+    /// Returns false if the window server refused the tap, or a stopping session did not finish
+    /// in time. Never runs two sessions at once.
     @MainActor func start() -> Bool {
         guard session == nil else { return true }
-        let session = TapSession(eligibility: { [unowned self] in self.snapshot() }, apply: apply, showHUD: showHUD, onLost: onLost)
+        if let stopping {
+            guard stopping.finished.wait(timeout: .now() + Self.teardownWait) == .success else { return false }
+            stopping.finished.signal()
+            self.stopping = nil
+        }
+        let session = TapSession(tap: self, now: Self.now)
         let mask = CGEventMask(1) << CGEventMask(NSEvent.EventType.systemDefined.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let session = Unmanaged<TapSession>.fromOpaque(context).takeUnretainedValue()
             return session.handle(type, event) ? nil : Unmanaged.passUnretained(event)
         }
-        // The session outlives every callback: the tap thread holds it until its run loop ends.
+        // The session outlives every callback: its thread holds it until the run loop ends.
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                            eventsOfInterest: mask, callback: callback,
                                            userInfo: Unmanaged.passUnretained(session).toOpaque()),
@@ -73,45 +124,61 @@ final class MediaKeyTap: @unchecked Sendable {
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
+        publish(session.ownership)
+        brightnessPasses?.setRunning(true)
         CGEvent.tapEnable(tap: port, enable: true)
         self.session = session
         return true
     }
 
-    /// Nothing is pending: every key was answered inside its callback.
+    /// Marks the session stopping and tears it down on its own run loop, after any callback in
+    /// progress. Keys reaching it meanwhile pass unchanged, in order.
     @MainActor func stop() {
         guard let session else { return }
         self.session = nil
-        session.end()
+        stopping = session
+        publish(nil)
+        brightnessPasses?.setRunning(false)
+        session.beginStopping { [weak self, weak session] in
+            guard let self, let session, self.stopping === session else { return }
+            self.stopping = nil
+        }
     }
 }
 
-/// One run of the tap: its port, its thread's run loop and the press it is in the middle of.
-/// `decider` is touched only on the tap's thread.
+/// One run of the tap: its port, its thread's run loop, and everything it decides with (its
+/// ownership, its `LevelKeys` and their intents). `decider` and `keys` are touched only on the
+/// tap's thread; the flags under `lock` are shared with main and the re-enable timer.
 private final class TapSession: @unchecked Sendable {
     var port: CFMachPort?
     var source: CFRunLoopSource?
     var loop: CFRunLoop?
-    private var decider = MediaKeyDecider()
-    private let eligibility: () -> MediaKeyEligibility
-    private let apply: (@Sendable (MediaKey, Int) -> HUDState?)?
-    private let showHUD: (@MainActor (HUDState) -> Void)?
-    private let onLost: (@MainActor () -> Void)?
+    /// Signalled once the teardown has run.
+    let finished = DispatchSemaphore(value: 0)
+    private unowned let tap: MediaKeyTap
+    private var decider: MediaKeyDecider
+    private let keys = LevelKeys()
 
     private let lock = NSLock()
-    private var ended = false
+    private var isStopping = false
     private var reenablePending = false
 
-    init(eligibility: @escaping () -> MediaKeyEligibility, apply: (@Sendable (MediaKey, Int) -> HUDState?)?,
-         showHUD: (@MainActor (HUDState) -> Void)?, onLost: (@MainActor () -> Void)?) {
-        self.eligibility = eligibility
-        self.apply = apply
-        self.showHUD = showHUD
-        self.onLost = onLost
+    init(tap: MediaKeyTap, now: TimeInterval) {
+        self.tap = tap
+        decider = MediaKeyDecider(now: now, outputGeneration: tap.currentSnapshot().outputGeneration)
+    }
+
+    var ownership: KeyOwnership { decider.ownership }
+
+    private var stopping: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isStopping
     }
 
     /// Whether to consume the event. Runs on the tap's thread.
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard !stopping else { return false }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             scheduleReenable()
@@ -122,10 +189,20 @@ private final class TapSession: @unchecked Sendable {
         guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue),
               let system = NSEvent(cgEvent: event),
               let press = MediaKeyPress(subtype: Int(system.subtype.rawValue), data1: system.data1) else { return false }
-        let outcome = decider.handle(press, modifiers: Self.modifiers(event.flags),
-                                     eligible: eligibility().allows(press.key)) { key, steps in apply?(key, steps) }
-        guard case .consumed(let hud) = outcome else { return false }
-        if let hud, let showHUD {
+        let snapshot = tap.currentSnapshot()
+        let outcome = decider.handle(press, modifiers: Self.modifiers(event.flags), snapshot: snapshot,
+                                     now: MediaKeyTap.now) { key, steps in
+            // The whole transaction is timed: reads, writes and readback.
+            let start = MediaKeyTap.now
+            let result = keys.press(key, steps: steps, snapshot: snapshot, now: start)
+            return KeyTransaction(result, duration: MediaKeyTap.now - start)
+        }
+        tap.publish(decider.ownership)
+        guard case .consumed(let hud) = outcome else {
+            if press.key.control == .brightness { tap.brightnessPasses?.record(MediaKeyTap.now) }
+            return false
+        }
+        if let hud, let showHUD = tap.showHUD {
             DispatchQueue.main.async { MainActor.assumeIsolated { showHUD(hud) } }
         }
         return true
@@ -140,42 +217,59 @@ private final class TapSession: @unchecked Sendable {
         return modifiers
     }
 
+    /// Runs `block` on the tap's thread, after any callback in progress.
+    private func perform(_ block: @escaping () -> Void) {
+        guard let loop else { return }
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, block)
+        CFRunLoopWakeUp(loop)
+    }
+
     /// The window server disabled the tap: a callback took too long (a stalled driver), or
-    /// secure input is on. Keys go to macOS while it is off; turn it back on once, a second
-    /// later, unless the session ended or the permission is gone.
+    /// secure input is on. Keys go to macOS while it is off. A second later, on the tap's thread,
+    /// Lilt turns it back on and starts a new generation of every control, unless the session is
+    /// stopping or the permission is gone.
     private func scheduleReenable() {
         lock.lock()
-        let schedule = !ended && !reenablePending
+        let schedule = !isStopping && !reenablePending
         if schedule { reenablePending = true }
         lock.unlock()
         guard schedule else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + MediaKeyTap.reenableDelay) { [self] in
-            lock.lock()
-            reenablePending = false
-            let live = !ended
-            lock.unlock()
-            guard live, let port else { return }
-            if AXIsProcessTrusted() {
-                CGEvent.tapEnable(tap: port, enable: true)
-            } else if let onLost {
-                DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } }
+            perform { [self] in
+                lock.lock()
+                reenablePending = false
+                let live = !isStopping
+                lock.unlock()
+                guard live, let port else { return }
+                if AXIsProcessTrusted() {
+                    decider.restartAll(now: MediaKeyTap.now)
+                    tap.publish(decider.ownership)
+                    CGEvent.tapEnable(tap: port, enable: true)
+                } else if let onLost = tap.onLost {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { onLost() } }
+                }
             }
         }
     }
 
-    /// Called on the main thread. A callback already running on the tap's thread finishes first
-    /// and answers its key; nothing else is pending.
-    func end() {
+    /// Called on the main thread. The teardown runs on the tap's own run loop, after any
+    /// callback in progress: it disables and invalidates the tap, removes its source, stops the
+    /// run loop and tells main.
+    func beginStopping(_ ended: @escaping @MainActor () -> Void) {
         lock.lock()
-        ended = true
+        isStopping = true
         lock.unlock()
-        if let port {
-            CGEvent.tapEnable(tap: port, enable: false)
-            CFMachPortInvalidate(port)
-        }
-        if let loop {
-            if let source { CFRunLoopRemoveSource(loop, source, .commonModes) }
-            CFRunLoopStop(loop)
+        perform { [self] in
+            if let port {
+                CGEvent.tapEnable(tap: port, enable: false)
+                CFMachPortInvalidate(port)
+            }
+            if let loop {
+                if let source { CFRunLoopRemoveSource(loop, source, .commonModes) }
+                CFRunLoopStop(loop)
+            }
+            finished.signal()
+            DispatchQueue.main.async { MainActor.assumeIsolated { ended() } }
         }
     }
 }
@@ -186,7 +280,7 @@ private final class TapSession: @unchecked Sendable {
 /// macOS to prompt once, when the setting is turned on, and points to System Settings.
 @MainActor @Observable
 final class SystemHUDReplacement {
-    enum Status: Equatable {
+    enum Status: String, Equatable {
         case off
         case needsAccessibility
         case active

@@ -79,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }
             debug.mediaHelper = { [weak self] in self?.nowPlaying.reportingHelper }
+            debug.hudReplacement = { [weak self] in
+                guard let self else { return (status: "off", owners: nil) }
+                return (status: self.hudReplacement.status.rawValue, owners: self.hudReplacement.tap.keyOwners())
+            }
             controller.onEvent = { [weak debug] event in debug?.record(event) }
             self.debug = debug
             debug.writeState()
@@ -124,33 +128,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragWatcher.start()
     }
 
-    /// The opt-in key tap. While it runs, volume and brightness keys change the levels here and
-    /// only Lilt's HUD appears. A key Lilt cannot answer visibly (its HUD switch off, island open
-    /// or hidden, no adjustable output, no built-in display, a system shortcut) goes to the
-    /// system, and so does one whose change fails.
+    /// The opt-in key tap. While it runs, volume and brightness keys change the levels on the tap's
+    /// thread and only Lilt's HUD appears, in the closed island or the open island's header. A key
+    /// of a control that is macOS's (its HUD switch off, the island hidden, no adjustable output
+    /// or built-in display, macOS had it within the last second, or a latch) goes to the system,
+    /// and so does a system shortcut or a press of which nothing could be submitted.
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
-        // What the tap may take, as the main thread knows it, so the tap's thread never asks the island.
-        tap.updateEligibility {
+        tap.brightnessPasses = brightness.keyPasses
+        // What the tap's thread needs, as the main thread knows it, so it never asks the island
+        // or looks up the output device. Switching a HUD off stops its source, which then reports
+        // no output or display, so those keys are macOS's.
+        tap.updateSnapshot {
             $0.hudVisible = controller.model.showsHUD
-            $0.volume = volume.controls.volume
-            $0.mute = volume.controls.mute
-            $0.brightness = brightness.isAvailable
+            $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
+            $0.brightnessDisplay = brightness.keyDisplay
         }
         controller.onModelChange = { model in
             let visible = model.showsHUD
-            tap.updateEligibility { if $0.hudVisible != visible { $0.hudVisible = visible } }
+            tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
         }
-        volume.onControlsChange = { controls in
-            tap.updateEligibility {
-                $0.volume = controls.volume
-                $0.mute = controls.mute
-            }
-        }
-        brightness.onAvailabilityChange = { available in tap.updateEligibility { $0.brightness = available } }
-        // Device work runs on the tap's thread, inside its callback; HUDs come back here in order.
-        let keys = LevelKeys()
-        tap.apply = { key, steps in keys.press(key, steps: steps) }
+        volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
+        brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
+        // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
         tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
         hudReplacement.setWanted(wantsHUDReplacement)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
