@@ -48,8 +48,9 @@ final class ScenarioRunner {
         self.defaultOwner = defaultOwner
     }
 
-    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
-    /// while the button is already down, or a button still down at the end. Checked before any
+    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
+    /// pid that is not positive, a press while the button is already down, or a button still
+    /// down at the end. Checked before any
     /// input, so a refused press never leaves the button held.
     static func problems(in scenario: Scenario) -> [String] {
         var problems: [String] = []
@@ -70,7 +71,9 @@ final class ScenarioRunner {
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
-            case "move", "glide", "shell", "notify", "mark", "end":
+            case "notify":
+                if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
+            case "move", "glide", "shell", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")

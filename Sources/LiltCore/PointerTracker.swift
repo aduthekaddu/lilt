@@ -13,8 +13,8 @@ public struct PointerTracker: Equatable, Sendable {
     public private(set) var intent: HoverIntent
     /// The current tracking area's id.
     public private(set) var area: UInt64 = 0
-    /// When the pointer was last measured directly. Movement callbacks queued before then
-    /// describe positions the measurement already superseded, so they are dropped.
+    /// When the pointer was last measured directly. Enter, exit and movement callbacks queued
+    /// before then describe states the measurement already superseded, so they are dropped.
     public private(set) var reconciledAt: TimeInterval = -.infinity
 
     public init(restDuration: TimeInterval) {
@@ -46,16 +46,18 @@ public struct PointerTracker: Equatable, Sendable {
         return reducer == .inside ? .pointerExited : nil
     }
 
+    // Enter, exit and movement callbacks stamped before the last reconciliation were queued
+    // before it measured the pointer, so they are dropped rather than undo it.
     public mutating func entered(area id: UInt64, x: Double, y: Double, at time: TimeInterval) -> IslandEvent? {
-        guard id == area else { return nil }
+        guard id == area, time >= reconciledAt else { return nil }
         // A rebuilt area re-sends "entered" while the pointer never left; restarting the
         // intent then would lose the movement seen so far.
         if !intent.isTracking { intent.enter(x: x, y: y, at: time) }
         return .pointerEntered
     }
 
-    public mutating func exited(area id: UInt64) -> IslandEvent? {
-        guard id == area else { return nil }
+    public mutating func exited(area id: UInt64, at time: TimeInterval) -> IslandEvent? {
+        guard id == area, time >= reconciledAt else { return nil }
         intent.exit()
         return .pointerExited
     }

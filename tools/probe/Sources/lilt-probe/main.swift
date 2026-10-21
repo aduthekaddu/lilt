@@ -25,7 +25,8 @@ func usage() -> Never {
     that process only, as `notify --pid` does: the userInfo carries "pid", and Lilt and the
     test player ignore notifications naming another process.
     `launch` opens a new instance through Launch Services, waits for it to finish launching,
-    and prints its process id; it exits 1 with the error if the launch fails.
+    and prints its process id; it exits 1 with the error if the launch fails. An instance that
+    exists but is not ready (or is reported late) is terminated first; the error names its pid.
     `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
     """)
     exit(2)

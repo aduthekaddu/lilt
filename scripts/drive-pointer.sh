@@ -6,6 +6,9 @@
 # and the test player with `lilt-probe launch`, addresses every command to their pids, and quits
 # only what it started (by pid), so the machine is left as it was found, with no Lilt running.
 # A run whose checks passed but whose processes could not be quit reports CLEANUP FAILED, exit 1.
+# A base build hears every command whatever its pid, so before each one the drive checks that
+# the only Lilt running is its own; a Lilt started in the instant between that check and the
+# command could still hear it. An interrupt (INT, TERM, HUP) still cleans up, then exits 128+signal.
 # usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>" >&2; exit 2; }
@@ -25,14 +28,28 @@ lilt_pid=
 player_pid=
 created=
 cleanup_failed=0
+cleaned=0
+cleaning=0
 
 # Only to detect other instances; the run's own pids come from `lilt-probe launch`.
 lilt_pids() { pgrep -x Lilt; }
 player_pids() { pgrep -f LiltTestPlayer.app/Contents/MacOS; }
 alive() { kill -0 "$1" 2> /dev/null; }
 
-# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched.
-lilt() { "$cli" --pid "$lilt_pid" "$@"; }
+# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched. A base build
+# ignores the pid, so the command goes out only while the one running Lilt is the run's own;
+# otherwise nothing is sent and the run stops (during cleanup, the command is just skipped).
+lilt() {
+    running=$(lilt_pids | tr '\n' ' ' | sed 's/ $//')
+    if [ "$running" != "$lilt_pid" ]; then
+        [ "$cleaning" = 1 ] && return 1
+        if [ -z "$running" ]; then
+            finish "stopped: the run's Lilt (pid $lilt_pid) is no longer running" 3
+        fi
+        finish "stopped: another Lilt started during the run (running: $running; the run's: $lilt_pid)" 3
+    fi
+    "$cli" --pid "$lilt_pid" "$@"
+}
 
 # stop <pid> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Needing SIGKILL, or a
 # process that survives it, fails the run.
@@ -52,6 +69,11 @@ stop() {
 # A base build ignores the pid in a command, so commands go out only while the one running
 # Lilt is the one this run started.
 cleanup() {
+    [ "$cleaned" = 1 ] && return 0
+    cleaned=1
+    cleaning=1
+    # Cleanup runs to the end once started; a second signal must not cut it short.
+    trap '' INT TERM HUP
     [ -n "$player_pid" ] && stop "$player_pid" "the test player"
     if [ -n "$lilt_pid" ]; then
         if [ "$(lilt_pids)" = "$lilt_pid" ]; then
@@ -82,6 +104,14 @@ $1"
     write_status "$1"
     exit "$2"
 }
+
+# interrupted <exit status>: a signal arrived; clean up as usual and say so.
+interrupted() {
+    finish "interrupted" "$1"
+}
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+trap 'interrupted 129' HUP
 
 # refuse <reason>: nothing was started, so nothing is sent, signalled or cleaned up.
 refuse() {

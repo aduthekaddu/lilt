@@ -198,7 +198,7 @@ final class IslandHostView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         guard let id = areaID(of: event) else { return }
-        deliver(tracker.exited(area: id))
+        deliver(tracker.exited(area: id, at: event.timestamp))
     }
 
     override func mouseMoved(with event: NSEvent) {

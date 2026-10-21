@@ -54,7 +54,7 @@ private struct HoverRig {
     }
 
     mutating func exit() {
-        deliver(tracker.exited(area: area))
+        deliver(tracker.exited(area: area, at: time))
     }
 
     /// The island's rectangle changed and the host replaced the tracking area; the pointer
@@ -481,7 +481,7 @@ struct TrackingAreaTests {
         p.replaceArea(pointerInside: true)
         #expect(p.model.pointer == .inside)
         // The old area's exit arrives after the new one is installed.
-        #expect(p.tracker.exited(area: old) == nil)
+        #expect(p.tracker.exited(area: old, at: p.time) == nil)
         #expect(p.tracker.entered(area: old, x: 0, y: 0, at: p.time) == nil)
         #expect(p.model.pointer == .inside)
         p.exit()
@@ -540,6 +540,42 @@ struct TrackingAreaTests {
         #expect(tracker.reconciledAt == 10)
         #expect(tracker.moved(x: 11, y: 0, at: 9.5) == nil)
         #expect(tracker.deadline == nil)
+    }
+
+    @Test func aStaleEnterQueuedBeforeAReconcileIsDropped() {
+        var p = HoverRig()
+        p.time = 10
+        p.enter()
+        // The island shrank away; reconciling measured the pointer outside at t = 10.5.
+        p.time = 10.5
+        p.replaceArea(pointerInside: false)
+        #expect(p.model.pointer == .outside)
+        // AppKit then delivers an enter for the new area that it stamped at t = 10.4.
+        #expect(p.tracker.entered(area: p.area, x: 0, y: 0, at: 10.4) == nil)
+        #expect(!p.tracker.intent.isTracking)
+        #expect(p.model.pointer == .outside)
+    }
+
+    @Test func anEnterStampedAfterAReconcileCounts() {
+        var p = HoverRig()
+        p.time = 10
+        p.replaceArea(pointerInside: false)
+        let event = p.tracker.entered(area: p.area, x: 0, y: 0, at: 10.1)
+        #expect(event == .pointerEntered)
+        p.deliver(event)
+        #expect(p.model.pointer == .inside)
+        #expect(p.tracker.intent.isTracking)
+    }
+
+    @Test func aStaleExitQueuedBeforeAReconcileIsDropped() {
+        var p = HoverRig()
+        p.time = 10
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.pointer == .inside)
+        #expect(p.tracker.exited(area: p.area, at: 9.9) == nil)
+        #expect(p.tracker.intent.isTracking)
+        // An exit after the boundary still counts.
+        #expect(p.tracker.exited(area: p.area, at: 10.2) == .pointerExited)
     }
 
     @Test func reconcilingAgreesWithTheReducerSendsNothing() {

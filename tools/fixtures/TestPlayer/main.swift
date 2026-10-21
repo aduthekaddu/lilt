@@ -115,11 +115,25 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         publish()
     }
 
+    /// The same rule as `CommandAddress` in LiltCore (this fixture builds on its own): a
+    /// positive whole number that fits pid_t, as a number or a string; anything else names nobody.
+    static func processID(_ value: Any) -> Int32? {
+        switch value {
+        case let text as String:
+            guard let pid = Int32(text.trimmingCharacters(in: .whitespaces)), pid > 0 else { return nil }
+            return pid
+        case let number as NSNumber:
+            let pid = number.int64Value
+            return Double(pid) == number.doubleValue && pid > 0 && pid <= Int64(Int32.max) ? Int32(pid) : nil
+        default:
+            return nil
+        }
+    }
+
     @objc func command(_ note: Notification) {
         // A command naming another process (`lilt-probe notify --pid`) is not for this player.
         if let target = note.userInfo?["pid"] {
-            let pid = (target as? NSNumber)?.int32Value ?? (target as? String).flatMap { Int32($0) }
-            guard pid == ProcessInfo.processInfo.processIdentifier else { return }
+            guard Self.processID(target) == ProcessInfo.processInfo.processIdentifier else { return }
         }
         switch note.object as? String {
         case "play": play()
