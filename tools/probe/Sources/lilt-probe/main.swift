@@ -16,10 +16,15 @@ func usage() -> Never {
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
-    `dragto` continues a held drag to x, y or to the element with `label` in `labelPid`'s windows.
+    `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
+    windows (an AXButton if any match; two or more equal matches stop the scenario).
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
     accessibility hit test puts it in its owner's window (the step's "owner", else --owner or
-    --owner-pid) and Mission Control is closed. Otherwise the scenario stops there and the
+    --owner-pid) and Mission Control is closed. An `up` that ends a drag is a drop and gets the
+    same check at the release point, against a pid only: the step's "ownerPid", else
+    --owner-pid; a scenario with a drop that names neither is malformed.
+    When a check fails, or the scenario stops while a drag is held, the drag is cancelled
+    (Escape, then the button is released where the cursor is), so nothing is dropped; the
     command exits with status 3. A malformed scenario exits with status 2 before any input.
     Shell steps are not checked and must not post input.
     `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
@@ -84,16 +89,18 @@ case "scenario":
     guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let scenario = try JSONDecoder().decode(Scenario.self, from: data)
-    let problems = ScenarioRunner.problems(in: scenario)
-    guard problems.isEmpty else {
-        FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
-        exit(2)
-    }
     var owner: Owner?
+    var ownerPid: pid_t?
     if let name = value(after: "--owner", in: args) { owner = .name(name) }
     if let text = value(after: "--owner-pid", in: args) {
         guard let pid = pid_t(text) else { usage() }
         owner = .pid(pid)
+        ownerPid = pid
+    }
+    let problems = ScenarioRunner.problems(in: scenario, defaultOwnerPid: ownerPid)
+    guard problems.isEmpty else {
+        FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
+        exit(2)
     }
     let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: owner)
     let done = DispatchSemaphore(value: 0)
@@ -107,7 +114,7 @@ case "scenario":
     }
     if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
     if let aborted = runner.aborted {
-        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press: \(aborted)\n".data(using: .utf8)!)
+        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press or drop: \(aborted)\n".data(using: .utf8)!)
         exit(3)
     }
     print("scenario \(scenario.name) written to \(out)")

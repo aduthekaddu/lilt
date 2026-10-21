@@ -43,6 +43,17 @@ enum Input {
         buttonHeld = false
     }
 
+    /// Ends a held drag without dropping: Escape makes the system cancel the drag session (the
+    /// item snaps back to its source), then the button is released where the cursor is.
+    static func cancelDrag() {
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
+            usleep(30_000)
+        }
+        usleep(200_000)
+        mouseUp(at: cursor)
+    }
+
     static func click(at point: CGPoint, right: Bool = false) {
         if right {
             CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point, mouseButton: .right)?.post(tap: .cghidEventTap)

@@ -80,9 +80,12 @@ private struct TrayTile: View {
             }
             .font(.system(size: 19, weight: .semibold))
             .frame(height: 24)
-            Text(action.title)
+            Text(failure ?? action.title)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(targeted ? LiltStyle.primary : LiltStyle.secondary)
+                .foregroundStyle(failure != nil ? LiltStyle.warning : (targeted ? LiltStyle.primary : LiltStyle.secondary))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 4)
         }
         .foregroundStyle(LiltStyle.primary)
         .frame(maxWidth: .infinity)
@@ -94,8 +97,15 @@ private struct TrayTile: View {
         .contentShape(shape)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in drop(providers) }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(action.title))
+        .accessibilityValue(Text(failure ?? ""))
         .accessibilityHint(Text("Drop files here"))
+    }
+
+    private var failure: String? {
+        if case .failed(let reason) = status { return reason }
+        return nil
     }
 }
 

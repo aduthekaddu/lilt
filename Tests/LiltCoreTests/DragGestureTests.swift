@@ -80,6 +80,20 @@ struct ShakeTests {
         #expect(reported == 1)
     }
 
+    @Test func oldTurningPointsExpireAgainstTheCurrentTime() {
+        // Three quick legs, a long pause, then one more leg: the reversals are 0.2 s apart,
+        // but all of them are 4.7 s or more before the sample that would complete the shake.
+        let points: [(Double, Double)] = [(0, 0), (0.1, 60), (0.2, 0), (0.3, 60), (5, 0)]
+        var detector = ShakeDetector(sensitivity: .medium)
+        let early = points.map { detector.add(DragSample(time: 1_000 + $0.0, x: $0.1, y: 400)) }
+        #expect(!early.contains(true))
+        #expect(!detector.hasShaken)
+        // A real shake after the pause is still recognised.
+        let later = drag(for: 0.6, start: 1_005.01) { t in (zigzag(t, amplitude: 60, leg: 0.1), 400) }
+        let reported = later.filter { detector.add($0) }.count
+        #expect(reported == 1)
+    }
+
     @Test func sensitivityScalesLegLengthAndReversals() {
         #expect(ShakeSensitivity.low.legLength > ShakeSensitivity.medium.legLength)
         #expect(ShakeSensitivity.medium.legLength > ShakeSensitivity.high.legLength)

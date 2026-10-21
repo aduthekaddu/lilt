@@ -36,7 +36,7 @@ public enum ShakeSensitivity: String, Sendable, CaseIterable, Codable {
 }
 
 /// Recognises a shake during one drag: enough direction reversals on the dominant axis inside
-/// a short window, every leg long enough. Reports at most once; make a new one for each drag.
+/// the last `window` seconds, every leg long enough. Reports at most once; make a new one for each drag.
 public struct ShakeDetector: Sendable {
     public static let window: TimeInterval = 0.5
 
@@ -64,12 +64,16 @@ public struct ShakeDetector: Sendable {
         }
         let xReversed = x.add(sample.x, at: sample.time)
         let yReversed = y.add(sample.y, at: sample.time)
+        // Turning points are measured against now, not against each other, so old movement
+        // plus one new leg is not a shake.
+        x.expire(before: sample.time - Self.window)
+        y.expire(before: sample.time - Self.window)
         // Reversals count only on the axis that carries most of the movement since the first of them.
-        if xReversed, let since = x.shakeStart(needing: sensitivity.reversals, within: Self.window) {
+        if xReversed, let since = x.shakeStart(needing: sensitivity.reversals) {
             let moved = travel(since: since)
             hasShaken = moved.x >= moved.y
         }
-        if !hasShaken, yReversed, let since = y.shakeStart(needing: sensitivity.reversals, within: Self.window) {
+        if !hasShaken, yReversed, let since = y.shakeStart(needing: sensitivity.reversals) {
             let moved = travel(since: since)
             hasShaken = moved.y >= moved.x
         }
@@ -134,10 +138,14 @@ struct AxisLegs: Sendable {
         return true
     }
 
-    /// The time of the first of the latest `count` reversals, if they all fall inside `window`.
-    func shakeStart(needing count: Int, within window: TimeInterval) -> TimeInterval? {
-        guard count > 0, reversals.count >= count, let last = reversals.last else { return nil }
-        let first = reversals[reversals.count - count]
-        return last - first <= window ? first : nil
+    /// Forgets turning points earlier than `time`.
+    mutating func expire(before time: TimeInterval) {
+        reversals.removeAll { $0 < time }
+    }
+
+    /// The time of the first of the latest `count` reversals, if there are that many.
+    func shakeStart(needing count: Int) -> TimeInterval? {
+        guard count > 0, reversals.count >= count else { return nil }
+        return reversals[reversals.count - count]
     }
 }

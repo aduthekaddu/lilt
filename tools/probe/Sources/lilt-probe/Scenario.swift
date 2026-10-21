@@ -14,6 +14,7 @@ struct Step: Codable {
     var command: String?
     var note: String?
     /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
+    /// An `up` that ends a drag is a drop and accepts only a pid: `ownerPid`, else `--owner-pid`.
     var owner: String?
     var ownerPid: Int32?
     /// For `dragto`: an accessibility label to aim at, looked up in `labelPid`'s windows when the
@@ -40,10 +41,10 @@ final class ScenarioRunner {
     let outDir: URL
     /// Owner for press steps that do not name one.
     let defaultOwner: Owner?
-    /// Set when the guard stopped the scenario before a press.
+    /// Set when the guard stopped the scenario before a press or a drop.
     private(set) var aborted: String?
-    /// Where the current drag pressed the button, to carry it back if the scenario stops early.
-    private var dragOrigin: CGPoint?
+    /// True while the button is held by a `drag` step, so releasing it drops whatever is dragged.
+    private var dragging = false
     private var events: [String] = ["t,action,detail"]
 
     init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
@@ -52,12 +53,18 @@ final class ScenarioRunner {
         self.defaultOwner = defaultOwner
     }
 
+    private var defaultOwnerPid: pid_t? {
+        if case .pid(let pid) = defaultOwner { return pid }
+        return nil
+    }
+
     /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
-    /// while the button is already down, or a button still down at the end. Checked before any
-    /// input, so a refused press never leaves the button held.
-    static func problems(in scenario: Scenario) -> [String] {
+    /// while the button is already down, a drop without an owner pid, or a button still down at
+    /// the end. Checked before any input, so a refused step never leaves the button held.
+    static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil) -> [String] {
         var problems: [String] = []
         var buttonDown = false
+        var dragging = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
             switch step.action {
             case "click", "rightclick", "down", "drag":
@@ -69,10 +76,16 @@ final class ScenarioRunner {
                     }
                 }
                 if step.action == "down" || step.action == "drag" { buttonDown = true }
+                if step.action == "drag" { dragging = true }
             case "up":
+                if dragging, step.ownerPid == nil, defaultOwnerPid == nil {
+                    problems.append("step \(i): an up that ends a drag is a drop and needs ownerPid or --owner-pid")
+                }
                 buttonDown = false
+                dragging = false
             case "dragto":
-                if !buttonDown { problems.append("step \(i): dragto needs a drag in progress") }
+                // Only a `drag` step starts one, so the up that ends it is checked as a drop.
+                if !dragging { problems.append("step \(i): dragto needs a drag in progress") }
                 if step.label == nil, step.x == nil || step.y == nil { problems.append("step \(i): dragto needs a label or x and y") }
                 if step.label != nil, step.labelPid == nil { problems.append("step \(i): dragto with a label needs labelPid") }
             case "key", "swipe":
@@ -112,12 +125,16 @@ final class ScenarioRunner {
             events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
             if step.action == "end" { break }
         }
-        // Validation keeps refusals outside a press, but never leave the button held on any exit.
-        // A drag that stopped early goes back to where it started first, so the file lands back
-        // on its source instead of on whatever happens to be under the pointer.
+        // Never leave the button held on any exit. A drag that stops early, or whose drop was
+        // refused, is cancelled rather than dropped wherever the pointer happens to be.
         if Input.buttonHeld {
-            if let dragOrigin { Input.glide(to: dragOrigin, duration: 0.4, dragging: true) }
-            Input.mouseUp(at: Input.cursor)
+            if dragging {
+                Input.cancelDrag()
+                dragging = false
+                events.append(String(format: "%.5f,cancel,escape then release at %@", Clock.now() - start, "\(Input.cursor)"))
+            } else {
+                Input.mouseUp(at: Input.cursor)
+            }
         }
         await recorder?.stop()
         let text = events.joined(separator: "\n") + "\n"
@@ -166,8 +183,22 @@ final class ScenarioRunner {
             Input.mouseDown(at: target)
             return "\(target)"
         case "up":
-            Input.mouseUp(at: point(step))
-            return "\(point(step))"
+            let target = point(step)
+            guard dragging else {
+                Input.mouseUp(at: target)
+                return "\(target)"
+            }
+            // Releasing a drag drops it, so the release point gets the same check as a press,
+            // and only a pid will do as its owner.
+            guard let pid = step.ownerPid ?? defaultOwnerPid else {
+                throw PressRefused(reason: "a drop needs ownerPid or --owner-pid")
+            }
+            if let reason = PressGuard.refusal(at: target, owner: .pid(pid)) {
+                throw PressRefused(reason: "drop refused: \(reason)")
+            }
+            Input.mouseUp(at: target)
+            dragging = false
+            return "drop at \(target) on pid \(pid)"
         case "drag":
             // The path was validated before the scenario started: two or more [x, y] points.
             let pts = (step.path ?? []).map { CGPoint(x: $0[0], y: $0[1]) }
@@ -176,7 +207,7 @@ final class ScenarioRunner {
             usleep(30_000)
             try check(first, step)
             Input.mouseDown(at: first)
-            dragOrigin = first
+            dragging = true
             usleep(60_000)
             let segment = (step.duration ?? 0.6) / Double(max(1, pts.count - 1))
             for p in pts.dropFirst() { Input.glide(to: p, duration: segment, dragging: true) }
@@ -184,9 +215,10 @@ final class ScenarioRunner {
         case "dragto":
             let target: CGPoint
             if let label = step.label, let pid = step.labelPid {
-                let matches = AXFind.elements(pid: pid, matching: label)
-                guard let hit = matches.first(where: { $0.role == "AXButton" }) ?? matches.first else {
-                    throw PressRefused(reason: "no element labelled '\(label)' in pid \(pid)")
+                let hit: AXFind.Element
+                switch AXFind.single(pid: pid, matching: label) {
+                case .success(let element): hit = element
+                case .failure(let problem): throw PressRefused(reason: problem.reason)
                 }
                 target = CGPoint(x: hit.frame.midX, y: hit.frame.midY)
             } else {
