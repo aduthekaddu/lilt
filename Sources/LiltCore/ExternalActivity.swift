@@ -66,14 +66,28 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         return ActivityID("ext:\(clientName)/\(id)")
     }
 
+    /// The most UTF-8 bytes a serialized request may have. A request is checked against it
+    /// where it is written (`encoded()`) and where it is read (`decode(_:)`), so the sender
+    /// refuses exactly what the receiver would drop.
+    public static let maximumPayloadBytes = 4096
+
+    private static func check(payload text: String) throws {
+        guard text.utf8.count <= maximumPayloadBytes else {
+            throw ValidationError.invalid(field: "payload",
+                                          reason: "larger than \(maximumPayloadBytes) bytes when encoded; shorten the title or subtitle")
+        }
+    }
+
     public func encoded() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(self), as: UTF8.self)
+        let text = String(decoding: try encoder.encode(self), as: UTF8.self)
+        try Self.check(payload: text)
+        return text
     }
 
     public static func decode(_ text: String) throws -> ExternalActivityRequest {
-        guard text.utf8.count <= 4096 else { throw ValidationError.invalid(field: "payload", reason: "larger than 4 KB") }
+        try check(payload: text)
         return try JSONDecoder().decode(ExternalActivityRequest.self, from: Data(text.utf8))
     }
 
