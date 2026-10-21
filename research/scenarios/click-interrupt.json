@@ -1,0 +1,9 @@
+{"name":"click-interrupt","capture":{"rect":[235,0,1000,430],"fps":60,"scale":1,"saveEvery":0,"threshold":10},
+ "steps":[
+  {"at":0.0,"action":"move","x":735,"y":14},
+  {"at":0.10,"action":"click","x":735,"y":14},
+  {"at":0.22,"action":"click","x":735,"y":14},
+  {"at":0.90,"action":"click","x":735,"y":14},
+  {"at":0.98,"action":"click","x":735,"y":14},
+  {"at":1.8,"action":"glide","x":735,"y":620,"duration":0.15},
+  {"at":2.6,"action":"end"}]}

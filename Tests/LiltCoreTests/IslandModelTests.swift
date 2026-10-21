@@ -1,0 +1,615 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+private func activity(_ id: String, _ priority: ActivityPriority = .active, startedAt: Date = t0,
+                      expiresAt: Date? = nil) -> Activity {
+    Activity(id: ActivityID(id), source: "test", priority: priority,
+             content: .generic(GenericContent(title: id, symbol: "star")), startedAt: startedAt, expiresAt: expiresAt)
+}
+
+/// Drives a model and keeps the latest token per slot, the way the app's controller does.
+private struct Harness {
+    var model = IslandModel()
+    var pending: [TimerSlot: TimerToken] = [:]
+    var effects: [IslandEffect] = []
+    var now = t0
+
+    mutating func send(_ event: IslandEvent) {
+        let produced = model.reduce(event, now: now)
+        effects += produced
+        for effect in produced {
+            switch effect {
+            case .schedule(let token, _): pending[token.slot] = token
+            case .cancel(let slot): pending[slot] = nil
+            default: break
+            }
+        }
+    }
+
+    /// Fires the token currently held for `slot`.
+    mutating func fire(_ slot: TimerSlot) {
+        guard let token = pending.removeValue(forKey: slot) else {
+            Issue.record("no pending timer for \(slot)")
+            return
+        }
+        send(.timerFired(token))
+    }
+}
+
+@Suite("Hover and click")
+struct HoverAndClickTests {
+    @Test func enteringOnlyAcknowledgesAndRestingOpens() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        #expect(h.model.presentation == .dormant)
+        #expect(h.model.isBreathing)
+        #expect(h.effects.isEmpty)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
+        #expect(h.effects.contains(.watchOutsideClicks(true)))
+        #expect(h.effects.contains(.haptic(.expand)))
+    }
+
+    @Test func aRestReportedAfterLeavingIsIgnored() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerExited)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .collapsed)
+        #expect(!h.model.isBreathing)
+    }
+
+    @Test func defaultHoverDelayIsDeliberate() {
+        #expect(IslandBehavior().hoverDelay == 0.35)
+        #expect(IslandBehavior.hoverDelayRange == 0.15...1.0)
+    }
+
+    @Test func briefExitDoesNotCollapse() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pointerExited)
+        let collapse = h.pending[.collapse]!
+        h.send(.pointerEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func leavingCollapsesAfterDelay() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pointerExited)
+        h.fire(.collapse)
+        #expect(h.model.expansion == .collapsed)
+        #expect(h.effects.last == .watchOutsideClicks(false))
+    }
+
+    @Test func clickTogglesAndRestingCannotReopenUntilThePointerLeaves() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        h.send(.clicked)
+        #expect(h.model.expansion == .collapsed)
+        // The pointer never left, so nothing should reopen it on its own.
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .collapsed)
+        h.send(.pointerExited)
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
+    }
+
+    @Test func repeatedPointerEventsAreIgnored() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.clicked)
+        #expect(h.model.expansion == .collapsed)
+        // A rebuilt tracking area reports "entered" again while the pointer never left.
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .collapsed)
+        h.send(.pointerExited)
+        let effects = h.model.reduce(.pointerExited, now: h.now)
+        #expect(effects.isEmpty)
+    }
+
+    @Test func hoverExpansionCanBeTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(expandOnHover: false)))
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        #expect(!h.model.isExpanded)
+        #expect(h.model.isBreathing)
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func outsideClickAndEscapeCollapse() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.clickedOutside)
+        #expect(!h.model.isExpanded)
+        h.send(.command(.toggle))
+        h.send(.escape)
+        #expect(!h.model.isExpanded)
+    }
+}
+
+@Suite("Activities, peeks and HUDs")
+struct ActivityFlowTests {
+    @Test func compactShowsHighestPriorityThenNewest() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("timer", .active, startedAt: t0.addingTimeInterval(5)), alert: false))
+        h.send(.upsert(activity("battery", .ambient, startedAt: t0.addingTimeInterval(9)), alert: false))
+        guard case .compact(let primary, let secondary) = h.model.presentation else {
+            Issue.record("expected compact")
+            return
+        }
+        #expect(primary.id == "timer")
+        #expect(secondary?.id == "music")
+    }
+
+    @Test func updatesKeepTheirPlace() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("timer", .active, startedAt: t0.addingTimeInterval(5)), alert: false))
+        // A later update to music carries a newer start time; the store must keep the original.
+        h.send(.upsert(activity("music", .active, startedAt: t0.addingTimeInterval(60)), alert: false))
+        #expect(h.model.activities.primary?.id == "timer")
+    }
+
+    @Test func alertPeeksThenSettlesToCompact() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: true))
+        #expect(h.model.presentation.kind == .peek)
+        h.fire(.peek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
+    @Test func expandingDuringPeekOpensThatActivity() {
+        var h = Harness()
+        h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
+        h.send(.upsert(activity("download", .ambient, startedAt: t0.addingTimeInterval(1)), alert: true))
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .activity("download"), origin: .click))
+        #expect(h.model.peek == nil)
+        #expect(h.pending[.peek] == nil)
+    }
+
+    @Test func noPeekWhileExpanded() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.upsert(activity("music"), alert: true))
+        #expect(h.model.peek == nil)
+        #expect(h.model.presentation.kind == .expanded)
+    }
+
+    /// What a timer pill on the home page sends: the timer, then its page.
+    @Test func aTimerStartedFromHomeShowsItsPage() {
+        var h = Harness()
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        let timer = Activity(id: "timer.1", source: "timer", priority: .active,
+                             content: .timer(TimerContent(label: "5 min", duration: 300, endsAt: t0.addingTimeInterval(300))),
+                             startedAt: t0)
+        h.send(.upsert(timer, alert: true))
+        h.send(.selectPage(.activity("timer.1")))
+        #expect(h.model.expansion == .expanded(page: .activity("timer.1"), origin: .click))
+        #expect(h.model.peek == nil)
+        guard case .expanded(page: .activity, activity: let shown?) = h.model.presentation else {
+            Issue.record("expected the timer's page")
+            return
+        }
+        #expect(shown.id == "timer.1")
+    }
+
+    @Test func hudExtendsWithEachChange() {
+        var h = Harness()
+        h.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        let first = h.pending[.hud]!
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        h.send(.timerFired(first))
+        #expect(h.model.presentation == .hud(HUDState(kind: .volume, level: 0.5)))
+        h.fire(.hud)
+        #expect(h.model.presentation == .dormant)
+    }
+
+    @Test func hudAtTheEdgePlaysAHaptic() {
+        var h = Harness()
+        h.send(.hud(HUDState(kind: .volume, level: 1)))
+        #expect(h.effects.contains(.haptic(.levelEdge)))
+    }
+
+    @Test func expiringActivitiesRemoveThemselves() {
+        var h = Harness()
+        h.send(.upsert(activity("toast", expiresAt: t0.addingTimeInterval(3)), alert: false))
+        #expect(h.effects.contains(.schedule(TimerToken(slot: .expiry("toast"), serial: 1), after: 3)))
+        h.fire(.expiry("toast"))
+        #expect(h.model.activities.isEmpty)
+        #expect(h.model.presentation == .dormant)
+    }
+
+    @Test func endingTheShownPageFallsBack() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.command(.expand))
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .command))
+        h.send(.end("b"))
+        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .command))
+        h.send(.end("a"))
+        #expect(h.model.expansion == .expanded(page: .home, origin: .command))
+    }
+
+    @Test func nowPlayingPageSurvivesATrackChange() {
+        func track(_ title: String) -> Activity {
+            Activity(id: "nowplaying", source: "nowplaying", priority: .active,
+                     content: .nowPlaying(NowPlayingContent(title: title, artist: "Artist", isPlaying: true, elapsedAnchor: t0)),
+                     startedAt: t0)
+        }
+        var h = Harness()
+        h.send(.upsert(activity("timer", startedAt: t0.addingTimeInterval(5)), alert: false))
+        h.send(.upsert(track("One"), alert: true))
+        h.send(.clicked)
+        h.send(.selectPage(.activity("nowplaying")))
+        #expect(h.model.expansion == .expanded(page: .activity("nowplaying"), origin: .click))
+        // The source upserts the next track for the same id, alerting because it is new.
+        h.send(.upsert(track("Two"), alert: true))
+        #expect(h.model.expansion == .expanded(page: .activity("nowplaying"), origin: .click))
+        #expect(h.model.peek == nil)
+        guard case .nowPlaying(let content) = h.model.activities["nowplaying"]?.content else {
+            Issue.record("expected now playing content")
+            return
+        }
+        #expect(content.title == "Two")
+    }
+
+    /// `lilt state` reports pages this way, and scripts/drive-next-track.sh compares against it.
+    @Test func pageDescriptionIsTheDebugFormat() {
+        #expect(String(describing: ExpandedPage.activity("nowplaying")) == "activity(nowplaying)")
+    }
+
+    @Test func swipeUpDismissesTheVisibleHUDBeforeAHiddenPeek() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: true))
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .peek)
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .compact)
+    }
+
+    @Test func activityCountIsBounded() {
+        var h = Harness()
+        for i in 0..<(IslandModel.maximumActivities + 10) {
+            h.send(.upsert(activity("a\(i)"), alert: false))
+        }
+        #expect(h.model.activities.count == IslandModel.maximumActivities)
+        // Updates to existing activities still go through at the ceiling.
+        h.send(.upsert(activity("a0", .urgent), alert: false))
+        #expect(h.model.activities["a0"]?.priority == .urgent)
+    }
+
+    @Test func verticalSwipesOpenAndDismiss() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.swipe(.down))
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .swipe))
+        h.send(.swipe(.up))
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func horizontalSwipesDoNothing() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.swipe(.left))
+        h.send(.swipe(.right))
+        #expect(!h.model.isExpanded)
+        h.send(.command(.expand))
+        let before = h.model
+        let effects = h.model.reduce(.swipe(.left), now: h.now) + h.model.reduce(.swipe(.right), now: h.now)
+        #expect(effects.isEmpty)
+        #expect(h.model == before)
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .command))
+    }
+
+    @Test func swipesCanBeTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
+        h.send(.swipe(.down))
+        #expect(!h.model.isExpanded)
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.clicked)
+        h.send(.swipe(.up))
+        #expect(h.model.isExpanded)
+    }
+}
+
+@Suite("Suppression")
+struct SuppressionTests {
+    @Test func fullscreenHidesButKeepsHUDs() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: false))
+        h.send(.command(.expand))
+        h.send(.suppress(.fullscreen, true))
+        #expect(!h.model.isExpanded)
+        #expect(h.model.presentation == .hidden)
+        h.send(.hud(HUDState(kind: .brightness, level: 0.3)))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.suppress(.userHidden, true))
+        #expect(h.model.presentation == .hidden)
+    }
+
+    @Test func nothingExpandsWhileSuppressed() {
+        var h = Harness()
+        h.send(.suppress(.userHidden, true))
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.command(.expand))
+        h.send(.swipe(.down))
+        #expect(!h.model.isExpanded)
+        h.send(.suppress(.userHidden, false))
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+    }
+}
+
+@Suite("Event storms")
+struct EventStormTests {
+    /// Random interleavings of input, activity changes and timer firings (including stale
+    /// tokens) must never break the model's invariants.
+    @Test(arguments: [1, 7, 42, 1234, 99_991])
+    func invariantsHoldUnderRandomEvents(seed: UInt64) {
+        var rng = SplitMix64(seed: seed)
+        var model = IslandModel()
+        var issued: [TimerToken] = []
+        var now = t0
+        let ids: [ActivityID] = ["a", "b", "c"]
+        for _ in 0..<4_000 {
+            now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
+            let event: IslandEvent
+            switch rng.next() % 24 {
+            case 0: event = .pointerEntered
+            case 1: event = .pointerExited
+            case 2: event = .clicked
+            case 3: event = .clickedOutside
+            case 4: event = .swipe([.up, .down, .left, .right][Int(rng.next() % 4)])
+            case 5:
+                let id = ids[Int(rng.next() % 3)]
+                let expires: Date? = rng.next() % 3 == 0 ? now.addingTimeInterval(2) : nil
+                event = .upsert(activity(id.rawValue, ActivityPriority(rawValue: Int(rng.next() % 4))!, startedAt: now,
+                                         expiresAt: expires), alert: rng.next() % 2 == 0)
+            case 6: event = .end(ids[Int(rng.next() % 3)])
+            case 7: event = .hud(HUDState(kind: .volume, level: Double(rng.next() % 11) / 10))
+            case 8: event = .suppress(.fullscreen, rng.next() % 2 == 0)
+            case 9: event = .command([.expand, .collapse, .toggle][Int(rng.next() % 3)])
+            case 10: event = .dragEntered
+            case 11: event = .dragExited
+            case 12: event = .dropped
+            case 13: event = .dragEnded
+            case 14: event = .selectPage(.home)
+            case 15: event = .pointerRested
+            case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
+            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
+            case 18: event = .menuTracking(rng.next() % 2 == 0)
+            default:
+                guard !issued.isEmpty else { continue }
+                event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
+            }
+            for effect in model.reduce(event, now: now) {
+                if case .schedule(let token, let delay) = effect {
+                    issued.append(token)
+                    #expect(delay >= 0)
+                }
+            }
+
+            #expect(!(model.isExpanded && model.isSuppressed))
+            if let peek = model.peek {
+                #expect(model.activities[peek] != nil)
+                #expect(!model.isExpanded)
+            }
+            if case .expanded(.activity(let id), _) = model.expansion {
+                #expect(model.activities[id] != nil)
+            }
+            if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
+                #expect(model.presentation == .dormant)
+            }
+            for (slot, _) in model.timers {
+                if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
+            }
+            // A peek or HUD is held exactly while the pointer is on the closed island.
+            if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
+            if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
+            if let memory = model.lastPage { #expect(memory.page != .dropZone) }
+            if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
+            if model.isDragging {
+                #expect(model.expansion.page == .dropZone)
+                #expect(model.timers[.collapse] == nil)
+                #expect(!model.isSuppressed)
+            }
+        }
+    }
+}
+
+struct SplitMix64 {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+@Suite("Drag and drop")
+struct DragTests {
+    private func shelf(_ names: [String]) -> Activity {
+        Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                 content: .shelf(ShelfContent(items: names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) })),
+                 startedAt: t0)
+    }
+
+    @Test func dragOpensTheDropZoneAtOnce() {
+        var h = Harness()
+        h.send(.dragEntered)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+        #expect(h.model.presentation == .expanded(page: .dropZone, activity: nil))
+        #expect(h.effects.contains(.watchOutsideClicks(true)))
+    }
+
+    @Test func leavingWithoutDroppingCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.dragExited)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func dropShowsTheShelfThenCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func pointerReturningAfterADropKeepsItOpen() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        let collapse = h.pending[.collapse]!
+        h.send(.pointerEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func suppressedIslandIgnoresDrags() {
+        var h = Harness()
+        h.send(.suppress(.fullscreen, true))
+        h.send(.dragEntered)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func dragKeepsTheOpenOrigin() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.dragEntered)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .command))
+    }
+
+    @Test func dropZoneUsesTheShelfSize() {
+        let layout = IslandLayout(notch: NotchMetrics(width: 179, height: 32, hasNotch: true))
+        let zone = layout.geometry(for: .expanded(page: .dropZone, activity: nil))
+        let size = IslandLayout.expandedSize(for: .shelf, notch: layout.notch)
+        #expect(zone.width == size.width && zone.height == size.height)
+        let content = IslandLayout.expandedSize(for: .dropZone, activity: nil, notch: layout.notch)
+        #expect(content.width == size.width && content.height == size.height)
+    }
+
+    @Test func cancelledDragCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.dragEnded)
+        #expect(!h.model.isDragging)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func dragEndAfterADropChangesNothing() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        let collapse = h.pending[.collapse]
+        h.send(.dragEnded)
+        #expect(h.pending[.collapse] == collapse)
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+    }
+
+    @Test func dismissingDuringADragEndsIt() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.escape)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func pointerLeavingDuringADragKeepsTheDropZone() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.pointerEntered)
+        h.send(.pointerExited)
+        #expect(h.pending[.collapse] == nil)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+    }
+
+    @Test func staleCollapseCannotCloseADropZone() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.pointerEntered)
+        h.send(.pointerExited)
+        let collapse = h.pending[.collapse]!
+        h.send(.dragEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .command))
+    }
+
+    @Test func pagesStayPutDuringADrag() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.selectPage(.home))
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+    }
+}
+
+@Suite("Shelf contents")
+struct ShelfContentTests {
+    private func items(_ names: [String]) -> [ShelfItem] {
+        names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) }
+    }
+
+    @Test func addingSkipsFilesAlreadyThere() {
+        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["b", "c", "c"]))
+        #expect(shelf.items.map(\.name) == ["a", "b", "c"])
+    }
+
+    @Test func addingKeepsTheNewest() {
+        let shelf = ShelfContent(items: items(["a", "b", "c"])).adding(items(["d", "e"]), limit: 3)
+        #expect(shelf.items.map(\.name) == ["c", "d", "e"])
+    }
+
+    @Test func aHugeDropStaysWithinTheLimit() {
+        let names = (0..<10_000).map { "f\($0)" }
+        let shelf = ShelfContent(items: []).adding(items(names))
+        #expect(shelf.items.count == ShelfContent.maximumItems)
+        #expect(shelf.items.last?.name == "f9999")
+        #expect(shelf.items.first?.name == "f9950")
+    }
+
+    @Test func restoringDropsDuplicatesAndOverflow() {
+        let saved = (0..<80).map { "/tmp/f\($0 % 60)" }
+        let paths = ShelfContent.restorablePaths(saved)
+        #expect(paths.count == ShelfContent.maximumItems)
+        #expect(Set(paths).count == paths.count)
+        #expect(paths.last == "/tmp/f19")
+    }
+}

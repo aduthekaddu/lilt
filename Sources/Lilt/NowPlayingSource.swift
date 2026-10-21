@@ -1,0 +1,215 @@
+import AppKit
+import LiltCore
+
+/// Feeds the system's Now Playing state into the island through LiltMediaBridge, a helper
+/// whose `com.apple.` bundle ID lets it read MediaRemote. The helper writes JSON lines;
+/// this source decodes them, lets `NowPlayingSession` decide, and carries out its actions.
+@MainActor
+final class NowPlayingSource: ActivitySource {
+    static let activityID: ActivityID = "nowplaying"
+
+    private let artwork: ArtworkProvider
+    private var host: ActivityHost?
+    private var session = NowPlayingSession()
+    private var process: Process?
+    private var input: FileHandle?
+    private var output: FileHandle?
+    private var buffer = Data()
+    /// Identifies the live helper. Lines and exits from a helper that was replaced or stopped are ignored.
+    private var generation: UInt64 = 0
+    /// Each timer remembers its serial, so a block that was replaced does nothing if it still runs.
+    private var timers: [NowPlayingSession.Deadline: (serial: UInt64, work: DispatchWorkItem)] = [:]
+    private var timerSerial: UInt64 = 0
+    /// A new track peeks with its cover (a setting). Off, the wings still update.
+    var peeksOnTrackChange = true
+    /// The process id of the helper whose report is on screen. The debug interface shows it, so
+    /// a drive can tell a restarted helper's report from the one its dead predecessor left.
+    private(set) var reportingHelper: pid_t?
+
+    init(artwork: ArtworkProvider) {
+        self.artwork = artwork
+    }
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        perform(session.handle(.start, at: Date()))
+    }
+
+    func stop() {
+        let process = self.process
+        retireHelper()
+        process?.terminate()
+        perform(session.handle(.stop, at: Date()))
+    }
+
+    func send(_ command: MediaCommand) {
+        let object: [String: Any]
+        switch command {
+        case .togglePlayPause: object = ["cmd": "toggle"]
+        case .next: object = ["cmd": "next"]
+        case .previous: object = ["cmd": "previous"]
+        case .seek(let position): object = ["cmd": "seek", "position": position]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        // The throwing API reports a dead helper as an error instead of raising an exception.
+        do {
+            try input?.write(contentsOf: data + Data([0x0A]))
+        } catch {
+            input = nil
+        }
+    }
+
+    // MARK: - Session actions
+
+    private func perform(_ actions: [NowPlayingSession.Action]) {
+        for action in actions {
+            switch action {
+            case .show(let content, let peek):
+                let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
+                                        content: .nowPlaying(content), startedAt: Date())
+                let alert = (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
+                host?.upsert(activity, alert: alert)
+            case .end:
+                host?.end(Self.activityID)
+            case .schedule(let deadline, let date):
+                schedule(deadline, at: date)
+            case .cancel(let deadline):
+                timers.removeValue(forKey: deadline)?.work.cancel()
+            case .launchHelper:
+                launch()
+            case .endArtworkHold:
+                artwork.endHold()
+            }
+        }
+    }
+
+    private func schedule(_ deadline: NowPlayingSession.Deadline, at date: Date) {
+        timers[deadline]?.work.cancel()
+        timerSerial &+= 1
+        let serial = timerSerial
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.session.isRunning, self.timers[deadline]?.serial == serial else { return }
+                self.timers[deadline] = nil
+                self.perform(self.session.handle(.timerFired(deadline), at: Date()))
+            }
+        }
+        timers[deadline] = (serial, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
+    }
+
+    // MARK: - Helper process
+
+    private var bridgeURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge")
+    }
+
+    private func launch() {
+        guard session.isRunning, FileManager.default.isExecutableFile(atPath: bridgeURL.path) else { return }
+        retireHelper()
+        let generation = self.generation
+        let process = Process()
+        process.executableURL = bridgeURL
+        let stdout = Pipe()
+        let stdin = Pipe()
+        process.standardOutput = stdout
+        process.standardInput = stdin
+        process.standardError = FileHandle.nullDevice
+        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            // At EOF the handler keeps firing with empty data; detach it or it spins.
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data, from: generation) } }
+        }
+        process.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeExited(generation) } }
+        }
+        do {
+            try process.run()
+            self.process = process
+            input = stdin.fileHandleForWriting
+            output = stdout.fileHandleForReading
+            perform(session.handle(.launched, at: Date()))
+        } catch {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            perform(session.handle(.launchFailed, at: Date()))
+        }
+    }
+
+    /// Forgets the current helper, so anything it already queued is dropped.
+    private func retireHelper() {
+        generation &+= 1
+        output?.readabilityHandler = nil
+        output = nil
+        input = nil
+        process = nil
+        buffer.removeAll()
+    }
+
+    private func bridgeExited(_ generation: UInt64) {
+        guard generation == self.generation, session.isRunning else { return }
+        retireHelper()
+        perform(session.handle(.helperDied, at: Date()))
+    }
+
+    private func consume(_ data: Data, from generation: UInt64) {
+        guard generation == self.generation, session.isRunning else { return }
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer.subdata(in: buffer.startIndex..<newline)
+            buffer.removeSubrange(buffer.startIndex...newline)
+            handle(line)
+        }
+        if buffer.count > 4_000_000 { buffer.removeAll() }
+    }
+
+    private func handle(_ line: Data) {
+        guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let type = message["type"] as? String else { return }
+        switch type {
+        case "empty":
+            perform(session.handle(.empty, at: Date()))
+        case "state":
+            if let content = content(from: message) {
+                reportingHelper = process?.processIdentifier
+                perform(session.handle(.state(content), at: Date()))
+            }
+        default:
+            break
+        }
+    }
+
+    /// Decodes a state message, storing its artwork on the way. Nil without a title.
+    private func content(from message: [String: Any]) -> NowPlayingContent? {
+        guard let title = message["title"] as? String, !title.isEmpty else { return nil }
+        if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
+           let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
+            artwork.store(image, for: id)
+        }
+        let playing = message["playing"] as? Bool ?? false
+        // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
+        func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
+            guard let value = message[key] as? Double, value.isFinite, range.contains(value) else { return nil }
+            return value
+        }
+        let now = Date().timeIntervalSince1970
+        let duration = number("duration", in: 0.5...(7 * 86_400))
+        let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
+        let content = NowPlayingContent(
+            title: String(title.prefix(300)),
+            artist: String((message["artist"] as? String ?? "").prefix(300)),
+            album: String((message["album"] as? String ?? "").prefix(300)),
+            sourceBundleID: message["bundle"] as? String,
+            isPlaying: playing,
+            duration: duration,
+            elapsed: elapsed,
+            elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
+            rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
+            artworkID: message["artworkId"] as? String)
+        artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content))
+        return content
+    }
+}

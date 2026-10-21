@@ -1,0 +1,195 @@
+import Foundation
+
+/// The hardware notch (or a simulated one on displays without it), in points.
+public struct NotchMetrics: Equatable, Sendable {
+    public var width: Double
+    public var height: Double
+    public var hasNotch: Bool
+
+    public init(width: Double, height: Double, hasNotch: Bool) {
+        self.width = width
+        self.height = height
+        self.hasNotch = hasNotch
+    }
+
+    /// Used when a display reports no notch: a sliver at the top edge that still catches the pointer.
+    public static func simulated(menuBarHeight: Double) -> NotchMetrics {
+        NotchMetrics(width: 170, height: max(24, menuBarHeight), hasNotch: false)
+    }
+}
+
+/// The target shape of the island. The panel animates toward it with springs.
+public struct IslandGeometry: Equatable, Sendable {
+    public var width: Double
+    public var height: Double
+    /// Concave flare where the island meets the top edge of the screen.
+    public var topRadius: Double
+    public var bottomRadius: Double
+    /// 0 for none, 1 for the full expanded shadow.
+    public var shadow: Double
+    public var opacity: Double
+
+    public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1) {
+        self.width = width
+        self.height = height
+        self.topRadius = topRadius
+        self.bottomRadius = bottomRadius
+        self.shadow = shadow
+        self.opacity = opacity
+    }
+}
+
+public struct IslandLayout: Equatable, Sendable {
+    public var notch: NotchMetrics
+    public var openSize: OpenSize
+
+    public init(notch: NotchMetrics, openSize: OpenSize = .standard) {
+        self.notch = notch
+        self.openSize = openSize
+    }
+
+    /// Wing width beside the notch for each compact template. Wings are symmetric so the
+    /// island stays centred on the notch; templates use fixed sizes so updates never resize it.
+    public static func wing(for template: ActivityContent.Template) -> Double {
+        switch template {
+        case .nowPlaying: 44
+        case .shelf: 50
+        case .timer: 62
+        case .battery: 54
+        case .generic: 58
+        }
+    }
+
+    public static let hudWing: Double = 104
+    public static let peekWing: Double = 112
+    public static let breathingGrow = (width: 12.0, height: 3.0)
+
+    /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
+    /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.
+    public var canvasSize: (width: Double, height: Double) {
+        // Only generic pages carry actions, and the action row makes them taller.
+        let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
+            + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, extraHeight: Self.actionRowHeight)]
+        let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * Self.peekWing)
+        let tallest = largest.map(\.height).max() ?? 0
+        return (widest * 1.1 + 64, tallest * 1.1 + 56)
+    }
+
+    /// Every kind of open page: home (`nil`) and one per template.
+    public static let templates: [ActivityContent.Template?] = [nil] + ActivityContent.Template.allCases.map { $0 }
+
+    /// The open island's size for a page. The shell and the content laid out inside it both use this.
+    public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics,
+                                    openSize: OpenSize = .standard) -> (width: Double, height: Double) {
+        let template = page == .dropZone ? .shelf : activity?.content.template
+        let actionRow = page != .dropZone && activity?.actions.isEmpty == false ? actionRowHeight : 0
+        return expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: actionRow)
+    }
+
+    public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics,
+                                    openSize: OpenSize = .standard) -> (width: Double, height: Double) {
+        expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: 0)
+    }
+
+    /// `extraHeight` is room the standard page adds for its content (an activity's action row). It
+    /// scales with the rest of the page, as the gaps around that content do (`OpenSpacing` in the app).
+    private static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics, openSize: OpenSize,
+                                     extraHeight: Double) -> (width: Double, height: Double) {
+        let base = standardExpandedSize(for: template, notch: notch)
+        let size = (width: openSize.scale(base.width), height: openSize.scale(base.height + extraHeight))
+        // Beside a very wide notch, keep room for one page button (the overflow menu) in each wing.
+        return (max(size.width, minimumExpandedWidth(notch: notch)), size.height)
+    }
+
+    private static func standardExpandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
+        switch template {
+        case .nowPlaying: (430, notch.height + 150)
+        case .shelf: (430, notch.height + 122)
+        case .timer: (390, notch.height + 104)
+        case .battery: (370, notch.height + 92)
+        case .generic: (390, notch.height + 100)
+        case nil: (390, notch.height + 112)
+        }
+    }
+
+    /// The narrowest open island that still fits one page button beside the notch.
+    public static func minimumExpandedWidth(notch: NotchMetrics) -> Double {
+        notch.width + 2 * (pageButtonEdgeInset + pageButtonNotchClearance + pageButtonWidth)
+    }
+
+    public func geometry(for presentation: Presentation, breathing: Bool = false) -> IslandGeometry {
+        let h = notch.height
+        var geometry: IslandGeometry
+        switch presentation {
+        case .hidden:
+            geometry = dormant
+            geometry.opacity = 0
+            return geometry
+        case .dormant:
+            geometry = dormant
+        case .compact(let primary, _):
+            let wing = Self.wing(for: primary.content.template)
+            geometry = IslandGeometry(width: notch.width + 2 * wing, height: h, topRadius: 6, bottomRadius: compactRadius)
+        case .hud:
+            geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
+        case .peek:
+            geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48, topRadius: 8, bottomRadius: 24, shadow: 0.6)
+        case .expanded(let page, let activity):
+            let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+            return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
+        }
+        if breathing {
+            geometry.width += Self.breathingGrow.width
+            geometry.height += Self.breathingGrow.height
+            geometry.bottomRadius += 2
+        }
+        return geometry
+    }
+
+    private var compactRadius: Double { (notch.height * 0.42).rounded() }
+
+    // MARK: - Page buttons
+
+    public static let pageButtonWidth = 18.0
+    public static let maximumPageButtons = 5
+    /// Space between the last page button and the island's right edge.
+    public static let pageButtonEdgeInset = 12.0
+    /// The least space between the first page button and the notch.
+    public static let pageButtonNotchClearance = 8.0
+
+    /// How many page buttons, the overflow menu included, fit in the right wing of the
+    /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
+    /// never narrower than `minimumExpandedWidth`, so there is always at least one.
+    public static func pageButtonSlots(notch: NotchMetrics, openSize: OpenSize = .standard) -> Int {
+        let narrowest = templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.min() ?? 0
+        let room = (narrowest - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
+        // The epsilon keeps an exact fit from rounding down to one fewer.
+        return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
+    }
+
+    /// Of `pageCount` pages, how many get a button of their own, and whether the rest are
+    /// listed in an overflow menu that takes the last slot. One page shows nothing.
+    public static func pageButtonSplit(pageCount: Int, slots: Int) -> (direct: Int, overflow: Bool) {
+        guard pageCount > 1, slots > 0 else { return (0, false) }
+        if pageCount <= slots { return (pageCount, false) }
+        return (slots - 1, true)
+    }
+
+    /// The x range the page buttons take on a page `pageWidth` wide, from its left edge.
+    public static func pageButtonRow(pageWidth: Double, pageCount: Int, notch: NotchMetrics,
+                                     openSize: OpenSize = .standard) -> ClosedRange<Double> {
+        let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
+        let count = Double(split.direct + (split.overflow ? 1 : 0))
+        let maxX = pageWidth - pageButtonEdgeInset
+        return (maxX - count * pageButtonWidth)...maxX
+    }
+
+    /// At rest the island sits exactly under the hardware notch, which hides it; on displays
+    /// without a notch it is a thin sliver that still catches the pointer.
+    private var dormant: IslandGeometry {
+        if notch.hasNotch {
+            return IslandGeometry(width: notch.width, height: notch.height, topRadius: 0, bottomRadius: 8)
+        }
+        return IslandGeometry(width: 116, height: 6, topRadius: 0, bottomRadius: 3)
+    }
+}

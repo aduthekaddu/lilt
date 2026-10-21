@@ -1,0 +1,172 @@
+import AppKit
+import Foundation
+import LiltCore
+import Observation
+
+/// User settings, stored in UserDefaults under stable keys. The settings window edits this
+/// object; the app delegate turns changes into reducer behaviour and motion.
+@MainActor @Observable
+final class Preferences {
+    enum Key: String {
+        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures
+        case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
+        case shakeForTray, shakeSensitivity, openShelfOnApproach
+        case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case surfaceStyle, accentMode, accentColor, openSize, shortcut
+        case debugInterface = "LiltDebugInterface"
+    }
+
+    private let defaults: UserDefaults
+    /// Called after any setting changes, so the app can apply it at once.
+    @ObservationIgnored var onChange: (() -> Void)?
+
+    var expandOnHover: Bool { didSet { save(.expandOnHover, expandOnHover) } }
+    var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
+    var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
+    var haptics: Bool { didSet { save(.haptics, haptics) } }
+    var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
+    var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
+    var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
+    var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
+    var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
+    /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
+    var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
+    var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
+    /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
+    var visualizer: String { didSet { save(.visualizer, visualizer) } }
+    var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
+    /// A `ShakeSensitivity` raw value.
+    var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
+    var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
+    var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
+    var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
+    var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
+    var drives: Bool { didSet { save(.drives, drives) } }
+    var audioOutputChanges: Bool { didSet { save(.audioOutputChanges, audioOutputChanges) } }
+    /// Off by default; turning it on asks for calendar access.
+    var upcomingEvents: Bool { didSet { save(.upcomingEvents, upcomingEvents) } }
+    var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
+    /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
+    var calendarNote: String?
+    /// A `SurfaceStyle` raw value.
+    var surfaceStyle: String { didSet { save(.surfaceStyle, surfaceStyle) } }
+    /// An `AccentMode` raw value.
+    var accentMode: String { didSet { save(.accentMode, accentMode) } }
+    /// The fixed accent as `#RRGGBB`.
+    var accentHex: String { didSet { save(.accentColor, accentHex) } }
+    /// An `OpenSize` raw value.
+    var openSizeName: String { didSet { save(.openSize, openSizeName) } }
+    /// An `IslandShortcut` raw value.
+    var shortcutName: String { didSet { save(.shortcut, shortcutName) } }
+    /// Set by the app when the chosen shortcut could not be registered. Not stored.
+    var shortcutUnavailable = false
+    let debugInterface: Bool
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: [
+            Key.expandOnHover.rawValue: true,
+            Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
+            Key.collapseDelay.rawValue: 0.3,
+            Key.haptics.rawValue: true,
+            Key.swipeGestures.rawValue: true,
+            Key.motionPreset.rawValue: MotionPreset.balanced.name,
+            Key.reduceMotion.rawValue: false,
+            Key.hideInFullscreen.rawValue: true,
+            Key.hudsInFullscreen.rawValue: true,
+            Key.replaceSystemHUD.rawValue: false,
+            Key.showMenuBarIcon.rawValue: true,
+            Key.visualizer.rawValue: "auto",
+            Key.shakeForTray.rawValue: true,
+            Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
+            Key.openShelfOnApproach.rawValue: true,
+            Key.nowPlayingPeeks.rawValue: true,
+            Key.batteryMoments.rawValue: true,
+            Key.volumeHUD.rawValue: true,
+            Key.brightnessHUD.rawValue: true,
+            Key.drives.rawValue: true,
+            Key.audioOutputChanges.rawValue: true,
+            Key.upcomingEvents.rawValue: false,
+            Key.timerSound.rawValue: true,
+            Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
+            Key.accentMode.rawValue: AccentMode.artwork.rawValue,
+            Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.openSize.rawValue: OpenSize.standard.rawValue,
+            Key.shortcut.rawValue: IslandShortcut.none.rawValue,
+            Key.debugInterface.rawValue: false,
+        ])
+        expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
+        // Earlier versions allowed shorter delays; bring a saved value into today's range.
+        let delayRange = IslandBehavior.hoverDelayRange
+        hoverDelay = min(delayRange.upperBound, max(delayRange.lowerBound, defaults.double(forKey: Key.hoverDelay.rawValue)))
+        collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
+        haptics = defaults.bool(forKey: Key.haptics.rawValue)
+        swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
+        motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
+        reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
+        hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
+        hudsInFullscreen = defaults.bool(forKey: Key.hudsInFullscreen.rawValue)
+        replaceSystemHUD = defaults.bool(forKey: Key.replaceSystemHUD.rawValue)
+        showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon.rawValue)
+        visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
+        shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
+        shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
+        openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
+        nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
+        volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
+        brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)
+        drives = defaults.bool(forKey: Key.drives.rawValue)
+        audioOutputChanges = defaults.bool(forKey: Key.audioOutputChanges.rawValue)
+        upcomingEvents = defaults.bool(forKey: Key.upcomingEvents.rawValue)
+        timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
+        surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
+        accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
+        accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
+        openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
+        shortcutName = defaults.string(forKey: Key.shortcut.rawValue) ?? IslandShortcut.none.rawValue
+        debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
+    }
+
+    static let defaultAccentHex = ActivityColor(red: 0.36, green: 0.62, blue: 1).hex
+
+    /// Glass only where the system has it; a glass choice synced from a newer system reads as black.
+    var surface: SurfaceStyle {
+        let style = SurfaceStyle(rawValue: surfaceStyle) ?? .black
+        return style == .glass && !SurfaceStyle.glassAvailable ? .black : style
+    }
+
+    /// The fixed accent, or nil to follow the artwork.
+    var fixedAccent: ActivityColor? {
+        guard AccentMode(rawValue: accentMode) == .fixed else { return nil }
+        return ActivityColor(hex: accentHex) ?? ActivityColor(hex: Self.defaultAccentHex)
+    }
+
+    var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
+
+    var shortcut: IslandShortcut { IslandShortcut(rawValue: shortcutName) ?? .none }
+
+    var behavior: IslandBehavior {
+        let range = IslandBehavior.hoverDelayRange
+        return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
+                              collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
+                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures)
+    }
+
+    var dragOptions: DragWatcher.Options {
+        DragWatcher.Options(shake: shakeForTray, sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                            approach: openShelfOnApproach)
+    }
+
+    /// Lilt's own toggle, or the system's Reduce Motion setting.
+    var motion: MotionSystem {
+        let preset = MotionPreset.all.first { $0.name == motionPresetName } ?? .balanced
+        return MotionSystem(preset: preset, reduceMotion: reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    private func save(_ key: Key, _ value: Any) {
+        defaults.set(value, forKey: key.rawValue)
+        onChange?()
+    }
+}

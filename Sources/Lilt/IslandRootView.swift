@@ -1,0 +1,112 @@
+import LiltCore
+import SwiftUI
+
+/// The island: one animated silhouette, with content revealed through it.
+struct IslandRootView: View {
+    let state: IslandViewState
+    let send: (IslandEvent) -> Void
+    /// Shared elements are matched within this namespace as they travel between presentations.
+    @Namespace private var morph
+
+    var body: some View {
+        let geometry = state.geometry
+        let shape = IslandShape(geometry)
+        let kind = state.presentation.kind
+        ZStack(alignment: .top) {
+            IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
+                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
+            IslandContentView(state: state, send: send)
+                .environment(\.morphNamespace, morph)
+                .environment(\.reportsMorphFrames, state.reportsMorphFrames)
+                .frame(width: state.contentSize.width, height: state.contentSize.height, alignment: .top)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .mask(shape)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(MorphFrameRecorder(state: state))
+        .opacity(geometry.opacity)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Picks the content for the current presentation. Each presentation is laid out once at its
+/// final size and fades lightly in or out; the elements it shares with the previous one are
+/// drawn by `MorphLayer` and travel instead (see Morph.swift). Compact and peek are one view,
+/// so a peek keeps the wings already on screen.
+struct IslandContentView: View {
+    let state: IslandViewState
+    let send: (IslandEvent) -> Void
+
+    var body: some View {
+        let notch = state.notch
+        let motion = state.motion
+        let presentation = state.presentation
+        // This body runs for exactly the presentations SwiftUI renders, in their transactions, and
+        // lays out their anchors in the same update, so the source table never names an anchor
+        // that did not mount (see `MorphSources`).
+        let sources = state.renderMorphSources(presentation)
+        let swapsPage = state.renderSwapsPage(presentation)
+        ZStack(alignment: .top) {
+            if let wings = presentation.wings {
+                // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
+                ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking)
+                    .id("activity.\(wings.activity.id)" + (motion.reduceMotion && wings.peeking ? ".peek" : ""))
+                    .transition(.islandFade(motion))
+            }
+            if case .hud(let hud) = presentation {
+                HUDView(hud: hud, notch: notch)
+                    .id("hud.\(hud.kind)")
+                    .transition(.islandFade(motion))
+            }
+            if case .expanded(let page, let activity) = presentation {
+                // One identity for the whole time it is open; ExpandedView fades page bodies itself.
+                ExpandedView(page: page, activity: activity, hud: state.openHUD, notch: notch, send: send)
+                    .id("expanded")
+                    .transition(.islandFade(motion))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.morphSources, sources)
+        .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
+            MorphLayer(presentation: presentation, anchors: anchors, motion: motion, swapsPage: swapsPage)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Keeps the frames the morph layer draws at, for the debug interface's `morph` field. Only
+/// attached while the debug interface is on, so it costs nothing otherwise.
+struct MorphFrameRecorder: ViewModifier {
+    let state: IslandViewState
+
+    func body(content: Content) -> some View {
+        if state.reportsMorphFrames {
+            content.onPreferenceChange(MorphFramesKey.self) { frames in
+                MainActor.assumeIsolated { state.morphFrames = frames }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension IslandViewState {
+    /// Records that `presentation` is being laid out and returns the sources for this layout.
+    func renderMorphSources(_ presentation: Presentation) -> MorphSources {
+        // An outgoing anchor stays the source until the slowest way out has finished: a light
+        // fade's or a page swap's.
+        morphSources.rendered(presentation, at: Date(), removal: max(motion.contentFade.exit, motion.pageSwap.exit))
+        return morphSources
+    }
+
+    /// Records that `presentation` is being laid out and returns whether, against the one laid out
+    /// before it, it changed the open island's page. Laying the same presentation out again keeps
+    /// the answer, so a second pass in the same change cannot lose it.
+    func renderSwapsPage(_ presentation: Presentation) -> Bool {
+        if presentation != laidOut {
+            laidOutSwapsPage = Presentation.swapsPage(from: laidOut, to: presentation)
+            laidOut = presentation
+        }
+        return laidOutSwapsPage
+    }
+}

@@ -1,0 +1,385 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let notch = NotchMetrics(width: 179, height: 32, hasNotch: true)
+private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+private func playing(_ title: String, elapsed: Double) -> Activity {
+    Activity(id: "music", source: "nowplaying", priority: .active,
+             content: .nowPlaying(NowPlayingContent(title: title, artist: "A", isPlaying: true, duration: 200,
+                                                    elapsed: elapsed, elapsedAnchor: now)),
+             startedAt: now)
+}
+
+@Suite("Layout")
+struct LayoutTests {
+    let layout = IslandLayout(notch: notch)
+
+    @Test func dormantSitsExactlyUnderTheNotch() {
+        let g = layout.geometry(for: .dormant)
+        #expect(g.width == 179 && g.height == 32 && g.topRadius == 0 && g.opacity == 1)
+    }
+
+    @Test func updatesWithinATemplateNeverResize() {
+        let a = layout.geometry(for: .compact(primary: playing("Short", elapsed: 1), secondary: nil))
+        let b = layout.geometry(for: .compact(primary: playing("A much, much longer title that scrolls", elapsed: 90), secondary: nil))
+        #expect(a == b)
+    }
+
+    @Test func sizesGrowWithPresentationRank() {
+        let dormant = layout.geometry(for: .dormant)
+        let compact = layout.geometry(for: .compact(primary: playing("x", elapsed: 0), secondary: nil))
+        let peek = layout.geometry(for: .peek(playing("x", elapsed: 0)))
+        let expanded = layout.geometry(for: .expanded(page: .activity("music"), activity: playing("x", elapsed: 0)))
+        #expect(dormant.width < compact.width && compact.width < peek.width)
+        #expect(compact.height < peek.height && peek.height < expanded.height)
+        #expect(expanded.shadow == 1 && dormant.shadow == 0)
+    }
+
+    @Test func breathingIsSmallAndOnlyGrows() {
+        let rest = layout.geometry(for: .dormant)
+        let hover = layout.geometry(for: .dormant, breathing: true)
+        #expect(hover.width > rest.width && hover.width - rest.width <= 16)
+        #expect(hover.height > rest.height && hover.height - rest.height <= 4)
+    }
+
+    @Test func canvasHoldsEveryShapeWithOvershootRoom() {
+        let canvas = layout.canvasSize
+        let shapes: [Presentation] = [
+            .dormant, .hud(HUDState(kind: .volume, level: 1)), .peek(playing("x", elapsed: 0)),
+            .expanded(page: .home, activity: nil),
+            .expanded(page: .activity("music"), activity: playing("x", elapsed: 0)),
+        ]
+        for presentation in shapes {
+            let g = layout.geometry(for: presentation, breathing: true)
+            let overshoot = 1 + MotionSystem(preset: .lively).spring(.open).overshoot
+            #expect(g.width * overshoot + 40 <= canvas.width)
+            #expect(g.height * overshoot + 30 <= canvas.height)
+        }
+    }
+
+    @Test func hiddenKeepsTheShapeButFadesOut() {
+        #expect(layout.geometry(for: .hidden).opacity == 0)
+    }
+
+    @Test func displaysWithoutANotchGetASliver() {
+        let g = IslandLayout(notch: .simulated(menuBarHeight: 24)).geometry(for: .dormant)
+        #expect(g.height <= 8 && g.width < 170)
+    }
+}
+
+@Suite("Motion")
+struct MotionTests {
+    @Test func stepResponseStartsAtRestAndArrives() {
+        for token in MotionToken.allCases {
+            let spring = MotionSystem.base(token)
+            #expect(spring.value(at: 0) == 0)
+            #expect(abs(spring.value(at: 3) - 1) < 0.001)
+        }
+    }
+
+    @Test func analyticOvershootMatchesTheCurve() {
+        let spring = SpringSpec(response: 0.4, dampingRatio: 0.74)
+        let peak = stride(from: 0.0, to: 1.5, by: 0.0005).map { spring.value(at: $0) }.max()! - 1
+        #expect(abs(peak - spring.overshoot) < 0.002)
+    }
+
+    @Test func balancedTargets() {
+        let motion = MotionSystem()
+        let open = motion.spring(.open)
+        #expect((0.02...0.05).contains(open.overshoot))
+        #expect(open.settlingTime() < 0.40)
+        let close = motion.spring(.close)
+        #expect(close.overshoot < 0.001)
+        #expect(close.settlingTime() < 0.36)
+        #expect(motion.spring(.content).overshoot == 0)
+    }
+
+    @Test func presetsOrderByLiveliness() {
+        let gentle = MotionSystem(preset: .gentle).spring(.open)
+        let balanced = MotionSystem(preset: .balanced).spring(.open)
+        let lively = MotionSystem(preset: .lively).spring(.open)
+        #expect(gentle.overshoot < balanced.overshoot && balanced.overshoot < lively.overshoot)
+        #expect(lively.overshoot < 0.10)
+    }
+
+    @Test func closingNeverWobblesInAnyPreset() {
+        for preset in MotionPreset.all {
+            #expect(MotionSystem(preset: preset).spring(.close).overshoot < 0.005)
+        }
+    }
+
+    @Test func reduceMotionRemovesBounce() {
+        let motion = MotionSystem(preset: .lively, reduceMotion: true)
+        for token in MotionToken.allCases {
+            #expect(motion.spring(token).overshoot == 0)
+            #expect(motion.spring(token).response <= 0.25)
+        }
+    }
+
+    @Test func transitionsPickTheRightSpring() {
+        #expect(MotionSystem.token(from: .dormant, to: .expanded) == .open)
+        #expect(MotionSystem.token(from: .expanded, to: .compact) == .close)
+        #expect(MotionSystem.token(from: .compact, to: .compact) == .shift)
+        #expect(MotionSystem.token(from: .compact, to: .hud) == .hud)
+        #expect(MotionSystem.token(from: .hud, to: .dormant) == .hud)
+    }
+
+    /// Content without a counterpart must be well on its way in before the silhouette is 40 %
+    /// of the way to its new shape, and must leave quickly and only lightly blurred.
+    @Test func contentFadesKeepPaceWithTheSilhouette() {
+        for preset in MotionPreset.all {
+            let motion = MotionSystem(preset: preset)
+            let fade = motion.contentFade
+            #expect(fade.blur <= 3)
+            #expect(fade.exit <= 0.12)
+            #expect(fade.enter.overshoot == 0)
+            for token in [MotionToken.open, .close, .shift, .hud] {
+                let silhouette = motion.spring(token)
+                let fortyPercent = stride(from: 0.0, to: 1, by: 0.001).first { silhouette.value(at: $0) >= 0.4 }!
+                #expect(fade.enter.value(at: fortyPercent) > 0.25, "\(preset.name) \(token)")
+            }
+        }
+    }
+
+    @Test func reduceMotionFadesWithoutBlur() {
+        #expect(MotionSystem(reduceMotion: true).contentFade.blur == 0)
+        #expect(MotionSystem(reduceMotion: true).textReplace.blur == 0)
+    }
+
+    /// Words replaced in place (a drive's "Ejecting…" becoming "Ejected"): the old text is mostly
+    /// gone before the new one is half in, the two are never both clearly visible, and the change
+    /// is over well before the quarter second the spring's cross-fade used to take.
+    @Test func replacedTextLeavesBeforeTheNewTextArrives() {
+        for reduceMotion in [false, true] {
+            let replace = MotionSystem(reduceMotion: reduceMotion).textReplace
+            let samples = stride(from: 0.0, through: replace.duration, by: 0.001)
+            for t in samples where replace.incomingOpacity(at: t) >= 0.5 {
+                #expect(replace.outgoingOpacity(at: t) <= 0.1, "t = \(t)")
+            }
+            let overlap = samples.map { min(replace.outgoingOpacity(at: $0), replace.incomingOpacity(at: $0)) }.max() ?? 1
+            #expect(overlap < 0.2)
+            #expect(replace.outgoingOpacity(at: replace.exit) == 0)
+            #expect(replace.incomingOpacity(at: replace.duration) == 1)
+            #expect(replace.duration <= 0.2)
+            #expect(replace.blur <= 2)
+        }
+    }
+
+    /// One open page replacing another (Now Playing to Home, Home to a new timer): the old page
+    /// leaves faster than the new one arrives and starts going first, at most a faint trace of it
+    /// shows under the new one, and it is gone before the new page is half in. The same with every
+    /// preset; Reduce Motion keeps the timing and drops the blur.
+    @Test func aNewPageArrivesAfterTheOldOneHasLeft() {
+        let reference = MotionSystem().pageSwap
+        for preset in MotionPreset.all {
+            for reduceMotion in [false, true] {
+                let swap = MotionSystem(preset: preset, reduceMotion: reduceMotion).pageSwap
+                #expect(swap.blur == (reduceMotion ? 0 : 2))
+                #expect(swap.exit == reference.exit && swap.enterDelay == reference.enterDelay && swap.enter == reference.enter)
+            }
+        }
+        let swap = reference
+        #expect(swap.exit < swap.enter)
+        #expect(swap.enterDelay > 0 && swap.enterDelay < swap.exit)
+        let samples = stride(from: 0.0, through: swap.duration, by: 0.001)
+        for t in samples where swap.incomingOpacity(at: t) >= 0.5 {
+            #expect(swap.outgoingOpacity(at: t) == 0, "t = \(t)")
+        }
+        let trace = samples.map { min(swap.outgoingOpacity(at: $0), swap.incomingOpacity(at: $0)) }.max() ?? 1
+        #expect(trace < 0.15)
+        #expect(swap.incomingOpacity(at: swap.enterDelay) == 0)
+        #expect(swap.incomingOpacity(at: swap.duration) == 1)
+        #expect(swap.duration <= 0.3)
+    }
+
+    /// A line that changed within about a quarter second of its last change shows the new words
+    /// at once; one that changes after a pause, or for the first time, swaps.
+    @Test func changesInQuickSuccessionShowAtOnce() {
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: nil))
+        for since in [0.0, 0.01, 0.05, 0.1, 0.2, 0.24] {
+            #expect(ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        for since in [0.25, 0.3, 1, 60] {
+            #expect(!ContentSwap.showsAtOnce(sinceLastChange: since), "\(since) s")
+        }
+        // The clock went back: no trust in the interval, so it counts as a pause.
+        #expect(!ContentSwap.showsAtOnce(sinceLastChange: -0.05))
+        // The window covers a whole swap, so a change while one is running always shows at once.
+        #expect(ContentSwap.streamWindow > MotionSystem().textReplace.duration)
+    }
+
+    /// A script updating every 50 ms ("Linking 34%", "Linking 35%"…): the first change swaps, the
+    /// next cuts that swap short, and the rest change in place, so the text is fully drawn from
+    /// the second update on. A change after a pause swaps again.
+    @Test func aStreamOfUpdatesStaysReadable() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+        #expect(changes.generation == 1 && !changes.arrivesAtOnce)
+        #expect(changes.changed(at: start.addingTimeInterval(0.05), timing: timing) == .cut)
+        #expect(changes.generation == 2 && changes.arrivesAtOnce)
+        for step in 2...60 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.05), timing: timing) == .inPlace)
+        }
+        #expect(changes.generation == 2)
+        // Three seconds later, after the stream has stopped.
+        #expect(changes.changed(at: start.addingTimeInterval(6), timing: timing) == .swap)
+        #expect(changes.generation == 3 && !changes.arrivesAtOnce)
+        // Quick again, but after this swap has finished: nothing to cut, so in place.
+        #expect(changes.changed(at: start.addingTimeInterval(6.22), timing: timing) == .inPlace)
+        #expect(changes.generation == 3)
+    }
+
+    /// Changes spaced just over the window apart each get the full swap.
+    @Test func changesAfterAPauseEachSwap() {
+        let timing = MotionSystem().textReplace
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var changes = TextChanges()
+        for step in 0..<5 {
+            #expect(changes.changed(at: start.addingTimeInterval(Double(step) * 0.3), timing: timing) == .swap)
+        }
+        #expect(changes.generation == 5)
+        // The clock jumping back counts as a pause.
+        #expect(changes.changed(at: start, timing: timing) == .swap)
+    }
+
+    /// Only a change of page in an island that stays open swaps page bodies.
+    @Test func onlyAPageChangeInAnOpenIslandSwapsPages() {
+        let timer = Activity(id: "timer.1", source: "timer", priority: .active,
+                             content: .timer(TimerContent(label: "5 min", duration: 300, endsAt: Date(timeIntervalSinceReferenceDate: 300))),
+                             startedAt: Date(timeIntervalSinceReferenceDate: 0))
+        var paused = timer
+        if case .timer(var content) = paused.content {
+            content.pausedRemaining = 120
+            paused.content = .timer(content)
+        }
+        let home = Presentation.expanded(page: .home, activity: nil)
+        let timerPage = Presentation.expanded(page: .activity("timer.1"), activity: timer)
+        #expect(Presentation.swapsPage(from: home, to: timerPage))
+        #expect(Presentation.swapsPage(from: timerPage, to: home))
+        #expect(Presentation.swapsPage(from: home, to: .expanded(page: .dropZone, activity: nil)))
+        // The timer updating on its own page.
+        #expect(!Presentation.swapsPage(from: timerPage, to: .expanded(page: .activity("timer.1"), activity: paused)))
+        // Opening and closing.
+        #expect(!Presentation.swapsPage(from: .compact(primary: timer, secondary: nil), to: timerPage))
+        #expect(!Presentation.swapsPage(from: .dormant, to: home))
+        #expect(!Presentation.swapsPage(from: timerPage, to: .compact(primary: timer, secondary: nil)))
+        #expect(!Presentation.swapsPage(from: nil, to: home))
+    }
+
+    @Test func aCoverTurnsOverInAboutHalfASecondWithoutRocking() {
+        for preset in MotionPreset.all {
+            let flip = MotionSystem(preset: preset).spring(.flip)
+            #expect(flip.overshoot == 0)
+            #expect((0.35...0.55).contains(flip.settlingTime()))
+        }
+    }
+}
+
+@Suite("Now Playing and timers")
+struct ContentMathTests {
+    @Test func positionAdvancesOnlyWhilePlaying() {
+        var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
+        #expect(content.position(at: now.addingTimeInterval(5)) == 15)
+        #expect(content.position(at: now.addingTimeInterval(500)) == 100)
+        content.isPlaying = false
+        #expect(content.position(at: now.addingTimeInterval(5)) == 10)
+    }
+
+    @Test func timerProgressAndPause() {
+        let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
+        #expect(running.remaining(at: now) == 30)
+        #expect(running.progress(at: now) == 0.5)
+        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
+        #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
+    }
+}
+
+@Suite("Progress rings")
+struct ProgressRingMotionTests {
+    @Test func reduceMotionSetsProgressAtOnce() {
+        #expect(MotionSystem(reduceMotion: true).progressSpring == nil)
+        for preset in MotionPreset.all {
+            let spring = MotionSystem(preset: preset).progressSpring
+            #expect(spring?.overshoot == 0)
+        }
+    }
+}
+
+@Suite("Page buttons")
+struct PageButtonLayoutTests {
+    private let templates: [ActivityContent.Template?] = [nil] + ActivityContent.Template.allCases.map { $0 }
+
+    @Test func aWideNotchLeavesRoomForFewerButtons() {
+        let wide = NotchMetrics(width: 230, height: 32, hasNotch: true)
+        #expect(IslandLayout.pageButtonSlots(notch: wide) == 2)
+        #expect(IslandLayout.pageButtonSlots(notch: notch) == 4)
+        // Six pages on the wide notch: one button and the overflow menu.
+        let split = IslandLayout.pageButtonSplit(pageCount: 6, slots: IslandLayout.pageButtonSlots(notch: wide))
+        #expect(split.direct == 1 && split.overflow)
+    }
+
+    @Test(arguments: [150.0, 179, 200, 230, 260, 300])
+    func buttonsNeverReachTheNotch(notchWidth: Double) {
+        let metrics = NotchMetrics(width: notchWidth, height: 32, hasNotch: true)
+        for template in templates {
+            let width = IslandLayout.expandedSize(for: template, notch: metrics).width
+            for pages in 1...12 {
+                let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics)
+                let notchRight = (width + notchWidth) / 2
+                #expect(row.lowerBound >= notchRight + IslandLayout.pageButtonNotchClearance - 1e-9,
+                        "template \(String(describing: template)), \(pages) pages")
+            }
+        }
+    }
+
+    @Test func splitFoldsTheRestIntoTheLastSlot() {
+        #expect(IslandLayout.pageButtonSplit(pageCount: 1, slots: 5) == (0, false))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 5, slots: 5) == (5, false))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 6, slots: 5) == (4, true))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 3, slots: 1) == (0, true))
+        #expect(IslandLayout.pageButtonSlots(notch: NotchMetrics(width: 179, height: 32, hasNotch: true)) <= IslandLayout.maximumPageButtons)
+    }
+
+    @Test(arguments: Array(stride(from: 150.0, through: 320, by: 10)))
+    func everyPageIsReachableBesideAnyNotch(notchWidth: Double) {
+        let metrics = NotchMetrics(width: notchWidth, height: 32, hasNotch: true)
+        let slots = IslandLayout.pageButtonSlots(notch: metrics)
+        #expect(slots >= 1, "notch \(notchWidth)")
+        for pages in 1...8 {
+            let split = IslandLayout.pageButtonSplit(pageCount: pages, slots: slots)
+            if pages == 1 {
+                // The only page is the one showing.
+                #expect(split.direct == 0 && !split.overflow)
+                continue
+            }
+            let inMenu = split.overflow ? pages - split.direct : 0
+            #expect(split.direct + inMenu == pages, "notch \(notchWidth), \(pages) pages")
+            #expect(split.direct + (split.overflow ? 1 : 0) <= slots)
+            for template in templates {
+                let width = IslandLayout.expandedSize(for: template, notch: metrics).width
+                let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics)
+                let notchRight = (width + notchWidth) / 2
+                #expect(row.lowerBound >= notchRight + IslandLayout.pageButtonNotchClearance - 1e-9,
+                        "notch \(notchWidth), template \(String(describing: template)), \(pages) pages")
+                #expect(row.upperBound <= width)
+            }
+        }
+    }
+
+    @Test func aVeryWideNotchWidensNarrowPagesAndTheCanvasHoldsThem() {
+        let metrics = NotchMetrics(width: 320, height: 32, hasNotch: true)
+        let layout = IslandLayout(notch: metrics)
+        let battery = IslandLayout.expandedSize(for: .battery, notch: metrics)
+        #expect(battery.width == IslandLayout.minimumExpandedWidth(notch: metrics))
+        for template in templates {
+            let size = IslandLayout.expandedSize(for: template, notch: metrics)
+            #expect(size.width <= layout.canvasSize.width && size.height <= layout.canvasSize.height)
+        }
+        // A usual notch keeps the hand-tuned sizes.
+        #expect(IslandLayout.expandedSize(for: .battery, notch: notch).width == 370)
+    }
+}

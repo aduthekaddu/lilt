@@ -1,0 +1,41 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "Lilt",
+    platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "Lilt", targets: ["Lilt"]),
+        .executable(name: "LiltCLI", targets: ["LiltCLI"]),
+        .executable(name: "LiltMediaBridge", targets: ["LiltMediaBridge"]),
+    ],
+    targets: [
+        .target(name: "LiltCore", path: "Sources/LiltCore"),
+        .executableTarget(
+            name: "Lilt",
+            dependencies: ["LiltCore"],
+            path: "Sources/Lilt",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .executableTarget(
+            name: "LiltMediaBridge",
+            path: "Sources/LiltMediaBridge",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .executableTarget(
+            name: "LiltCLI",
+            dependencies: ["LiltCore"],
+            path: "Sources/lilt-cli",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "LiltCoreTests",
+            dependencies: ["LiltCore"],
+            path: "Tests/LiltCoreTests",
+            // With only the Command Line Tools installed, the new build backend sometimes
+            // compiles tests without the Testing macro plugin. Naming its folder makes the
+            // build deterministic; the flag is a search path, so it is inert elsewhere.
+            swiftSettings: [.unsafeFlags(["-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"])]
+        ),
+    ]
+)

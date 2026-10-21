@@ -1,0 +1,69 @@
+import LiltCore
+import SwiftUI
+
+/// The island silhouette, hanging from the top edge of its canvas and centred horizontally.
+/// Top corners flare outward (a concave fillet into the screen edge); bottom corners are
+/// continuous-curvature rounds. Every dimension animates.
+struct IslandShape: Shape {
+    var width: Double
+    var height: Double
+    var topRadius: Double
+    var bottomRadius: Double
+
+    init(_ geometry: IslandGeometry) {
+        width = geometry.width
+        height = geometry.height
+        topRadius = geometry.topRadius
+        bottomRadius = geometry.bottomRadius
+    }
+
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(AnimatablePair(width, height), AnimatablePair(topRadius, bottomRadius)) }
+        set {
+            width = newValue.first.first
+            height = newValue.first.second
+            topRadius = newValue.second.first
+            bottomRadius = newValue.second.second
+        }
+    }
+
+    /// Control-point factor for the bottom corners: 0.5523 draws a circle, a little more
+    /// gives the softer, continuous look of Apple's hardware corners.
+    private static let corner = 0.62
+
+    func path(in rect: CGRect) -> Path {
+        let w = max(0, width)
+        let h = max(0, height)
+        let x0 = rect.midX - w / 2
+        let x1 = rect.midX + w / 2
+        let top = rect.minY
+        let bottom = top + h
+        let br = min(max(0, bottomRadius), w / 2, h)
+        let tr = min(max(0, topRadius), h - br)
+        let k = Self.corner
+
+        var p = Path()
+        p.move(to: CGPoint(x: x0 - tr, y: top))
+        if tr > 0 {
+            p.addCurve(to: CGPoint(x: x0, y: top + tr),
+                       control1: CGPoint(x: x0 - tr + tr * k, y: top),
+                       control2: CGPoint(x: x0, y: top + tr - tr * k))
+        }
+        p.addLine(to: CGPoint(x: x0, y: bottom - br))
+        p.addCurve(to: CGPoint(x: x0 + br, y: bottom),
+                   control1: CGPoint(x: x0, y: bottom - br + br * k),
+                   control2: CGPoint(x: x0 + br - br * k, y: bottom))
+        p.addLine(to: CGPoint(x: x1 - br, y: bottom))
+        p.addCurve(to: CGPoint(x: x1, y: bottom - br),
+                   control1: CGPoint(x: x1 - br + br * k, y: bottom),
+                   control2: CGPoint(x: x1, y: bottom - br + br * k))
+        p.addLine(to: CGPoint(x: x1, y: top + tr))
+        if tr > 0 {
+            p.addCurve(to: CGPoint(x: x1 + tr, y: top),
+                       control1: CGPoint(x: x1, y: top + tr - tr * k),
+                       control2: CGPoint(x: x1 + tr - tr * k, y: top))
+        }
+        p.closeSubpath()
+        return p
+    }
+}

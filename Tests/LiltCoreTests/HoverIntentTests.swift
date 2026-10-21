@@ -1,0 +1,634 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+private func activity(_ id: String, startedAt: Date = t0) -> Activity {
+    Activity(id: ActivityID(id), source: "test", priority: .active,
+             content: .generic(GenericContent(title: id, symbol: "star")), startedAt: startedAt)
+}
+
+/// The host view and the reducer together: tracking-area callbacks go through a
+/// `PointerTracker` and its events into the reducer, the way `IslandHostView` wires them.
+/// Time is in seconds from `t0`.
+private struct HoverRig {
+    var model = IslandModel()
+    var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
+    /// The id of the tracking area AppKit currently has installed.
+    var area: UInt64 = 0
+    var pending: [TimerSlot: (timer: TimerToken, delay: TimeInterval)] = [:]
+    var time: TimeInterval = 0
+    var x = 0.0, y = 0.0
+
+    var now: Date { t0.addingTimeInterval(time) }
+
+    init() {
+        area = tracker.newArea()
+    }
+
+    mutating func deliver(_ event: IslandEvent?) {
+        if let event { send(event) }
+    }
+
+    mutating func send(_ event: IslandEvent) {
+        for effect in model.reduce(event, now: now) {
+            switch effect {
+            case .schedule(let timer, let delay): pending[timer.slot] = (timer, delay)
+            case .cancel(let slot): pending[slot] = nil
+            default: break
+            }
+        }
+    }
+
+    mutating func fire(_ slot: TimerSlot) {
+        guard let entry = pending.removeValue(forKey: slot) else {
+            Issue.record("no pending timer for \(slot)")
+            return
+        }
+        send(.timerFired(entry.timer))
+    }
+
+    mutating func enter() {
+        deliver(tracker.entered(area: area, x: x, y: y, at: time))
+    }
+
+    mutating func exit() {
+        deliver(tracker.exited(area: area, at: time))
+    }
+
+    /// The island's rectangle changed and the host replaced the tracking area; the pointer
+    /// is now inside the new one or not. AppKit may send nothing else.
+    mutating func replaceArea(pointerInside: Bool) {
+        area = tracker.newArea()
+        deliver(tracker.reconcile(pointerInside: pointerInside, x: x, y: y, at: time, reducer: model.pointer))
+    }
+
+    /// Moves at a steady speed (points per second) for a while, sampling at 120 Hz.
+    mutating func move(speed: Double, for duration: TimeInterval) {
+        let step = 1.0 / 120
+        var elapsed = 0.0
+        while elapsed < duration - 1e-9 {
+            time += step
+            elapsed += step
+            x += speed * step
+            deliver(tracker.moved(x: x, y: y, at: time))
+        }
+    }
+
+    /// The pointer stays still; the host's check at the deadline is the only thing that runs.
+    mutating func wait(_ duration: TimeInterval) {
+        let end = time + duration
+        if let deadline = tracker.deadline, deadline <= end {
+            time = deadline
+            deliver(tracker.check(at: time))
+        }
+        time = end
+    }
+}
+
+@Suite("Hover intent")
+struct HoverIntentTests {
+    @Test func slowMovementThenStillnessRests() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 0, y: 0, at: 0)
+        #expect(intent.deadline == nil)
+        rested = intent.move(x: 4, y: 0, at: 0.1)
+        #expect(!rested)
+        #expect(intent.deadline == 0.1 + 0.35)
+        rested = intent.check(at: 0.44)
+        #expect(!rested)
+        rested = intent.check(at: 0.45)
+        #expect(rested)
+        // Once per rest.
+        rested = intent.check(at: 1)
+        #expect(!rested)
+        #expect(intent.deadline == nil)
+    }
+
+    @Test func slowMovementThatKeepsGoingAlsoRests() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        var rested: Double?
+        for i in 1...60 {
+            let t = Double(i) / 120
+            // 60 pt/s, under the limit.
+            if intent.move(x: 60 * t, y: 0, at: t) { rested = t; break }
+        }
+        #expect(rested != nil)
+        #expect(abs((rested ?? 0) - (1.0 / 120 + 0.35)) < 1.0 / 120 + 1e-9)
+    }
+
+    @Test func fastMovementRestartsTheClock() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 0, y: 0, at: 0)
+        var t = 0.0
+        for _ in 0..<48 {
+            t += 1.0 / 120
+            // 600 pt/s for 0.4 s: longer than the delay, but never a rest.
+            rested = intent.move(x: 600 * t, y: 0, at: t)
+            #expect(!rested)
+        }
+        rested = intent.check(at: t + 0.34)
+        #expect(!rested)
+        rested = intent.check(at: t + 0.35)
+        #expect(rested)
+    }
+
+    @Test func aStillPointerNeverRests() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 10, y: 10, at: 0)
+        #expect(intent.deadline == nil)
+        rested = intent.check(at: 60)
+        #expect(!rested)
+        // A sample that did not move is not movement.
+        rested = intent.move(x: 10, y: 10, at: 61)
+        #expect(!rested)
+        rested = intent.check(at: 62)
+        #expect(!rested)
+    }
+
+    @Test func aSingleJitteryEventIsNotFast() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 1, y: 0, at: 0.1)
+        let deadline = intent.deadline
+        // 3 pt in 8 ms reads as 375 pt/s alone, but is small over the speed window.
+        _ = intent.move(x: 4, y: 0, at: 0.108)
+        #expect(intent.deadline == deadline)
+    }
+
+    @Test func fastMovementAfterARestArmsItAgain() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 2, y: 0, at: 0.1)
+        rested = intent.check(at: 0.5)
+        #expect(rested)
+        _ = intent.move(x: 80, y: 0, at: 0.52)
+        #expect(intent.deadline == 0.52 + 0.35)
+        rested = intent.check(at: 0.87)
+        #expect(rested)
+    }
+
+    @Test func movementAfterAPauseArmsANewRest() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 2, y: 0, at: 0.1)
+        rested = intent.check(at: 0.45)
+        #expect(rested)
+        // Slow movement after a long pause: before, this read as part of the old rest and never fired again.
+        rested = intent.move(x: 4, y: 0, at: 3)
+        #expect(!rested)
+        #expect(intent.deadline == 3 + 0.35)
+        rested = intent.check(at: 3.35)
+        #expect(rested)
+    }
+
+    @Test func aJumpAfterAPauseRestartsTheSpeedSegment() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 2, y: 0, at: 0.1)
+        // 1 s idle, then fast movement (600 pt/s). Measured over the gap it would read as slow.
+        var t = 1.1
+        _ = intent.move(x: 40, y: 0, at: t)
+        for _ in 0..<12 {
+            t += 1.0 / 120
+            _ = intent.move(x: 40 + 600 * (t - 1.1), y: 0, at: t)
+        }
+        #expect(abs((intent.deadline ?? 0) - (t + 0.35)) < 1e-9)
+    }
+
+    @Test func leavingForgetsEverything() {
+        var intent = HoverIntent(restDuration: 0.35)
+        var rested = false
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 2, y: 0, at: 0.1)
+        intent.exit()
+        #expect(!intent.isTracking)
+        #expect(intent.deadline == nil)
+        rested = intent.check(at: 5)
+        #expect(!rested)
+    }
+}
+
+@Suite("Deliberate hover")
+struct DeliberateHoverTests {
+    @Test func thePointerRestsAndTheIslandOpens() {
+        var p = HoverRig()
+        p.enter()
+        #expect(p.model.isBreathing)
+        p.move(speed: 400, for: 0.1)
+        p.move(speed: 30, for: 0.1)
+        #expect(!p.model.isExpanded)
+        p.wait(0.3)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .hover))
+    }
+
+    @Test func thePointerMovesFastAndTheIslandStaysClosed() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 500, for: 1.5)
+        #expect(!p.model.isExpanded)
+        #expect(p.model.isBreathing)
+        p.exit()
+        p.wait(2)
+        #expect(!p.model.isExpanded)
+    }
+
+    @Test func passingOverTheNotchDoesNotOpenIt() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 300, for: 0.2)
+        p.exit()
+        p.wait(1)
+        #expect(!p.model.isExpanded)
+        #expect(!p.model.isBreathing)
+    }
+
+    @Test func theIslandGrowsUnderAStillPointerAndStaysClosed() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        // The peek grew under the pointer: AppKit reports an entry but the pointer never moves.
+        p.enter()
+        p.wait(5)
+        #expect(!p.model.isExpanded)
+        p.exit()
+        p.fire(.peek)
+        // The same for a HUD, and for the plain compact island.
+        p.enter()
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        p.wait(5)
+        #expect(!p.model.isExpanded)
+        p.exit()
+        p.fire(.hud)
+        p.enter()
+        p.wait(5)
+        #expect(!p.model.isExpanded)
+        // Moving, then resting, opens it.
+        p.move(speed: 40, for: 0.05)
+        p.wait(0.4)
+        #expect(p.model.isExpanded)
+    }
+
+    @Test func hoveringAPeekHoldsItAndLeavingRestartsItsTimer() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        #expect(p.pending[.peek] != nil)
+        p.enter()
+        #expect(p.pending[.peek] == nil)
+        p.move(speed: 40, for: 0.1)
+        p.wait(10)
+        // Held, not opened.
+        #expect(p.model.presentation.kind == .peek)
+        #expect(!p.model.isExpanded)
+        p.time += 0.5
+        p.exit()
+        #expect(p.pending[.peek]?.delay == p.model.behavior.peekDuration)
+        #expect(p.model.presentation.kind == .peek)
+        p.fire(.peek)
+        #expect(p.model.presentation.kind == .compact)
+    }
+
+    @Test func aClickStillOpensAHeldPeek() {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        p.send(.upsert(activity("a"), alert: true))
+        p.enter()
+        p.send(.clicked)
+        #expect(p.model.expansion == .expanded(page: .activity("a"), origin: .click))
+    }
+
+    @Test func hoveringAHUDHoldsItAndLeavingRestartsItsTimer() {
+        var p = HoverRig()
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        p.enter()
+        #expect(p.pending[.hud] == nil)
+        // Changes while held stay held.
+        p.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        #expect(p.pending[.hud] == nil)
+        p.move(speed: 40, for: 0.1)
+        p.wait(3)
+        #expect(p.model.presentation == .hud(HUDState(kind: .volume, level: 0.5)))
+        p.exit()
+        #expect(p.pending[.hud]?.delay == p.model.behavior.hudDuration)
+        p.fire(.hud)
+        #expect(p.model.presentation == .dormant)
+    }
+
+    @Test func aRestRejectedForAPeekCanOpenAfterAPause() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(0.5)
+        // The rest fired, but a peek was showing, so it only held the peek.
+        #expect(p.model.presentation.kind == .peek)
+        p.send(.swipe(.up))
+        #expect(p.model.presentation.kind == .compact)
+        p.wait(2)
+        #expect(!p.model.isExpanded)
+        p.move(speed: 40, for: 0.05)
+        p.wait(0.4)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
+    }
+
+    @Test func aPeekThatArrivesUnderThePointerIsHeld() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.upsert(activity("music"), alert: true))
+        #expect(p.model.presentation.kind == .peek)
+        #expect(p.pending[.peek] == nil)
+        p.exit()
+        #expect(p.pending[.peek] != nil)
+    }
+}
+
+@Suite("Page memory")
+struct PageMemoryTests {
+    private func twoActivities() -> HoverRig {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        return p
+    }
+
+    @Test func reopensOnTheLastPageWithinFiveMinutes() {
+        var p = twoActivities()
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+        p.send(.selectPage(.activity("a")))
+        p.send(.clicked)
+        p.time += 4 * 60 + 59
+        p.send(.command(.expand))
+        #expect(p.model.expansion == .expanded(page: .activity("a"), origin: .command))
+        p.send(.selectPage(.home))
+        p.send(.escape)
+        p.time += 10
+        p.send(.swipe(.down))
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func forgetsThePageAfterFiveMinutes() {
+        var p = twoActivities()
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        p.time += 5 * 60
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+    }
+
+    @Test func forgetsAPageThatNoLongerExists() {
+        var p = twoActivities()
+        p.send(.clicked)
+        p.send(.selectPage(.activity("a")))
+        p.send(.clicked)
+        p.send(.end("a"))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+    }
+
+    @Test func aPeekStillOpensOnThePeekedActivity() {
+        var p = twoActivities()
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        p.send(.upsert(activity("a"), alert: true))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func closingByTimerAlsoRemembers() {
+        var p = twoActivities()
+        p.enter()
+        p.send(.clicked)
+        p.send(.selectPage(.activity("a")))
+        p.exit()
+        p.fire(.collapse)
+        #expect(!p.model.isExpanded)
+        p.time += 60
+        p.send(.command(.toggle))
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func aClockThatWentBackwardsExpiresTheMemory() {
+        var p = twoActivities()
+        p.time = 1_000
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        // The clock jumps back an hour: the interval since closing is negative.
+        p.time = 1_000 - 3_600
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+    }
+
+    @Test func theDropZoneIsNotRemembered() {
+        var p = twoActivities()
+        p.send(.dragEntered)
+        p.send(.escape)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("b"))
+    }
+}
+
+@Suite("Tracking area replacement")
+struct TrackingAreaTests {
+    @Test func aHeldPeekThatShrinksAwayReleasesThePointer() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(1)
+        #expect(p.model.presentation.kind == .peek)
+        // The activity ends; the island shrinks to dormant, away from the still pointer, and
+        // AppKit reports no exit. Only the reconcile after the area is replaced says so.
+        p.send(.end("music"))
+        p.replaceArea(pointerInside: false)
+        #expect(p.model.pointer == .outside)
+        #expect(!p.model.isBreathing)
+        #expect(p.tracker.deadline == nil)
+        // A later HUD is not held by a pointer that is gone.
+        p.send(.hud(HUDState(kind: .volume, level: 0.3)))
+        #expect(p.pending[.hud] != nil)
+    }
+
+    @Test func aPendingRestCannotOpenAfterTheIslandShrinksAway() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        #expect(p.tracker.deadline != nil)
+        p.replaceArea(pointerInside: false)
+        #expect(p.tracker.deadline == nil)
+        p.wait(2)
+        p.deliver(p.tracker.check(at: p.time))
+        #expect(!p.model.isExpanded)
+        // Even a rest reported late, by a check already in flight, finds nobody there.
+        p.send(.pointerRested)
+        #expect(!p.model.isExpanded)
+    }
+
+    @Test func eventsFromAReplacedAreaAreIgnored() {
+        var p = HoverRig()
+        p.enter()
+        let old = p.area
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.pointer == .inside)
+        // The old area's exit arrives after the new one is installed.
+        #expect(p.tracker.exited(area: old, at: p.time) == nil)
+        #expect(p.tracker.entered(area: old, x: 0, y: 0, at: p.time) == nil)
+        #expect(p.model.pointer == .inside)
+        p.exit()
+        #expect(p.model.pointer == .outside)
+    }
+
+    @Test func growingUnderAStillPointerIsRecordedWithoutMovement() {
+        var p = HoverRig()
+        // The pointer sits just below the dormant island; a peek grows under it.
+        p.send(.upsert(activity("music"), alert: true))
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.pointer == .inside)
+        #expect(p.pending[.peek] == nil)
+        #expect(p.tracker.deadline == nil)
+        // AppKit's own "entered" for the new area changes nothing.
+        p.enter()
+        p.send(.swipe(.up))
+        p.wait(5)
+        #expect(!p.model.isExpanded)
+        p.move(speed: 40, for: 0.05)
+        p.wait(0.4)
+        #expect(p.model.isExpanded)
+    }
+
+    @Test func movementQueuedBeforeAReconcileIsDropped() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        // A callback AppKit queued before the measurement, with an older position.
+        #expect(tracker.moved(x: 9, y: 0, at: 9.99) == nil)
+        #expect(tracker.deadline == nil)
+        #expect(tracker.check(at: 20) == nil)
+    }
+
+    @Test func movementAfterAReconcileStillCounts() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        #expect(tracker.moved(x: 11, y: 0, at: 10.02) == nil)
+        #expect(tracker.deadline == 10.02 + 0.35)
+        #expect(tracker.check(at: 10.37) == .pointerRested)
+    }
+
+    @Test func movementStampedAtTheBoundaryCounts() {
+        // The host reads the time before the position, so a move made between the two reads
+        // carries a stamp at or after the boundary and must not be dropped.
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        #expect(tracker.reconciledAt == 10)
+        #expect(tracker.moved(x: 11, y: 0, at: 10) == nil)
+        #expect(tracker.deadline == 10 + 0.35)
+    }
+
+    @Test func anEarlierReconcileKeepsTheBoundary() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 9, reducer: .inside)
+        #expect(tracker.reconciledAt == 10)
+        #expect(tracker.moved(x: 11, y: 0, at: 9.5) == nil)
+        #expect(tracker.deadline == nil)
+    }
+
+    @Test func aStaleEnterQueuedBeforeAReconcileIsDropped() {
+        var p = HoverRig()
+        p.time = 10
+        p.enter()
+        // The island shrank away; reconciling measured the pointer outside at t = 10.5.
+        p.time = 10.5
+        p.replaceArea(pointerInside: false)
+        #expect(p.model.pointer == .outside)
+        // AppKit then delivers an enter for the new area that it stamped at t = 10.4.
+        #expect(p.tracker.entered(area: p.area, x: 0, y: 0, at: 10.4) == nil)
+        #expect(!p.tracker.intent.isTracking)
+        #expect(p.model.pointer == .outside)
+    }
+
+    @Test func anEnterStampedAfterAReconcileCounts() {
+        var p = HoverRig()
+        p.time = 10
+        p.replaceArea(pointerInside: false)
+        let event = p.tracker.entered(area: p.area, x: 0, y: 0, at: 10.1)
+        #expect(event == .pointerEntered)
+        p.deliver(event)
+        #expect(p.model.pointer == .inside)
+        #expect(p.tracker.intent.isTracking)
+    }
+
+    @Test func aStaleExitQueuedBeforeAReconcileIsDropped() {
+        var p = HoverRig()
+        p.time = 10
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.pointer == .inside)
+        #expect(p.tracker.exited(area: p.area, at: 9.9) == nil)
+        #expect(p.tracker.intent.isTracking)
+        // An exit after the boundary still counts.
+        #expect(p.tracker.exited(area: p.area, at: 10.2) == .pointerExited)
+    }
+
+    @Test func reconcilingAgreesWithTheReducerSendsNothing() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        #expect(tracker.reconcile(pointerInside: false, x: 0, y: 0, at: 0, reducer: .outside) == nil)
+        #expect(tracker.reconcile(pointerInside: true, x: 0, y: 0, at: 0, reducer: .inside) == nil)
+        #expect(tracker.intent.isTracking)
+        #expect(tracker.deadline == nil)
+    }
+}
+
+@Suite("Page menu")
+struct PageMenuTests {
+    @Test func theOverflowMenuHoldsTheIslandOpen() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        // Reaching a menu row takes the pointer off the island.
+        p.exit()
+        #expect(p.pending[.collapse] == nil)
+        p.send(.clickedOutside)
+        p.send(.escape)
+        #expect(p.model.isExpanded)
+        p.send(.selectPage(.home))
+        p.send(.menuTracking(false))
+        // Closed with the pointer away: the usual collapse delay applies.
+        #expect(p.pending[.collapse] != nil)
+        p.fire(.collapse)
+        #expect(!p.model.isExpanded)
+    }
+
+    @Test func aCollapseScheduledBeforeTheMenuCannotFireDuringIt() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.exit()
+        let stale = p.pending[.collapse]!.timer
+        p.send(.menuTracking(true))
+        p.send(.timerFired(stale))
+        #expect(p.model.isExpanded)
+    }
+
+    @Test func closingTheMenuOverTheIslandKeepsItOpen() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        p.exit()
+        p.send(.menuTracking(false))
+        // The host reconciles the pointer as soon as the menu closes.
+        p.replaceArea(pointerInside: true)
+        #expect(p.pending[.collapse] == nil)
+        #expect(p.model.isExpanded)
+    }
+}

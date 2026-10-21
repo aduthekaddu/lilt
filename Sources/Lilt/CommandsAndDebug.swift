@@ -1,0 +1,205 @@
+import AppKit
+import LiltCore
+
+extension Notification {
+    /// False when the sender addressed it to another Lilt process (`lilt --pid`).
+    var isForThisProcess: Bool {
+        CommandAddress.isFor(ProcessInfo.processInfo.processIdentifier, userInfo: userInfo)
+    }
+}
+
+/// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
+/// These are harmless, so they are always on.
+@MainActor
+final class CommandReceiver: NSObject {
+    static let notificationName = "dev.lilt.command"
+    private let controller: IslandController
+    private let timers: TimerSource
+    var openSettings: () -> Void = {}
+
+    init(controller: IslandController, timers: TimerSource) {
+        self.controller = controller
+        self.timers = timers
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func received(_ notification: Notification) {
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
+        let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
+        switch parts.first {
+        case "expand": controller.send(.command(.expand))
+        case "collapse": controller.send(.command(.collapse))
+        case "toggle": controller.send(.command(.toggle))
+        case "settings": openSettings()
+        case "timer":
+            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
+            let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
+            guard timers.count < TimerSource.maximumTimers else { return }
+            timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
+        default: break
+        }
+    }
+}
+
+/// Diagnostics for development and proof runs, enabled only with the `LiltDebugInterface`
+/// default. It dumps the island state to a fixed file and can inject events.
+@MainActor
+final class DebugInterface: NSObject {
+    static let notificationName = "dev.lilt.debug"
+    static var stateURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
+            .appendingPathComponent("debug-state.json")
+    }
+
+    private let controller: IslandController
+    private weak var window: IslandWindow?
+    private(set) var eventCounts: [String: Int] = [:]
+    var simulatePower: ((PowerSnapshot) -> Void)?
+    var sendMedia: ((MediaCommand) -> Void)?
+    /// The pid of the media helper whose report the Now Playing activity shows.
+    var mediaHelper: (() -> pid_t?)?
+    /// The HUD replacement's status and, while its tap runs, who owns each control.
+    var hudReplacement: (() -> (status: String, owners: [KeyControl: KeyOwner]?))?
+    private let launched = Date()
+
+    init(controller: IslandController, window: IslandWindow) {
+        self.controller = controller
+        self.window = window
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    func record(_ event: IslandEvent) {
+        let name: String
+        switch event {
+        case .pointerEntered: name = "pointerEntered"
+        case .pointerExited: name = "pointerExited"
+        case .pointerRested: name = "pointerRested"
+        case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
+        case .clicked: name = "clicked"
+        case .clickedOutside: name = "clickedOutside"
+        case .swipe(let d): name = "swipe.\(d.rawValue)"
+        case .escape: name = "escape"
+        case .upsert: name = "upsert"
+        case .end: name = "end"
+        case .hud: name = "hud"
+        case .timerFired: name = "timerFired"
+        case .suppress: name = "suppress"
+        case .command: name = "command"
+        case .selectPage: name = "selectPage"
+        case .setBehavior: name = "setBehavior"
+        case .dragEntered: name = "dragEntered"
+        case .dragExited: name = "dragExited"
+        case .dropped: name = "dropped"
+        case .dragEnded: name = "dragEnded"
+        }
+        eventCounts[name, default: 0] += 1
+    }
+
+    @objc private func received(_ notification: Notification) {
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
+        let parts = command.split(separator: ":").map(String.init)
+        switch parts.first {
+        case "event":
+            switch parts.dropFirst().first {
+            case "enter": controller.send(.pointerEntered)
+            case "exit": controller.send(.pointerExited)
+            case "rest": controller.send(.pointerRested)
+            case "click": controller.send(.clicked)
+            case "outside": controller.send(.clickedOutside)
+            case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
+            default: break
+            }
+        case "hud":
+            if parts.count >= 3, let kind = HUDKind(rawValue: parts[1]), let level = Double(parts[2]) {
+                controller.send(.hud(HUDState(kind: kind, level: level)))
+            }
+        case "media":
+            switch parts.dropFirst().first {
+            case "toggle": sendMedia?(.togglePlayPause)
+            case "next": sendMedia?(.next)
+            case "previous": sendMedia?(.previous)
+            default: break
+            }
+        case "battery":
+            // battery:<level>:<plugged 0|1>:<charging 0|1>[:<low power 0|1>]
+            if parts.count >= 4, let level = Double(parts[1]) {
+                simulatePower?(PowerSnapshot(level: level, isCharging: parts[3] == "1", isPluggedIn: parts[2] == "1",
+                                             isLowPowerMode: parts.count > 4 && parts[4] == "1", minutesToFull: 42))
+            }
+        case "suppress":
+            if parts.count >= 3, let reason = Suppression(rawValue: parts[1]) { controller.send(.suppress(reason, parts[2] == "1")) }
+        default:
+            break
+        }
+        writeState()
+    }
+
+    func writeState() {
+        let model = controller.model
+        let state = controller.state
+        let g = state.geometry
+        var json: [String: Any] = [
+            "presentation": state.presentation.kind.rawValue,
+            "breathing": state.isBreathing,
+            "pointer": model.pointer.rawValue,
+            "expanded": model.isExpanded,
+            "activities": model.activities.ranked.map { activity -> [String: Any] in
+                var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
+                if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }
+                return entry
+            },
+            // Absent values are an explicit NSNull, never a Swift Optional boxed in Any.
+            "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level, "muted": $0.isMuted] as [String: Any] } ?? NSNull(),
+            "peek": model.peek.map { $0.rawValue as Any } ?? NSNull(),
+            "suppressions": model.suppressions.map(\.rawValue).sorted(),
+            "liveTimers": model.timers.count,
+            // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.
+            "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
+            "expansions": controller.expansionCount,
+            "menuOpen": model.isMenuOpen,
+            "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
+            "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
+            "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
+            // Where each shared element is drawn, in the panel's points with a top-left origin.
+            "morph": state.morphFrames.map(\.json),
+            "eventCounts": eventCounts,
+            "uptime": Date().timeIntervalSince(launched),
+            "pid": ProcessInfo.processInfo.processIdentifier,
+        ]
+        if let panel = window?.panel {
+            json["panel"] = ["x": panel.frame.minX, "y": panel.frame.minY, "width": panel.frame.width, "height": panel.frame.height,
+                             "level": panel.level.rawValue, "visible": panel.isVisible]
+        }
+        if case .expanded(let page, let origin) = model.expansion {
+            json["page"] = String(describing: page)
+            json["origin"] = origin.rawValue
+        }
+        if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
+            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying,
+                                  "reportedByHelper": mediaHelper?().map { Int($0) as Any } ?? NSNull()]
+        }
+        if let replacement = hudReplacement?() {
+            json["hudReplacement"] = replacement.status
+            if let owners = replacement.owners {
+                json["keyOwners"] = Dictionary(uniqueKeysWithValues: owners.map { control, owner -> (String, [String: Any]) in
+                    switch owner {
+                    case .lilt: (control.rawValue, ["owner": "lilt"])
+                    case .macOS(let reason): (control.rawValue, ["owner": "macOS", "reason": reason.rawValue])
+                    }
+                })
+            }
+        }
+        let url = Self.stateURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}

@@ -1,0 +1,340 @@
+import AppKit
+import LiltCore
+import SwiftUI
+
+/// Hosting view that takes the first click: the panel is never key, and the first click on
+/// the island should act rather than just focus the window.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The panel's content view. It owns the tracking area that turns the pointer into hover
+/// events. Because the window server only routes mouse movement to the island's opaque
+/// pixels, these events cost nothing while the pointer is elsewhere.
+final class IslandHostView: NSView {
+    private let controller: IslandController
+    private let hosting: FirstMouseHostingView<IslandEnvironment>
+    private var trackingArea: NSTrackingArea?
+    private var target: IslandGeometry
+    private var scrollMonitor: Any?
+    private var swipe = SwipeAccumulator()
+    private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
+    private var restCheck: DispatchWorkItem?
+    /// Whether the tracking area currently asks for mouse-moved events.
+    private var tracksMoves = false
+    /// The current tracking area's rectangle, which `reconcilePointer` measures against.
+    private var areaRect = NSRect.zero
+    private static let areaKey = "area"
+
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+        self.controller = controller
+        target = controller.state.geometry
+        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork) { [weak controller] event in
+            controller?.send(event)
+        })
+        super.init(frame: .zero)
+        // Layer-back the whole content view so updates travel as Core Animation commits
+        // instead of redrawing and flushing the window's backing store.
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        registerForDraggedTypes([.fileURL])
+        // Scroll events only reach this app while the pointer is over the island's pixels,
+        // so a local monitor is free the rest of the time.
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
+            return event
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+    }
+
+    func setTarget(_ geometry: IslandGeometry) {
+        let oldRect = islandRect
+        target = geometry
+        if islandRect != oldRect || wantsMoves != tracksMoves { updateTrackingAreas() }
+    }
+
+    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves
+    /// and a new hover delay applies to a rest already in progress.
+    func behaviorChanged() {
+        if wantsMoves != tracksMoves { updateTrackingAreas() }
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        // The pending check was timed for the old deadline; if the new one has already
+        // passed, this fires it now.
+        restCheck?.cancel()
+        restCheck = nil
+        deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// Mouse-moved samples only matter while resting could open the island.
+    private var wantsMoves: Bool {
+        controller.model.behavior.expandOnHover && controller.state.presentation.kind != .expanded
+    }
+
+    /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
+    var islandRect: NSRect {
+        let width = target.width + 2 * target.topRadius
+        return NSRect(x: bounds.midX - width / 2, y: bounds.maxY - target.height, width: width, height: target.height)
+    }
+
+    override func updateTrackingAreas() {
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        tracksMoves = wantsMoves
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
+        if tracksMoves { options.insert(.mouseMoved) }
+        areaRect = islandRect.insetBy(dx: -1, dy: -1)
+        let area = NSTrackingArea(rect: areaRect, options: options, owner: self,
+                                  userInfo: [Self.areaKey: NSNumber(value: tracker.newArea())])
+        addTrackingArea(area)
+        trackingArea = area
+        super.updateTrackingAreas()
+        // AppKit sends no exit when an area shrinks away from a still pointer.
+        reconcilePointer()
+    }
+
+    /// Pending work this view holds, for the debug interface's leak checks.
+    var pendingWorkCount: Int { restCheck == nil ? 0 : 1 }
+
+    /// Tells the tracker and the reducer where the pointer really is, measured against the
+    /// current tracking area. Never counts as movement.
+    private func reconcilePointer() {
+        guard let window else { return }
+        // Time first, then position: the boundary is never later than the position it describes,
+        // so a move made between the two reads is not dropped as stale.
+        let time = ProcessInfo.processInfo.systemUptime
+        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        deliver(tracker.reconcile(pointerInside: areaRect.contains(point), x: point.x, y: point.y,
+                                  at: time, reducer: controller.model.pointer))
+    }
+
+    /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
+    private func deliver(_ event: IslandEvent?) {
+        if let event { controller.send(event) }
+        if tracker.deadline == nil {
+            restCheck?.cancel()
+            restCheck = nil
+        } else {
+            scheduleRestCheck()
+        }
+    }
+
+    private func areaID(of event: NSEvent) -> UInt64? {
+        (event.trackingArea?.userInfo?[Self.areaKey] as? NSNumber)?.uint64Value
+    }
+
+    /// While the island is not open, a press anywhere on it opens it immediately (on mouse
+    /// down, not up), except on a peek's action button. Once open, clicks go to the SwiftUI
+    /// controls inside.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if controller.state.presentation.kind != .expanded {
+            if peekActionRect?.contains(local) == true { return super.hitTest(point) }
+            return islandRect.contains(local) ? self : nil
+        }
+        return super.hitTest(point)
+    }
+
+    /// The peek's action button in this view's coordinates, while a peek with one is on screen.
+    private var peekActionRect: NSRect? {
+        guard case .peek(let activity) = controller.state.presentation, activity.peekAction != nil else { return nil }
+        let frame = controller.layout.peekActionFrame()
+        return NSRect(x: bounds.midX + frame.x, y: bounds.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        controller.send(.clicked)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let menu = contextMenu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+    }
+
+    var contextMenu: NSMenu?
+
+    /// Accepts dropped files; returns whether any were kept.
+    var onDrop: (([URL]) -> Bool)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        controller.send(.dragEntered)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    /// True while the drag watcher follows the current drag; it then decides when the drag has left.
+    var dragExitIsWatched: () -> Bool = { false }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        guard !dragExitIsWatched() else { return }
+        controller.send(.dragExited)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        controller.send(.dragEnded)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty, onDrop?(urls) == true else {
+            controller.send(.dragExited)
+            return false
+        }
+        controller.send(.dropped)
+        return true
+    }
+
+    // Events from a replaced tracking area are ignored: AppKit gives no order between them
+    // and the new area's, and `reconcilePointer` already accounted for the replacement.
+    override func mouseEntered(with event: NSEvent) {
+        guard let id = areaID(of: event) else { return }
+        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        let point = convert(event.locationInWindow, from: nil)
+        deliver(tracker.entered(area: id, x: point.x, y: point.y, at: event.timestamp))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard let id = areaID(of: event) else { return }
+        deliver(tracker.exited(area: id, at: event.timestamp))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard tracksMoves else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // A move outside the current area means an exit went missing.
+        guard areaRect.contains(point) else { return reconcilePointer() }
+        deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
+    }
+
+    /// The page buttons' overflow menu. Popping it up here, rather than with a SwiftUI menu,
+    /// gives its exact lifetime, which the reducer needs to hold the island open meanwhile.
+    func showPageMenu(_ pages: [PageLabel], current: ExpandedPage) {
+        guard !pages.isEmpty else { return }
+        let target = PageMenuTarget(pages: pages.map(\.page)) { [weak self] page in self?.controller.send(.selectPage(page)) }
+        let menu = NSMenu()
+        for (index, label) in pages.enumerated() {
+            let item = NSMenuItem(title: label.title, action: #selector(PageMenuTarget.choose(_:)), keyEquivalent: "")
+            item.target = target
+            item.tag = index
+            item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
+            item.state = label.page == current ? .on : .off
+            menu.addItem(item)
+        }
+        popUp(menu, keeping: target)
+    }
+
+    /// Pops up `menu` at the pointer, holding the island open while it tracks. `target` is kept
+    /// alive until the menu closes, for menu items that need an Objective-C target.
+    func popUp(_ menu: NSMenu, keeping target: AnyObject? = nil) {
+        // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, !menu.items.isEmpty else { return }
+            self.controller.send(.menuTracking(true))
+            let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
+            self.controller.send(.menuTracking(false))
+            self.reconcilePointer()
+        }
+    }
+
+    /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
+    /// One check is pending at a time; if the deadline moved later, it re-arms itself.
+    private func scheduleRestCheck() {
+        guard restCheck == nil, let deadline = tracker.deadline else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.restCheck = nil
+                self.deliver(self.tracker.check(at: ProcessInfo.processInfo.systemUptime))
+            }
+        }
+        restCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - ProcessInfo.processInfo.systemUptime), execute: item)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Receives the page menu's choice; menu items need an Objective-C target.
+private final class PageMenuTarget: NSObject {
+    let pages: [ExpandedPage]
+    let onChoose: (ExpandedPage) -> Void
+
+    init(pages: [ExpandedPage], onChoose: @escaping (ExpandedPage) -> Void) {
+        self.pages = pages
+        self.onChoose = onChoose
+    }
+
+    @objc func choose(_ sender: NSMenuItem) {
+        if pages.indices.contains(sender.tag) { onChoose(pages[sender.tag]) }
+    }
+}
+
+/// Supplies the environment the island's views read.
+struct IslandEnvironment: View {
+    let state: IslandViewState
+    let actions: IslandActions
+    let artwork: ArtworkProvider
+    let send: (IslandEvent) -> Void
+
+    var body: some View {
+        IslandRootView(state: state, send: send)
+            .environment(\.islandActions, actions)
+            .environment(\.artwork, artwork)
+            .environment(\.islandPages, state.pages)
+            .environment(\.islandMotion, state.motion)
+            .environment(\.visualizerMode, state.visualizerMode)
+            .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })
+            .environment(\.islandOpenSize, state.openSize)
+    }
+}
+
+/// Turns a two-finger trackpad gesture into at most one vertical swipe per gesture.
+struct SwipeAccumulator {
+    private var dx: CGFloat = 0
+    private var dy: CGFloat = 0
+    private var fired = false
+
+    mutating func consume(_ event: NSEvent) -> SwipeDirection? {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return nil }
+        if event.phase.contains(.began) {
+            dx = 0
+            dy = 0
+            fired = false
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            fired = false
+            return nil
+        }
+        // Normalize to finger movement regardless of the natural scrolling setting.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        dx += event.scrollingDeltaX * sign
+        dy += event.scrollingDeltaY * sign
+        guard !fired else { return nil }
+        if abs(dy) > 26, abs(dy) > abs(dx) * 1.2 {
+            fired = true
+            return dy > 0 ? .down : .up
+        }
+        // A sideways gesture does nothing, but it claims the gesture so drift can't fire a vertical swipe.
+        if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
+            fired = true
+        }
+        return nil
+    }
+}
