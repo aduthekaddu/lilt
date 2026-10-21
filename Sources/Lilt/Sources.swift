@@ -318,7 +318,8 @@ final class ShelfSource: ActivitySource {
     }
 
     /// The item for `path` if its file exists. Runs on a Dispatch queue rather than the Swift
-    /// concurrency pool, so checks stuck on hung paths cannot starve the pool's few threads.
+    /// concurrency pool, so checks stuck on hung paths (at most `ShelfLedger.maximumChecksInFlight`)
+    /// cannot starve the pool's few threads.
     nonisolated private static func item(at path: String) async -> ShelfItem? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {

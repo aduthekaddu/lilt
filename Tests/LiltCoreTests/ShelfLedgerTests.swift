@@ -163,9 +163,10 @@ struct ShelfLedgerTests {
         try h.timeOut("dead")
         #expect(h.ledger.isRestoring)
         h.send(.drop([item("c")]))
-        #expect(h.saved == ["a", "dead", "b", "c"].map(path))
+        // Unconfirmed saved paths come first: they are older than anything dropped now.
+        #expect(h.saved == ["dead", "a", "b", "c"].map(path))
         h.send(.remove(path: path("b")))
-        #expect(h.saved == ["a", "dead", "c"].map(path))
+        #expect(h.saved == ["dead", "a", "c"].map(path))
         #expect(h.names == ["a", "c"])
         // The next launch still has "dead" to try.
         try h.answer("dead", exists: true)
@@ -318,6 +319,80 @@ struct ShelfLedgerTests {
         let again = h.send(.checkReturned(path: path("a"), generation: g, found: nil))
         #expect(again == [.ignored(path: path("a"), generation: g)])
         #expect(h.names == ["a"])
+    }
+
+    // MARK: Admission bound
+
+    /// Review finding: each distinct hung path kept a flight and a blocked call, with no limit.
+    @Test func theAdmissionBoundHoldsAcrossDropHangClearCycles() throws {
+        let h = Harness()
+        let bound = ShelfLedger.maximumChecksInFlight
+        for i in 0..<(bound + 3) {
+            let name = "dead\(i)"
+            h.send(.drop([item(name)]))
+            let started = h.revalidate()
+            #expect(started == (i < bound ? [name] : []))
+            if !started.isEmpty { try h.timeOut(name) }
+            h.send(.clear)
+            #expect(h.ledger.checking.count <= bound)
+        }
+        #expect(h.ledger.checking.count == bound)
+        // A hung call that finally returns frees its slot.
+        try h.answer("dead0", exists: false)
+        h.send(.drop([item("b")]))
+        #expect(h.revalidate() == ["b"])
+    }
+
+    @Test func aRestoreWithMoreSavedPathsThanSlotsChecksThemAllAsSlotsFree() throws {
+        let h = Harness()
+        let names = (0..<(ShelfLedger.maximumChecksInFlight + 3)).map { "s\($0)" }
+        h.launch(names)
+        #expect(Set(h.pending.keys) == Set(names.prefix(ShelfLedger.maximumChecksInFlight).map(path)))
+        // Every slot is taken; the queued saved paths are still saved.
+        #expect(h.revalidate().isEmpty)
+        h.send(.drop([item("x")]))
+        #expect(h.saved == (names + ["x"]).map(path))
+        // Each answer frees a slot for the next queued path; answering one not yet in flight
+        // would record an issue.
+        for name in names {
+            try h.answer(name, exists: name != "s5")
+            #expect(h.ledger.checking.count <= ShelfLedger.maximumChecksInFlight)
+        }
+        #expect(h.names == names.filter { $0 != "s5" } + ["x"])
+        #expect(h.saved == (names.filter { $0 != "s5" } + ["x"]).map(path))
+        #expect(!h.ledger.isRestoring)
+    }
+
+    @Test func withEverySlotHungDropsAndSavesStillWork() throws {
+        let h = Harness()
+        let dead = (0..<ShelfLedger.maximumChecksInFlight).map { "dead\($0)" }
+        h.send(.drop(dead.map(item)))
+        #expect(h.revalidate() == dead)
+        for name in dead { try h.timeOut(name) }
+        let dropped = h.send(.drop([item("new")]))
+        #expect(dropped.contains(.save((dead + ["new"]).map(path))))
+        #expect(h.revalidate().isEmpty)
+        h.send(.remove(path: path("dead0")))
+        #expect(h.saved == (dead.dropFirst() + ["new"]).map(path))
+        #expect(h.names == Array(dead.dropFirst()) + ["new"])
+    }
+
+    // MARK: Saved order
+
+    /// Review finding: a pending saved path ahead of the user's own drop pushed it out at the cap.
+    @Test func aFileDroppedDuringARestoreIsNotPushedOutBySavedPathsStillPending() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
+        h.send(.drop([item("a")]))
+        let fresh = (1...49).map { "fresh\($0)" }
+        h.send(.drop(fresh.map(item)))
+        // "b" is still pending and the oldest, so it is the one the cap drops.
+        #expect(h.saved == (["a"] + fresh).map(path))
+        // The restore's older "missing" answer about "a" does not undo the drop.
+        try h.answer("a", exists: false)
+        try h.answer("b", exists: true)
+        #expect(h.names == ["a"] + fresh)
+        #expect(h.saved == (["a"] + fresh).map(path))
     }
 
     // MARK: Contents
