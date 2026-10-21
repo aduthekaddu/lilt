@@ -14,6 +14,23 @@ rm -f "$out/.done"
 state() { "$lilt" state > "$out/state-$1.json" 2>&1; }
 note() { echo "$(date +%H:%M:%S) $*" >> "$out/log.txt"; }
 
+# Runs a scenario against Lilt. A press the probe refuses (Mission Control open, or another
+# app's window under the pointer) stops the whole drive, since later steps would be unsafe too.
+scenario() {
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner Lilt > "$out/$2.log" 2>&1
+    status=$?
+    [ "$status" -eq 0 ] && return 0
+    note "scenario $1 stopped (status $status): $(cat "$out/$2.log")"
+    touch "$out/.done"
+    exit 3
+}
+
+if ! "$probe" guard > "$out/guard.txt"; then
+    note "not starting: $(cat "$out/guard.txt")"
+    touch "$out/.done"
+    exit 3
+fi
+
 relaunch() {
     pid=$(pgrep -x Lilt)
     [ -n "$pid" ] && kill -TERM "$pid"
@@ -31,8 +48,8 @@ state 00-start
 open -g "$root/build/LiltTestPlayer.app" --args --silent
 sleep 3
 state 01-nowplaying
-"$probe" scenario "$root/research/scenarios/track-change.json" --out "$out/track-change" > /dev/null 2>&1
-"$probe" scenario "$root/research/scenarios/media-hover-click-leave.json" --out "$out/media-open" > /dev/null 2>&1
+scenario track-change track-change
+scenario media-hover-click-leave media-open
 state 02-after-media
 
 # 2. Energy while music plays (default visualizer) and at rest afterwards.
@@ -43,25 +60,39 @@ state 03-after-player-quit
 "$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 60 --label lilt-idle > "$out/rusage-idle.txt" 2>&1
 
 # 3. Pointer: hover, click, leave; quick in-and-out; and mouse movement elsewhere.
-"$probe" scenario "$root/research/scenarios/hover-click-leave.json" --out "$out/hover-click-leave" > /dev/null 2>&1
-"$probe" scenario "$root/research/scenarios/hover-jitter.json" --out "$out/hover-jitter" > /dev/null 2>&1
-"$probe" scenario "$root/research/scenarios/click-interrupt.json" --out "$out/click-interrupt" > /dev/null 2>&1
+scenario hover-click-leave hover-click-leave
+scenario hover-jitter hover-jitter
+scenario click-interrupt click-interrupt
 "$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 30 --label lilt-mouse-elsewhere > "$out/rusage-mouse-elsewhere.txt" 2>&1 &
-"$probe" scenario "$root/research/scenarios/mouse-elsewhere.json" --out "$out/mouse-elsewhere" > /dev/null 2>&1
+scenario mouse-elsewhere mouse-elsewhere
 wait
 state 04-after-pointer
 
 # 4. CLI activity, a real volume change, battery moments and a CLI timer.
-"$probe" scenario "$root/research/scenarios/features.json" --out "$out/features" > /dev/null 2>&1
+scenario features features
 osascript -e "set volume output volume $volume_before"
 state 05-after-features
 
-# 5. Fullscreen: a fixture app goes fullscreen for four seconds.
+# 5. Fullscreen: a fixture app goes fullscreen for four seconds. Sample once it reports that
+# it really is fullscreen; if it never gets there, say so instead of blaming Lilt.
 "$lilt" activity start fs --title "Fullscreen check" --symbol rectangle.inset.filled --quiet
-open "$root/build/LiltFullscreenFixture.app" --args --seconds 4
-sleep 3.4
-state 06-during-fullscreen
-sleep 5
+rm -f "$out/fullscreen-fixture.txt"
+open "$root/build/LiltFullscreenFixture.app" --args --seconds 4 --report "$out/fullscreen-fixture.txt"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    grep -q -e entered -e "gave up" "$out/fullscreen-fixture.txt" 2>/dev/null && break
+    sleep 0.3
+done
+if grep -q entered "$out/fullscreen-fixture.txt" 2>/dev/null; then
+    sleep 1
+    state 06-during-fullscreen
+else
+    note "fullscreen: the fixture never went fullscreen; state 06 is INCONCLUSIVE"
+fi
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    pgrep -f LiltFullscreenFixture.app/Contents/MacOS/fixture > /dev/null || break
+    sleep 0.3
+done
+sleep 1
 state 07-after-fullscreen
 "$lilt" activity end fs
 

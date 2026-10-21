@@ -13,6 +13,8 @@ struct Step: Codable {
     var dy: Int32?
     var command: String?
     var note: String?
+    /// The app whose window must be under the pointer for a press step to go ahead.
+    var owner: String?
 }
 
 struct Scenario: Codable {
@@ -26,11 +28,17 @@ struct Scenario: Codable {
 final class ScenarioRunner {
     let scenario: Scenario
     let outDir: URL
+    /// Owner for press steps that do not name one.
+    let defaultOwner: String?
+    /// Set when a guard stopped the scenario before a press.
+    private(set) var aborted: String?
     private var events: [String] = ["t,action,detail"]
+    private static let presses: Set<String> = ["click", "rightclick", "down", "drag"]
 
-    init(scenario: Scenario, outDir: URL) {
+    init(scenario: Scenario, outDir: URL, defaultOwner: String? = nil) {
         self.scenario = scenario
         self.outDir = outDir
+        self.defaultOwner = defaultOwner
     }
 
     func run() async throws {
@@ -45,6 +53,12 @@ final class ScenarioRunner {
         for step in scenario.steps.sorted(by: { $0.at < $1.at }) {
             Clock.sleep(until: start + step.at)
             let fired = Clock.now() - start
+            if Self.presses.contains(step.action),
+               let refusal = PressGuard.refusal(at: pressPoint(step), owner: step.owner ?? defaultOwner) {
+                events.append(String(format: "%.5f,abort,%@", fired, refusal.replacingOccurrences(of: ",", with: ";")))
+                aborted = refusal
+                break
+            }
             let detail = perform(step)
             events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
             if step.action == "end" { break }
@@ -58,6 +72,7 @@ final class ScenarioRunner {
             "cursor_end": [Input.cursor.x, Input.cursor.y],
             "post_event_access": CGPreflightPostEventAccess(),
             "screen_capture_access": CGPreflightScreenCaptureAccess(),
+            "aborted": aborted ?? "",
         ]
         let data = try JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: outDir.appendingPathComponent("meta.json"))
@@ -65,6 +80,12 @@ final class ScenarioRunner {
 
     private func point(_ step: Step) -> CGPoint {
         CGPoint(x: step.x ?? Input.cursor.x, y: step.y ?? Input.cursor.y)
+    }
+
+    /// Where a press step puts the button down.
+    private func pressPoint(_ step: Step) -> CGPoint {
+        if step.action == "drag", let first = step.path?.first, first.count == 2 { return CGPoint(x: first[0], y: first[1]) }
+        return point(step)
     }
 
     private func perform(_ step: Step) -> String {

@@ -12,11 +12,11 @@ readback() {
     "$lilt" state | grep -A3 '"motion"' >> "$out/$1.txt"
 }
 readback before
-"$probe" scenario "$root/research/scenarios/settings-lively.json" --out "$out/lively" > /dev/null 2>&1
+"$probe" scenario "$root/research/scenarios/settings-lively.json" --out "$out/lively" --owner Lilt > /dev/null 2>&1
 sleep 0.5
 readback after-lively
 screencapture -x -o -l "$("$probe" windows --owner Lilt | grep 'Lilt Settings' | sed 's/.* id=\([0-9]*\) .*/\1/')" "$out/settings-lively.png"
-"$probe" scenario "$root/research/scenarios/settings-balanced.json" --out "$out/balanced" > /dev/null 2>&1
+"$probe" scenario "$root/research/scenarios/settings-balanced.json" --out "$out/balanced" --owner Lilt > /dev/null 2>&1
 sleep 0.5
 readback after-balanced
 touch "$out/.done"

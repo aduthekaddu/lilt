@@ -1,14 +1,32 @@
 import AppKit
 
 /// Opens a window, takes it fullscreen for `--seconds` (default 4), leaves fullscreen and quits.
-/// Used to check that the island steps aside for fullscreen apps.
+/// Used to check that the island steps aside for fullscreen apps. With `--report <file>` it
+/// appends "entered", "exited" or "gave up" there; it gives up and quits when the window is
+/// not fullscreen 4 seconds after launch (for example while Mission Control is open).
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
-    let seconds: TimeInterval = {
+    var entered = false
+    let seconds: TimeInterval = Double(Fixture.argument("--seconds") ?? "") ?? 4
+    let report = Fixture.argument("--report")
+
+    static func argument(_ flag: String) -> String? {
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--seconds"), i + 1 < args.count, let s = Double(args[i + 1]) { return s }
-        return 4
-    }()
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    func note(_ line: String) {
+        print(line); fflush(stdout)
+        guard let report, let data = (line + "\n").data(using: .utf8) else { return }
+        if let handle = FileHandle(forWritingAtPath: report) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: report, contents: data)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 400),
@@ -20,15 +38,21 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.window.toggleFullScreen(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            guard !self.entered else { return }
+            self.note("gave up")
+            NSApp.terminate(nil)
+        }
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
-        print("entered fullscreen"); fflush(stdout)
+        entered = true
+        note("entered")
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { self.window.toggleFullScreen(nil) }
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        print("exited fullscreen"); fflush(stdout)
+        note("exited")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
     }
 }

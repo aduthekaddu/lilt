@@ -8,12 +8,17 @@ func usage() -> Never {
 
       lilt-probe perms
       lilt-probe windows [--owner <substring>] [--json <file>]
-      lilt-probe scenario <scenario.json> --out <dir>
+      lilt-probe scenario <scenario.json> --out <dir> [--owner <app>]
+      lilt-probe guard
       lilt-probe geometry
       lilt-probe notify <name> [object]
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
+    A press (click, rightclick, down, drag) goes ahead only when the topmost window under it
+    belongs to its owner (the step's "owner", else --owner) and Mission Control is closed;
+    otherwise the scenario stops there and the command exits with status 3.
+    `guard` exits with status 3 when Mission Control is open.
     """)
     exit(2)
 }
@@ -75,7 +80,7 @@ case "scenario":
     guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let scenario = try JSONDecoder().decode(Scenario.self, from: data)
-    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out))
+    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: value(after: "--owner", in: args))
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
     Task {
@@ -86,7 +91,17 @@ case "scenario":
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
+    if let aborted = runner.aborted {
+        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press: \(aborted)\n".data(using: .utf8)!)
+        exit(3)
+    }
     print("scenario \(scenario.name) written to \(out)")
+case "guard":
+    if let refusal = PressGuard.screenRefusal() {
+        print(refusal)
+        exit(3)
+    }
+    print("ok")
 default:
     usage()
 }
