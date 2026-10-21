@@ -32,29 +32,6 @@ func fail(_ message: String) -> Never {
     exit(2)
 }
 
-/// Parses "90", "90s", "5m", "1h30m" into seconds.
-func duration(_ text: String) -> Double? {
-    if let plain = Double(text) { return plain.isFinite ? plain : nil }
-    var total = 0.0
-    var number = ""
-    for character in text {
-        if character.isNumber || character == "." {
-            number.append(character)
-            continue
-        }
-        guard let value = Double(number) else { return nil }
-        switch character {
-        case "h": total += value * 3600
-        case "m": total += value * 60
-        case "s": total += value
-        default: return nil
-        }
-        number = ""
-    }
-    if !number.isEmpty { return nil }
-    return total > 0 ? total : nil
-}
-
 func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil) {
     var info = userInfo ?? [:]
     if let target { info[CommandAddress.key] = Int(target) }
@@ -95,37 +72,17 @@ switch command {
 case "activity":
     guard args.count >= 3 else { fail("activity needs an action and an id\n\n\(usage)") }
     guard args.count == 3 else { fail("unexpected argument '\(args[3])'") }
-    let action = args[1]
-    let id = args[2]
-    var request = ExternalActivityRequest(action: action == "end" ? .end : .upsert, id: id, client: opts["client"])
-    if action != "end" {
-        guard action == "start" || action == "update" else { fail("unknown action '\(action)'") }
-        request.title = opts["title"]
-        request.subtitle = opts["subtitle"]
-        request.symbol = opts["symbol"]
-        request.progress = opts["progress"].map { Double($0) ?? .nan }
-        request.countdown = opts["countdown"].map { duration($0) ?? .nan }
-        request.accent = opts["accent"]
-        request.priority = opts["priority"]
-        request.expiresIn = opts["expires"].map { duration($0) ?? .nan }
-        request.alert = opts["quiet"] == nil ? (action == "start") : false
-        if action == "update", request.title == nil {
-            fail("update needs --title as well (activities are replaced whole)")
-        }
-    }
+    // Everything but the posting is in `ActivityCommand`, where tests can watch what is posted.
     do {
-        if request.action == .upsert {
-            _ = try request.activity(now: Date())
-        } else {
-            _ = try request.activityID()
+        try ActivityCommand.run(action: args[1], id: args[2], options: opts, now: Date()) { payload in
+            post(ExternalActivityRequest.notificationName, userInfo: [ExternalActivityRequest.payloadKey: payload])
         }
-        post(ExternalActivityRequest.notificationName, userInfo: [ExternalActivityRequest.payloadKey: try request.encoded()])
     } catch {
         fail(String(describing: error))
     }
 
 case "timer":
-    guard args.count >= 2, let seconds = duration(args[1]), seconds.isFinite, seconds >= 1, seconds <= 86_400 else {
+    guard args.count >= 2, let seconds = CommandDuration.parse(args[1]), seconds.isFinite, seconds >= 1, seconds <= 86_400 else {
         fail("timer needs a duration from 1s to 24h, such as 5m")
     }
     let label = args.count > 2 ? args[2...].joined(separator: " ") : "Timer"

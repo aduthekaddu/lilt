@@ -30,7 +30,8 @@ let package = Package(
         ),
         .testTarget(
             name: "LiltCoreTests",
-            dependencies: ["LiltCore"],
+            // LiltCLI is built with the tests: the command-boundary tests run the executable.
+            dependencies: ["LiltCore", "LiltCLI"],
             path: "Tests/LiltCoreTests",
             // With only the Command Line Tools installed, the new build backend sometimes
             // compiles tests without the Testing macro plugin. Naming its folder makes the

@@ -2,122 +2,162 @@ import Foundation
 import Testing
 @testable import LiltCore
 
-/// The `lilt` executable itself, run as a child process: what a script sees when it sends an
-/// activity that is too large. Nothing here launches Lilt.app; the command's own notifications
-/// are observed in this process, and every run is addressed to a process id that no running
-/// Lilt can have, so a Lilt on the same Mac would ignore them.
+// The `lilt` executable run as a child process. `ActivityCommandTests` covers what the command
+// decides and what it posts, in this process. What only the executable shows is its exit code
+// and what reaches stderr, so that is all these tests look at. No test here reads a
+// notification: they could only conclude "nothing posted" by waiting, which a slow machine
+// turns into a flake, and the in-process seam says the same thing without waiting.
+
+/// A child process with a deadline. Output goes to files, so no amount of it can fill a pipe
+/// and block the child; the deadline ends a child that never exits.
+private enum BoundedProcess {
+    struct Output {
+        var status: Int32
+        var standardOutput: Data
+        var standardError: Data
+        var errorText: String { String(decoding: standardError, as: UTF8.self) }
+    }
+
+    /// The child outlived its deadline. It has been terminated and reaped by the time this is thrown.
+    struct DidNotFinish: Error, CustomStringConvertible {
+        var name: String
+        var processID: Int32
+        var timeout: TimeInterval
+        var description: String {
+            "\(name) (pid \(processID)) did not exit within \(timeout) s, so the test terminated it"
+        }
+    }
+
+    /// `timeout` ends the wait for the child; `grace` is how long it then gets to die after
+    /// SIGTERM, and after SIGKILL, before the test stops waiting for it.
+    static func run(_ executable: URL, _ arguments: [String], environment: [String: String]? = nil,
+                    timeout: TimeInterval, grace: TimeInterval = 2) throws -> Output {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-boundary-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outputURL = directory.appendingPathComponent("stdout")
+        let errorURL = directory.appendingPathComponent("stderr")
+        for url in [outputURL, errorURL] {
+            guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        let outputFile = try FileHandle(forWritingTo: outputURL)
+        let errorFile = try FileHandle(forWritingTo: errorURL)
+        defer {
+            try? outputFile.close()
+            try? errorFile.close()
+        }
+
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = outputFile
+        process.standardError = errorFile
+        // Foundation reaps the child before it calls this, so a signal here means "gone".
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        let processID = process.processIdentifier
+
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            // Only this child: by its own handle and its own process id.
+            process.terminate()
+            if exited.wait(timeout: .now() + grace) == .timedOut {
+                kill(processID, SIGKILL)
+                _ = exited.wait(timeout: .now() + grace)
+            }
+            throw DidNotFinish(name: executable.lastPathComponent, processID: processID, timeout: timeout)
+        }
+        return Output(status: process.terminationStatus,
+                      standardOutput: try Data(contentsOf: outputURL), standardError: try Data(contentsOf: errorURL))
+    }
+
+    /// Whether a process with this id still exists (a reaped child does not).
+    static func exists(_ processID: Int32) -> Bool {
+        kill(processID, 0) == 0 || errno != ESRCH
+    }
+}
+
+@Suite("lilt child process harness")
+struct BoundedProcessTests {
+    private static let shell = URL(fileURLWithPath: "/bin/sh")
+
+    @Test func aChildThatNeverExitsIsTerminatedAndReaped() {
+        do {
+            _ = try BoundedProcess.run(URL(fileURLWithPath: "/bin/sleep"), ["60"], timeout: 0.3)
+            Issue.record("a 60 second sleep finished within 0.3 seconds")
+        } catch let error as BoundedProcess.DidNotFinish {
+            #expect(error.description.contains("did not exit within"))
+            #expect(!BoundedProcess.exists(error.processID))
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+    }
+
+    @Test func aChildThatIgnoresTerminateIsKilled() {
+        // The shell ignores SIGTERM and keeps waiting on its sleep.
+        do {
+            _ = try BoundedProcess.run(Self.shell, ["-c", "trap '' TERM; while :; do sleep 1; done"],
+                                    timeout: 0.3, grace: 0.3)
+            Issue.record("a loop that never ends finished within 0.3 seconds")
+        } catch let error as BoundedProcess.DidNotFinish {
+            #expect(!BoundedProcess.exists(error.processID))
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+    }
+
+    @Test func plentyOfOutputOnBothStreamsDoesNotBlockTheChild() throws {
+        // Sixteen times what a pipe holds, on each stream, written one after the other.
+        let size = 1_048_576
+        let output = try BoundedProcess.run(Self.shell, ["-c", "head -c \(size) /dev/zero; head -c \(size) /dev/zero >&2; exit 3"],
+                                            timeout: 20)
+        #expect(output.status == 3)
+        #expect(output.standardOutput.count == size)
+        #expect(output.standardError.count == size)
+    }
+}
+
 @Suite("lilt command boundary")
 struct CommandBoundaryTests {
-    /// Larger than the largest process id macOS hands out.
+    /// Larger than any process id macOS hands out, so a Lilt running on this Mac ignores every
+    /// command these tests send, whatever happens to them.
     private static let unusedProcessID = "2147483646"
+    private static let deadline: TimeInterval = 10
 
     private final class BundleLocator {}
 
-    /// The `LiltCLI` product, built next to the test bundle.
-    private static func commandURL() throws -> URL {
-        let bundle = Bundle(for: BundleLocator.self)
-        let url = bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("LiltCLI")
-        guard FileManager.default.isExecutableFile(atPath: url.path) else {
-            throw CommandNotBuilt(path: url.path)
-        }
-        return url
-    }
+    /// The `LiltCLI` product, which the build puts next to the test bundle; nil when it was not built.
+    static let command: URL? = {
+        let url = Bundle(for: BundleLocator.self).bundleURL.deletingLastPathComponent().appendingPathComponent("LiltCLI")
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }()
 
-    private struct CommandNotBuilt: Error, CustomStringConvertible {
-        let path: String
-        var description: String { "the lilt command was not built at \(path)" }
-    }
-
-    private struct CommandResult {
-        var status: Int32
-        var standardError: String
-    }
-
-    /// Runs `lilt` with `arguments` and the environment of this process minus `LILT_PID`.
-    private static func run(_ arguments: [String]) throws -> CommandResult {
-        let process = Process()
-        process.executableURL = try commandURL()
-        process.arguments = ["--pid", unusedProcessID] + arguments
+    /// Runs `lilt` with `arguments`, with `LILT_PID` removed from the environment.
+    private static func run(_ arguments: [String]) throws -> BoundedProcess.Output {
+        let command = try #require(command, "the lilt command is not built next to the tests")
         var environment = ProcessInfo.processInfo.environment
         environment[CommandAddress.environmentVariable] = nil
-        process.environment = environment
-        let standardError = Pipe()
-        process.standardError = standardError
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        // Both runs here write far less than a pipe holds, so reading after exit cannot block.
-        process.waitUntilExit()
-        let data = standardError.fileHandleForReading.readDataToEndOfFile()
-        return CommandResult(status: process.terminationStatus, standardError: String(decoding: data, as: UTF8.self))
+        return try BoundedProcess.run(command, ["--pid", unusedProcessID] + arguments, environment: environment, timeout: deadline)
     }
 
-    /// The payloads of activity notifications for one activity id, as this process hears them.
-    private final class ActivityNotifications: @unchecked Sendable {
-        private let lock = NSLock()
-        private var payloads: [String] = []
-        private var observer: NSObjectProtocol?
-        private let queue = OperationQueue()
+    @Test(.enabled(if: CommandBoundaryTests.command != nil, "the lilt command is not built next to the tests"),
+          arguments: ["start", "update"])
+    func anOversizedActivityExitsWithTwoAndSaysWhyOnStderr(action: String) throws {
+        let title = "a" + String(repeating: "\u{0301}", count: 5000)
+        let output = try Self.run(["activity", action, "boundary-\(action)", "--title", title])
 
-        init(activityID: String) {
-            observer = DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name(ExternalActivityRequest.notificationName), object: nil, queue: queue
-            ) { [self] notification in
-                guard let payload = notification.userInfo?[ExternalActivityRequest.payloadKey] as? String,
-                      payload.contains("\"\(activityID)\"") else { return }
-                lock.lock()
-                payloads.append(payload)
-                lock.unlock()
-            }
-        }
-
-        deinit {
-            if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
-        }
-
-        var received: [String] {
-            lock.lock()
-            defer { lock.unlock() }
-            return payloads
-        }
-
-        /// Waits up to `seconds` for a notification; returns at once when one has arrived.
-        func wait(seconds: TimeInterval) -> [String] {
-            let deadline = Date().addingTimeInterval(seconds)
-            while received.isEmpty, Date() < deadline {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-            }
-            return received
-        }
-    }
-
-    /// Enough marks to pass every character limit and be far over 4096 bytes.
-    private static let oversizedTitle = "a" + String(repeating: "\u{0301}", count: 5000)
-
-    @Test func theNotificationsTheseTestsWatchForAreHeard() throws {
-        // Without this, "posts nothing" below could pass because nothing is listening.
-        let id = "boundary-control-\(UUID().uuidString.lowercased())"
-        let heard = ActivityNotifications(activityID: id)
-        let result = try Self.run(["activity", "start", id, "--title", "Fits"])
-        #expect(result.status == 0)
-        #expect(result.standardError.isEmpty)
-        #expect(heard.wait(seconds: 5).count == 1)
-    }
-
-    @Test(arguments: ["start", "update"])
-    func anOversizedActivityExitsWithTwoSaysWhyAndPostsNothing(action: String) throws {
-        let id = "boundary-\(action)-\(UUID().uuidString.lowercased())"
-        let heard = ActivityNotifications(activityID: id)
-        let result = try Self.run(["activity", action, id, "--title", Self.oversizedTitle])
-
-        #expect(result.status == 2)
+        #expect(output.status == 2)
+        #expect(output.standardOutput.isEmpty)
         // One short line that says what is wrong, never the oversized title itself.
-        #expect(result.standardError.hasPrefix("lilt: payload: larger than 4096 bytes"))
-        #expect(result.standardError.hasSuffix("\n"))
-        #expect(result.standardError.utf8.count < 200)
-        #expect(!result.standardError.contains("\u{0301}"))
-        // Anything posted would be heard within a moment (the control test waits for it).
-        // Counted rather than compared whole, so a failure reports a number, not the payload.
-        let posted = heard.wait(seconds: 1).count
-        #expect(posted == 0)
+        let text = output.errorText
+        #expect(text.hasPrefix("lilt: payload: larger than 4096 bytes"))
+        #expect(text.hasSuffix("\n"))
+        #expect(text.split(separator: "\n").count == 1)
+        #expect(text.utf8.count < 200)
+        #expect(!text.contains("\u{0301}"))
     }
 }
