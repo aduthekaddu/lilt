@@ -43,6 +43,10 @@ struct IslandContentView: View {
         let notch = state.notch
         let motion = state.motion
         let presentation = state.presentation
+        // This body runs for exactly the presentations SwiftUI renders, in their transactions, and
+        // lays out their anchors in the same update, so the source table never names an anchor
+        // that did not mount (see `MorphSources`).
+        let sources = state.renderMorphSources(presentation)
         ZStack(alignment: .top) {
             if let wings = presentation.wings {
                 // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
@@ -63,7 +67,7 @@ struct IslandContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .environment(\.morphSources, state.morphSources)
+        .environment(\.morphSources, sources)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
             MorphLayer(presentation: presentation, anchors: anchors, motion: motion)
                 .allowsHitTesting(false)
@@ -84,5 +88,13 @@ struct MorphFrameRecorder: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+extension IslandViewState {
+    /// Records that `presentation` is being laid out and returns the sources for this layout.
+    func renderMorphSources(_ presentation: Presentation) -> MorphSources {
+        morphSources.rendered(presentation, at: Date(), removal: motion.contentFade.exit)
+        return morphSources
     }
 }

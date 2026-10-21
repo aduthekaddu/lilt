@@ -84,15 +84,27 @@ struct MorphTests {
     }
 }
 
-/// Plays a timeline of presentations the way the island renders it: each change updates the
-/// sources in the same transaction; the outgoing presentation's anchors stay laid out, and the
-/// shared elements `MorphLayer` stops drawing stay on screen, until their removal (the content
-/// fade's exit) completes; a view that comes back before then is the same view again.
+/// One step of a timeline: the model reaches `presentation` at `time`; SwiftUI either renders it,
+/// or skips it because a later change arrived before the next frame.
+private struct MorphStep {
+    let time: Double
+    let presentation: Presentation
+    var rendered = true
+}
+
+/// Plays a timeline of presentations the way the island renders it. Only rendered presentations
+/// lay out anchors and update the sources (the content view does both in the same update). The
+/// outgoing presentation's anchors stay laid out, and the shared elements `MorphLayer` stops
+/// drawing stay on screen, until their removal (the content fade's exit) completes; a view that
+/// comes back before then is the same view again.
 private struct MorphTimeline {
     let removal = MotionSystem().contentFade.exit
     var sources = MorphSources()
+    /// What the model holds, rendered or not.
+    var model: Presentation = .dormant
+    /// What SwiftUI last rendered.
     var screen: Presentation = .dormant
-    /// Anchors laid out by presentations fading out, and when they left.
+    /// Anchors laid out by rendered presentations fading out, and when they left.
     var leaving: [MorphAnchor: Date] = [:]
     /// Elements `MorphLayer` draws for the presentation on screen.
     var drawn: Set<MorphID> = []
@@ -100,54 +112,77 @@ private struct MorphTimeline {
     var removing: [MorphID: Date] = [:]
     /// Every element checked, and how often, so a test can tell the checks were not vacuous.
     var checked: [MorphID: Int] = [:]
+    var skips = 0
 
-    mutating func show(_ next: Presentation, at time: Date) {
+    mutating func reach(_ step: MorphStep, at time: Date) {
+        model = step.presentation
+        if step.rendered { render(at: time) } else { skips += 1 }
+    }
+
+    /// SwiftUI renders whatever the model holds now.
+    mutating func render(at time: Date) {
+        let next = model
         prune(at: time)
         for anchor in screen.morphAnchors where !next.morphAnchors.contains(anchor) { leaving[anchor] = leaving[anchor] ?? time }
         for anchor in next.morphAnchors { leaving[anchor] = nil }
-        sources.present(next, at: time, removal: removal)
+        sources.rendered(next, at: time, removal: removal)
         screen = next
-        let nextDrawn = Set(next.morphElements(anchors: laidOut))
+        let nextDrawn = Set(next.morphElements(anchors: mounted))
         for id in drawn.subtracting(nextDrawn) { removing[id] = removing[id] ?? time }
         for id in nextDrawn { removing[id] = nil }
         drawn = nextDrawn
-        check(at: time, "showing \(next.kind)")
+        check(at: time, "rendering \(next.kind)")
     }
 
-    var laidOut: Set<MorphAnchor> { screen.morphAnchors.union(leaving.keys) }
+    /// The anchors actually laid out: the rendered presentation's and those still fading out.
+    var mounted: Set<MorphAnchor> { screen.morphAnchors.union(leaving.keys) }
 
     mutating func prune(at time: Date) {
         leaving = leaving.filter { time.timeIntervalSince($0.value) < removal }
         removing = removing.filter { time.timeIntervalSince($0.value) < removal }
     }
 
-    /// Every drawn element has exactly one source among the anchors laid out, and no element has two.
+    /// Every drawn element, and every element still fading out, has exactly one source, and that
+    /// source is an anchor that is mounted. No element has two.
     mutating func check(at time: Date, _ label: String) {
         prune(at: time)
         var counts: [MorphID: Int] = [:]
-        for anchor in laidOut where sources.isSource(anchor) { counts[anchor.id, default: 0] += 1 }
+        for anchor in mounted where sources.isSource(anchor) { counts[anchor.id, default: 0] += 1 }
         #expect(counts.values.allSatisfy { $0 == 1 }, "\(label): two sources")
         for id in drawn.union(removing.keys) {
-            #expect(counts[id] == 1, "\(label): \(id.activity).\(id.role) has \(counts[id] ?? 0) sources")
+            #expect(counts[id] == 1, "\(label): \(id.activity).\(id.role) has \(counts[id] ?? 0) mounted sources")
             checked[id, default: 0] += 1
         }
     }
 
-    /// Shows each presentation at its time, checking every 5 ms in between and until all has settled.
-    static func play(_ steps: [(Double, Presentation)]) -> MorphTimeline {
+    /// Plays the steps, checking every 5 ms in between and until all has settled.
+    static func play(_ steps: [MorphStep]) -> MorphTimeline {
         var timeline = MorphTimeline()
         var pending = steps
-        let end = (steps.map(\.0).max() ?? 0) + 0.5
+        let end = (steps.map(\.time).max() ?? 0) + 0.5
         for i in 0...Int(end / 0.005) {
             let t = Double(i) * 0.005
             let time = now.addingTimeInterval(t)
-            while let first = pending.first, first.0 <= t + 1e-9 {
+            while let first = pending.first, first.time <= t + 1e-9 {
                 pending.removeFirst()
-                timeline.show(first.1, at: time)
+                timeline.reach(first, at: time)
             }
             timeline.check(at: time, "at \(t)")
         }
         return timeline
+    }
+
+    static func play(_ steps: [(Double, Presentation)]) -> MorphTimeline {
+        play(steps.map { MorphStep(time: $0.0, presentation: $0.1) })
+    }
+}
+
+/// A small deterministic generator, so random timelines are the same on every run.
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state
     }
 }
 
@@ -179,8 +214,8 @@ struct MorphSourceTests {
         timeline = MorphTimeline.play([(0, compact), (0.1, hud), (0.15, hud)])
         #expect(timeline.sources.isSource(MorphAnchor(artwork, stage: .compact)))
         var sources = MorphSources()
-        sources.present(compact, at: now, removal: 0.12)
-        sources.present(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
+        sources.rendered(compact, at: now, removal: 0.12)
+        sources.rendered(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
         #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)))
         #expect(!sources.isSource(MorphAnchor(artwork, stage: .expanded)))
     }
@@ -198,8 +233,8 @@ struct MorphSourceTests {
         let timeline = MorphTimeline.play([(0, open), (0.1, home)])
         #expect(timeline.checked[artwork, default: 0] > 0)
         var sources = MorphSources()
-        sources.present(open, at: now, removal: 0.12)
-        sources.present(home, at: now.addingTimeInterval(0.1), removal: 0.12)
+        sources.rendered(open, at: now, removal: 0.12)
+        sources.rendered(home, at: now.addingTimeInterval(0.1), removal: 0.12)
         #expect(sources.isSource(MorphAnchor(artwork, stage: .expanded)))
     }
 
@@ -208,10 +243,10 @@ struct MorphSourceTests {
         let timeline = MorphTimeline.play([(0, compact), (0.05, open), (0.1, compact), (0.15, open), (0.2, hud), (0.25, compact), (0.3, .peek(music)), (0.33, open)])
         #expect(timeline.checked[artwork, default: 0] > 50)
         var sources = MorphSources()
-        sources.present(compact, at: now, removal: 0.12)
-        sources.present(open, at: now.addingTimeInterval(0.05), removal: 0.12)
+        sources.rendered(compact, at: now, removal: 0.12)
+        sources.rendered(open, at: now.addingTimeInterval(0.05), removal: 0.12)
         #expect(sources.isSource(MorphAnchor(artwork, stage: .expanded)) && !sources.isSource(MorphAnchor(artwork, stage: .compact)))
-        sources.present(compact, at: now.addingTimeInterval(0.1), removal: 0.12)
+        sources.rendered(compact, at: now.addingTimeInterval(0.1), removal: 0.12)
         #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)) && !sources.isSource(MorphAnchor(artwork, stage: .expanded)))
     }
 
@@ -231,13 +266,69 @@ struct MorphSourceTests {
         #expect(timeline.checked.count >= 5)
     }
 
+    // The case from the sixth review: the island closes and a HUD arrives before SwiftUI renders
+    // the closed island. Compact never mounts, so the expanded anchors must stay the sources of
+    // the artwork and bars fading out under the HUD.
+    @Test func aSkippedPresentationNeverBecomesASource() {
+        let timeline = MorphTimeline.play([
+            MorphStep(time: 0, presentation: open),
+            MorphStep(time: 0.3, presentation: compact, rendered: false),
+            MorphStep(time: 0.3, presentation: hud),
+        ])
+        #expect(timeline.skips == 1)
+        #expect(timeline.checked[artwork, default: 0] > 20)
+        var sources = MorphSources()
+        sources.rendered(open, at: now, removal: 0.12)
+        sources.rendered(hud, at: now.addingTimeInterval(0.3), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .expanded)))
+        #expect(!sources.isSource(MorphAnchor(artwork, stage: .compact)))
+    }
+
+    /// Skips in the middle of interruptions: the model opens, closes and opens again within a
+    /// frame, or peeks and closes between frames.
+    @Test func skipsDuringInterruptions() {
+        let steps = [
+            MorphStep(time: 0, presentation: compact),
+            MorphStep(time: 0.05, presentation: open),
+            MorphStep(time: 0.08, presentation: compact, rendered: false),
+            MorphStep(time: 0.08, presentation: open),
+            MorphStep(time: 0.12, presentation: hud, rendered: false),
+            MorphStep(time: 0.12, presentation: compact),
+            MorphStep(time: 0.15, presentation: .peek(music), rendered: false),
+            MorphStep(time: 0.15, presentation: home),
+            MorphStep(time: 0.2, presentation: open, rendered: false),
+            MorphStep(time: 0.2, presentation: .compact(primary: build, secondary: nil)),
+        ]
+        let timeline = MorphTimeline.play(steps)
+        #expect(timeline.skips == 4)
+        #expect(timeline.checked[artwork, default: 0] > 20)
+        #expect(timeline.checked[MorphID(activity: build.id, role: .symbol), default: 0] > 20)
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5, 6, 7, 8] as [UInt64])
+    func randomTimelinesWithSkips(seed: UInt64) {
+        var random = SeededGenerator(state: seed)
+        var steps: [MorphStep] = []
+        var time = 0.0
+        for _ in 0..<60 {
+            // Some changes land in the same frame as the next one and are never rendered.
+            let skipped = Int.random(in: 0..<4, using: &random) == 0
+            steps.append(MorphStep(time: time, presentation: presentations.randomElement(using: &random)!, rendered: !skipped))
+            if !skipped { time += Double.random(in: 0.005...0.2, using: &random) }
+        }
+        steps[steps.count - 1].rendered = true
+        let timeline = MorphTimeline.play(steps)
+        #expect(timeline.skips > 5)
+        #expect(timeline.checked.values.reduce(0, +) > 100)
+    }
+
     @Test func forgottenOnceTheirRemovalHasFinished() {
         var sources = MorphSources()
-        sources.present(compact, at: now, removal: 0.12)
-        sources.present(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
-        sources.present(home, at: now.addingTimeInterval(0.2), removal: 0.12)
+        sources.rendered(compact, at: now, removal: 0.12)
+        sources.rendered(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
+        sources.rendered(home, at: now.addingTimeInterval(0.2), removal: 0.12)
         #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)))
-        sources.present(hud, at: now.addingTimeInterval(0.22), removal: 0.12)
+        sources.rendered(hud, at: now.addingTimeInterval(0.22), removal: 0.12)
         #expect(!sources.isSource(MorphAnchor(artwork, stage: .compact)))
         #expect(sources.entries.isEmpty)
     }

@@ -55,8 +55,8 @@ extension EnvironmentValues {
         set { self[MorphNamespaceKey.self] = newValue }
     }
 
-    /// Which anchor each shared element follows (`MorphSources`). It changes in the same
-    /// transaction as the presentation, so slots fading out still see it at once.
+    /// Which anchor each shared element follows (`MorphSources`), set as each presentation renders,
+    /// so slots fading out see a change in the same update.
     var morphSources: MorphSources {
         get { self[MorphSourcesKey.self] }
         set { self[MorphSourcesKey.self] = newValue }
@@ -121,8 +121,9 @@ struct SharedSlot: View {
         if let namespace, motion?.reduceMotion != true {
             let id = MorphID(activity: activity.id, role: role)
             let anchor = MorphAnchor(id, stage: stage)
-            // Exactly one slot per element is the source: the incoming presentation's, or while an
-            // element fades out with no counterpart, the outgoing one it followed. Toggling
+            // Exactly one slot per element is the source: the rendered presentation's, or while an
+            // element fades out with no counterpart, the one it followed in the last presentation
+            // that rendered (never one that was skipped, so never a slot that did not mount). Toggling
             // `isSource` keeps the slot's identity, so a reversed transition hands the source back
             // and the element retargets on the spring from where it is.
             sizing.opacity(0)

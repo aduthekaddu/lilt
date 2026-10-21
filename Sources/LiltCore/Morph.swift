@@ -56,10 +56,15 @@ public struct MorphAnchor: Hashable, Sendable {
 }
 
 /// Which anchor each shared element follows. Exactly one anchor per element is the source: the
-/// one the presentation on screen lays out, if it has one for that element; otherwise the anchor it
-/// followed before, which stays the source while its presentation fades out and the element's
-/// removal runs. The controller updates this in the same transaction as the presentation, so a
-/// change of source animates on the silhouette's spring, and an interruption hands it back.
+/// one laid out by the last presentation actually rendered that has an anchor for it. While that
+/// presentation fades out, its anchor stays the source of an element with no counterpart, until the
+/// element's removal has finished.
+///
+/// It learns only from presentations that are rendered: the content view calls `rendered` as it
+/// lays a presentation out, in that update and its transaction. A presentation the model passed
+/// through between two frames is never laid out and never becomes a source, so a source is always
+/// an anchor that mounted, and a hand-over to the incoming presentation's anchor happens in the
+/// update that mounts it, on the transition's spring. An interruption hands the source back.
 public struct MorphSources: Equatable, Sendable {
     struct Entry: Equatable, Sendable {
         var stage: MorphStage
@@ -71,9 +76,10 @@ public struct MorphSources: Equatable, Sendable {
 
     public init() {}
 
-    /// The island now shows `presentation`. Anchors of presentations that left the screen at least
-    /// `removal` ago are forgotten: their fade and their elements' removal have finished.
-    public mutating func present(_ presentation: Presentation, at now: Date, removal: TimeInterval) {
+    /// `presentation` is being laid out. Anchors of presentations that stopped being rendered at
+    /// least `removal` ago are forgotten: their fade and their elements' removal have finished.
+    /// Rendering the same presentation again changes nothing.
+    public mutating func rendered(_ presentation: Presentation, at now: Date, removal: TimeInterval) {
         entries = entries.filter { _, entry in entry.leftAt.map { now.timeIntervalSince($0) < removal } ?? true }
         for id in entries.keys where entries[id]?.leftAt == nil { entries[id]?.leftAt = now }
         for anchor in presentation.morphAnchors { entries[anchor.id] = Entry(stage: anchor.stage, leftAt: nil) }
