@@ -65,7 +65,12 @@ sleep 5
 state 07-after-fullscreen
 "$lilt" activity end fs
 
-# 6. Helper resilience: kill the media bridge and send it commands.
+# 6. Shelf: drag a real file from a fixture window onto the notch, then clear the shelf.
+"$root/scripts/drive-shelf.sh" "$out/shelf"
+state 08-after-shelf
+"$probe" notify dev.lilt.debug state
+
+# 7. Helper resilience: kill the media bridge and send it commands.
 open -g "$root/build/LiltTestPlayer.app" --args --silent
 sleep 3
 old_bridge=$(pgrep -f LiltMediaBridge)
@@ -75,7 +80,8 @@ sleep 2
 echo "old_bridge=$old_bridge new_bridge=$(pgrep -f LiltMediaBridge) lilt=$(pgrep -x Lilt)" > "$out/bridge-restart.txt"
 "$probe" notify dev.lilt.testplayer.command quit
 
+defaults delete dev.lilt.Lilt shelfPaths 2>/dev/null
 relaunch
-state 08-end
+state 09-end
 echo "volume before=$volume_before after=$(osascript -e 'output volume of (get volume settings)')" > "$out/volume.txt"
 touch "$out/.done"

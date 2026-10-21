@@ -23,6 +23,7 @@ probe:
 fixtures: probe
 	tools/fixtures/build-testplayer.sh
 	tools/fixtures/build-fullscreen-fixture.sh
+	tools/fixtures/build-drag-source.sh
 
 clean:
 	rm -rf .build build tools/probe/.build
