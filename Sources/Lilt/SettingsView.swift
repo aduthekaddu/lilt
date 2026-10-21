@@ -41,20 +41,43 @@ final class SettingsWindowController {
     var windowNumber: Int? { window?.windowNumber }
 }
 
-/// How wide the settings window is: wide enough for the tab row with every title in full, as
-/// AppKit's own controls lay it out, and never narrower than the 560 pt the pages were laid out
-/// for (at 560 pt the row cut "Now Playing" to "Now Playi…").
+/// How wide the settings window is: wide enough for the tab row with every title in full, and
+/// never narrower than the 560 pt the pages were laid out for (at 560 pt the row cut "Now
+/// Playing" to "Now Playi…").
+///
+/// Two measurements are taken and the larger wins, because neither is enough alone:
+/// - the label estimate (each title's width in the system font, plus fixed room per tab and at the
+///   row's ends) is what showed every label in full on a real Mac, since SwiftUI's tab row needs
+///   more room than AppKit's controls report; but it is a fixed formula and knows nothing of
+///   the control's own metrics;
+/// - the AppKit measurement (the fitting width of a tab view and of a segmented control with
+///   the same titles at the tab view's control size and font) follows the system's text and
+///   control settings, so the window still grows if those need more than the estimate allows,
+///   but on its own it came out too narrow.
 @MainActor
 enum SettingsWidth {
     static let minimum: CGFloat = 560
-    /// Room on each side between the window's edge and the tab row: SwiftUI's tab view sits a
-    /// little inside the window, and the row needs a little air at its ends to show every title.
+    /// Room on each side between the window's edge and the tab row in the AppKit measurement.
     static let margin: CGFloat = 20
+    /// Room each tab adds around its title in the label estimate, and the row's end margins, both
+    /// generous so the last title is never cut.
+    static let perTab: CGFloat = 26
+    static let rowMargins: CGFloat = 40
 
-    /// The fitting widths of the controls the tab row is drawn as, with the same seven titles:
-    /// a tab view's minimum size, and a segmented control at the tab view's control size and font.
-    /// Both follow the system's text and control settings, so the row cannot be cut short again.
     static func measured() -> CGFloat {
+        max(minimum, labelEstimate(), appKitMeasurement()).rounded(.up)
+    }
+
+    /// The titles at the system font size, plus room around each and at the row's ends.
+    private static func labelEstimate() -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let titles = SettingsTab.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
+        return titles.reduce(0, +) + CGFloat(titles.count) * perTab + rowMargins
+    }
+
+    /// The fitting widths of the controls the tab row resembles, with the same seven titles: a
+    /// tab view's minimum size, and a segmented control at the tab view's control size and font.
+    private static func appKitMeasurement() -> CGFloat {
         let titles = SettingsTab.allCases.map(\.title)
         let tabs = NSTabView()
         for title in titles {
@@ -65,8 +88,7 @@ enum SettingsWidth {
         let row = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
         row.controlSize = tabs.controlSize
         row.font = tabs.font
-        let needed = max(row.fittingSize.width, tabs.minimumSize.width) + 2 * margin
-        return max(minimum, needed.rounded(.up))
+        return max(row.fittingSize.width, tabs.minimumSize.width) + 2 * margin
     }
 }
 
