@@ -230,14 +230,23 @@ struct TokenBucket {
 
 /// Files dropped on the island, kept across launches. A drop does no file system work (the
 /// drag source vouches for its files); existence checks run off the main thread on launch and
-/// whenever the shelf is opened.
+/// every few seconds while the shelf is open.
 @MainActor
 final class ShelfSource: ActivitySource {
     private var host: ActivityHost?
     private(set) var shelf = ShelfContent(items: [])
     private let defaults: UserDefaults
     private static let key = "shelfPaths"
-    private var checking = false
+    private var stopped = false
+
+    /// While saved paths are being checked on launch, changes are not saved: the merged list is.
+    private var restoring = false
+    private var clearedWhileRestoring = false
+    private var removedWhileRestoring = Set<String>()
+
+    /// Bumped by every change, so a check that started before one is not applied after it.
+    private var revision = 0
+    private var checkStarted: Date?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -245,57 +254,78 @@ final class ShelfSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        stopped = false
         let paths = ShelfContent.restorablePaths(defaults.stringArray(forKey: Self.key) ?? [])
         guard !paths.isEmpty else { return }
+        restoring = true
         Task { [weak self] in
             let found = await Self.existing(paths)
             guard let self else { return }
+            let skip = self.clearedWhileRestoring || self.stopped
+            let removed = self.removedWhileRestoring
+            self.restoring = false
+            self.clearedWhileRestoring = false
+            self.removedWhileRestoring.removeAll()
+            guard !skip else { return }
             // Anything dropped while the check ran is newer than what was saved.
-            self.shelf = ShelfContent(items: found).adding(self.shelf.items)
-            self.publish()
+            self.shelf = ShelfContent(items: found.filter { !removed.contains($0.path) }).adding(self.shelf.items)
+            self.changed()
         }
     }
 
-    func stop() {}
+    func stop() {
+        stopped = true
+    }
 
-    /// Keeps dropped files. Returns whether there was a file to keep.
+    /// Keeps dropped files. Returns whether there was a file to keep. Only the items that can
+    /// still make the shelf are built, however many files were dropped.
     @discardableResult
     func add(_ urls: [URL]) -> Bool {
-        let incoming = urls.filter(\.isFileURL).map {
+        let incoming = urls.lazy.filter(\.isFileURL).map {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
         guard !incoming.isEmpty else { return false }
         let updated = shelf.adding(incoming)
         if updated != shelf {
             shelf = updated
-            publish()
+            changed()
         }
         return true
     }
 
     func remove(_ path: String) {
+        if restoring { removedWhileRestoring.insert(path) }
         shelf.items.removeAll { $0.path == path }
-        publish()
+        changed()
     }
 
     func clear() {
+        if restoring { clearedWhileRestoring = true }
         shelf.items.removeAll()
-        publish()
+        changed(saveNow: true)
     }
 
-    /// Forgets files that were moved or deleted since they were shelved.
+    /// Forgets files that were moved or deleted since they were shelved. A check that runs into
+    /// a change is thrown away and run again; one stuck for ten seconds gives way to a new one.
     func revalidate() {
-        guard !checking, !shelf.items.isEmpty else { return }
-        checking = true
+        if let started = checkStarted, Date().timeIntervalSince(started) < 10 { return }
+        guard !shelf.items.isEmpty else { return }
+        let started = Date()
+        checkStarted = started
         let paths = shelf.items.map(\.path)
+        let revisionAtStart = revision
         Task { [weak self] in
             let present = Set(await Self.existing(paths).map(\.path))
-            guard let self else { return }
-            self.checking = false
+            guard let self, self.checkStarted == started else { return }
+            self.checkStarted = nil
+            guard self.revision == revisionAtStart else {
+                self.revalidate()
+                return
+            }
             let missing = Set(paths).subtracting(present)
             guard !missing.isEmpty else { return }
             self.shelf.items.removeAll { missing.contains($0.path) }
-            self.publish()
+            self.changed()
         }
     }
 
@@ -310,8 +340,10 @@ final class ShelfSource: ActivitySource {
         }.value
     }
 
-    private func publish() {
-        defaults.set(shelf.items.map(\.path), forKey: Self.key)
+    private func changed(saveNow: Bool = false) {
+        revision += 1
+        if saveNow || !restoring { defaults.set(shelf.items.map(\.path), forKey: Self.key) }
+        guard !stopped else { return }
         if shelf.items.isEmpty {
             host?.end(IslandModel.shelfID)
         } else {

@@ -116,7 +116,8 @@ public struct ShelfContent: Equatable, Sendable {
 
     /// Adds items whose paths are not on the shelf yet and keeps the newest `limit`. Only the
     /// last `limit` new items are ever looked at, so a huge drop costs no more than a small one.
-    public func adding(_ incoming: [ShelfItem], limit: Int = maximumItems) -> ShelfContent {
+    public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, limit: Int = maximumItems) -> ShelfContent
+    where Incoming.Element == ShelfItem {
         var seen = Set(items.map(\.path))
         var fresh: [ShelfItem] = []
         for item in incoming.reversed() {

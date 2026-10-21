@@ -356,7 +356,14 @@ struct ShelfExpanded: View {
                 Spacer(minLength: 0)
             }
         }
-        .onAppear { actions?.revalidateShelf() }
+        .task {
+            // Files can disappear while the shelf is open; a few dozen checks every few seconds
+            // cost nothing measurable, and only while the shelf is on screen.
+            while !Task.isCancelled {
+                actions?.revalidateShelf()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
     }
 
     private func turn(to newPage: Int) {
