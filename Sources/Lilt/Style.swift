@@ -119,6 +119,11 @@ final class ArtworkProvider {
         update { $0.want(id, available: available, now: Date(), holdPrevious: holdPrevious) }
     }
 
+    /// The player reported nothing: stop holding the previous cover.
+    func endHold() {
+        update { $0.endHold() }
+    }
+
     func image(_ id: String?) -> NSImage? { id.flatMap { images[$0] } }
     func tint(_ id: String?) -> Color? { id.flatMap { tints[$0] } }
 
