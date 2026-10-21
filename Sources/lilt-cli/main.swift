@@ -9,7 +9,7 @@ usage:
                            [--progress <0-1>] [--countdown <duration>] [--accent #RRGGBB]
                            [--priority background|ambient|active|urgent] [--expires <duration>]
                            [--client <name>] [--quiet]
-  lilt activity update <id> [same options]
+  lilt activity update <id> --title <text> [same options]   replaces the activity whole
   lilt activity end <id> [--client <name>]
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
   lilt open | close | toggle | settings
@@ -22,7 +22,7 @@ Global option, anywhere in the arguments:
 
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
-  lilt activity update build --progress 0.8 --subtitle "Linking"
+  lilt activity update build --title "Building" --progress 0.8 --subtitle "Linking"
   lilt activity end build
   lilt timer 25m Focus
 """
@@ -75,6 +75,12 @@ do {
 if parsed.wantsHelp {
     print(usage)
     exit(0)
+}
+// Every option must belong to the command: a misspelt one fails rather than being ignored.
+do {
+    try parsed.checkOptions()
+} catch {
+    fail("\(error.description)\n\n\(usage)")
 }
 let args = parsed.positional
 let opts = parsed.options

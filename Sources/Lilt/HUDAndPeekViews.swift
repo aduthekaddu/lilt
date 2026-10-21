@@ -18,6 +18,14 @@ struct HUDView: View {
         }
     }
 
+    /// The level the bar shows: a muted volume shows an empty bar whatever its level.
+    private var shownLevel: Double { hud.isMuted ? 0 : hud.level }
+
+    /// What VoiceOver reads, matching the bar: "volume muted" rather than the level under the mute.
+    private var spokenValue: String {
+        hud.isMuted ? "\(hud.kind.rawValue) muted" : "\(hud.kind.rawValue) \(Int((shownLevel * 100).rounded())) percent"
+    }
+
     var body: some View {
         WingRow(notch: notch, wing: IslandLayout.hudWing) {
             Image(systemName: symbol)
@@ -26,12 +34,12 @@ struct HUDView: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 22, alignment: .leading)
         } trailing: {
-            LevelBar(level: hud.isMuted ? 0 : hud.level)
+            LevelBar(level: shownLevel)
                 .frame(width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
                 .animation(motion.map { Animation.spring(response: $0.spring(.hud).response, dampingFraction: 0.86) } ?? .default, value: hud.level)
         }
         .accessibilityElement()
-        .accessibilityLabel(Text("\(hud.kind.rawValue) \(Int((hud.level * 100).rounded())) percent"))
+        .accessibilityLabel(Text(spokenValue))
     }
 }
 

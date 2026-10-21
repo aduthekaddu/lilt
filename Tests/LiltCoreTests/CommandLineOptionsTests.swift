@@ -51,4 +51,32 @@ struct CommandLineOptionsTests {
             try CommandLineOptions.parse(["close", "--pid", "--quiet"])
         }
     }
+
+    @Test func unknownOptionsAreProblems() throws {
+        // A typo would otherwise publish the activity without the requested progress.
+        #expect(throws: CommandLineOptions.Problem.unknownOption("progres")) {
+            try CommandLineOptions.parse(["activity", "start", "build", "--title", "B", "--progres", "0.5"]).checkOptions()
+        }
+        #expect(throws: CommandLineOptions.Problem.unknownOption("title")) {
+            try CommandLineOptions.parse(["activity", "end", "build", "--title", "B"]).checkOptions()
+        }
+        #expect(throws: CommandLineOptions.Problem.unknownOption("quiet")) {
+            try CommandLineOptions.parse(["timer", "5m", "--quiet"]).checkOptions()
+        }
+        #expect(throws: CommandLineOptions.Problem.unknownOption("title")) {
+            try CommandLineOptions.parse(["close", "--title", "x"]).checkOptions()
+        }
+    }
+
+    @Test func everyDocumentedOptionIsAccepted() throws {
+        let start = ["activity", "start", "build", "--title", "B", "--subtitle", "S", "--symbol", "hammer", "--progress", "0.5",
+                     "--countdown", "5m", "--accent", "#FF9F0A", "--priority", "active", "--expires", "1h",
+                     "--client", "ci", "--quiet", "--pid", "42"]
+        try CommandLineOptions.parse(start).checkOptions()
+        var update = start
+        update[1] = "update"
+        try CommandLineOptions.parse(update).checkOptions()
+        try CommandLineOptions.parse(["activity", "end", "build", "--client", "ci"]).checkOptions()
+        try CommandLineOptions.parse(["--pid", "42", "timer", "5m", "Tea"]).checkOptions()
+    }
 }

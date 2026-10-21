@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let debug = DebugInterface(controller: controller, window: window)
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }
+            debug.mediaHelper = { [weak self] in self?.nowPlaying.reportingHelper }
             controller.onEvent = { [weak debug] event in debug?.record(event) }
             self.debug = debug
             debug.writeState()
