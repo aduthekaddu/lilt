@@ -17,6 +17,8 @@ struct Step: Codable {
     /// or `--owner-pid`) wins over a name.
     var owner: String?
     var ownerPid: Int32?
+    /// For notify steps: the one process the notification is for.
+    var pid: Int32?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -50,8 +52,9 @@ final class ScenarioRunner {
         self.defaultOwnerName = defaultOwnerName
     }
 
-    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
-    /// while the button is already down, or a button still down at the end. Checked before any
+    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
+    /// pid that is not positive, a press while the button is already down, or a button still
+    /// down at the end. Checked before any
     /// input, so a refused press never leaves the button held.
     static func problems(in scenario: Scenario) -> [String] {
         var problems: [String] = []
@@ -72,7 +75,9 @@ final class ScenarioRunner {
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
-            case "move", "glide", "shell", "notify", "mark", "end":
+            case "notify":
+                if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
+            case "move", "glide", "shell", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")
@@ -184,6 +189,7 @@ final class ScenarioRunner {
             guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
             switch PressGuard.screenState() {
             case .clear: break
+            case .locked: throw PressRefused(reason: "the screen is locked")
             case .missionControlOpen: throw PressRefused(reason: "Mission Control is open")
             case .unknown(let reason): throw PressRefused(reason: reason)
             }
@@ -197,8 +203,8 @@ final class ScenarioRunner {
             try? process.run()
             return command
         case "notify":
-            DistributedNotificationCenter.default().postNotificationName(Notification.Name(step.command ?? ""), object: step.note, userInfo: nil, deliverImmediately: true)
-            return "\(step.command ?? "") \(step.note ?? "")"
+            Notify.post(step.command ?? "", object: step.note, pid: step.pid)
+            return "\(step.command ?? "") \(step.note ?? "")" + (step.pid.map { " pid=\($0)" } ?? "")
         case "mark", "end":
             return step.note ?? ""
         default:

@@ -10,8 +10,11 @@ func usage() -> Never {
       lilt-probe windows [--owner <substring>] [--json <file>]
       lilt-probe scenario <scenario.json> --out <dir> [--owner <app name> | --owner-pid <pid>]
       lilt-probe guard
+      lilt-probe ax --pid <pid> [--match <text>]
       lilt-probe geometry
-      lilt-probe notify <name> [object]
+      lilt-probe notify <name> [object] [--pid <pid>]
+      lilt-probe launch <app> [--background] [-- <arguments...>]
+      lilt-probe identity <pid>
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
@@ -20,8 +23,22 @@ func usage() -> Never {
     is, in order: the step's "ownerPid", --owner-pid, the step's "owner" name, --owner (a process
     id always beats a name). Otherwise the scenario stops there and the
     command exits with status 3. A malformed scenario exits with status 2 before any input.
-    Shell steps are not checked and must not post input.
-    `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
+    Shell steps are not checked and must not post input. A notify step with "pid" addresses
+    that process only, as `notify --pid` does: the userInfo carries "pid", and Lilt and the
+    test player ignore notifications naming another process.
+    `launch` opens a new instance through Launch Services and, as soon as the instance exists and
+    before waiting for it to finish launching, prints "<pid> <start>" as the first line of stdout
+    (start as `identity` prints it). It exits 0 once the instance has finished launching. If the
+    instance is not ready in time (15 s), it is terminated first and the command exits 1; on
+    SIGINT, SIGTERM or SIGHUP it is terminated and the command exits 130, 143 or 129. The error
+    names the pid. The guarantee is bounded: when Launch Services has not reported the instance
+    by the timeout (or the signal), the launcher listens 10 s more and terminates one reported in
+    that window; an instance reported later than that is not handled and may keep running.
+    `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot
+    tell, and 5 (printing "screen locked") when the session's screen is locked.
+    `identity <pid>` prints "<start> <executable>" for a running process: its kernel start time
+    as <seconds>.<microseconds> (the same text `launch` announces) and its executable path; it
+    exits 1 when no such process exists.
     """)
     exit(2)
 }
@@ -74,9 +91,38 @@ case "rusage":
     let interval = Double(value(after: "--interval", in: args) ?? "1") ?? 1
     RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
 case "notify":
-    guard args.count >= 2 else { usage() }
-    DistributedNotificationCenter.default().postNotificationName(Notification.Name(args[1]), object: args.count > 2 ? args[2] : nil, userInfo: nil, deliverImmediately: true)
+    var rest = Array(args.dropFirst())
+    var pid: pid_t?
+    if let i = rest.firstIndex(of: "--pid") {
+        guard i + 1 < rest.count, let value = pid_t(rest[i + 1]), value > 0 else { usage() }
+        pid = value
+        rest.removeSubrange(i...(i + 1))
+    }
+    guard let name = rest.first else { usage() }
+    Notify.post(name, object: rest.count > 1 ? rest[1] : nil, pid: pid)
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+case "launch":
+    guard args.count >= 2, args[1] != "--" else { usage() }
+    let separator = args.firstIndex(of: "--")
+    let own = Array(args[..<(separator ?? args.endIndex)])
+    let passed = separator.map { Array(args[($0 + 1)...]) } ?? []
+    // Written straight to the descriptor, unbuffered, so a caller interrupted mid-launch has the pid.
+    // The start time comes from the kernel now, so a pid reused before the caller looks is caught.
+    let result = Launcher.launch(URL(fileURLWithPath: args[1]), background: own.contains("--background"), arguments: passed) { pid in
+        let start = ProcessIdentity.read(pid)?.start ?? "unknown"
+        FileHandle.standardOutput.write("\(pid) \(start)\n".data(using: .utf8)!)
+    }
+    if case .failure(let failure) = result {
+        FileHandle.standardError.write("launch failed: \(failure.message)\n".data(using: .utf8)!)
+        exit(failure.status)
+    }
+case "identity":
+    guard args.count == 2, let pid = pid_t(args[1]), pid > 0 else { usage() }
+    guard let identity = ProcessIdentity.read(pid) else {
+        FileHandle.standardError.write("no process \(pid)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print("\(identity.start) \(identity.executable)")
 case "windows":
     listWindows(owner: value(after: "--owner", in: args), jsonPath: value(after: "--json", in: args))
 case "scenario":
@@ -110,10 +156,20 @@ case "scenario":
         exit(3)
     }
     print("scenario \(scenario.name) written to \(out)")
+case "ax":
+    // Needs Accessibility. Prints role, label and frame (x y w h, top-left screen origin).
+    guard let text = value(after: "--pid", in: args), let pid = pid_t(text) else { usage() }
+    for element in AXFind.elements(pid: pid, matching: value(after: "--match", in: args)) {
+        let f = element.frame
+        print("\(element.role)\t\(element.label)\t\(Int(f.minX)) \(Int(f.minY)) \(Int(f.width)) \(Int(f.height))")
+    }
 case "guard":
     switch PressGuard.screenState() {
     case .clear:
         print("ok")
+    case .locked:
+        print("screen locked")
+        exit(5)
     case .missionControlOpen:
         print("Mission Control is open")
         exit(3)

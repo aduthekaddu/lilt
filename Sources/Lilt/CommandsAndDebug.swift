@@ -1,6 +1,13 @@
 import AppKit
 import LiltCore
 
+extension Notification {
+    /// False when the sender addressed it to another Lilt process (`lilt --pid`).
+    var isForThisProcess: Bool {
+        CommandAddress.isFor(ProcessInfo.processInfo.processIdentifier, userInfo: userInfo)
+    }
+}
+
 /// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
 /// These are harmless, so they are always on.
 @MainActor
@@ -20,7 +27,7 @@ final class CommandReceiver: NSObject {
     }
 
     @objc private func received(_ notification: Notification) {
-        guard let command = notification.object as? String else { return }
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
         let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
         switch parts.first {
         case "expand": controller.send(.command(.expand))
@@ -69,6 +76,8 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerExited: name = "pointerExited"
+        case .pointerRested: name = "pointerRested"
+        case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
         case .clicked: name = "clicked"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -90,13 +99,14 @@ final class DebugInterface: NSObject {
     }
 
     @objc private func received(_ notification: Notification) {
-        guard let command = notification.object as? String else { return }
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
         case "event":
             switch parts.dropFirst().first {
             case "enter": controller.send(.pointerEntered)
             case "exit": controller.send(.pointerExited)
+            case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
@@ -145,7 +155,10 @@ final class DebugInterface: NSObject {
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
-            "pendingWorkItems": controller.pendingTimerCount,
+            // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.
+            "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
+            "expansions": controller.expansionCount,
+            "menuOpen": model.isMenuOpen,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
@@ -157,7 +170,10 @@ final class DebugInterface: NSObject {
             json["panel"] = ["x": panel.frame.minX, "y": panel.frame.minY, "width": panel.frame.width, "height": panel.frame.height,
                              "level": panel.level.rawValue, "visible": panel.isVisible]
         }
-        if case .expanded(let page, _) = model.expansion { json["page"] = String(describing: page) }
+        if case .expanded(let page, let origin) = model.expansion {
+            json["page"] = String(describing: page)
+            json["origin"] = origin.rawValue
+        }
         if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
             json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying]
         }

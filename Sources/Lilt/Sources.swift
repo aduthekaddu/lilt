@@ -165,6 +165,7 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     }
 
     @objc private func received(_ notification: Notification) {
+        guard notification.isForThisProcess else { return }
         guard let payload = notification.userInfo?[ExternalActivityRequest.payloadKey] as? String else {
             onReject?("missing payload")
             return

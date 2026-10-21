@@ -8,6 +8,7 @@ import MediaPlayer
 /// plus `dev.lilt.testplayer.command` distributed notifications (play, pause, next, previous, quit).
 /// `--gap <seconds>` clears the now-playing info for that long on every track change, the way
 /// real players briefly report nothing between tracks. `--log <file>` appends every printed line.
+/// A notification whose userInfo names another process in "pid" is ignored.
 final class TestPlayer: NSObject, NSApplicationDelegate {
     struct Track {
         let title: String
@@ -145,7 +146,26 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         try? handle.write(contentsOf: Data((line + "\n").utf8))
     }
 
+    /// The same rule as `CommandAddress` in LiltCore (this fixture builds on its own): a
+    /// positive whole number that fits pid_t, as a number or a string; anything else names nobody.
+    static func processID(_ value: Any) -> Int32? {
+        switch value {
+        case let text as String:
+            guard let pid = Int32(text.trimmingCharacters(in: .whitespaces)), pid > 0 else { return nil }
+            return pid
+        case let number as NSNumber:
+            let pid = number.int64Value
+            return Double(pid) == number.doubleValue && pid > 0 && pid <= Int64(Int32.max) ? Int32(pid) : nil
+        default:
+            return nil
+        }
+    }
+
     @objc func command(_ note: Notification) {
+        // A command naming another process (`lilt-probe notify --pid`) is not for this player.
+        if let target = note.userInfo?["pid"] {
+            guard Self.processID(target) == ProcessInfo.processInfo.processIdentifier else { return }
+        }
         switch note.object as? String {
         case "play": play()
         case "pause": pause()

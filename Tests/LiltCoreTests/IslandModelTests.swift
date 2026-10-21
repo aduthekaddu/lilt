@@ -41,27 +41,30 @@ private struct Harness {
 
 @Suite("Hover and click")
 struct HoverAndClickTests {
-    @Test func hoverExpandsAfterIntentDelay() {
+    @Test func enteringOnlyAcknowledgesAndRestingOpens() {
         var h = Harness()
         h.send(.pointerEntered)
         #expect(h.model.presentation == .dormant)
         #expect(h.model.isBreathing)
-        #expect(h.effects.contains(.schedule(TimerToken(slot: .hoverIntent, serial: 1), after: 0.22)))
-        h.fire(.hoverIntent)
+        #expect(h.effects.isEmpty)
+        h.send(.pointerRested)
         #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
         #expect(h.effects.contains(.watchOutsideClicks(true)))
         #expect(h.effects.contains(.haptic(.expand)))
     }
 
-    @Test func leavingBeforeIntentCancelsAndStaleTimerIsIgnored() {
+    @Test func aRestReportedAfterLeavingIsIgnored() {
         var h = Harness()
         h.send(.pointerEntered)
-        let stale = h.pending[.hoverIntent]!
         h.send(.pointerExited)
-        #expect(h.pending[.hoverIntent] == nil)
-        h.send(.timerFired(stale))
+        h.send(.pointerRested)
         #expect(h.model.expansion == .collapsed)
         #expect(!h.model.isBreathing)
+    }
+
+    @Test func defaultHoverDelayIsDeliberate() {
+        #expect(IslandBehavior().hoverDelay == 0.35)
+        #expect(IslandBehavior.hoverDelayRange == 0.15...1.0)
     }
 
     @Test func briefExitDoesNotCollapse() {
@@ -85,17 +88,20 @@ struct HoverAndClickTests {
         #expect(h.effects.last == .watchOutsideClicks(false))
     }
 
-    @Test func clickTogglesAndCancelsPendingHover() {
+    @Test func clickTogglesAndRestingCannotReopenUntilThePointerLeaves() {
         var h = Harness()
         h.send(.pointerEntered)
-        let intent = h.pending[.hoverIntent]!
         h.send(.clicked)
         #expect(h.model.expansion == .expanded(page: .home, origin: .click))
-        h.send(.timerFired(intent))
         h.send(.clicked)
         #expect(h.model.expansion == .collapsed)
         // The pointer never left, so nothing should reopen it on its own.
-        #expect(h.pending[.hoverIntent] == nil)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .collapsed)
+        h.send(.pointerExited)
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
     @Test func repeatedPointerEventsAreIgnored() {
@@ -106,7 +112,8 @@ struct HoverAndClickTests {
         #expect(h.model.expansion == .collapsed)
         // A rebuilt tracking area reports "entered" again while the pointer never left.
         h.send(.pointerEntered)
-        #expect(h.pending[.hoverIntent] == nil)
+        h.send(.pointerRested)
+        #expect(h.model.expansion == .collapsed)
         h.send(.pointerExited)
         let effects = h.model.reduce(.pointerExited, now: h.now)
         #expect(effects.isEmpty)
@@ -116,7 +123,8 @@ struct HoverAndClickTests {
         var h = Harness()
         h.send(.setBehavior(IslandBehavior(expandOnHover: false)))
         h.send(.pointerEntered)
-        #expect(h.pending[.hoverIntent] == nil)
+        h.send(.pointerRested)
+        #expect(!h.model.isExpanded)
         #expect(h.model.isBreathing)
         h.send(.clicked)
         #expect(h.model.isExpanded)
@@ -271,20 +279,42 @@ struct ActivityFlowTests {
         #expect(h.model.activities["a0"]?.priority == .urgent)
     }
 
-    @Test func swipesNavigatePages() {
+    @Test func verticalSwipesOpenAndDismiss() {
         var h = Harness()
         h.send(.upsert(activity("a", startedAt: t0), alert: false))
         h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
         h.send(.swipe(.down))
         #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .swipe))
-        h.send(.swipe(.left))
-        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .swipe))
-        h.send(.swipe(.left))
-        #expect(h.model.expansion == .expanded(page: .home, origin: .swipe))
-        h.send(.swipe(.right))
-        #expect(h.model.expansion == .expanded(page: .activity("a"), origin: .swipe))
         h.send(.swipe(.up))
         #expect(!h.model.isExpanded)
+    }
+
+    @Test func horizontalSwipesDoNothing() {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        h.send(.swipe(.left))
+        h.send(.swipe(.right))
+        #expect(!h.model.isExpanded)
+        h.send(.command(.expand))
+        let before = h.model
+        let effects = h.model.reduce(.swipe(.left), now: h.now) + h.model.reduce(.swipe(.right), now: h.now)
+        #expect(effects.isEmpty)
+        #expect(h.model == before)
+        #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .command))
+    }
+
+    @Test func swipesCanBeTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
+        h.send(.swipe(.down))
+        #expect(!h.model.isExpanded)
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .hud)
+        h.send(.clicked)
+        h.send(.swipe(.up))
+        #expect(h.model.isExpanded)
     }
 }
 
@@ -331,7 +361,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 19 {
+            switch rng.next() % 24 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -351,6 +381,10 @@ struct EventStormTests {
             case 12: event = .dropped
             case 13: event = .dragEnded
             case 14: event = .selectPage(.home)
+            case 15: event = .pointerRested
+            case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
+            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
+            case 18: event = .menuTracking(rng.next() % 2 == 0)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -376,6 +410,11 @@ struct EventStormTests {
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
             }
+            // A peek or HUD is held exactly while the pointer is on the closed island.
+            if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
+            if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
+            if let memory = model.lastPage { #expect(memory.page != .dropZone) }
+            if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
             if model.isDragging {
                 #expect(model.expansion.page == .dropZone)
                 #expect(model.timers[.collapse] == nil)

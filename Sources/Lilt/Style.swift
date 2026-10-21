@@ -36,6 +36,8 @@ final class IslandActions {
     var clearShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// Pops up a menu of these pages at the pointer, marking the current one.
+    var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
 }
 
 enum MediaCommand: Equatable {

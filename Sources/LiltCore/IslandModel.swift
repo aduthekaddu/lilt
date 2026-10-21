@@ -4,6 +4,7 @@ import Foundation
 /// against captures of the shipping apps (see docs/research).
 public struct IslandBehavior: Equatable, Sendable {
     public var expandOnHover: Bool
+    /// How long the pointer must rest on the island before it opens (see `HoverIntent`).
     public var hoverDelay: TimeInterval
     public var collapseDelay: TimeInterval
     public var hudDuration: TimeInterval
@@ -11,10 +12,14 @@ public struct IslandBehavior: Equatable, Sendable {
     public var haptics: Bool
     /// Keep showing HUDs while a fullscreen app suppresses the island.
     public var hudsInFullscreen: Bool
+    /// Two-finger vertical swipes open and dismiss.
+    public var swipeGestures: Bool
 
-    public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.22, collapseDelay: TimeInterval = 0.3,
+    public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
+
+    public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
-                hudsInFullscreen: Bool = true) {
+                hudsInFullscreen: Bool = true, swipeGestures: Bool = true) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -22,6 +27,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.peekDuration = peekDuration
         self.haptics = haptics
         self.hudsInFullscreen = hudsInFullscreen
+        self.swipeGestures = swipeGestures
     }
 }
 
@@ -74,7 +80,6 @@ public struct HUDState: Equatable, Sendable {
 }
 
 public enum TimerSlot: Hashable, Sendable {
-    case hoverIntent
     case collapse
     case hud
     case peek
@@ -87,6 +92,8 @@ public struct TimerToken: Hashable, Sendable {
     public let serial: UInt64
 }
 
+/// Horizontal swipes are recognised so a sideways gesture never fires a vertical one, but the
+/// reducer ignores them.
 public enum SwipeDirection: String, Sendable {
     case up, down, left, right
 }
@@ -102,6 +109,11 @@ public enum HapticKind: String, Sendable {
 public enum IslandEvent: Equatable, Sendable {
     case pointerEntered
     case pointerExited
+    /// The pointer moved onto the island and came to rest on it (`HoverIntent`).
+    case pointerRested
+    /// A menu opened from the island started (true) or finished (false) tracking. The island
+    /// stays open meanwhile, since reaching a menu row can take the pointer off it.
+    case menuTracking(Bool)
     /// A primary click on the island's own surface (not on a control inside it).
     case clicked
     case clickedOutside
@@ -145,9 +157,21 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var behavior: IslandBehavior
     public private(set) var timers: [TimerSlot: UInt64] = [:]
     public private(set) var isDragging = false
+    /// The page shown when the island last closed, reopened if the island opens again soon.
+    public private(set) var lastPage: PageMemory?
+    /// False after the island closes under the pointer, so resting there cannot reopen it
+    /// until the pointer leaves and comes back.
+    public private(set) var restCanOpen = true
+    public private(set) var isMenuOpen = false
     private var nextSerial: UInt64 = 1
 
     public static let maximumActivities = 64
+    public static let pageMemoryDuration: TimeInterval = 5 * 60
+
+    public struct PageMemory: Equatable, Sendable {
+        public var page: ExpandedPage
+        public var closedAt: Date
+    }
 
     public init(behavior: IslandBehavior = IslandBehavior()) {
         self.behavior = behavior
@@ -175,33 +199,43 @@ public struct IslandModel: Equatable, Sendable {
             // treating that as a new hover would reopen an island the user just closed.
             guard pointer != .inside else { return [] }
             pointer = .inside
+            restCanOpen = true
             cancel(.collapse, &effects)
-            if !isExpanded, behavior.expandOnHover, !isSuppressed {
-                schedule(.hoverIntent, after: behavior.hoverDelay, &effects)
-            }
 
         case .pointerExited:
             guard pointer != .outside else { return [] }
             pointer = .outside
-            cancel(.hoverIntent, &effects)
-            // A drop zone stays open until the drag itself ends.
-            if isExpanded, !isDragging {
+            // A drop zone stays open until the drag itself ends, and the island until its menu closes.
+            if isExpanded, !isDragging, !isMenuOpen {
                 schedule(.collapse, after: behavior.collapseDelay, &effects)
             }
 
+        case .menuTracking(let open):
+            isMenuOpen = open
+            if open {
+                cancel(.collapse, &effects)
+            } else if isExpanded, pointer == .outside, !isDragging {
+                schedule(.collapse, after: behavior.collapseDelay, &effects)
+            }
+
+        case .pointerRested:
+            // A peek or HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
+            if pointer == .inside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil, peek == nil {
+                expand(origin: .hover, now: now, &effects)
+            }
+
         case .clicked:
-            cancel(.hoverIntent, &effects)
             if isExpanded {
-                collapse(&effects)
+                collapse(now: now, &effects)
             } else if !isSuppressed {
-                expand(origin: .click, &effects)
+                expand(origin: .click, now: now, &effects)
             }
 
         case .clickedOutside, .escape:
-            if isExpanded { collapse(&effects) }
+            if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
 
         case .swipe(let direction):
-            handleSwipe(direction, &effects)
+            if behavior.swipeGestures { handleSwipe(direction, now: now, &effects) }
 
         case .upsert(let activity, let alert):
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
@@ -214,7 +248,7 @@ public struct IslandModel: Equatable, Sendable {
             }
             if alert, !isExpanded, !isSuppressed {
                 peek = stored.id
-                schedule(.peek, after: behavior.peekDuration, &effects)
+                if !holdsTransients { schedule(.peek, after: behavior.peekDuration, &effects) }
                 if stored.priority == .urgent, behavior.haptics { effects.append(.haptic(.alert)) }
             }
 
@@ -223,7 +257,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .hud(let state):
             hud = state
-            schedule(.hud, after: behavior.hudDuration, &effects)
+            if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if behavior.haptics, !state.isMuted, state.level <= 0 || state.level >= 1 {
                 effects.append(.haptic(.levelEdge))
             }
@@ -232,10 +266,8 @@ public struct IslandModel: Equatable, Sendable {
             guard timers[token.slot] == token.serial else { return [] }
             timers[token.slot] = nil
             switch token.slot {
-            case .hoverIntent:
-                if pointer == .inside, !isExpanded, !isSuppressed { expand(origin: .hover, &effects) }
             case .collapse:
-                if pointer == .outside, isExpanded, !isDragging { collapse(&effects) }
+                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen { collapse(now: now, &effects) }
             case .hud:
                 hud = nil
             case .peek:
@@ -248,8 +280,7 @@ public struct IslandModel: Equatable, Sendable {
             if on {
                 suppressions.insert(reason)
                 isDragging = false
-                if isExpanded { collapse(&effects) }
-                cancel(.hoverIntent, &effects)
+                if isExpanded { collapse(now: now, &effects) }
                 clearPeek(&effects)
             } else {
                 suppressions.remove(reason)
@@ -257,9 +288,9 @@ public struct IslandModel: Equatable, Sendable {
 
         case .command(let command):
             switch command {
-            case .expand where !isExpanded && !isSuppressed: expand(origin: .command, &effects)
-            case .collapse where isExpanded: collapse(&effects)
-            case .toggle: isExpanded ? collapse(&effects) : (isSuppressed ? () : expand(origin: .command, &effects))
+            case .expand where !isExpanded && !isSuppressed: expand(origin: .command, now: now, &effects)
+            case .collapse where isExpanded: collapse(now: now, &effects)
+            case .toggle: isExpanded ? collapse(now: now, &effects) : (isSuppressed ? () : expand(origin: .command, now: now, &effects))
             default: break
             }
 
@@ -271,7 +302,6 @@ public struct IslandModel: Equatable, Sendable {
         case .dragEntered:
             guard !isSuppressed else { break }
             isDragging = true
-            cancel(.hoverIntent, &effects)
             cancel(.collapse, &effects)
             clearPeek(&effects)
             let origin: ExpansionOrigin
@@ -283,7 +313,7 @@ public struct IslandModel: Equatable, Sendable {
             isDragging = false
             if case .expanded(.dropZone, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
-                if pointer == .outside { schedule(.collapse, after: behavior.collapseDelay, &effects) }
+                if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.collapseDelay, &effects) }
             }
 
         case .dropped:
@@ -291,14 +321,14 @@ public struct IslandModel: Equatable, Sendable {
             if case .expanded(_, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
-                if pointer == .outside { schedule(.collapse, after: behavior.peekDuration, &effects) }
+                if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
 
         case .setBehavior(let newBehavior):
             behavior = newBehavior
-            if !behavior.expandOnHover { cancel(.hoverIntent, &effects) }
         }
 
+        holdOrReleaseTransients(&effects)
         if wasExpanded != isExpanded {
             effects.append(.watchOutsideClicks(isExpanded))
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
@@ -316,12 +346,37 @@ public struct IslandModel: Equatable, Sendable {
 
     // MARK: - Transitions
 
-    private mutating func expand(origin: ExpansionOrigin, _ effects: inout [IslandEffect]) {
-        cancel(.hoverIntent, &effects)
+    /// A peek or HUD stays on screen while the pointer is on the closed island.
+    private var holdsTransients: Bool { isBreathing }
+
+    /// Keeps the peek and HUD dismiss timers in step with `holdsTransients`: cancelled while
+    /// held, restarted in full once released.
+    private mutating func holdOrReleaseTransients(_ effects: inout [IslandEffect]) {
+        for (slot, present, duration) in [(TimerSlot.hud, hud != nil, behavior.hudDuration),
+                                          (TimerSlot.peek, peek != nil, behavior.peekDuration)] where present {
+            if holdsTransients {
+                cancel(slot, &effects)
+            } else if timers[slot] == nil {
+                schedule(slot, after: duration, &effects)
+            }
+        }
+    }
+
+    private func rememberedPage(now: Date) -> ExpandedPage? {
+        guard let lastPage else { return nil }
+        // A negative interval means the clock went backwards; the memory can't be trusted.
+        let age = now.timeIntervalSince(lastPage.closedAt)
+        guard age >= 0, age < Self.pageMemoryDuration, pages.contains(lastPage.page) else { return nil }
+        return lastPage.page
+    }
+
+    private mutating func expand(origin: ExpansionOrigin, now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
         let page: ExpandedPage
         if let peek, activities[peek] != nil {
             page = .activity(peek)
+        } else if let remembered = rememberedPage(now: now) {
+            page = remembered
         } else if let primary = activities.primary {
             page = .activity(primary.id)
         } else {
@@ -331,21 +386,24 @@ public struct IslandModel: Equatable, Sendable {
         expansion = .expanded(page: page, origin: origin)
     }
 
-    private mutating func collapse(_ effects: inout [IslandEffect]) {
-        cancel(.hoverIntent, &effects)
+    private mutating func collapse(now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
+        if let page = expansion.page, pages.contains(page) {
+            lastPage = PageMemory(page: page, closedAt: now)
+        }
+        if pointer == .inside { restCanOpen = false }
         isDragging = false
         expansion = .collapsed
     }
 
-    private mutating func handleSwipe(_ direction: SwipeDirection, _ effects: inout [IslandEffect]) {
+    private mutating func handleSwipe(_ direction: SwipeDirection, now: Date, _ effects: inout [IslandEffect]) {
         switch direction {
         case .down:
-            if !isExpanded, !isSuppressed { expand(origin: .swipe, &effects) }
+            if !isExpanded, !isSuppressed { expand(origin: .swipe, now: now, &effects) }
         case .up:
             // Dismiss whatever is on top, in presentation order.
             if isExpanded {
-                collapse(&effects)
+                collapse(now: now, &effects)
             } else if hud != nil {
                 hud = nil
                 cancel(.hud, &effects)
@@ -353,12 +411,8 @@ public struct IslandModel: Equatable, Sendable {
                 clearPeek(&effects)
             }
         case .left, .right:
-            guard case .expanded(let current, let origin) = expansion else { return }
-            let all = pages
-            guard let index = all.firstIndex(of: current), all.count > 1 else { return }
-            let step = direction == .left ? 1 : -1
-            let next = all[(index + step + all.count) % all.count]
-            expansion = .expanded(page: next, origin: origin)
+            // Pages change with the header's page buttons; sideways swipes felt accidental.
+            break
         }
     }
 

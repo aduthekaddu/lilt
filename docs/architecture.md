@@ -23,6 +23,7 @@ lilt activity update build --progress 0.8
 lilt activity end build
 lilt timer 10m "Tea"
 lilt state            # current island state as JSON
+lilt --pid 4242 close # address one instance; LILT_PID works too
 ```
 
 For contributors adding a built-in source:
@@ -61,7 +62,8 @@ Lilt (app)
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
   MediaRemote -> JSON lines on stdout; commands on stdin. Exits when Lilt closes the pipe.
 
-lilt (CLI)  posts ExternalActivityRequest as a distributed notification.
+lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --pid (or LILT_PID)
+            every notification carries "pid" in its userInfo, and other Lilt processes ignore it.
 ```
 
 ### State lives in one place
@@ -97,7 +99,9 @@ Content enters 40 ms after the silhouette starts growing (opacity, blur from 6 t
 - One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
 - Hit testing is the window server's: transparent pixels pass clicks through to the menu bar, and the island's own black pixels receive them. The dormant island is an opaque shape exactly under the hardware notch: invisible, but it receives the pointer.
 - Hover uses an `NSTrackingArea` on the island's bounds, so Lilt hears about the pointer only while it is over the island. There are no global mouse monitors. An outside-click monitor exists only while expanded.
-- Hover intent: the island "breathes" (a micro grow) at once, opens after the hover delay, and stays open across brief exits (collapse delay). All three are reducer timers.
+- Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested`. A peek or HUD under the pointer is held instead of opened, and its dismiss timer restarts when the pointer leaves. The open island stays open across brief exits (collapse delay).
+- The tracking area is replaced whenever the island's rectangle changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each area, ignores events from replaced ones, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A page menu opened from the island holds it open until the menu closes, then reconciles the same way.
+- Pages change with buttons in the header's right wing, not sideways swipes, which fired by accident. Two-finger swipes are vertical only (down opens, up dismisses) and can be turned off. Opening without a peek returns to the last viewed page if the island closed less than five minutes ago.
 
 ### Extensibility
 
