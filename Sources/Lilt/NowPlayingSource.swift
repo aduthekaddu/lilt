@@ -3,24 +3,23 @@ import LiltCore
 
 /// Feeds the system's Now Playing state into the island through LiltMediaBridge, a helper
 /// whose `com.apple.` bundle ID lets it read MediaRemote. The helper writes JSON lines;
-/// this source turns them into the `nowplaying` activity and sends transport commands back.
+/// this source decodes them, lets `NowPlayingSession` decide, and carries out its actions.
 @MainActor
 final class NowPlayingSource: ActivitySource {
     static let activityID: ActivityID = "nowplaying"
 
     private let artwork: ArtworkProvider
     private var host: ActivityHost?
+    private var session = NowPlayingSession()
     private var process: Process?
     private var input: FileHandle?
+    private var output: FileHandle?
     private var buffer = Data()
-    private var current: NowPlayingContent?
-    private var idleWork: DispatchWorkItem?
-    private var restartDelay: TimeInterval = 1
-    private var launchedAt = Date()
-    private var staleWork: DispatchWorkItem?
-    private var stopped = false
-    /// How long a paused player keeps its spot before the island lets it go.
-    var pausedLinger: TimeInterval = 20
+    /// Identifies the live helper. Lines and exits from a helper that was replaced or stopped are ignored.
+    private var generation: UInt64 = 0
+    /// Each timer remembers its serial, so a block that was replaced does nothing if it still runs.
+    private var timers: [NowPlayingSession.Deadline: (serial: UInt64, work: DispatchWorkItem)] = [:]
+    private var timerSerial: UInt64 = 0
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
@@ -28,17 +27,14 @@ final class NowPlayingSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
-        stopped = false
-        launch()
+        perform(session.handle(.start, at: Date()))
     }
 
     func stop() {
-        stopped = true
-        idleWork?.cancel()
+        let process = self.process
+        retireHelper()
         process?.terminate()
-        process = nil
-        if current != nil { host?.end(Self.activityID) }
-        current = nil
+        perform(session.handle(.stop, at: Date()))
     }
 
     func send(_ command: MediaCommand) {
@@ -58,6 +54,43 @@ final class NowPlayingSource: ActivitySource {
         }
     }
 
+    // MARK: - Session actions
+
+    private func perform(_ actions: [NowPlayingSession.Action]) {
+        for action in actions {
+            switch action {
+            case .show(let content, let peek):
+                let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
+                                        content: .nowPlaying(content), startedAt: Date())
+                let alert = peek == .always || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
+                host?.upsert(activity, alert: alert)
+            case .end:
+                host?.end(Self.activityID)
+            case .schedule(let deadline, let date):
+                schedule(deadline, at: date)
+            case .cancel(let deadline):
+                timers.removeValue(forKey: deadline)?.work.cancel()
+            case .launchHelper:
+                launch()
+            }
+        }
+    }
+
+    private func schedule(_ deadline: NowPlayingSession.Deadline, at date: Date) {
+        timers[deadline]?.work.cancel()
+        timerSerial &+= 1
+        let serial = timerSerial
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.session.isRunning, self.timers[deadline]?.serial == serial else { return }
+                self.timers[deadline] = nil
+                self.perform(self.session.handle(.timerFired(deadline), at: Date()))
+            }
+        }
+        timers[deadline] = (serial, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
+    }
+
     // MARK: - Helper process
 
     private var bridgeURL: URL {
@@ -65,7 +98,9 @@ final class NowPlayingSource: ActivitySource {
     }
 
     private func launch() {
-        guard !stopped, FileManager.default.isExecutableFile(atPath: bridgeURL.path) else { return }
+        guard session.isRunning, FileManager.default.isExecutableFile(atPath: bridgeURL.path) else { return }
+        retireHelper()
+        let generation = self.generation
         let process = Process()
         process.executableURL = bridgeURL
         let stdout = Pipe()
@@ -80,56 +115,41 @@ final class NowPlayingSource: ActivitySource {
                 handle.readabilityHandler = nil
                 return
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data, from: generation) } }
         }
         process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeExited() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeExited(generation) } }
         }
         do {
             try process.run()
             self.process = process
             input = stdin.fileHandleForWriting
-            launchedAt = Date()
+            output = stdout.fileHandleForReading
+            perform(session.handle(.launched, at: Date()))
         } catch {
-            scheduleRestart()
+            stdout.fileHandleForReading.readabilityHandler = nil
+            perform(session.handle(.launchFailed, at: Date()))
         }
     }
 
-    private func bridgeExited() {
-        process = nil
+    /// Forgets the current helper, so anything it already queued is dropped.
+    private func retireHelper() {
+        generation &+= 1
+        output?.readabilityHandler = nil
+        output = nil
         input = nil
+        process = nil
         buffer.removeAll()
-        guard !stopped else { return }
-        // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
-        if Date().timeIntervalSince(launchedAt) > 30 { restartDelay = 1 }
-        // If no restarted helper confirms the player within a few seconds, stop showing it. The
-        // first death sets the deadline; later deaths must not push it back.
-        if staleWork == nil {
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.staleWork = nil
-                    guard self.current != nil else { return }
-                    self.host?.end(Self.activityID)
-                    self.current = nil
-                }
-            }
-            staleWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
-        }
-        scheduleRestart()
     }
 
-    /// Restarts with backoff, so a helper that cannot run never becomes a busy loop.
-    private func scheduleRestart() {
-        let delay = restartDelay
-        restartDelay = min(restartDelay * 2, 60)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.launch() }
-        }
+    private func bridgeExited(_ generation: UInt64) {
+        guard generation == self.generation, session.isRunning else { return }
+        retireHelper()
+        perform(session.handle(.helperDied, at: Date()))
     }
 
-    private func consume(_ data: Data) {
+    private func consume(_ data: Data, from generation: UInt64) {
+        guard generation == self.generation, session.isRunning else { return }
         buffer.append(data)
         while let newline = buffer.firstIndex(of: 0x0A) {
             let line = buffer.subdata(in: buffer.startIndex..<newline)
@@ -143,34 +163,23 @@ final class NowPlayingSource: ActivitySource {
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = message["type"] as? String else { return }
         switch type {
-        case "hello":
-            break
         case "empty":
-            confirmPlayerState()
-            idleWork?.cancel()
-            if current != nil { host?.end(Self.activityID) }
-            current = nil
+            perform(session.handle(.empty, at: Date()))
         case "state":
-            apply(message)
+            if let content = content(from: message) { perform(session.handle(.state(content), at: Date())) }
         default:
             break
         }
     }
 
-    /// A helper reported the player, so the deadline set by a helper's death no longer applies.
-    private func confirmPlayerState() {
-        staleWork?.cancel()
-        staleWork = nil
-    }
-
-    private func apply(_ message: [String: Any]) {
-        guard let title = message["title"] as? String, !title.isEmpty else { return }
-        confirmPlayerState()
+    /// Decodes a state message, storing its artwork on the way. Nil without a title.
+    private func content(from message: [String: Any]) -> NowPlayingContent? {
+        guard let title = message["title"] as? String, !title.isEmpty else { return nil }
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
         }
-        artwork.want(message["artworkId"] as? String, holdPrevious: current != nil)
+        artwork.want(message["artworkId"] as? String, holdPrevious: session.current != nil)
         let playing = message["playing"] as? Bool ?? false
         // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
         func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
@@ -180,7 +189,7 @@ final class NowPlayingSource: ActivitySource {
         let now = Date().timeIntervalSince1970
         let duration = number("duration", in: 0.5...(7 * 86_400))
         let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
-        let content = NowPlayingContent(
+        return NowPlayingContent(
             title: String(title.prefix(300)),
             artist: String((message["artist"] as? String ?? "").prefix(300)),
             album: String((message["album"] as? String ?? "").prefix(300)),
@@ -191,25 +200,5 @@ final class NowPlayingSource: ActivitySource {
             elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
             rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
             artworkID: message["artworkId"] as? String)
-
-        // Peek when something new starts, not when the same track pauses or seeks.
-        let isNewItem = current.map { content.isDifferentTrack(from: $0) } ?? true
-        let resumed = current.map { !$0.isPlaying && playing } ?? false
-        current = content
-        idleWork?.cancel()
-        if !playing {
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.current?.isPlaying == false else { return }
-                    self.host?.end(Self.activityID)
-                    self.current = nil
-                }
-            }
-            idleWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + pausedLinger, execute: work)
-        }
-        let activity = Activity(id: Self.activityID, source: "nowplaying", priority: playing ? .active : .ambient,
-                                content: .nowPlaying(content), startedAt: Date())
-        host?.upsert(activity, alert: (isNewItem && playing) || (resumed && host?.activity(Self.activityID) == nil))
     }
 }

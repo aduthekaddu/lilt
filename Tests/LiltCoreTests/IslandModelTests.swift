@@ -221,6 +221,34 @@ struct ActivityFlowTests {
         #expect(h.model.expansion == .expanded(page: .home, origin: .command))
     }
 
+    @Test func nowPlayingPageSurvivesATrackChange() {
+        func track(_ title: String) -> Activity {
+            Activity(id: "nowplaying", source: "nowplaying", priority: .active,
+                     content: .nowPlaying(NowPlayingContent(title: title, artist: "Artist", isPlaying: true, elapsedAnchor: t0)),
+                     startedAt: t0)
+        }
+        var h = Harness()
+        h.send(.upsert(activity("timer", startedAt: t0.addingTimeInterval(5)), alert: false))
+        h.send(.upsert(track("One"), alert: true))
+        h.send(.clicked)
+        h.send(.selectPage(.activity("nowplaying")))
+        #expect(h.model.expansion == .expanded(page: .activity("nowplaying"), origin: .click))
+        // The source upserts the next track for the same id, alerting because it is new.
+        h.send(.upsert(track("Two"), alert: true))
+        #expect(h.model.expansion == .expanded(page: .activity("nowplaying"), origin: .click))
+        #expect(h.model.peek == nil)
+        guard case .nowPlaying(let content) = h.model.activities["nowplaying"]?.content else {
+            Issue.record("expected now playing content")
+            return
+        }
+        #expect(content.title == "Two")
+    }
+
+    /// `lilt state` reports pages this way, and scripts/drive-next-track.sh compares against it.
+    @Test func pageDescriptionIsTheDebugFormat() {
+        #expect(String(describing: ExpandedPage.activity("nowplaying")) == "activity(nowplaying)")
+    }
+
     @Test func swipeUpDismissesTheVisibleHUDBeforeAHiddenPeek() {
         var h = Harness()
         h.send(.upsert(activity("music"), alert: true))

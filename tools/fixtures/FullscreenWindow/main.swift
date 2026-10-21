@@ -3,13 +3,15 @@ import AppKit
 /// Opens a window, takes it fullscreen for `--seconds` (default 4), leaves fullscreen and quits.
 /// Used to check that the island steps aside for fullscreen apps. With `--release <file>` it
 /// leaves fullscreen as soon as that file exists (still within `--seconds`). With `--report
-/// <file>` it appends "entered", "exited", "gave up" or "exit timed out" there; it gives up
+/// <file>` it appends "entered", "deadline" (just before leaving fullscreen at the deadline),
+/// "exited", "gave up" or "exit timed out" there; it gives up
 /// when the window is not fullscreen 4 seconds after launch (for example while Mission
 /// Control is open).
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var entered = false
     var exited = false
+    var leaving = false
     let seconds: TimeInterval = Double(Fixture.argument("--seconds") ?? "") ?? 4
     let report = Fixture.argument("--report")
     let release = Fixture.argument("--release")
@@ -61,13 +63,25 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// Leaves fullscreen once the release file exists, or at the deadline.
+    /// Leaves fullscreen once the release file exists, or at the deadline (noted as "deadline"
+    /// first, so a driver can tell). Polling stops once leaving has begun.
     func leave(after deadline: Date) {
-        if Date() >= deadline || release.map({ FileManager.default.fileExists(atPath: $0) }) == true {
-            window.toggleFullScreen(nil)
+        guard !leaving, !exited else { return }
+        let released = release.map({ FileManager.default.fileExists(atPath: $0) }) == true
+        if released || Date() >= deadline {
+            if !released { note("deadline") }
+            leaveFullScreen()
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.leave(after: deadline) }
+    }
+
+    /// Asks to leave fullscreen at most once, and never while the window is not fullscreen, so
+    /// it cannot toggle fullscreen back on.
+    func leaveFullScreen() {
+        guard !leaving, window.styleMask.contains(.fullScreen) else { return }
+        leaving = true
+        window.toggleFullScreen(nil)
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {

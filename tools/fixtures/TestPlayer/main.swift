@@ -6,6 +6,8 @@ import MediaPlayer
 /// It synthesizes a quiet melody (so audio visualizers have signal), publishes
 /// MPNowPlayingInfoCenter metadata with generated artwork, and obeys remote commands
 /// plus `dev.lilt.testplayer.command` distributed notifications (play, pause, next, previous, quit).
+/// `--gap <seconds>` clears the now-playing info for that long on every track change, the way
+/// real players briefly report nothing between tracks. `--log <file>` appends every printed line.
 final class TestPlayer: NSObject, NSApplicationDelegate {
     struct Track {
         let title: String
@@ -29,6 +31,9 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
     var playing = false
     var elapsedAtAnchor: Double = 0
     var anchor = Date()
+    var gap: Double = 0
+    var skipGeneration = 0
+    var log: URL?
     let engine = AVAudioEngine()
     var phase: Double = 0
     var sampleTime: Double = 0
@@ -38,6 +43,8 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--track"), i + 1 < args.count, let n = Int(args[i + 1]) { index = n % tracks.count }
         if args.contains("--silent") { volume = 0 }
+        if let i = args.firstIndex(of: "--gap"), i + 1 < args.count, let g = Double(args[i + 1]), g > 0, g < 5 { gap = g }
+        if let i = args.firstIndex(of: "--log"), i + 1 < args.count { log = URL(fileURLWithPath: args[i + 1]) }
         setUpAudio()
         setUpRemoteCommands()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(command(_:)),
@@ -111,7 +118,31 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         index = (index + delta + tracks.count) % tracks.count
         elapsedAtAnchor = 0
         anchor = Date()
-        publish()
+        guard gap > 0 else { return publish() }
+        // Only the latest skip publishes, so quick skips each get the full gap.
+        skipGeneration += 1
+        let generation = skipGeneration
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        say("now playing: nothing for \(gap)s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap) { [self] in
+            guard generation == skipGeneration else { return }
+            anchor = Date()
+            publish()
+        }
+    }
+
+    /// Prints a line and, with `--log`, appends it to the log file.
+    func say(_ line: String) {
+        print(line)
+        fflush(stdout)
+        guard let log else { return }
+        if !FileManager.default.fileExists(atPath: log.path) {
+            FileManager.default.createFile(atPath: log.path, contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: log) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data((line + "\n").utf8))
     }
 
     @objc func command(_ note: Notification) {
@@ -152,8 +183,7 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         ]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
-        print("now playing: \(track.title) playing=\(playing) elapsed=\(Int(elapsed))")
-        fflush(stdout)
+        say("now playing: \(track.title) playing=\(playing) elapsed=\(Int(elapsed))")
     }
 }
 

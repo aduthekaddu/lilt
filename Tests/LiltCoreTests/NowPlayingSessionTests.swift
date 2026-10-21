@@ -1,0 +1,182 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("Now Playing session")
+struct NowPlayingSessionTests {
+    private static let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private static func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+    private func at(_ seconds: TimeInterval) -> Date { Self.at(seconds) }
+
+    private func track(_ title: String, playing: Bool = true) -> NowPlayingContent {
+        NowPlayingContent(title: title, artist: "Artist", isPlaying: playing, elapsedAnchor: Self.t0)
+    }
+
+    /// Drives a session and keeps its timers the way `NowPlayingSource` does.
+    private struct Harness {
+        var session = NowPlayingSession()
+        var timers: [NowPlayingSession.Deadline: Date] = [:]
+        var actions: [NowPlayingSession.Action] = []
+        var launches = 0
+        var ends = 0
+
+        init() {
+            send(.start, at: NowPlayingSessionTests.t0)
+            send(.launched, at: NowPlayingSessionTests.t0)
+        }
+
+        mutating func send(_ input: NowPlayingSession.Input, at now: Date) {
+            let produced = session.handle(input, at: now)
+            actions += produced
+            for action in produced {
+                switch action {
+                case .schedule(let deadline, let date): timers[deadline] = date
+                case .cancel(let deadline): timers[deadline] = nil
+                case .launchHelper: launches += 1
+                case .end: ends += 1
+                case .show: break
+                }
+            }
+        }
+
+        /// Fires the timer for `deadline` at `now`, which may be before it is due.
+        mutating func fire(_ deadline: NowPlayingSession.Deadline, at now: Date) {
+            guard timers.removeValue(forKey: deadline) != nil else {
+                Issue.record("no timer for \(deadline)")
+                return
+            }
+            send(.timerFired(deadline), at: now)
+        }
+    }
+
+    @Test func stateEmptyStateNeverEnds() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.empty, at: at(10))
+        #expect(h.timers[.presence] == at(11.5))
+        h.send(.state(track("Two")), at: at(10.5))
+        #expect(h.timers[.presence] == nil)
+        #expect(h.ends == 0)
+        #expect(h.session.current?.title == "Two")
+        // The new track while playing peeks; the island decides whether it can.
+        #expect(h.actions.last == .show(track("Two"), peek: .always))
+    }
+
+    @Test func gapWithNothingAfterEndsAtTheGrace() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.empty, at: at(10))
+        h.fire(.presence, at: at(11.5))
+        #expect(h.ends == 1)
+        #expect(h.session.current == nil)
+        #expect(h.timers[.presence] == nil)
+    }
+
+    @Test func earlyTimerWaitsOutTheRemainder() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.empty, at: at(10))
+        h.fire(.presence, at: at(11.25))
+        #expect(h.ends == 0)
+        #expect(h.timers[.presence] == at(11.5))
+        h.fire(.presence, at: at(11.5))
+        #expect(h.ends == 1)
+    }
+
+    @Test func pausedPlayerEndsAfterTheLinger() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.state(track("One", playing: false)), at: at(5))
+        #expect(h.actions.last == .show(track("One", playing: false), peek: .none))
+        #expect(h.timers[.presence] == at(25))
+        h.fire(.presence, at: at(25))
+        #expect(h.ends == 1)
+        // Playing again after it was let go starts afresh.
+        h.send(.state(track("One")), at: at(30))
+        #expect(h.actions.last == .show(track("One"), peek: .always))
+    }
+
+    @Test func resumingPeeksOnlyIfAbsent() {
+        var h = Harness()
+        h.send(.state(track("One", playing: false)), at: at(1))
+        h.send(.state(track("One")), at: at(2))
+        #expect(h.actions.last == .show(track("One"), peek: .ifAbsent))
+        #expect(h.timers[.presence] == nil)
+    }
+
+    @Test func stopCancelsEverything() {
+        var h = Harness()
+        h.send(.state(track("One", playing: false)), at: at(1))
+        h.send(.helperDied, at: at(2))
+        #expect(Set(h.timers.keys) == [.presence, .stale, .restart])
+        h.send(.stop, at: at(3))
+        #expect(h.timers.isEmpty)
+        #expect(h.ends == 1)
+        #expect(!h.session.isRunning)
+        // Anything still queued from the helper or a timer is ignored.
+        let count = h.actions.count
+        h.send(.state(track("Two")), at: at(4))
+        h.send(.empty, at: at(4))
+        h.send(.helperDied, at: at(4))
+        h.send(.timerFired(.restart), at: at(60))
+        #expect(h.actions.count == count)
+        #expect(h.session.current == nil)
+    }
+
+    @Test func repeatedDeathsKeepTheFirstStaleDeadline() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.helperDied, at: at(10))
+        #expect(h.timers[.stale] == at(15))
+        h.fire(.restart, at: at(11))
+        h.send(.launched, at: at(11))
+        h.send(.helperDied, at: at(12))
+        h.fire(.restart, at: at(14))
+        h.send(.launched, at: at(14))
+        h.send(.helperDied, at: at(14.5))
+        #expect(h.timers[.stale] == at(15))
+        h.fire(.stale, at: at(15))
+        #expect(h.ends == 1)
+        #expect(h.session.current == nil)
+    }
+
+    @Test func aReportFromTheRestartedHelperClearsTheStaleDeadline() {
+        var h = Harness()
+        h.send(.state(track("One")), at: at(1))
+        h.send(.helperDied, at: at(10))
+        h.fire(.restart, at: at(11))
+        h.send(.launched, at: at(11))
+        h.send(.state(track("One")), at: at(11.2))
+        #expect(h.timers[.stale] == nil)
+        // Same track, still playing: an update, not a peek.
+        #expect(h.actions.last == .show(track("One"), peek: .none))
+        #expect(h.ends == 0)
+    }
+
+    @Test func restartsBackOffUntilAHelperLastsAWhile() {
+        var h = Harness()
+        var delays: [TimeInterval] = []
+        var now: TimeInterval = 0
+        for _ in 0..<8 {
+            h.send(.helperDied, at: at(now))
+            guard let due = h.timers[.restart] else { break }
+            delays.append(due.timeIntervalSince(at(now)))
+            now = due.timeIntervalSince(Self.t0)
+            h.fire(.restart, at: at(now))
+            h.send(.launched, at: at(now))
+        }
+        #expect(delays == [1, 2, 4, 8, 16, 32, 60, 60])
+        h.send(.helperDied, at: at(now + 31))
+        #expect(h.timers[.restart] == at(now + 32))
+    }
+
+    @Test func aFailedLaunchRetriesWithBackoff() {
+        var h = Harness()
+        h.send(.launchFailed, at: at(0))
+        #expect(h.timers[.restart] == at(1))
+        h.fire(.restart, at: at(1))
+        #expect(h.launches == 2)
+        h.send(.launchFailed, at: at(1))
+        #expect(h.timers[.restart] == at(3))
+    }
+}
