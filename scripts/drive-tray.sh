@@ -7,11 +7,17 @@
 #
 # Refuses to run, sending and signalling nothing, while any Lilt or any Lilt fixture
 # (LiltTestPlayer, LiltDragSource, LiltFullscreenFixture, wherever it was built) is running.
-# It starts Lilt and each drag fixture with `lilt-probe launch`, which prints the pid as soon as
-# the instance exists into launch-*.txt in the out-dir; cleanup reads it from there if a signal
-# arrived before the drive recorded it. Each launched process is identified by pid, start time
-# and executable (which must lie inside the app launched) and is signalled only while all three
-# still match; a pid that now belongs to something else counts as already stopped.
+# It starts Lilt and each drag fixture with `lilt-probe launch`, which prints "<pid> <start>" as
+# soon as the instance exists, into launch-*.txt in the out-dir, with the kernel's start time for
+# that pid. The drive adopts a process only when `lilt-probe identity` reports that same start
+# time and an executable inside the launched app, so a pid reused before adoption is never
+# adopted; pid and identity are assigned together, and cleanup recovers either from the launch
+# file if a signal kept the drive from recording it. A launched process is signalled only while
+# its pid, start time and executable still match; a pid that now belongs to something else
+# counts as already stopped.
+# A locked screen is not a failed check: the drive refuses to start while the screen is locked,
+# and if a scenario or check fails while it is locked, it stops with "could not run: the screen
+# is locked" instead of recording FAIL lines.
 # Every `lilt` command goes through this checkout's CLI with --pid. A base build hears every
 # command whatever its pid, so before each one the drive checks that the only Lilt running is
 # its own, and stops the run otherwise; a Lilt started in the instant between that check and
@@ -40,7 +46,7 @@ rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt" \
 # What this run started; cleanup acts on these and nothing else.
 lilt_pid=
 source_pid=
-# "<start time>|<executable>" of each, recorded as soon as its pid is known.
+# "<start> <executable>" of each, as `lilt-probe identity` prints it, recorded with its pid.
 lilt_id=
 source_id=
 # The launch file of the drag fixture being started or running, for recovery.
@@ -65,28 +71,42 @@ source_pids() {
 }
 note() { echo "cleanup: $1" >> "$out/cleanup.txt"; }
 
-# identity <pid>: "<start time>|<executable>" of the process with this pid, or nothing.
-identity() {
-    started=$(ps -o lstart= -p "$1" 2> /dev/null)
-    exe=$(ps -o comm= -p "$1" 2> /dev/null)
-    [ -n "$started" ] && [ -n "$exe" ] && printf '%s|%s\n' "$started" "$exe"
-}
+# identity <pid>: "<start> <executable>" from the kernel, or nothing when there is no such process.
+identity() { "$probe" identity "$1" 2> /dev/null; }
 
-# adopt <pid> <executable prefix>: the identity of a process this run launched, or nothing when
-# the pid is gone or runs another executable (it exited, and the pid may have been reused).
+# adopt <pid> <announced start> <executable prefix>: the identity of the process this run
+# launched, or nothing when the pid now has another start time (it was reused) or runs another
+# executable.
 adopt() {
+    [ -n "$1" ] && [ -n "$2" ] || return 0
     id=$(identity "$1")
-    case "$id" in *"|$2"*) printf '%s\n' "$id" ;; esac
+    [ "${id%% *}" = "$2" ] || return 0
+    case "${id#* }" in "$3"*) printf '%s\n' "$id" ;; esac
 }
 
 # owned <pid> <identity>: the pid is still the process recorded with that identity.
 owned() { [ -n "$1" ] && [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]; }
 
-# launched_pid <file>: the pid `lilt-probe launch` printed as its first line, if any.
+# launched_pid <file> / launched_start <file>: the fields of the first line `lilt-probe launch` printed.
 launched_pid() {
-    value=$(head -n 1 "$1" 2> /dev/null)
+    value=$(head -n 1 "$1" 2> /dev/null | cut -d ' ' -f 1)
     case "$value" in '' | *[!0-9]*) return 1 ;; esac
     printf '%s\n' "$value"
+}
+launched_start() { head -n 1 "$1" 2> /dev/null | cut -s -d ' ' -f 2; }
+
+# locked: the probe's guard reports a locked screen.
+locked() {
+    "$probe" guard > /dev/null 2>&1
+    [ $? = 5 ]
+}
+
+# scenario <name>: runs out/<name>.json, logging to out/<name>.log. A scenario that fails while
+# the screen is locked stops the run; any other failure is judged by the check that follows.
+scenario() {
+    "$probe" scenario "$out/$1.json" --out "$out/$1" > "$out/$1.log" 2>&1 && return 0
+    locked && finish "could not run: the screen is locked" 3
+    return 1
 }
 
 # lilt <command...>: the drive's CLI, addressed to the Lilt this run launched. A base build
@@ -128,13 +148,18 @@ quit_source() {
     source_launch=
 }
 
-# recover: pids a launch printed before a signal stopped the drive from recording them.
+# recover: a pid, or an identity for a known pid, that a launch printed before a signal kept
+# the drive from recording it.
 recover() {
-    if [ -z "$source_pid" ] && [ -n "$source_launch" ] && source_pid=$(launched_pid "$source_launch"); then
-        source_id=$(adopt "$source_pid" "$source_exe")
+    if [ -n "$source_launch" ]; then
+        [ -n "$source_pid" ] || source_pid=$(launched_pid "$source_launch")
+        if [ -n "$source_pid" ] && [ -z "$source_id" ]; then
+            source_id=$(adopt "$source_pid" "$(launched_start "$source_launch")" "$source_exe")
+        fi
     fi
-    if [ -z "$lilt_pid" ] && lilt_pid=$(launched_pid "$out/launch-lilt.txt"); then
-        lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+    [ -n "$lilt_pid" ] || lilt_pid=$(launched_pid "$out/launch-lilt.txt")
+    if [ -n "$lilt_pid" ] && [ -z "$lilt_id" ]; then
+        lilt_id=$(adopt "$lilt_pid" "$(launched_start "$out/launch-lilt.txt")" "$lilt_exe")
     fi
 }
 
@@ -236,7 +261,12 @@ refuse() {
 
 failed=0
 check() {
-    if [ "$2" = 0 ]; then echo "PASS $1: $3" >> "$out/checks.txt"; else echo "FAIL $1: $3" >> "$out/checks.txt"; failed=1; fi
+    # check <name> <ok:0|1> <detail>
+    if [ "$2" = 0 ]; then echo "PASS $1: $3" >> "$out/checks.txt"; return; fi
+    # A check that failed because the screen locked says nothing about the tray.
+    locked && finish "could not run: the screen is locked" 3
+    echo "FAIL $1: $3" >> "$out/checks.txt"
+    failed=1
 }
 
 # start_source <file in $work> <name>: launches a new drag fixture holding <file>, reporting its
@@ -248,7 +278,9 @@ start_source() {
     source_launch="$out/launch-source-$2.txt"
     "$probe" launch "$fixture_app" -- --report "$report" --file "$1" > "$source_launch" 2> "$out/launch-source-$2.err"
     status=$?
-    source_pid=$(launched_pid "$source_launch") && source_id=$(adopt "$source_pid" "$source_exe")
+    new_pid=$(launched_pid "$source_launch")
+    new_id=$(adopt "$new_pid" "$(launched_start "$source_launch")" "$source_exe")
+    source_pid=$new_pid source_id=$new_id
     [ "$status" = 0 ] && [ -n "$source_id" ] ||
         finish "setup failed: could not launch the drag fixture (status $status): $(cat "$out/launch-source-$2.err")" 3
     [ "$(source_pids)" = "$source_pid" ] || finish "setup failed: another drag fixture started alongside this run's" 3
@@ -274,7 +306,12 @@ running=$(fixture_pids | tr '\n' ' ')
 # `help` posts nothing; a CLI without --pid rejects the option.
 "$cli" --pid 1 help > /dev/null 2>&1 || refuse "$cli does not support --pid (rebuild the app in this checkout)"
 [ -x "$probe" ] || refuse "no probe at $probe (build it with swift build -c release in tools/probe)"
-"$probe" guard > "$out/guard.txt" || refuse "$(cat "$out/guard.txt")"
+"$probe" guard > "$out/guard.txt"
+case $? in
+    0) ;;
+    5) refuse "the screen is locked" ;;
+    *) refuse "$(cat "$out/guard.txt")" ;;
+esac
 
 # --- Setup ---------------------------------------------------------------------------------
 work=$(mktemp -d "${TMPDIR:-/tmp}/lilt-drive-tray.XXXXXX") || { work=; finish "setup failed: cannot create a private folder" 3; }
@@ -283,12 +320,14 @@ shelf_saved=1
 defaults delete "$domain" shelfPaths 2> /dev/null
 
 printf '%s\n' '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}' > "$out/away.json"
-"$probe" scenario "$out/away.json" --out "$out/away" > /dev/null 2>&1
-# The launch prints its pid into launch-lilt.txt as soon as the instance exists; the drive
-# records it with the process's identity. A failed launch has already terminated its instance.
+scenario away
+# The launch prints "<pid> <start>" into launch-lilt.txt as soon as the instance exists; the
+# drive adopts it only if its identity matches. A failed launch has already terminated its instance.
 "$probe" launch "$app" > "$out/launch-lilt.txt" 2> "$out/launch-lilt.err"
 status=$?
-lilt_pid=$(launched_pid "$out/launch-lilt.txt") && lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+new_pid=$(launched_pid "$out/launch-lilt.txt")
+new_id=$(adopt "$new_pid" "$(launched_start "$out/launch-lilt.txt")" "$lilt_exe")
+lilt_pid=$new_pid lilt_id=$new_id
 [ "$status" = 0 ] && [ -n "$lilt_id" ] || finish "setup failed: could not launch $app (status $status): $(cat "$out/launch-lilt.err")" 3
 [ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 3
@@ -308,7 +347,7 @@ cat > "$out/keep.json" <<EOF
   {"at":3.3,"action":"up","ownerPid":$lilt_pid},
   {"at":5.0,"action":"end"}]}
 EOF
-"$probe" scenario "$out/keep.json" --out "$out/keep" > "$out/keep.log" 2>&1
+scenario keep
 "$probe" windows --owner Lilt > "$out/windows-after-keep.txt" 2>&1
 shelf_has lilt-tray-keep.txt keep; check "shake-then-keep" $? "$(tail -1 "$out/keep.log")"
 
@@ -324,7 +363,7 @@ cat > "$out/near.json" <<EOF
   {"at":2.8,"action":"up","ownerPid":$lilt_pid},
   {"at":4.5,"action":"end"}]}
 EOF
-"$probe" scenario "$out/near.json" --out "$out/near" > "$out/near.log" 2>&1
+scenario near
 shelf_has lilt-tray-near.txt near; check "drop-zone-opens-before-the-top" $? "$(tail -1 "$out/near.log")"
 "$probe" guard > "$out/guard-after.txt"
 g=$?
@@ -341,7 +380,7 @@ cat > "$out/compress.json" <<EOF
   {"at":3.3,"action":"up","ownerPid":$lilt_pid},
   {"at":6.0,"action":"end"}]}
 EOF
-"$probe" scenario "$out/compress.json" --out "$out/compress" > "$out/compress.log" 2>&1
+scenario compress
 zip="$work/lilt-tray-compress.zip"
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$zip" ] && break; sleep 0.3; done
 zip_ok=1
