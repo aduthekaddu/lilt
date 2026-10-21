@@ -240,14 +240,21 @@ final class ShelfSource: ActivitySource {
     private var stopped = false
 
     /// While saved paths are being checked on launch, changes are not saved: the merged list is.
+    /// Clear abandons the restore: `restoreGeneration` moves on, so its result is ignored.
     private var restoring = false
-    private var clearedWhileRestoring = false
+    private var restoreGeneration = 0
     private var removedWhileRestoring = Set<String>()
 
     /// Bumped by every change and every accepted drop, so a check that started before one is
     /// not applied after it.
     private var revision = 0
-    private var checking = false
+    /// The generation of the check that is running and has not timed out, if any.
+    private var liveCheck: Int?
+    private var checkGeneration = 0
+    /// Checks that have not returned yet, stale ones included. A hung file system call never
+    /// returns, so this is capped at two: one stale and one live.
+    private var outstandingChecks = 0
+    private static let checkTimeout: Duration = .seconds(5)
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -259,13 +266,15 @@ final class ShelfSource: ActivitySource {
         let paths = ShelfContent.restorablePaths(defaults.stringArray(forKey: Self.key) ?? [])
         guard !paths.isEmpty else { return }
         restoring = true
+        restoreGeneration += 1
+        let generation = restoreGeneration
         Task { [weak self] in
             let found = await Self.existing(paths)
-            guard let self else { return }
-            let skip = self.clearedWhileRestoring || self.stopped
+            // A Clear since the restore began abandoned it, and has been saving ever since.
+            guard let self, self.restoreGeneration == generation else { return }
+            let skip = self.stopped
             let removed = self.removedWhileRestoring
             self.restoring = false
-            self.clearedWhileRestoring = false
             self.removedWhileRestoring.removeAll()
             guard !skip else {
                 // Changes made while restoring were not saved; save what the shelf holds now.
@@ -307,22 +316,38 @@ final class ShelfSource: ActivitySource {
     }
 
     func clear() {
-        if restoring { clearedWhileRestoring = true }
+        // Abandon a restore in flight: from now on changes save at once.
+        restoring = false
+        restoreGeneration += 1
+        removedWhileRestoring.removeAll()
         shelf.items.removeAll()
         changed(saveNow: true)
     }
 
-    /// Forgets files that were moved or deleted since they were shelved. One check runs at a
-    /// time; a check that runs into a change is thrown away and run again.
+    /// Forgets files that were moved or deleted since they were shelved. One live check runs at
+    /// a time; a check that runs into a change is thrown away and run again. A check that has
+    /// not returned in 5 s is stale: its result is ignored and a new one may start, but never
+    /// with two checks outstanding.
     func revalidate() {
-        guard !checking, !shelf.items.isEmpty else { return }
-        checking = true
+        guard liveCheck == nil, outstandingChecks < 2, !shelf.items.isEmpty else { return }
+        checkGeneration += 1
+        let generation = checkGeneration
+        liveCheck = generation
+        outstandingChecks += 1
         let paths = shelf.items.map(\.path)
         let revisionAtStart = revision
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(for: Self.checkTimeout)
+            guard !Task.isCancelled, let self, self.liveCheck == generation else { return }
+            self.liveCheck = nil
+        }
         Task { [weak self] in
             let present = Set(await Self.existing(paths).map(\.path))
+            watchdog.cancel()
             guard let self else { return }
-            self.checking = false
+            self.outstandingChecks -= 1
+            guard self.liveCheck == generation else { return }
+            self.liveCheck = nil
             guard self.revision == revisionAtStart else {
                 self.revalidate()
                 return

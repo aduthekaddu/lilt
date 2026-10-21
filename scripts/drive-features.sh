@@ -97,7 +97,7 @@ done
 if grep -q entered "$report" 2>/dev/null; then
     sleep 1
     state 06-during-fullscreen
-    grep -q -e exited -e "timed out" "$report" && fail "fullscreen: the fixture left fullscreen before the sample"
+    grep -q -e exited -e deadline -e "timed out" "$report" && fail "fullscreen: the fixture left fullscreen before the sample"
     touch "$release"
 else
     fail "fullscreen: the fixture never went fullscreen ($(cat "$report" 2>/dev/null))"
