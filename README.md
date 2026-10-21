@@ -12,7 +12,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island.
-- **A shelf for files.** Drag files onto the notch and the island opens as a drop zone. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. If you hold a drag at the very top of the screen for more than a second, macOS also shows its Spaces bar; the drop still works.
+- **A shelf for files.** Drag files onto the notch and the island opens as a drop zone; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 
@@ -69,6 +69,10 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 ## Permissions
 
 Lilt asks for none. No shipped feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone. The volume HUD observes Core Audio rather than intercepting keys, so the system's own HUD still appears as well (see the roadmap).
+
+## Known issues
+
+- In testing, holding a dragged file at the very top edge of the screen made macOS open Mission Control within half a second, and it stayed open after the drop. Let go inside the open drop zone, below the menu bar, and it does not happen. Opening the shelf before a drag reaches the top edge is on the roadmap.
 
 ## Roadmap
 
