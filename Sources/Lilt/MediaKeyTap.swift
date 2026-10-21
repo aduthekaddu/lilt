@@ -245,7 +245,7 @@ private final class TapSession: @unchecked Sendable {
                                      now: MediaKeyTap.now) { key, steps in
             // The whole transaction is timed: reads, writes and readback.
             let start = MediaKeyTap.now
-            let result = keys.press(key, steps: steps, snapshot: snapshot, now: start)
+            let result = keys.press(key, steps: steps, snapshot: snapshot)
             return KeyTransaction(result, duration: MediaKeyTap.now - start)
         }
         tap.publish(decider.ownership)

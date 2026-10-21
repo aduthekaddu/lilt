@@ -567,21 +567,29 @@ final class LevelKeys {
         }
     }
 
-    func press(_ key: MediaKey, steps: Int, snapshot: MediaKeySnapshot, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
+    /// Takes no transaction time: every read and setter is timed where it happens.
+    func press(_ key: MediaKey, steps: Int, snapshot: MediaKeySnapshot) -> KeyTransaction<HUDState>.Result {
         if key.isVolume {
             guard let output = snapshot.output else { return .unchanged }
-            return volume(key, steps: steps, output: output, now: now)
+            return volume(key, steps: steps, output: output)
         }
         guard let display = snapshot.brightnessDisplay else { return .unchanged }
-        return brightness(key, steps: steps, display: display, now: now)
+        return brightness(key, steps: steps, display: display)
     }
 
-    private func volume(_ key: MediaKey, steps: Int, output: MediaKeySnapshot.Output, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
+    /// Every read and every setter is timed immediately before it: those times, not the
+    /// transaction's start, decide which listener samples are older than what the press saw.
+    private func volume(_ key: MediaKey, steps: Int, output: MediaKeySnapshot.Output) -> KeyTransaction<HUDState>.Result {
         let device = OutputDevice(id: output.device)
-        let levels = output.elements.map { device.scalar($0).map(Double.init) }
+        var readTimes: [TimeInterval] = []
+        let levels = output.elements.map { element -> Double? in
+            readTimes.append(Self.now)
+            return device.scalar(element).map(Double.init)
+        }
+        let muteReadTime = Self.now
         let mute: MuteReading = output.hasMute ? device.mute().map(MuteReading.known) ?? .unreadable : .unsupported
-        let press = self.output.volume(key, device: output.device, elements: output.elements, levels: levels, mute: mute,
-                                       muteSettable: output.muteSettable, steps: steps, now: now)
+        let press = self.output.volume(key, device: output.device, elements: output.elements, levels: levels, readTimes: readTimes,
+                                       mute: mute, muteReadTime: muteReadTime, muteSettable: output.muteSettable, steps: steps)
         // One property read, after the reads and immediately before the first setter: the default
         // output may have moved before main's listener ran, even while this press was reading.
         guard OutputDevice.defaultOutput()?.id == output.device else {
@@ -590,18 +598,19 @@ final class LevelKeys {
         }
         guard let press else { return .unchanged }
         let plan = press.plan
-        let writeStart = Self.now
+        var setterTimes: [TimeInterval] = []
         let outcome = WriteOutcome.perform(plan.writes) { control, value in
+            setterTimes.append(Self.now)
             switch control {
-            case .volume(let element): device.setScalar(element, Float(value))
-            case .mute: device.setMute(value >= 0.5)
-            case .brightness: false
+            case .volume(let element): return device.setScalar(element, Float(value))
+            case .mute: return device.setMute(value >= 0.5)
+            case .brightness: return false
             }
         }
         switch outcome {
         case .applied:
             // Only the setters this press called: a mute-only press leaves the channels alone.
-            self.output.applied(press, at: writeStart)
+            self.output.applied(press, setterTimes: setterTimes)
             return .applied(HUDState(kind: .volume, level: plan.level, isMuted: plan.isMuted, target: output.name, stretch: stretch(plan)))
         case .uncertain:
             self.output.reset()
@@ -610,15 +619,19 @@ final class LevelKeys {
         }
     }
 
-    private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
+    private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID) -> KeyTransaction<HUDState>.Result {
+        let readTime = Self.now
         let read = DisplayBrightness.get(display).map(Double.init)
-        guard let press = brightness.brightness(key, display: display, level: read, steps: steps, now: now) else { return .unchanged }
+        guard let press = brightness.brightness(key, display: display, level: read, readTime: readTime, steps: steps) else { return .unchanged }
         let plan = press.plan
-        let writeStart = Self.now
-        let outcome = WriteOutcome.perform(plan.writes) { _, value in DisplayBrightness.set(display, Float(value)) }
+        var setterTimes: [TimeInterval] = []
+        let outcome = WriteOutcome.perform(plan.writes) { _, value in
+            setterTimes.append(Self.now)
+            return DisplayBrightness.set(display, Float(value))
+        }
         switch outcome {
         case .applied:
-            brightness.applied(press, at: writeStart)
+            brightness.applied(press, setterTimes: setterTimes)
             return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
         case .uncertain:
             brightness.reset()

@@ -2,8 +2,10 @@ import Foundation
 import Testing
 @testable import LiltCore
 
+/// For these tests: every read of a press, and every setter, happens at one moment. The model
+/// tests (`MediaKeyModelTests`) and the timing tests below give each its own time.
 extension PendingIntent {
-    /// For these tests: the setters a press calls are the values it changes.
+    /// The setters a press calls are the values it changes.
     mutating func wrote(device: UInt32, elements: [UInt32], from basis: [Double], to targets: [Double],
                         mutedFrom: Bool?, mutedTo: Bool?, now: TimeInterval) {
         var writes = zip(elements, zip(basis, targets)).compactMap { element, pair in
@@ -11,6 +13,29 @@ extension PendingIntent {
         }
         if let mutedTo, mutedTo != mutedFrom { writes.append(LevelWrite(.mute, to: mutedTo ? 1 : 0)) }
         wrote(device: device, elements: elements, basis: basis, mutedBasis: mutedFrom, writes: writes, now: now)
+    }
+
+    mutating func wrote(device: UInt32, elements: [UInt32], basis: [Double], mutedBasis: Bool?, writes: [LevelWrite],
+                        now: TimeInterval) {
+        wrote(device: device, elements: elements, basis: basis, readTimes: basis.map { _ in now }, mutedBasis: mutedBasis,
+              writes: writes, setterTimes: writes.map { _ in now })
+    }
+
+    mutating func basis(device: UInt32, elements: [UInt32], levels: [Double], mute: MuteReading,
+                        now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
+        basis(device: device, elements: elements, levels: levels, readTimes: levels.map { _ in now }, mute: mute, muteReadTime: now)
+    }
+}
+
+extension LevelKeyPlanner {
+    mutating func volume(_ key: MediaKey, device: UInt32, elements: [UInt32], levels: [Double?], mute: MuteReading,
+                         muteSettable: Bool, steps: Int, now: TimeInterval) -> Press? {
+        volume(key, device: device, elements: elements, levels: levels, readTimes: elements.map { _ in now }, mute: mute,
+               muteReadTime: now, muteSettable: muteSettable, steps: steps)
+    }
+
+    mutating func applied(_ press: Press, at time: TimeInterval) {
+        applied(press, setterTimes: press.plan.writes.map { _ in time })
     }
 }
 
@@ -563,6 +588,63 @@ struct MediaKeyPlansTests {
         let next = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], mute: .known(false),
                                   muteSettable: true, steps: 16, now: 10.1)
         #expect(next?.plan.levels == [0, 0.375])
+    }
+
+    /// The reviewer's ordering: a Down's transaction starts at 10.000; at 10.001 the listener
+    /// samples channel 1 at 1/32 and posts it late; another app finishes moving the channels to
+    /// [0, 1/2]; the press reads them at 10.003 and 10.004 and calls only channel 2's setter (7/16)
+    /// at 10.005. The old sample arrives before the next Down: it predates channel 1's read, so it
+    /// is stale, and the next Down asks for 3/8, not 7/16 again.
+    @Test func aSampleTakenBeforeTheReadIsStale() {
+        var planner = LevelKeyPlanner()
+        let down = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], readTimes: [10.003, 10.004],
+                                  mute: .known(false), muteReadTime: 10.0045, muteSettable: true, steps: 16)
+        #expect(down?.plan.writes == [LevelWrite(.volume(element: 2), to: 0.4375)])
+        if let down { planner.applied(down, setterTimes: [10.005]) }
+        planner.observe(level(0.03125, element: 1, at: 10.001))
+        // Channel 2's write has not landed yet: the next Down reads [0, 1/2].
+        let next = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], readTimes: [10.1, 10.101],
+                                  mute: .known(false), muteReadTime: 10.102, muteSettable: true, steps: 16)
+        #expect(next?.plan.writes == [LevelWrite(.volume(element: 2), to: 0.375)])
+    }
+
+    /// A written channel's cutoff is its own setter's time: a sample taken after the press read it
+    /// but before its setter (the pre-write value) is stale, and one taken after the setter counts.
+    @Test func eachSetterIsItsOwnCutoff() {
+        var planner = LevelKeyPlanner()
+        let up = planner.volume(.soundUp, device: device, elements: [0], levels: [0.5], readTimes: [10.001],
+                                mute: .known(true), muteReadTime: 10.002, muteSettable: true, steps: 16)
+        #expect(up?.plan.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.5625)])
+        if let up { planner.applied(up, setterTimes: [10.003, 10.006]) }
+        // Between the reads and the level's setter: still 1/2 and muted, both stale or confirming.
+        planner.observe(level(0.5, at: 10.004))
+        planner.observe(muted(false, at: 10.004))
+        let next = planner.volume(.soundUp, device: device, elements: [0], levels: [0.5], readTimes: [10.1],
+                                  mute: .known(false), muteReadTime: 10.101, muteSettable: true, steps: 16)
+        #expect(next?.plan.writes == [LevelWrite(.volume(element: 0), to: 0.625)])
+        // After the level's setter, a value outside the span is external.
+        var other = LevelKeyPlanner()
+        if let again = other.volume(.soundUp, device: device, elements: [0], levels: [0.5], readTimes: [10.001],
+                                    mute: .known(false), muteReadTime: 10.002, muteSettable: true, steps: 16) {
+            other.applied(again, setterTimes: [10.003])
+        }
+        other.observe(level(0.2, at: 10.004))
+        let moved = other.volume(.soundUp, device: device, elements: [0], levels: [0.2], readTimes: [10.1],
+                                 mute: .known(false), muteReadTime: 10.101, muteSettable: true, steps: 16)
+        #expect(moved?.plan.levels == [0.25])
+    }
+
+    @Test func eachReadIsJudgedAtItsOwnTime() {
+        // The trust window ends between the two reads of one press: channel 1 read inside it,
+        // channel 2 after it. Channel 2's stale value (in the span, not the target) is external.
+        var planner = LevelKeyPlanner()
+        if let up = planner.volume(.soundUp, device: device, elements: [1, 2], levels: [0.25, 0.5], readTimes: [10, 10],
+                                   mute: .unsupported, muteReadTime: 10, muteSettable: false, steps: 16) {
+            planner.applied(up, setterTimes: [10.001, 10.002])
+        }
+        let next = planner.volume(.soundUp, device: device, elements: [1, 2], levels: [0.3125, 0.53125], readTimes: [10.99, 11.01],
+                                  mute: .unsupported, muteReadTime: 11.02, muteSettable: false, steps: 16)
+        #expect(next?.plan.levels == [0.34375, 0.5625])
     }
 
     @Test func clearingForgetsTheIntent() {

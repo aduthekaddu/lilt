@@ -163,8 +163,8 @@ public struct LevelObservation: Equatable, Sendable {
 ///   together, since a slider moves them together and planning half from intent and half from
 ///   readings would break their balance; the mute stops alone.
 ///
-/// A press's reading counts as an observation at the press's time, so it can confirm writes, and
-/// a sample taken before it is stale. An observation sampled before the latest write of its own
+/// A press's reading of a property counts as an observation at the moment of that read (not the
+/// press's start), so it can confirm writes, and a sample taken before it is stale. An observation sampled before the latest write of its own
 /// property, or before the latest observation or reading already applied to it, is ignored.
 ///
 /// A press plans from the intended (canonical) value while the property's writes are unresolved
@@ -315,33 +315,37 @@ public struct PendingIntent: Equatable, Sendable {
         mute = state
     }
 
-    /// What to plan from, given what was just read on `device`.
-    public mutating func basis(device: UInt32, elements: [UInt32], levels read: [Double], mute: MuteReading,
-                               now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
-        guard device == self.device, elements == self.elements, read.count == channels.count else {
+    /// What to plan from, given what was just read on `device`. `readTimes` holds, for each level,
+    /// the time taken immediately before that property was read, and `muteReadTime` the mute's:
+    /// each reading counts as an observation at its own time (never the transaction's start), and
+    /// each property's trust window is judged at it.
+    public mutating func basis(device: UInt32, elements: [UInt32], levels read: [Double], readTimes: [TimeInterval],
+                               mute: MuteReading, muteReadTime: TimeInterval) -> (levels: [Double], mute: MuteReading) {
+        guard device == self.device, elements == self.elements, read.count == channels.count,
+              readTimes.count == read.count else {
             clear()
             return (read, mute)
         }
         // The read is an observation too, and a newer one than any sample taken before it.
-        for (index, value) in read.enumerated() where !see(value, at: index, time: now, read: true) { break }
-        if case .known(let muted) = mute { see(muted, time: now, read: true) }
+        for index in read.indices where !see(read[index], at: index, time: readTimes[index], read: true) { break }
+        if case .known(let muted) = mute { see(muted, time: muteReadTime, read: true) }
         // Past its own window, an unresolved write must read as intended (it landed), or the
         // channels stop; within it, the reading lay in its span (else `see` stopped them).
-        let expired = zip(read, channels).contains { value, tracked in
-            guard let channel = tracked, channel.unresolved, !channel.trustsPending(at: now) else { return false }
-            return !channel.isIntended(value)
+        let expired = read.indices.contains { index in
+            guard let channel = channels[index], channel.unresolved, !channel.trustsPending(at: readTimes[index]) else { return false }
+            return !channel.isIntended(read[index])
         }
         if expired { stopChannels() }
         var levels = read
         for index in channels.indices {
             guard var channel = channels[index] else { continue }
-            if channel.unresolved, !channel.trustsPending(at: now) { channel = channel.resolved }
+            if channel.unresolved, !channel.trustsPending(at: readTimes[index]) { channel = channel.resolved }
             channels[index] = channel
             levels[index] = channel.intended
         }
         // The mute on its own. One that cannot be read stays unread: the press goes to macOS.
         guard case .known(let muted) = mute, var state = self.mute else { return (levels, mute) }
-        if state.trustsPending(at: now) { return (levels, .known(state.intended)) }
+        if state.trustsPending(at: muteReadTime) { return (levels, .known(state.intended)) }
         guard muted == state.intended else {
             self.mute = nil
             return (levels, mute)
@@ -352,19 +356,21 @@ public struct PendingIntent: Equatable, Sendable {
     }
 
     /// Lilt submitted `writes` (every setter it called, all accepted) on `device`, planned from
-    /// `basis` (one level per element) and `mutedBasis` (nil when the output has none). `now` is
-    /// when the first setter was called: an observation of a written property sampled before it
-    /// describes the device before this write. Properties not written are left as they were.
-    public mutating func wrote(device: UInt32, elements: [UInt32], basis: [Double], mutedBasis: Bool?,
-                               writes: [LevelWrite], now: TimeInterval, readAt: TimeInterval? = nil) {
-        guard basis.count == elements.count else { return clear() }
+    /// `basis` (one level per element, read at `readTimes`) and `mutedBasis` (nil when the output
+    /// has none). `setterTimes` holds, for each write, the time taken immediately before its
+    /// setter: that property's write cutoff, since an observation of it sampled earlier describes
+    /// the device before the write. Properties not written are left as they were.
+    public mutating func wrote(device: UInt32, elements: [UInt32], basis: [Double], readTimes: [TimeInterval],
+                               mutedBasis: Bool?, writes: [LevelWrite], setterTimes: [TimeInterval]) {
+        guard basis.count == elements.count, readTimes.count == elements.count, setterTimes.count == writes.count
+        else { return clear() }
         if device != self.device || elements != self.elements || channels.count != elements.count {
             self = PendingIntent()
             self.device = device
             self.elements = elements
             channels = Array(repeating: nil, count: elements.count)
         }
-        for write in writes {
+        for (write, now) in zip(writes, setterTimes) {
             switch write.control {
             case .volume(let element):
                 guard let index = elements.firstIndex(of: element) else { continue }
@@ -387,11 +393,12 @@ public struct PendingIntent: Equatable, Sendable {
         }
         // A press that writes the volume group tracks every member: one it read but did not write
         // (a channel held at 0 while the other steps) keeps that reading as a passive baseline, with
-        // no write or window of its own. If it moves, the change is external for the whole group.
+        // no write or window of its own, observed at the moment that member was read (a sample
+        // taken before that read is stale). If it moves, the change is external for the whole group.
         let wroteVolume = writes.contains { if case .volume = $0.control { true } else { false } }
         guard wroteVolume else { return }
         for index in channels.indices where channels[index] == nil {
-            channels[index] = Channel(basis[index], lastWrite: -.infinity, lastObserved: readAt ?? now)
+            channels[index] = Channel(basis[index], lastWrite: -.infinity, lastObserved: readTimes[index])
         }
     }
 
@@ -427,8 +434,8 @@ public struct LevelKeyPlanner: Equatable, Sendable {
         let elements: [UInt32]
         let basis: [Double]
         let mutedBasis: Bool?
-        /// When the press's reads began.
-        let readAt: TimeInterval
+        /// For each element in `elements`, when it was read.
+        let readTimes: [TimeInterval]
     }
 
     public private(set) var intent = PendingIntent()
@@ -440,33 +447,43 @@ public struct LevelKeyPlanner: Equatable, Sendable {
     }
 
     /// `levels`: one per settable element (the master alone, or each settable channel), nil where
-    /// the read failed. Up and down need every one of them; mute needs none. Nil: no plan.
-    public mutating func volume(_ key: MediaKey, device: UInt32, elements: [UInt32], levels: [Double?], mute: MuteReading,
-                                muteSettable: Bool, steps: Int, now: TimeInterval) -> Press? {
-        let read = zip(elements, levels).compactMap { element, level in level.map { ChannelReading(element: element, level: $0) } }
+    /// the read failed, each read at the matching `readTimes` entry (taken immediately before
+    /// that read); the mute was read at `muteReadTime`. Up and down need every level; mute needs
+    /// none. Nil: no plan.
+    public mutating func volume(_ key: MediaKey, device: UInt32, elements: [UInt32], levels: [Double?], readTimes: [TimeInterval],
+                                mute: MuteReading, muteReadTime: TimeInterval, muteSettable: Bool, steps: Int) -> Press? {
+        guard readTimes.count == elements.count, levels.count == elements.count else { return nil }
+        let read = elements.indices.compactMap { index in levels[index].map { (ChannelReading(element: elements[index], level: $0), readTimes[index]) } }
         let planned = key == .mute || read.count == elements.count ? read : []
-        let plannedElements = planned.map(\.element)
-        let basis = intent.basis(device: device, elements: plannedElements, levels: planned.map(\.level), mute: mute, now: now)
-        let channels = zip(planned, basis.levels).map { ChannelReading(element: $0.element, level: $1) }
+        let plannedElements = planned.map(\.0.element)
+        let plannedTimes = planned.map(\.1)
+        let basis = intent.basis(device: device, elements: plannedElements, levels: planned.map(\.0.level), readTimes: plannedTimes,
+                                 mute: mute, muteReadTime: muteReadTime)
+        let channels = zip(planned, basis.levels).map { ChannelReading(element: $0.0.element, level: $1) }
         guard let plan = KeyPlan.volume(key, readings: channels, mute: basis.mute, muteSettable: muteSettable, steps: steps)
         else { return nil }
         var mutedBasis: Bool?
         if case .known(let muted) = basis.mute { mutedBasis = muted }
-        return Press(plan: plan, device: device, elements: plannedElements, basis: basis.levels, mutedBasis: mutedBasis, readAt: now)
+        return Press(plan: plan, device: device, elements: plannedElements, basis: basis.levels, mutedBasis: mutedBasis,
+                     readTimes: plannedTimes)
     }
 
-    /// `level` is nil when the brightness could not be read.
-    public mutating func brightness(_ key: MediaKey, display: UInt32, level: Double?, steps: Int, now: TimeInterval) -> Press? {
-        let basis = level.map { intent.basis(device: display, elements: [0], levels: [$0], mute: .unsupported, now: now).levels.first ?? $0 }
+    /// `level` is nil when the brightness could not be read; it was read at `readTime`.
+    public mutating func brightness(_ key: MediaKey, display: UInt32, level: Double?, readTime: TimeInterval, steps: Int) -> Press? {
+        let basis = level.map {
+            intent.basis(device: display, elements: [0], levels: [$0], readTimes: [readTime], mute: .unsupported,
+                         muteReadTime: readTime).levels.first ?? $0
+        }
         guard let plan = KeyPlan.brightness(key, level: basis, steps: steps), let basis else { return nil }
-        return Press(plan: plan, device: display, elements: [0], basis: [basis], mutedBasis: nil, readAt: now)
+        return Press(plan: plan, device: display, elements: [0], basis: [basis], mutedBasis: nil, readTimes: [readTime])
     }
 
-    /// Every setter of `press` succeeded; the first was called at `writeStart`.
-    public mutating func applied(_ press: Press, at writeStart: TimeInterval) {
+    /// Every setter of `press` succeeded; `setterTimes` holds, for each of `press.plan.writes`,
+    /// the time taken immediately before its setter was called.
+    public mutating func applied(_ press: Press, setterTimes: [TimeInterval]) {
         guard !press.plan.writes.isEmpty else { return }
-        intent.wrote(device: press.device, elements: press.elements, basis: press.basis, mutedBasis: press.mutedBasis,
-                     writes: press.plan.writes, now: writeStart, readAt: press.readAt)
+        intent.wrote(device: press.device, elements: press.elements, basis: press.basis, readTimes: press.readTimes,
+                     mutedBasis: press.mutedBasis, writes: press.plan.writes, setterTimes: setterTimes)
     }
 
     /// A setter failed, or the device moved: what Lilt asked for can no longer be trusted.
