@@ -2,58 +2,104 @@
 # Drive the shake-summoned tray and the early drop zone with real drag sessions from the drag
 # fixture, and report each check. Needs the Accessibility and Screen Recording grants and
 # LiltDebugInterface on.
-#
-# It leaves the user's state alone: it only stops a Lilt running from a build folder
-# (*/build/Lilt.app/*) and refuses to start while any other Lilt runs; it saves the shelfPaths
-# default and puts it back; every file it creates lives in one private mktemp -d folder, which
-# is the only thing it deletes; and it stops only the processes it started, by their pids.
 # Exits 0 when every check passed, 1 when one failed (listed in status.txt), 3 when it could not run.
+#
+# Refuses to run, sending and signalling nothing, while any Lilt or any Lilt fixture
+# (LiltTestPlayer, LiltDragSource, LiltFullscreenFixture, wherever it was built) is running.
+# It starts Lilt and each drag fixture with `lilt-probe launch` and records the pid that prints;
+# every `lilt` command goes through this checkout's CLI with --pid, and only while the one
+# running Lilt is the run's own. Cleanup, on every exit including INT and TERM, stops only the
+# pids the run launched (SIGTERM and 3 s, then SIGKILL and 2 s), puts the shelfPaths default
+# back as it was, and deletes the run's private mktemp -d folder, where every file it creates
+# lives. Needing SIGKILL, or a process that survives it, makes the status CLEANUP FAILED and a
+# passing run exit 1.
 # usage: scripts/drive-tray.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-tray.sh <Lilt.app> <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-app=$(CDPATH='' cd -- "$1" && pwd) || { echo "no app at $1" >&2; exit 2; }
+[ -x "$1/Contents/MacOS/Lilt" ] || { echo "not a Lilt app: $1" >&2; exit 2; }
+app=$(CDPATH='' cd -- "$1" && pwd)
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
 probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$app/Contents/Helpers/lilt"
+# The drive's own CLI, which knows --pid, so a base build without it can still be driven.
+cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 fixture_app="$root/build/LiltDragSource.app"
-fixture="$fixture_app/Contents/MacOS/fixture"
 domain=dev.lilt.Lilt
-rm -f "$out/.done" "$out/status.txt" "$out/checks.txt"
+rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt"
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/lilt-drive-tray.XXXXXX") || { echo "cannot create a private folder" >&2; exit 3; }
-source_pid=""
-lilt_pid=""
+# What this run started; cleanup acts on these and nothing else.
+lilt_pid=
+source_pid=
+work=
 shelf_saved=0
+cleanup_failed=0
 finished=0
-notes=""
 
-# The executable path of a running process, or nothing.
-exe_of() { ps -p "$1" -o comm= 2> /dev/null; }
-
-# Pids of running drag fixtures built in this repository.
+# Only to detect other instances; the run's own pids come from `lilt-probe launch`.
+lilt_pids() { pgrep -x Lilt; }
+# Any Lilt fixture, recognised by its bundle name wherever it was built.
 fixture_pids() {
-    ps -axo pid=,comm= | awk -v exe="$fixture" '{ pid = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == exe) print pid }'
+    ps -axo pid=,comm= | awk '/\/(LiltTestPlayer|LiltDragSource|LiltFullscreenFixture)\.app\// { print $1 }'
+}
+source_pids() {
+    ps -axo pid=,comm= | awk '/\/LiltDragSource\.app\// { print $1 }'
+}
+alive() { kill -0 "$1" 2> /dev/null; }
+note() { echo "cleanup: $1" >> "$out/cleanup.txt"; }
+
+# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched. A base build
+# ignores the pid, so nothing goes out unless the one running Lilt is the run's own.
+lilt() {
+    [ -n "$lilt_pid" ] && [ "$(lilt_pids)" = "$lilt_pid" ] || {
+        echo "not sent (lilt $*): the running Lilt is not only this run's ($(lilt_pids | tr '\n' ' '))" >&2
+        return 1
+    }
+    "$cli" --pid "$lilt_pid" "$@"
 }
 
-# Sends TERM to <pid> if it still runs <exe>, and waits up to 3 s for it to go.
-stop_pid() {
-    [ -n "$1" ] || return 0
-    [ "$(exe_of "$1")" = "$2" ] || return 0
+# stop <pid> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Needing SIGKILL, or a
+# process that survives it, fails the run.
+stop() {
+    alive "$1" || return 0
     kill -TERM "$1" 2> /dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 "$1" 2> /dev/null || return 0; sleep 0.2; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$1" || return 0; sleep 0.3; done
+    cleanup_failed=1
+    kill -KILL "$1" 2> /dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        alive "$1" || { note "$2 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL"; return 0; }
+        sleep 0.2
+    done
+    note "$2 (pid $1) still exists after SIGKILL"
 }
 
 quit_source() {
-    stop_pid "$source_pid" "$fixture"
-    source_pid=""
+    [ -n "$source_pid" ] && stop "$source_pid" "the drag fixture"
+    source_pid=
+}
+
+# launch <lilt_pid|source_pid> <what> <app> [launch options...]: launches a new instance and
+# records the pid `lilt-probe launch` printed in the named variable at once, so cleanup knows
+# it; a launch that prints no pid stops the run.
+launch() {
+    var=$1 what=$2; shift 2
+    "$probe" launch "$@" > "$work/launch.txt" 2> "$work/launch.err"
+    pid=$(cat "$work/launch.txt" 2> /dev/null)
+    case "$pid" in
+        '' | *[!0-9]*) finish "setup failed: could not launch $what: $(cat "$work/launch.err" 2> /dev/null)" 3 ;;
+    esac
+    case "$var" in
+        lilt_pid) lilt_pid=$pid ;;
+        source_pid) source_pid=$pid ;;
+    esac
 }
 
 # Puts shelfPaths back as it was before the run (or removes it if it was not set), leaving
 # every other key as it is now.
 restore_shelf() {
     [ "$shelf_saved" = 1 ] || return 0
+    shelf_saved=0
+    cp "$work/prefs-before.plist" "$out/prefs-before.plist" 2> /dev/null
     defaults export "$domain" "$work/prefs-after.plist" &&
         python3 -I -c '
 import plistlib, sys
@@ -64,96 +110,100 @@ else: now.pop("shelfPaths", None)
 with open(sys.argv[3], "wb") as f: plistlib.dump(now, f)
 ' "$work/prefs-before.plist" "$work/prefs-after.plist" "$work/prefs-restore.plist" &&
         defaults import "$domain" "$work/prefs-restore.plist" ||
-        notes="$notes
-NOTE: could not restore shelfPaths; the saved copy is in $out/prefs-before.plist"
-    cp "$work/prefs-before.plist" "$out/prefs-before.plist" 2> /dev/null
-    shelf_saved=0
+        note "could not restore shelfPaths; the saved copy is in $out/prefs-before.plist"
+}
+
+cleanup() {
+    quit_source
+    if [ -n "$lilt_pid" ]; then
+        lilt close > /dev/null 2>> "$out/cleanup.txt"
+        # Lilt saves its shelf as it changes, so it goes before the default is put back.
+        stop "$lilt_pid" "Lilt"
+    fi
+    restore_shelf
+    [ -n "$work" ] && rm -rf "$work"
+}
+
+write_status() {
+    printf '%s\n' "$1" > "$out/status.txt"
+    cat "$out/checks.txt" >> "$out/status.txt" 2> /dev/null
+    cat "$out/cleanup.txt" >> "$out/status.txt" 2> /dev/null
+    touch "$out/.done"
 }
 
 finish() {
     [ "$finished" = 1 ] && exit "$2"
     finished=1
     trap - INT TERM HUP
-    quit_source
-    if [ -n "$lilt_pid" ]; then
-        "$lilt" close > /dev/null 2>&1
-        # Lilt saves its shelf as it changes, so it goes before the default is put back.
-        stop_pid "$lilt_pid" "$(exe_of "$lilt_pid")"
+    cleanup
+    if [ "$cleanup_failed" = 1 ]; then
+        write_status "CLEANUP FAILED
+$1"
+        [ "$2" = 0 ] && exit 1
+        exit "$2"
     fi
-    restore_shelf
-    printf '%s\n' "$1" > "$out/status.txt"
-    cat "$out/checks.txt" >> "$out/status.txt" 2> /dev/null
-    [ -n "$notes" ] && printf '%s\n' "$notes" >> "$out/status.txt"
-    rm -rf "$work"
-    touch "$out/.done"
+    write_status "$1"
     exit "$2"
 }
-trap 'finish "NOT VERIFIED: interrupted" 3' INT TERM HUP
+
+# refuse <reason>: nothing was started, so nothing is sent, signalled or cleaned up.
+refuse() {
+    write_status "refused: $1"
+    exit 3
+}
 
 failed=0
 check() {
     if [ "$2" = 0 ]; then echo "PASS $1: $3" >> "$out/checks.txt"; else echo "FAIL $1: $3" >> "$out/checks.txt"; failed=1; fi
 }
 
-# Launches a new drag fixture holding <file> (a path in $work), reporting its handle to
-# $work/handle-<name>.json, and sets $sx $sy (handle centre) and $source_pid.
+# start_source <file in $work> <name>: launches a new drag fixture holding <file>, reporting its
+# handle to $work/handle-<name>.json, and sets $sx $sy (handle centre) and $source_pid. The
+# fixture activates itself so the drag starts in a frontmost window.
 start_source() {
     quit_source
     report="$work/handle-$2.json"
-    before=" $(fixture_pids | tr '\n' ' ') "
-    open -n "$fixture_app" --args --report "$report" --file "$1"
+    launch source_pid "the drag fixture" "$fixture_app" -- --report "$report" --file "$1"
+    [ "$(source_pids)" = "$source_pid" ] || finish "setup failed: another drag fixture started alongside this run's" 3
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -s "$report" ] && break; sleep 0.3; done
     sleep 0.8
-    for p in $(fixture_pids); do
-        case "$before" in *" $p "*) ;; *) source_pid=$p ;; esac
-    done
-    [ -n "$source_pid" ] && [ -s "$report" ] || finish "NOT VERIFIED: the drag fixture did not start" 3
+    [ -s "$report" ] || finish "setup failed: the drag fixture (pid $source_pid) did not report its handle" 3
     sx=$(python3 -I -c "import json, sys; print(round(json.load(open(sys.argv[1]))['x']))" "$report")
     sy=$(python3 -I -c "import json, sys; print(round(json.load(open(sys.argv[1]))['y']))" "$report")
 }
 
 shelf_has() {
-    "$lilt" state > "$out/state-$2.json"
+    lilt state > "$out/state-$2.json" || return 1
     grep -q "$1" "$out/state-$2.json"
 }
 
-[ -x "$fixture" ] || finish "not started: no drag fixture at $fixture_app (make fixtures)" 3
-"$probe" guard > "$out/guard.txt" || finish "not started: $(cat "$out/guard.txt")" 3
+# --- Preconditions: nothing of ours may be running ----------------------------------------
+running=$(lilt_pids | tr '\n' ' ')
+[ -z "$running" ] || refuse "Lilt is already running (pid $running). Quit it first; this drive only quits what it starts."
+running=$(fixture_pids | tr '\n' ' ')
+[ -z "$running" ] || refuse "a Lilt fixture is already running (pid $running). Quit it first; this drive only quits what it starts."
+[ -x "$fixture_app/Contents/MacOS/fixture" ] || refuse "no drag fixture at $fixture_app (make fixtures)"
+[ -x "$cli" ] || refuse "no lilt command at $cli (build the app in this checkout first)"
+# `help` posts nothing; a CLI without --pid rejects the option.
+"$cli" --pid 1 help > /dev/null 2>&1 || refuse "$cli does not support --pid (rebuild the app in this checkout)"
+[ -x "$probe" ] || refuse "no probe at $probe (build it with swift build -c release in tools/probe)"
+"$probe" guard > "$out/guard.txt" || refuse "$(cat "$out/guard.txt")"
 
-# Only a Lilt built in a repository or worktree may be stopped; any other one means the
-# user is running Lilt, and the run does not start.
-build_lilts=""
-for p in $(pgrep -x Lilt); do
-    exe=$(exe_of "$p")
-    case "$exe" in
-        */build/Lilt.app/*) build_lilts="$build_lilts $p" ;;
-        *) finish "not started: another Lilt is running (pid $p, $exe)" 3 ;;
-    esac
-done
-for p in $build_lilts; do
-    exe=$(exe_of "$p")
-    stop_pid "$p" "$exe"
-    kill -0 "$p" 2> /dev/null && finish "not started: build Lilt pid $p did not quit" 3
-    notes="$notes
-NOTE: stopped build Lilt pid $p ($exe)"
-done
-
-defaults export "$domain" "$work/prefs-before.plist" || finish "not started: cannot save $domain" 3
+# --- Setup ---------------------------------------------------------------------------------
+trap 'finish "NOT VERIFIED: interrupted" 3' INT TERM HUP
+work=$(mktemp -d "${TMPDIR:-/tmp}/lilt-drive-tray.XXXXXX") || { work=; finish "setup failed: cannot create a private folder" 3; }
+defaults export "$domain" "$work/prefs-before.plist" || finish "setup failed: cannot save $domain" 3
 shelf_saved=1
 defaults delete "$domain" shelfPaths 2> /dev/null
 
 printf '%s\n' '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}' > "$out/away.json"
 "$probe" scenario "$out/away.json" --out "$out/away" > /dev/null 2>&1
-open "$app"
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    for p in $(pgrep -x Lilt); do
-        case "$(exe_of "$p")" in "$app"/*) lilt_pid=$p ;; esac
-    done
-    [ -n "$lilt_pid" ] && break
-    sleep 0.2
-done
-[ -n "$lilt_pid" ] || finish "not started: $app did not launch" 3
+launch lilt_pid "$app" "$app"
+[ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 3
+lilt state > "$out/state-launch.json" 2> "$out/state-launch.err" || finish "setup failed: could not read the debug state: $(cat "$out/state-launch.err")" 3
+python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get('pid') == int(sys.argv[2]) else 1)" \
+    "$out/state-launch.json" "$lilt_pid" || finish "setup failed: the debug state belongs to another process" 3
 
 # 1. Shake a drag mid-screen: the tray appears at the pointer; drop on Keep puts the file on the shelf.
 start_source "$work/lilt-tray-keep.txt" keep
