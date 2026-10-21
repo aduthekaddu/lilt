@@ -311,6 +311,104 @@ struct MediaKeyPlansTests {
         #expect(intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.2).mute == .known(true))
     }
 
+    /// One Up from 0.5 asks for 9/16; the device reports `reported` and the next Up must ask for 10/16.
+    private func nextUpAfterUp(reporting reported: [Double]) -> Double? {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        for (index, value) in reported.enumerated() { intent.observe(level(value, at: 10.01 + Double(index) * 0.01)) }
+        let basis = intent.basis(device: device, elements: [0], levels: [reported.last ?? 0.5], mute: .unsupported, now: 10.2)
+        return LevelStep.next(channels: basis.levels, .up, steps: 16).first
+    }
+
+    @Test func aReadingRoundedBelowTheTargetKeepsItsStep() {
+        #expect(nextUpAfterUp(reporting: [0.56]) == 0.625)
+        // Read, never observed: within the tolerance of the target is the target.
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.56], mute: .unsupported, now: 10.2).levels == [0.5625])
+    }
+
+    @Test func aReadingRoundedAboveTheTargetKeepsItsStep() {
+        #expect(nextUpAfterUp(reporting: [0.564]) == 0.625)
+        // The same for a Down: the canonical 9/16 steps to 8/16, not 9/16 again.
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.observe(level(0.564, at: 10.05))
+        let basis = intent.basis(device: device, elements: [0], levels: [0.564], mute: .unsupported, now: 10.1)
+        #expect(LevelStep.next(channels: basis.levels, .down, steps: 16) == [0.5])
+    }
+
+    @Test func aRampThatStopsJustShortKeepsItsStep() {
+        #expect(nextUpAfterUp(reporting: [0.52, 0.54, 0.555, 0.561]) == 0.625)
+    }
+
+    @Test func aDeviceThatRoundsDownAdvancesEveryKey() {
+        // Stores hundredths, rounding down: 9/16 reads 0.56, 10/16 reads 0.62, 11/16 reads 0.68.
+        func stored(_ value: Double) -> Double { (value * 100 + 1e-9).rounded(.down) / 100 }
+        for spacing in [0.05, 0.4, 2.0] {
+            for control in [KeyControl.output, .brightness] {
+                var intent = PendingIntent()
+                var reading = 0.5
+                var levels: [Double] = []
+                for index in 0..<6 {
+                    let now = 10 + Double(index) * spacing
+                    let basis = intent.basis(device: device, elements: [0], levels: [reading], mute: .unsupported, now: now).levels
+                    let next = LevelStep.next(channels: basis, .up, steps: 16)
+                    intent.wrote(device: device, elements: [0], from: basis, to: next, mutedFrom: nil, mutedTo: nil, now: now)
+                    reading = stored(next[0])
+                    intent.observe(LevelObservation(control, device: device, .level(element: 0, reading), time: now + 0.01))
+                    levels.append(next[0])
+                }
+                #expect(levels == [9.0, 10, 11, 12, 13, 14].map { $0 / 16 }, "every \(spacing) s, \(control)")
+            }
+        }
+    }
+
+    @Test func roundingPastTheToleranceIsExternal() {
+        // A device that rounds by more than the tolerance never reads as the target: the intent clears at once.
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.observe(level(0.58, at: 10.05))
+        #expect(intent.isEmpty)
+    }
+
+    @Test func aSampleFromBeforeTheWriteIsIgnored() {
+        // Sampled at 0.25, posted late; the slider moved to 0.5, and Up wrote 9/16 at 10.
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.observe(level(0.25, at: 9.9))
+        #expect(!intent.isEmpty && intent.isUnresolved)
+        let basis = intent.basis(device: device, elements: [0], levels: [0.5625], mute: .unsupported, now: 10.1)
+        #expect(LevelStep.next(channels: basis.levels, .up, steps: 16) == [0.625])
+        // A mute sampled before the write is ignored too.
+        var muting = PendingIntent()
+        muting.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: false, mutedTo: false, now: 10)
+        muting.observe(muted(true, at: 9.95))
+        #expect(!muting.isEmpty)
+    }
+
+    @Test func aSampleOlderThanOneAlreadySeenIsIgnored() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        intent.observe(level(0.5625, at: 10.05))
+        #expect(!intent.isUnresolved)
+        // Sampled at 10.02 (before the landing was), delivered after it: not an external change.
+        intent.observe(level(0.5, at: 10.02))
+        #expect(!intent.isEmpty)
+        #expect(intent.basis(device: device, elements: [0], levels: [0.5625], mute: .unsupported, now: 10.1).levels == [0.5625])
+    }
+
+    @Test func pastTheWindowOnlyTheIntendedValueSurvives() {
+        var intent = PendingIntent()
+        intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)
+        // Never observed, read two seconds later as the target (rounded): it landed.
+        #expect(intent.basis(device: device, elements: [0], levels: [0.561], mute: .unsupported, now: 12).levels == [0.5625])
+        #expect(!intent.isUnresolved)
+        // Still in the old span but not the target: an external change.
+        #expect(intent.basis(device: device, elements: [0], levels: [0.53], mute: .unsupported, now: 12.5).levels == [0.53])
+        #expect(intent.isEmpty)
+    }
+
     @Test func clearingForgetsTheIntent() {
         var intent = PendingIntent()
         intent.wrote(device: device, elements: [0], from: [0.5], to: [0.5625], mutedFrom: nil, mutedTo: nil, now: 10)

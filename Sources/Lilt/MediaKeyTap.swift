@@ -54,11 +54,13 @@ final class ObservationInbox: @unchecked Sendable {
         if values.count > Self.capacity { values.removeFirst(values.count - Self.capacity) }
     }
 
+    /// Everything posted since the last drain, in the order it was sampled (threads can post out of order).
     func drain() -> [LevelObservation] {
         lock.lock()
-        defer { lock.unlock() }
-        defer { values.removeAll() }
-        return values
+        let drained = values
+        values.removeAll()
+        lock.unlock()
+        return drained.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
     }
 
     func setCollecting(_ on: Bool) {

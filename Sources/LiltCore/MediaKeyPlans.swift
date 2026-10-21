@@ -117,6 +117,7 @@ public struct KeyPlan: Equatable, Sendable {
 
 /// A value a source's listener observed on a device (a volume channel, the mute, the built-in
 /// display's brightness), sent to the key tap's session and read there before the next key.
+/// `time` is when the value was sampled (taken just before the read), on the tap's clock.
 public struct LevelObservation: Equatable, Sendable {
     public enum Value: Equatable, Sendable {
         /// A volume element (0 is the master), or element 0 for brightness.
@@ -137,22 +138,30 @@ public struct LevelObservation: Equatable, Sendable {
     }
 }
 
-/// What Lilt asked a control for and has not yet seen land, so a fast burst of keys plans from
-/// what it asked rather than from a reading the device has not caught up with. A device may
-/// apply a write some time after accepting it, and brightness ramps through values on its way.
+/// What Lilt asked a control for, so a fast burst of keys plans from what it asked rather than
+/// from a reading the device has not caught up with, or has rounded. A device may apply a write
+/// some time after accepting it, may store a slightly different value than it was given, and
+/// brightness ramps through values on its way.
 ///
 /// Writes are resolved by observation (`observe`), per channel and for the mute:
-/// - a value equal to the latest intended one resolves every pending write, unless that value
-///   was also written earlier in the burst (then it is ambiguous, and counts as still landing);
+/// - a value within the tolerance of the latest intended one resolves every pending write,
+///   unless that value was also written earlier in the burst (then it is ambiguous, and counts
+///   as still landing);
 /// - a value inside the span the pending writes cover (from the level before them through every
-///   target since, with a small tolerance) is a write still landing;
-/// - any other value, or a different value on a resolved channel or mute, is an external change
-///   (a slider, another app) and clears the intent.
+///   target since, with the tolerance) is a write still landing;
+/// - any other value, or a value on a resolved channel or mute that is not its intended one,
+///   is an external change (a slider, another app) and clears the intent.
 ///
-/// A press plans from the intended level only while a channel's writes are unresolved and the
-/// reading lies in their span, and from the intended mute only while a mute write is unresolved;
-/// otherwise from the reading. A reading that contradicts the intent clears it. A second after
-/// the last write the intent expires, as a backstop.
+/// Observations sampled before the latest write, or before the latest observation already
+/// applied to that channel or mute, are stale and ignored.
+///
+/// A press plans from the intended (canonical) level while a channel's writes are unresolved
+/// and the reading lies in their span, and also once resolved while the reading stays within
+/// the tolerance of it, so a rounded or nearly finished write never costs the next key its step.
+/// Otherwise it plans from the reading, and a reading that contradicts the intent clears it.
+/// Likewise the intended mute while a mute write is unresolved. Unresolved writes are trusted
+/// only for a second after the last write: after that they must read as their intended value,
+/// or the intent clears.
 public struct PendingIntent: Equatable, Sendable {
     public static let window: TimeInterval = 1
     /// Devices round what they are given; a value this close counts as the same.
@@ -163,11 +172,15 @@ public struct PendingIntent: Equatable, Sendable {
         /// The level before the pending writes, then every target since.
         var history: [Double]
         var unresolved = false
+        var lastObserved = -Double.infinity
 
-        init(_ level: Double) {
+        init(_ level: Double, lastObserved: Double = -.infinity) {
             intended = level
             history = [level]
+            self.lastObserved = lastObserved
         }
+
+        var resolved: Channel { Channel(intended, lastObserved: lastObserved) }
 
         var low: Double { history.min() ?? intended }
         var high: Double { history.max() ?? intended }
@@ -188,12 +201,15 @@ public struct PendingIntent: Equatable, Sendable {
         var intended: Bool
         var history: [Bool]
         var unresolved = false
+        var lastObserved = -Double.infinity
 
-        init(_ muted: Bool) {
+        init(_ muted: Bool, lastObserved: Double = -.infinity) {
             intended = muted
             history = [muted]
+            self.lastObserved = lastObserved
         }
 
+        var resolved: Mute { Mute(intended, lastObserved: lastObserved) }
         var isAmbiguous: Bool { history.dropLast().contains(intended) }
     }
 
@@ -210,16 +226,17 @@ public struct PendingIntent: Equatable, Sendable {
     /// Whether any write is still waiting to be seen.
     public var isUnresolved: Bool { channels.contains(where: \.unresolved) || mute?.unresolved == true }
 
-    /// Applies one value a listener observed. Values for another device are ignored.
+    /// Applies one value a listener observed. Values for another device, or sampled too early, are ignored.
     public mutating func observe(_ observation: LevelObservation) {
-        guard lastWrite != nil, observation.device == device else { return }
+        guard let lastWrite, observation.device == device, observation.time >= lastWrite else { return }
         switch observation.value {
         case .level(let element, let value):
-            guard let index = elements.firstIndex(of: element) else { return }
+            guard let index = elements.firstIndex(of: element), observation.time >= channels[index].lastObserved else { return }
             var channel = channels[index]
+            channel.lastObserved = observation.time
             if channel.unresolved {
                 if channel.isIntended(value), !channel.isAmbiguous {
-                    channel = Channel(channel.intended)
+                    channel = channel.resolved
                 } else if !channel.inSpan(value) {
                     return clear()
                 }
@@ -228,10 +245,11 @@ public struct PendingIntent: Equatable, Sendable {
             }
             channels[index] = channel
         case .mute(let muted):
-            guard var state = mute else { return }
+            guard var state = mute, observation.time >= state.lastObserved else { return }
+            state.lastObserved = observation.time
             if state.unresolved {
                 // Both states are in a pending mute's span; only an unambiguous match resolves it.
-                if muted == state.intended, !state.isAmbiguous { state = Mute(state.intended) }
+                if muted == state.intended, !state.isAmbiguous { state = state.resolved }
             } else if muted != state.intended {
                 return clear()
             }
@@ -242,30 +260,38 @@ public struct PendingIntent: Equatable, Sendable {
     /// What to plan from, given what was just read on `device`.
     public mutating func basis(device: UInt32, elements: [UInt32], levels read: [Double], mute: MuteReading,
                                now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
-        guard let lastWrite, now >= lastWrite, now - lastWrite <= Self.window, device == self.device,
+        guard let lastWrite, now >= lastWrite, device == self.device,
               elements == self.elements, read.count == channels.count else {
             clear()
             return (read, mute)
         }
+        // Past the window, unresolved writes are no longer trusted to be landing.
+        let trustsPending = now - lastWrite <= Self.window
         let contradicted = zip(read, channels).contains { value, channel in
-            channel.unresolved ? !channel.inSpan(value) : !channel.isIntended(value)
+            channel.unresolved && trustsPending ? !channel.inSpan(value) : !channel.isIntended(value)
         }
         var muteContradicted = false
-        if case .known(let muted) = mute, let state = self.mute, !state.unresolved, muted != state.intended {
+        if case .known(let muted) = mute, let state = self.mute, !(state.unresolved && trustsPending), muted != state.intended {
             muteContradicted = true
         }
         if contradicted || muteContradicted {
             clear()
             return (read, mute)
         }
-        let levels = zip(read, channels).map { value, channel in channel.unresolved ? channel.intended : value }
+        if !trustsPending {
+            // Every value reads as intended: whatever was pending has landed.
+            channels = channels.map(\.resolved)
+            self.mute = self.mute?.resolved
+        }
+        let levels = channels.map(\.intended)
         // A mute that cannot be read stays unread: the press goes to macOS rather than guess.
-        if case .known = mute, let state = self.mute, state.unresolved { return (levels, .known(state.intended)) }
+        if case .known = mute, let state = self.mute { return (levels, .known(state.intended)) }
         return (levels, mute)
     }
 
     /// Lilt's writes moved the control from `basis` to `targets`, and the mute from `mutedFrom`
-    /// to `mutedTo` (both nil when the output has none).
+    /// to `mutedTo` (both nil when the output has none). `now` is when the first setter was
+    /// called: observations sampled before it describe the device before these writes.
     public mutating func wrote(device: UInt32, elements: [UInt32], from basis: [Double], to targets: [Double],
                                mutedFrom: Bool?, mutedTo: Bool?, now: TimeInterval) {
         guard basis.count == targets.count, elements.count == targets.count else { return clear() }
@@ -273,11 +299,11 @@ public struct PendingIntent: Equatable, Sendable {
             self = PendingIntent()
             self.device = device
             self.elements = elements
-            channels = basis.map(Channel.init)
+            channels = basis.map { Channel($0) }
         }
         for index in targets.indices {
             var channel = channels[index]
-            if !channel.unresolved { channel = Channel(basis[index]) }
+            if !channel.unresolved { channel = Channel(basis[index], lastObserved: channel.lastObserved) }
             if abs(targets[index] - channel.intended) > 1e-9 {
                 channel.history.append(targets[index])
                 channel.intended = targets[index]
@@ -286,7 +312,8 @@ public struct PendingIntent: Equatable, Sendable {
             channels[index] = channel
         }
         if let mutedTo {
-            var state = mute.flatMap { $0.unresolved ? $0 : nil } ?? Mute(mutedFrom ?? mutedTo)
+            var state = mute.flatMap { $0.unresolved ? $0 : nil }
+                ?? Mute(mutedFrom ?? mutedTo, lastObserved: mute?.lastObserved ?? -.infinity)
             if mutedTo != state.intended {
                 state.history.append(mutedTo)
                 state.intended = mutedTo
