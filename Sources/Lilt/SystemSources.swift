@@ -552,8 +552,8 @@ final class BrightnessSource: ActivitySource {
 /// submits the writes in order; there is no undo (`WriteOutcome`). The output's name
 /// and capabilities come from the snapshot.
 final class LevelKeys {
-    private var output = PendingIntent()
-    private var brightness = PendingIntent()
+    private var output = LevelKeyPlanner()
+    private var brightness = LevelKeyPlanner()
     private var stretches = 0
 
     /// The tap's clock (system uptime), the one observations are stamped with.
@@ -578,21 +578,18 @@ final class LevelKeys {
 
     private func volume(_ key: MediaKey, steps: Int, output: MediaKeySnapshot.Output, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
         let device = OutputDevice(id: output.device)
-        // The master alone, or each settable channel; every one of them, or (for up and down) none.
-        let readings = output.elements.compactMap { element in device.scalar(element).map { ChannelReading(element: element, level: Double($0)) } }
-        let planned = key == .mute || readings.count == output.elements.count ? readings : []
+        let levels = output.elements.map { device.scalar($0).map(Double.init) }
         let mute: MuteReading = output.hasMute ? device.mute().map(MuteReading.known) ?? .unreadable : .unsupported
-        let elements = planned.map(\.element)
-        let basis = self.output.basis(device: output.device, elements: elements, levels: planned.map(\.level), mute: mute, now: now)
-        let channels = zip(planned, basis.levels).map { ChannelReading(element: $0.element, level: $1) }
-        let plan = KeyPlan.volume(key, readings: channels, mute: basis.mute, muteSettable: output.muteSettable, steps: steps)
+        let press = self.output.volume(key, device: output.device, elements: output.elements, levels: levels, mute: mute,
+                                       muteSettable: output.muteSettable, steps: steps, now: now)
         // One property read, after the reads and immediately before the first setter: the default
         // output may have moved before main's listener ran, even while this press was reading.
         guard OutputDevice.defaultOutput()?.id == output.device else {
-            self.output.clear()
+            self.output.reset()
             return .outputChanged
         }
-        guard let plan else { return .unchanged }
+        guard let press else { return .unchanged }
+        let plan = press.plan
         let writeStart = Self.now
         let outcome = WriteOutcome.perform(plan.writes) { control, value in
             switch control {
@@ -603,16 +600,11 @@ final class LevelKeys {
         }
         switch outcome {
         case .applied:
-            if !plan.writes.isEmpty {
-                var mutedFrom: Bool?
-                if case .known(let muted) = basis.mute { mutedFrom = muted }
-                // Only the setters this press called: a mute-only press leaves the channels alone.
-                self.output.wrote(device: output.device, elements: elements, basis: basis.levels, mutedBasis: mutedFrom,
-                                  writes: plan.writes, now: writeStart)
-            }
+            // Only the setters this press called: a mute-only press leaves the channels alone.
+            self.output.applied(press, at: writeStart)
             return .applied(HUDState(kind: .volume, level: plan.level, isMuted: plan.isMuted, target: output.name, stretch: stretch(plan)))
         case .uncertain:
-            self.output.clear()
+            self.output.reset()
             let level = device.volume()
             return .uncertain(level.map { HUDState(kind: .volume, level: Double($0), isMuted: device.mute() ?? false, target: output.name) })
         }
@@ -620,18 +612,16 @@ final class LevelKeys {
 
     private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID, now: TimeInterval) -> KeyTransaction<HUDState>.Result {
         let read = DisplayBrightness.get(display).map(Double.init)
-        let basis = read.map { brightness.basis(device: display, elements: [0], levels: [$0], mute: .unsupported, now: now).levels.first ?? $0 }
-        guard let plan = KeyPlan.brightness(key, level: basis, steps: steps) else { return .unchanged }
+        guard let press = brightness.brightness(key, display: display, level: read, steps: steps, now: now) else { return .unchanged }
+        let plan = press.plan
         let writeStart = Self.now
         let outcome = WriteOutcome.perform(plan.writes) { _, value in DisplayBrightness.set(display, Float(value)) }
         switch outcome {
         case .applied:
-            if !plan.writes.isEmpty, let basis {
-                brightness.wrote(device: display, elements: [0], basis: [basis], mutedBasis: nil, writes: plan.writes, now: writeStart)
-            }
+            brightness.applied(press, at: writeStart)
             return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
         case .uncertain:
-            brightness.clear()
+            brightness.reset()
             return .uncertain(DisplayBrightness.get(display).map { HUDState(kind: .brightness, level: Double($0)) })
         }
     }

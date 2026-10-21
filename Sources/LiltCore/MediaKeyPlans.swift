@@ -147,11 +147,15 @@ public struct LevelObservation: Equatable, Sendable {
 /// value, its history, its latest write, its window and the latest observation applied to it.
 /// A property is tracked from the first setter Lilt submits for it; a transaction advances only
 /// the properties it wrote, so a mute-only press leaves the channels' state and window as they were.
+/// A press that writes some volume channels also tracks the others it read, as passive
+/// baselines (their reading, with no write or window), so a change to them counts too.
 ///
 /// Writes are resolved by observation (`observe`):
 /// - a value within the tolerance of the latest intended one resolves the property's pending
-///   writes, unless that value was also written earlier in the burst (then it is ambiguous, and
-///   counts as still landing);
+///   writes, unless it is short of the target on the side the writes came from (a ramp, or an
+///   earlier write, can pass through it), or the latest intended value lies within the range of
+///   earlier values of the burst (a reversal, or a return to an earlier level): then it counts as
+///   still landing. Such writes are confirmed once their trust window ends;
 /// - a value inside the span the pending writes cover (from the value before them through every
 ///   target since, with the tolerance) is a write still landing;
 /// - any other value, or a value on a resolved property that is not its intended one, is an
@@ -159,8 +163,9 @@ public struct LevelObservation: Equatable, Sendable {
 ///   together, since a slider moves them together and planning half from intent and half from
 ///   readings would break their balance; the mute stops alone.
 ///
-/// An observation sampled before the latest write of its own property, or before the latest
-/// observation already applied to it, is stale and ignored.
+/// A press's reading counts as an observation at the press's time, so it can confirm writes, and
+/// a sample taken before it is stale. An observation sampled before the latest write of its own
+/// property, or before the latest observation or reading already applied to it, is ignored.
 ///
 /// A press plans from the intended (canonical) value while the property's writes are unresolved
 /// and the reading lies in their span, and also once resolved while the reading stays within
@@ -200,13 +205,28 @@ public struct PendingIntent: Equatable, Sendable {
 
         func isIntended(_ value: Double) -> Bool { abs(value - intended) <= PendingIntent.tolerance }
 
-        /// The intended value was also an earlier value of this burst, so seeing it proves nothing.
+        /// The intended value lies within the range of earlier values of this burst (or is one of
+        /// them), so seeing it proves nothing: an earlier write still landing, or ramping between
+        /// two earlier values, can pass through it.
         var isAmbiguous: Bool {
-            history.dropLast().contains { abs($0 - intended) <= PendingIntent.tolerance }
+            let earlier = history.dropLast()
+            guard let low = earlier.min(), let high = earlier.max() else { return false }
+            return intended >= low - PendingIntent.tolerance && intended <= high + PendingIntent.tolerance
         }
 
         func trustsPending(at now: TimeInterval) -> Bool {
             unresolved && now >= lastWrite && now - lastWrite <= PendingIntent.window
+        }
+
+        /// Whether an observed value proves the pending writes landed: within the tolerance of the
+        /// target, not ambiguous, and not short of it on the side the writes came from, where it
+        /// could be a ramp (or an earlier write) still on its way. A rounding device that stores
+        /// short of the target is confirmed by the trust window instead (`basis`).
+        func isConfirmed(by value: Double) -> Bool {
+            guard isIntended(value), !isAmbiguous else { return false }
+            let offset = value - intended
+            guard abs(offset) > 1e-9, let earlier = history.dropLast().max() else { return true }
+            return earlier < intended ? offset > 0 : offset < 0
         }
     }
 
@@ -251,31 +271,48 @@ public struct PendingIntent: Equatable, Sendable {
         guard device != nil, observation.device == device else { return }
         switch observation.value {
         case .level(let element, let value):
-            guard let index = elements.firstIndex(of: element), var channel = channels[index],
-                  observation.time >= channel.lastWrite, observation.time >= channel.lastObserved else { return }
-            channel.lastObserved = observation.time
-            if channel.unresolved {
-                if channel.isIntended(value), !channel.isAmbiguous {
-                    channel = channel.resolved
-                } else if !channel.inSpan(value) {
-                    return stopChannels()
-                }
-            } else if !channel.isIntended(value) {
-                return stopChannels()
-            }
-            channels[index] = channel
+            guard let index = elements.firstIndex(of: element) else { return }
+            see(value, at: index, time: observation.time)
         case .mute(let muted):
-            guard var state = mute, observation.time >= state.lastWrite, observation.time >= state.lastObserved else { return }
-            state.lastObserved = observation.time
-            if state.unresolved {
-                // Both states are in a pending mute's span; only an unambiguous match resolves it.
-                if muted == state.intended, !state.isAmbiguous { state = state.resolved }
-            } else if muted != state.intended {
-                mute = nil
-                return
-            }
-            mute = state
+            see(muted, time: observation.time)
         }
+    }
+
+    /// One value of a channel, seen at `time` by a listener or (`read`) a press's read, which is
+    /// never stale. Returns false if it showed an external change (and the channels stopped).
+    @discardableResult
+    private mutating func see(_ value: Double, at index: Int, time: TimeInterval, read: Bool = false) -> Bool {
+        guard var channel = channels[index] else { return true }
+        guard read || (time >= channel.lastWrite && time >= channel.lastObserved) else { return true }
+        channel.lastObserved = max(channel.lastObserved, time)
+        if channel.unresolved {
+            if channel.isConfirmed(by: value) {
+                channel = channel.resolved
+            } else if !channel.inSpan(value) {
+                stopChannels()
+                return false
+            }
+        } else if !channel.isIntended(value) {
+            // A resolved channel, or one this burst only read, moved: external, for the whole group.
+            stopChannels()
+            return false
+        }
+        channels[index] = channel
+        return true
+    }
+
+    private mutating func see(_ muted: Bool, time: TimeInterval, read: Bool = false) {
+        guard var state = mute else { return }
+        guard read || (time >= state.lastWrite && time >= state.lastObserved) else { return }
+        state.lastObserved = max(state.lastObserved, time)
+        if state.unresolved {
+            // Both states are in a pending mute's span; only an unambiguous match resolves it.
+            if muted == state.intended, !state.isAmbiguous { state = state.resolved }
+        } else if muted != state.intended {
+            mute = nil
+            return
+        }
+        mute = state
     }
 
     /// What to plan from, given what was just read on `device`.
@@ -285,22 +322,22 @@ public struct PendingIntent: Equatable, Sendable {
             clear()
             return (read, mute)
         }
-        // The channels, as a group: any contradiction stops them all.
-        let contradicted = zip(read, channels).contains { value, tracked in
-            guard let channel = tracked else { return false }
-            return channel.trustsPending(at: now) ? !channel.inSpan(value) : !channel.isIntended(value)
+        // The read is an observation too, and a newer one than any sample taken before it.
+        for (index, value) in read.enumerated() where !see(value, at: index, time: now, read: true) { break }
+        if case .known(let muted) = mute { see(muted, time: now, read: true) }
+        // Past its own window, an unresolved write must read as intended (it landed), or the
+        // channels stop; within it, the reading lay in its span (else `see` stopped them).
+        let expired = zip(read, channels).contains { value, tracked in
+            guard let channel = tracked, channel.unresolved, !channel.trustsPending(at: now) else { return false }
+            return !channel.isIntended(value)
         }
+        if expired { stopChannels() }
         var levels = read
-        if contradicted {
-            stopChannels()
-        } else {
-            for index in channels.indices {
-                guard var channel = channels[index] else { continue }
-                // Past its own window, a value that reads as intended has landed.
-                if channel.unresolved, !channel.trustsPending(at: now) { channel = channel.resolved }
-                channels[index] = channel
-                levels[index] = channel.intended
-            }
+        for index in channels.indices {
+            guard var channel = channels[index] else { continue }
+            if channel.unresolved, !channel.trustsPending(at: now) { channel = channel.resolved }
+            channels[index] = channel
+            levels[index] = channel.intended
         }
         // The mute on its own. One that cannot be read stays unread: the press goes to macOS.
         guard case .known(let muted) = mute, var state = self.mute else { return (levels, mute) }
@@ -319,7 +356,7 @@ public struct PendingIntent: Equatable, Sendable {
     /// when the first setter was called: an observation of a written property sampled before it
     /// describes the device before this write. Properties not written are left as they were.
     public mutating func wrote(device: UInt32, elements: [UInt32], basis: [Double], mutedBasis: Bool?,
-                               writes: [LevelWrite], now: TimeInterval) {
+                               writes: [LevelWrite], now: TimeInterval, readAt: TimeInterval? = nil) {
         guard basis.count == elements.count else { return clear() }
         if device != self.device || elements != self.elements || channels.count != elements.count {
             self = PendingIntent()
@@ -348,6 +385,14 @@ public struct PendingIntent: Equatable, Sendable {
                 mute = state
             }
         }
+        // A press that writes the volume group tracks every member: one it read but did not write
+        // (a channel held at 0 while the other steps) keeps that reading as a passive baseline, with
+        // no write or window of its own. If it moves, the change is external for the whole group.
+        let wroteVolume = writes.contains { if case .volume = $0.control { true } else { false } }
+        guard wroteVolume else { return }
+        for index in channels.indices where channels[index] == nil {
+            channels[index] = Channel(basis[index], lastWrite: -.infinity, lastObserved: readAt ?? now)
+        }
     }
 
     private mutating func record(_ target: Double, at index: Int, from basis: Double, now: TimeInterval) {
@@ -368,5 +413,64 @@ public struct PendingIntent: Equatable, Sendable {
 
     public mutating func clear() {
         self = PendingIntent()
+    }
+}
+
+/// The pure half of applying a volume or brightness key: reconcile what was read with what Lilt
+/// asked for (`PendingIntent`), plan (`KeyPlan`), and record what was submitted. `LevelKeys`
+/// adds the device calls around it; the model tests drive it with a simulated device.
+public struct LevelKeyPlanner: Equatable, Sendable {
+    /// A planned press, with what `applied` needs to record it.
+    public struct Press: Equatable, Sendable {
+        public let plan: KeyPlan
+        let device: UInt32
+        let elements: [UInt32]
+        let basis: [Double]
+        let mutedBasis: Bool?
+        /// When the press's reads began.
+        let readAt: TimeInterval
+    }
+
+    public private(set) var intent = PendingIntent()
+
+    public init() {}
+
+    public mutating func observe(_ observation: LevelObservation) {
+        intent.observe(observation)
+    }
+
+    /// `levels`: one per settable element (the master alone, or each settable channel), nil where
+    /// the read failed. Up and down need every one of them; mute needs none. Nil: no plan.
+    public mutating func volume(_ key: MediaKey, device: UInt32, elements: [UInt32], levels: [Double?], mute: MuteReading,
+                                muteSettable: Bool, steps: Int, now: TimeInterval) -> Press? {
+        let read = zip(elements, levels).compactMap { element, level in level.map { ChannelReading(element: element, level: $0) } }
+        let planned = key == .mute || read.count == elements.count ? read : []
+        let plannedElements = planned.map(\.element)
+        let basis = intent.basis(device: device, elements: plannedElements, levels: planned.map(\.level), mute: mute, now: now)
+        let channels = zip(planned, basis.levels).map { ChannelReading(element: $0.element, level: $1) }
+        guard let plan = KeyPlan.volume(key, readings: channels, mute: basis.mute, muteSettable: muteSettable, steps: steps)
+        else { return nil }
+        var mutedBasis: Bool?
+        if case .known(let muted) = basis.mute { mutedBasis = muted }
+        return Press(plan: plan, device: device, elements: plannedElements, basis: basis.levels, mutedBasis: mutedBasis, readAt: now)
+    }
+
+    /// `level` is nil when the brightness could not be read.
+    public mutating func brightness(_ key: MediaKey, display: UInt32, level: Double?, steps: Int, now: TimeInterval) -> Press? {
+        let basis = level.map { intent.basis(device: display, elements: [0], levels: [$0], mute: .unsupported, now: now).levels.first ?? $0 }
+        guard let plan = KeyPlan.brightness(key, level: basis, steps: steps), let basis else { return nil }
+        return Press(plan: plan, device: display, elements: [0], basis: [basis], mutedBasis: nil, readAt: now)
+    }
+
+    /// Every setter of `press` succeeded; the first was called at `writeStart`.
+    public mutating func applied(_ press: Press, at writeStart: TimeInterval) {
+        guard !press.plan.writes.isEmpty else { return }
+        intent.wrote(device: press.device, elements: press.elements, basis: press.basis, mutedBasis: press.mutedBasis,
+                     writes: press.plan.writes, now: writeStart, readAt: press.readAt)
+    }
+
+    /// A setter failed, or the device moved: what Lilt asked for can no longer be trusted.
+    public mutating func reset() {
+        intent.clear()
     }
 }

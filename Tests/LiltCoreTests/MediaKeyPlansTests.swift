@@ -451,15 +451,16 @@ struct MediaKeyPlansTests {
         #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.4375)])
     }
 
-    /// The mirror: Mute unmutes a muted output at 10; an Up at 10.3 (planned as unmuted) calls
-    /// only the volume's setter; the listener's sample of the unmute landing, taken at 10.2, is
-    /// drained after. It is fresh, so it resolves the mute, and a mute from Control Center read at
-    /// 10.5 is seen as external: the next Up unmutes instead of stepping silently.
+    /// The mirror: Mute unmutes a muted output at 10; an Up reads at 10.15 (the unmute not landed
+    /// yet, so planned from the intended unmuted) and calls only the volume's setter at 10.3; the
+    /// listener's sample of the unmute landing, taken at 10.2, is drained after. It is fresh, so it
+    /// resolves the mute, and a mute from Control Center read at 10.5 is seen as external: the next
+    /// Up unmutes instead of stepping silently.
     @Test func aVolumeOnlyWriteLeavesAMuteSampleFresh() {
         var intent = PendingIntent()
         intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: true,
                      writes: [LevelWrite(.mute, to: 0)], now: 10)
-        let upBasis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(true), now: 10.29)
+        let upBasis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(true), now: 10.15)
         #expect(upBasis.mute == .known(false))
         intent.wrote(device: device, elements: [0], basis: [0.5], mutedBasis: false,
                      writes: [LevelWrite(.volume(element: 0), to: 0.5625)], now: 10.3)
@@ -506,6 +507,62 @@ struct MediaKeyPlansTests {
         let basis = intent.basis(device: device, elements: [0], levels: [0.5], mute: .known(false), now: 10.2)
         #expect(basis.levels == [0.5625])
         #expect(basis.mute == .known(false))
+    }
+
+    /// The reviewer's case: from [0, 1/2], Down asks for [0, 7/16] and only channel 2 gets a
+    /// setter. It lands unseen; another app raises both channels to [1/32, 15/32], and the listener
+    /// samples both. Channel 1 left its reading, so the change is external for the whole group: the
+    /// next Down plans from [1/32, 15/32] and asks for [0, 7/16], not [0, 3/8].
+    @Test func anUnwrittenChannelThatMovesIsExternal() {
+        var planner = LevelKeyPlanner()
+        let down = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], mute: .known(false),
+                                  muteSettable: true, steps: 16, now: 10)
+        #expect(down?.plan.writes == [LevelWrite(.volume(element: 2), to: 0.4375)])
+        if let down { planner.applied(down, at: 10.001) }
+        planner.observe(level(0.03125, element: 1, at: 10.3))
+        planner.observe(level(0.46875, element: 2, at: 10.3))
+        let next = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0.03125, 0.46875], mute: .known(false),
+                                  muteSettable: true, steps: 16, now: 10.4)
+        #expect(next?.plan.levels == [0, 0.4375])
+        // Read but not observed: the reading alone shows it.
+        var unseen = LevelKeyPlanner()
+        if let first = unseen.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], mute: .known(false),
+                                     muteSettable: true, steps: 16, now: 10) {
+            unseen.applied(first, at: 10.001)
+        }
+        let read = unseen.volume(.soundDown, device: device, elements: [1, 2], levels: [0.03125, 0.46875], mute: .known(false),
+                                 muteSettable: true, steps: 16, now: 10.4)
+        #expect(read?.plan.levels == [0, 0.4375])
+    }
+
+    @Test func unwrittenChannelThatStaysKeepsBurst() {
+        var planner = LevelKeyPlanner()
+        var reading = [0.0, 0.5]
+        var levels: [[Double]] = []
+        for index in 0..<3 {
+            let now = 10 + Double(index) * 0.05
+            guard let press = planner.volume(.soundDown, device: device, elements: [1, 2], levels: reading, mute: .known(false),
+                                             muteSettable: true, steps: 16, now: now) else { return }
+            planner.applied(press, at: now + 0.001)
+            levels.append(press.plan.levels)
+            // Channel 1 stays at 0 (and is sampled so); channel 2 lags one write behind.
+            planner.observe(level(0, element: 1, at: now + 0.01))
+            reading = [0, levels.count > 1 ? levels[levels.count - 2][1] : 0.5]
+        }
+        #expect(levels == [[0, 0.4375], [0, 0.375], [0, 0.3125]])
+    }
+
+    @Test func aStaleSampleOfAnUnwrittenChannelIsIgnored() {
+        var planner = LevelKeyPlanner()
+        if let down = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], mute: .known(false),
+                                     muteSettable: true, steps: 16, now: 10) {
+            planner.applied(down, at: 10.001)
+        }
+        // Sampled before that press read channel 1 at 0, delivered after.
+        planner.observe(level(0.2, element: 1, at: 9.9))
+        let next = planner.volume(.soundDown, device: device, elements: [1, 2], levels: [0, 0.5], mute: .known(false),
+                                  muteSettable: true, steps: 16, now: 10.1)
+        #expect(next?.plan.levels == [0, 0.375])
     }
 
     @Test func clearingForgetsTheIntent() {
