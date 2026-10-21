@@ -13,7 +13,8 @@ struct Step: Codable {
     var dy: Int32?
     var command: String?
     var note: String?
-    /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
+    /// The app (its display name) a press step must reach. Any process id (this step's `ownerPid`
+    /// or `--owner-pid`) wins over a name.
     var owner: String?
     var ownerPid: Int32?
     /// For notify steps: the one process the notification is for.
@@ -36,16 +37,19 @@ struct Scenario: Codable {
 final class ScenarioRunner {
     let scenario: Scenario
     let outDir: URL
-    /// Owner for press steps that do not name one.
-    let defaultOwner: Owner?
+    /// Owner for press steps that do not give a process id: `--owner-pid` first, then (after a
+    /// step's own `owner` name) `--owner`.
+    let defaultOwnerPid: pid_t?
+    let defaultOwnerName: String?
     /// Set when the guard stopped the scenario before a press.
     private(set) var aborted: String?
     private var events: [String] = ["t,action,detail"]
 
-    init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
+    init(scenario: Scenario, outDir: URL, defaultOwnerPid: pid_t? = nil, defaultOwnerName: String? = nil) {
         self.scenario = scenario
         self.outDir = outDir
-        self.defaultOwner = defaultOwner
+        self.defaultOwnerPid = defaultOwnerPid
+        self.defaultOwnerName = defaultOwnerName
     }
 
     /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a notify
@@ -130,7 +134,9 @@ final class ScenarioRunner {
 
     /// Throws unless a press at `point`, made right now, would reach the step's owner.
     private func check(_ point: CGPoint, _ step: Step) throws {
-        let owner = step.ownerPid.map { Owner.pid($0) } ?? step.owner.map(Owner.name) ?? defaultOwner
+        // A process id always beats a name: step ownerPid, --owner-pid, step owner, --owner.
+        let owner = (step.ownerPid ?? defaultOwnerPid).map { Owner.pid($0) }
+            ?? (step.owner ?? defaultOwnerName).map(Owner.name)
         if let reason = PressGuard.refusal(at: point, owner: owner) {
             throw PressRefused(reason: reason)
         }

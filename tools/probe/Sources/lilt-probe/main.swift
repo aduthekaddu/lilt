@@ -18,8 +18,9 @@ func usage() -> Never {
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
-    accessibility hit test puts it in its owner's window (the step's "owner", else --owner or
-    --owner-pid) and Mission Control is closed. Otherwise the scenario stops there and the
+    accessibility hit test puts it in its owner's window and Mission Control is closed. The owner
+    is, in order: the step's "ownerPid", --owner-pid, the step's "owner" name, --owner (a process
+    id always beats a name). Otherwise the scenario stops there and the
     command exits with status 3. A malformed scenario exits with status 2 before any input.
     Shell steps are not checked and must not post input. A notify step with "pid" addresses
     that process only, as `notify --pid` does: the userInfo carries "pid", and Lilt and the
@@ -116,13 +117,13 @@ case "scenario":
         FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
         exit(2)
     }
-    var owner: Owner?
-    if let name = value(after: "--owner", in: args) { owner = .name(name) }
+    var ownerPid: pid_t?
     if let text = value(after: "--owner-pid", in: args) {
         guard let pid = pid_t(text) else { usage() }
-        owner = .pid(pid)
+        ownerPid = pid
     }
-    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: owner)
+    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out),
+                                defaultOwnerPid: ownerPid, defaultOwnerName: value(after: "--owner", in: args))
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
     Task {

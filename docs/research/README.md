@@ -5,6 +5,7 @@ This folder records what we learned from taking apart Alcove 1.7.7 and Droppy 16
 - [alcove.md](alcove.md): Alcove's architecture, features, motion and performance.
 - [droppy.md](droppy.md): Droppy's architecture, features, motion and performance.
 - [comparison.md](comparison.md): strengths, weaknesses and what Lilt does differently.
+- [interaction-study.md](interaction-study.md): how both apps handle hover, pages and file drags, studied after real use of Lilt.
 
 ## Evidence labels
 
