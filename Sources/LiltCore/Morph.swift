@@ -55,32 +55,41 @@ public struct MorphAnchor: Hashable, Sendable {
     }
 }
 
-/// The activity and stage whose shared elements are on screen. Only anchors at the focus are
-/// matched-geometry sources, so each element has exactly one source even while the outgoing
-/// presentation fades out with its own anchors for the same element.
-public struct MorphFocus: Hashable, Sendable {
-    public let activity: ActivityID
-    public let stage: MorphStage
-
-    public init(activity: ActivityID, stage: MorphStage) {
-        self.activity = activity
-        self.stage = stage
+/// Which anchor each shared element follows. Exactly one anchor per element is the source: the
+/// one the presentation on screen lays out, if it has one for that element; otherwise the anchor it
+/// followed before, which stays the source while its presentation fades out and the element's
+/// removal runs. The controller updates this in the same transaction as the presentation, so a
+/// change of source animates on the silhouette's spring, and an interruption hands it back.
+public struct MorphSources: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        var stage: MorphStage
+        /// When the anchor's presentation left the screen; nil while it is on screen.
+        var leftAt: Date?
     }
-}
 
-extension MorphAnchor {
-    /// Whether this anchor is the source its element follows. Anchors of a presentation on its
-    /// way out (another stage or activity) are not; when an interruption reverses a transition,
-    /// the focus moves back and so does the source.
-    public func isSource(focus: MorphFocus?) -> Bool {
-        guard let focus else { return false }
-        return id.activity == focus.activity && stage == focus.stage
+    private(set) var entries: [MorphID: Entry] = [:]
+
+    public init() {}
+
+    /// The island now shows `presentation`. Anchors of presentations that left the screen at least
+    /// `removal` ago are forgotten: their fade and their elements' removal have finished.
+    public mutating func present(_ presentation: Presentation, at now: Date, removal: TimeInterval) {
+        entries = entries.filter { _, entry in entry.leftAt.map { now.timeIntervalSince($0) < removal } ?? true }
+        for id in entries.keys where entries[id]?.leftAt == nil { entries[id]?.leftAt = now }
+        for anchor in presentation.morphAnchors { entries[anchor.id] = Entry(stage: anchor.stage, leftAt: nil) }
+    }
+
+    public func isSource(_ anchor: MorphAnchor) -> Bool {
+        entries[anchor.id]?.stage == anchor.stage
     }
 }
 
 extension Presentation {
-    public var morphFocus: MorphFocus? {
-        morphSubject.map { MorphFocus(activity: $0.activity.id, stage: $0.stage) }
+    /// The anchors this presentation's views lay out for shared elements.
+    public var morphAnchors: Set<MorphAnchor> {
+        guard let subject = morphSubject else { return [] }
+        return Set(MorphRole.travelling(for: subject.activity.content.template)
+            .map { MorphAnchor(MorphID(activity: subject.activity.id, role: $0), stage: subject.stage) })
     }
 
     /// The activity whose shared elements are on screen, and in which stage.

@@ -84,69 +84,161 @@ struct MorphTests {
     }
 }
 
+/// Plays a timeline of presentations the way the island renders it: each change updates the
+/// sources in the same transaction; the outgoing presentation's anchors stay laid out, and the
+/// shared elements `MorphLayer` stops drawing stay on screen, until their removal (the content
+/// fade's exit) completes; a view that comes back before then is the same view again.
+private struct MorphTimeline {
+    let removal = MotionSystem().contentFade.exit
+    var sources = MorphSources()
+    var screen: Presentation = .dormant
+    /// Anchors laid out by presentations fading out, and when they left.
+    var leaving: [MorphAnchor: Date] = [:]
+    /// Elements `MorphLayer` draws for the presentation on screen.
+    var drawn: Set<MorphID> = []
+    /// Elements in their removal transition, and when it began.
+    var removing: [MorphID: Date] = [:]
+    /// Every element checked, and how often, so a test can tell the checks were not vacuous.
+    var checked: [MorphID: Int] = [:]
+
+    mutating func show(_ next: Presentation, at time: Date) {
+        prune(at: time)
+        for anchor in screen.morphAnchors where !next.morphAnchors.contains(anchor) { leaving[anchor] = leaving[anchor] ?? time }
+        for anchor in next.morphAnchors { leaving[anchor] = nil }
+        sources.present(next, at: time, removal: removal)
+        screen = next
+        let nextDrawn = Set(next.morphElements(anchors: laidOut))
+        for id in drawn.subtracting(nextDrawn) { removing[id] = removing[id] ?? time }
+        for id in nextDrawn { removing[id] = nil }
+        drawn = nextDrawn
+        check(at: time, "showing \(next.kind)")
+    }
+
+    var laidOut: Set<MorphAnchor> { screen.morphAnchors.union(leaving.keys) }
+
+    mutating func prune(at time: Date) {
+        leaving = leaving.filter { time.timeIntervalSince($0.value) < removal }
+        removing = removing.filter { time.timeIntervalSince($0.value) < removal }
+    }
+
+    /// Every drawn element has exactly one source among the anchors laid out, and no element has two.
+    mutating func check(at time: Date, _ label: String) {
+        prune(at: time)
+        var counts: [MorphID: Int] = [:]
+        for anchor in laidOut where sources.isSource(anchor) { counts[anchor.id, default: 0] += 1 }
+        #expect(counts.values.allSatisfy { $0 == 1 }, "\(label): two sources")
+        for id in drawn.union(removing.keys) {
+            #expect(counts[id] == 1, "\(label): \(id.activity).\(id.role) has \(counts[id] ?? 0) sources")
+            checked[id, default: 0] += 1
+        }
+    }
+
+    /// Shows each presentation at its time, checking every 5 ms in between and until all has settled.
+    static func play(_ steps: [(Double, Presentation)]) -> MorphTimeline {
+        var timeline = MorphTimeline()
+        var pending = steps
+        let end = (steps.map(\.0).max() ?? 0) + 0.5
+        for i in 0...Int(end / 0.005) {
+            let t = Double(i) * 0.005
+            let time = now.addingTimeInterval(t)
+            while let first = pending.first, first.0 <= t + 1e-9 {
+                pending.removeFirst()
+                timeline.show(first.1, at: time)
+            }
+            timeline.check(at: time, "at \(t)")
+        }
+        return timeline
+    }
+}
+
 @Suite("Morph sources")
 struct MorphSourceTests {
     private let build = Activity(id: "ext.build", source: "cli", priority: .active,
                                  content: .generic(GenericContent(title: "Build", symbol: "hammer.fill")), startedAt: now)
-
-    private func anchors(_ activity: Activity, _ stage: MorphStage) -> Set<MorphAnchor> {
-        Set(MorphRole.travelling(for: activity.content.template).map { MorphAnchor(MorphID(activity: activity.id, role: $0), stage: stage) })
-    }
+    private let deploy = Activity(id: "ext.deploy", source: "cli", priority: .active,
+                                  content: .generic(GenericContent(title: "Deploy", symbol: "shippingbox.fill")), startedAt: now)
+    private var hud: Presentation { .hud(HUDState(kind: .volume, level: 0.4)) }
+    private var compact: Presentation { .compact(primary: music, secondary: nil) }
+    private var open: Presentation { .expanded(page: .activity(music.id), activity: music) }
+    private let home = Presentation.expanded(page: .home, activity: nil)
+    private let artwork = MorphID(activity: music.id, role: .artwork)
 
     private var presentations: [Presentation] {
-        [.compact(primary: music, secondary: nil), .peek(music), .expanded(page: .activity(music.id), activity: music),
-         .hud(HUDState(kind: .volume, level: 0.4)), .expanded(page: .home, activity: nil), .dormant,
-         .compact(primary: build, secondary: nil), .expanded(page: .activity(build.id), activity: build)]
+        [compact, .peek(music), open, hud, home, .dormant,
+         .compact(primary: timer, secondary: nil), .expanded(page: .activity(timer.id), activity: timer),
+         .compact(primary: build, secondary: nil), .compact(primary: deploy, secondary: nil),
+         .expanded(page: .activity(build.id), activity: build)]
     }
 
-    /// Every anchor any of these presentations lays out, as if all were fading in or out at once.
-    private var everyAnchor: Set<MorphAnchor> {
-        [music, build].reduce(into: Set<MorphAnchor>()) { $0.formUnion(anchors($1, .compact).union(anchors($1, .expanded))) }
+    // The case from review: the wings' artwork and bars fade out under the HUD and must keep
+    // following the wings' anchors until they are gone.
+    @Test func elementsLeavingForAHUDKeepTheirSource() {
+        var timeline = MorphTimeline.play([(0, compact), (0.1, hud)])
+        #expect(timeline.checked[artwork, default: 0] > 30)
+        // Mid-removal, the outgoing compact anchor is still the artwork's source.
+        timeline = MorphTimeline.play([(0, compact), (0.1, hud), (0.15, hud)])
+        #expect(timeline.sources.isSource(MorphAnchor(artwork, stage: .compact)))
+        var sources = MorphSources()
+        sources.present(compact, at: now, removal: 0.12)
+        sources.present(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)))
+        #expect(!sources.isSource(MorphAnchor(artwork, stage: .expanded)))
     }
 
-    private func sources(_ anchors: Set<MorphAnchor>, on screen: Presentation) -> [MorphID: Int] {
-        anchors.filter { $0.isSource(focus: screen.morphFocus) }.reduce(into: [:]) { $0[$1.id, default: 0] += 1 }
+    @Test func oneActivityGivingWayToAnother() {
+        let toTimer = MorphTimeline.play([(0, compact), (0.1, .compact(primary: timer, secondary: nil))])
+        #expect(toTimer.checked[artwork, default: 0] > 0 && toTimer.checked[MorphID(activity: timer.id, role: .ring), default: 0] > 0)
+        // Same kind: both activities have a symbol, kept apart by their ids.
+        let toDeploy = MorphTimeline.play([(0, .compact(primary: build, secondary: nil)), (0.1, .compact(primary: deploy, secondary: nil))])
+        #expect(toDeploy.checked[MorphID(activity: build.id, role: .symbol), default: 0] > 0)
+        #expect(toDeploy.checked[MorphID(activity: deploy.id, role: .symbol), default: 0] > 0)
     }
 
-    /// One source per element for every pair of presentations, with both sets of anchors laid out.
-    @Test func eachElementHasOneSourceAcrossEveryTransition() {
+    @Test func aPageGivingWayToHome() {
+        let timeline = MorphTimeline.play([(0, open), (0.1, home)])
+        #expect(timeline.checked[artwork, default: 0] > 0)
+        var sources = MorphSources()
+        sources.present(open, at: now, removal: 0.12)
+        sources.present(home, at: now.addingTimeInterval(0.1), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .expanded)))
+    }
+
+    /// Opening, closing before the open finishes, and reversing again, then away to a HUD and back.
+    @Test func interruptionsHandTheSourceBackAndForth() {
+        let timeline = MorphTimeline.play([(0, compact), (0.05, open), (0.1, compact), (0.15, open), (0.2, hud), (0.25, compact), (0.3, .peek(music)), (0.33, open)])
+        #expect(timeline.checked[artwork, default: 0] > 50)
+        var sources = MorphSources()
+        sources.present(compact, at: now, removal: 0.12)
+        sources.present(open, at: now.addingTimeInterval(0.05), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .expanded)) && !sources.isSource(MorphAnchor(artwork, stage: .compact)))
+        sources.present(compact, at: now.addingTimeInterval(0.1), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)) && !sources.isSource(MorphAnchor(artwork, stage: .expanded)))
+    }
+
+    /// Every pair of presentations, and every pair reversed halfway through.
+    @Test func everyTransitionKeepsOneSourcePerDrawnElement() {
         for from in presentations {
             for to in presentations {
-                var laidOut = Set<MorphAnchor>()
-                for p in [from, to] {
-                    if let subject = p.morphSubject { laidOut.formUnion(anchors(subject.activity, subject.stage)) }
-                }
-                let counts = sources(laidOut, on: to)
-                #expect(counts.values.allSatisfy { $0 == 1 }, "\(from.kind) to \(to.kind)")
-                // Everything drawn follows exactly one source.
-                for id in to.morphElements(anchors: laidOut) { #expect(counts[id] == 1, "\(from.kind) to \(to.kind): \(id.role)") }
+                _ = MorphTimeline.play([(0, from), (0.1, to)])
+                _ = MorphTimeline.play([(0, from), (0.1, to), (0.16, from)])
             }
         }
     }
 
-    /// Opening and closing again before the open has finished: all three presentations' anchors
-    /// are laid out, and the source moves back with the focus.
-    @Test func anInterruptionHandsTheSourceBack() {
-        let compact = Presentation.compact(primary: music, secondary: nil)
-        let open = Presentation.expanded(page: .activity(music.id), activity: music)
-        let laidOut = anchors(music, .compact).union(anchors(music, .expanded))
-        let artwork = MorphID(activity: music.id, role: .artwork)
-        #expect(sources(laidOut, on: open)[artwork] == 1)
-        #expect(MorphAnchor(artwork, stage: .expanded).isSource(focus: open.morphFocus))
-        #expect(!MorphAnchor(artwork, stage: .compact).isSource(focus: open.morphFocus))
-        #expect(sources(laidOut, on: compact)[artwork] == 1)
-        #expect(MorphAnchor(artwork, stage: .compact).isSource(focus: compact.morphFocus))
-        #expect(!MorphAnchor(artwork, stage: .expanded).isSource(focus: compact.morphFocus))
-        // A peek in the middle keeps the wings' anchors as the source.
-        #expect(MorphAnchor(artwork, stage: .compact).isSource(focus: Presentation.peek(music).morphFocus))
+    @Test func rapidChainsKeepOneSourcePerDrawnElement() {
+        let chain = presentations + presentations.reversed()
+        let timeline = MorphTimeline.play(chain.enumerated().map { (Double($0.offset) * 0.03, $0.element) })
+        #expect(timeline.checked.count >= 5)
     }
 
-    @Test func nothingIsASourceWithoutAFocus() {
-        for p in [Presentation.hud(HUDState(kind: .brightness, level: 0.5)), .expanded(page: .home, activity: nil), .dormant, .hidden] {
-            #expect(p.morphFocus == nil)
-            #expect(sources(everyAnchor, on: p).isEmpty)
-        }
-        let buildSources = sources(everyAnchor, on: .compact(primary: build, secondary: nil))
-        #expect(buildSources == [MorphID(activity: build.id, role: .symbol): 1])
+    @Test func forgottenOnceTheirRemovalHasFinished() {
+        var sources = MorphSources()
+        sources.present(compact, at: now, removal: 0.12)
+        sources.present(hud, at: now.addingTimeInterval(0.1), removal: 0.12)
+        sources.present(home, at: now.addingTimeInterval(0.2), removal: 0.12)
+        #expect(sources.isSource(MorphAnchor(artwork, stage: .compact)))
+        sources.present(hud, at: now.addingTimeInterval(0.22), removal: 0.12)
+        #expect(!sources.isSource(MorphAnchor(artwork, stage: .compact)))
+        #expect(sources.entries.isEmpty)
     }
 }

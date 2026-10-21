@@ -49,6 +49,14 @@ public struct ArtworkHold: Equatable, Sendable {
         deadline = nil
     }
 
+    /// The player reported nothing: stop holding the previous cover at once. What follows may be
+    /// another player, whose first track must not show this one's cover.
+    public mutating func endHold() {
+        guard deadline != nil else { return }
+        face = .placeholder
+        deadline = nil
+    }
+
     /// Gives up on the held cover once the deadline has passed.
     public mutating func expire(now: Date) {
         guard let deadline, now >= deadline else { return }

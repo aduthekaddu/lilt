@@ -40,8 +40,8 @@ private struct MorphNamespaceKey: EnvironmentKey {
     static let defaultValue: Namespace.ID? = nil
 }
 
-private struct MorphFocusKey: EnvironmentKey {
-    static let defaultValue: MorphFocus? = nil
+private struct MorphSourcesKey: EnvironmentKey {
+    static let defaultValue = MorphSources()
 }
 
 private struct ReportsMorphFramesKey: EnvironmentKey {
@@ -55,12 +55,11 @@ extension EnvironmentValues {
         set { self[MorphNamespaceKey.self] = newValue }
     }
 
-    /// The presentation on screen's activity and stage. Only slots at the focus are sources; the
-    /// root sets it in the same transaction as the presentation, and views fading out still see
-    /// the new value, so an outgoing slot stops being a source the moment the incoming one starts.
-    var morphFocus: MorphFocus? {
-        get { self[MorphFocusKey.self] }
-        set { self[MorphFocusKey.self] = newValue }
+    /// Which anchor each shared element follows (`MorphSources`). It changes in the same
+    /// transaction as the presentation, so slots fading out still see it at once.
+    var morphSources: MorphSources {
+        get { self[MorphSourcesKey.self] }
+        set { self[MorphSourcesKey.self] = newValue }
     }
 
     /// Whether shared elements report where they are drawn (debug interface only).
@@ -116,17 +115,18 @@ struct SharedSlot: View {
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.islandMotion) private var motion
     @Environment(\.reportsMorphFrames) private var reportsFrames
-    @Environment(\.morphFocus) private var focus
+    @Environment(\.morphSources) private var sources
 
     var body: some View {
         if let namespace, motion?.reduceMotion != true {
             let id = MorphID(activity: activity.id, role: role)
             let anchor = MorphAnchor(id, stage: stage)
-            // Exactly one slot per element is the source: the one in the presentation on screen.
-            // Toggling `isSource` keeps the slot's identity, so a reversed transition simply hands
-            // the source back and the element retargets on the spring from where it is.
+            // Exactly one slot per element is the source: the incoming presentation's, or while an
+            // element fades out with no counterpart, the outgoing one it followed. Toggling
+            // `isSource` keeps the slot's identity, so a reversed transition hands the source back
+            // and the element retargets on the spring from where it is.
             sizing.opacity(0)
-                .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: anchor.isSource(focus: focus))
+                .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: sources.isSource(anchor))
                 .preference(key: MorphAnchorsKey.self, value: [anchor])
                 .accessibilityHidden(true)
         } else {

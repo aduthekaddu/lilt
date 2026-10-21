@@ -23,6 +23,8 @@ final class IslandViewState {
     var reportsMorphFrames = false
     /// The last frames the morph layer reported. Not observed: writing it never re-renders.
     @ObservationIgnored var morphFrames: [MorphFrame] = []
+    /// Which anchor each shared element follows; updated with the presentation.
+    var morphSources = MorphSources()
 
     init(notch: NotchMetrics) {
         self.notch = notch
@@ -132,6 +134,8 @@ final class IslandController {
         }
         withAnimation(state.animation(token)) {
             state.presentation = presentation
+            // In the same transaction, so a shared element's change of source rides this spring.
+            state.morphSources.present(presentation, at: Date(), removal: state.motion.contentFade.exit)
             state.isBreathing = breathing
             state.geometry = target
             if presentationChanged { state.revision += 1 }

@@ -34,7 +34,7 @@ struct NowPlayingSessionTests {
                 case .cancel(let deadline): timers[deadline] = nil
                 case .launchHelper: launches += 1
                 case .end: ends += 1
-                case .show: break
+                case .show, .endArtworkHold: break
                 }
             }
         }
@@ -219,6 +219,31 @@ struct NowPlayingArtworkHoldTests {
         // Once a state arrives, the next track change in that player holds again.
         _ = session.handle(.state(track("Two", player: "com.apple.Music")), at: Self.t0.addingTimeInterval(1.2))
         #expect(session.holdsPreviousArtwork(for: track("Three", player: "com.apple.Music")))
+    }
+
+    // From review: cover A, then a same-player track B whose artwork has not arrived, then empty.
+    @Test func anEmptyReportEndsAHoldAtOnce() {
+        var session = session(playing: track("A", player: "com.apple.Music"))
+        var hold = ArtworkHold()
+        hold.want("A", available: true, now: Self.t0)
+        let b = track("B", player: "com.apple.Music")
+        hold.want(b.artworkID, available: false, now: Self.t0.addingTimeInterval(1), holdPrevious: session.holdsPreviousArtwork(for: b))
+        _ = session.handle(.state(b), at: Self.t0.addingTimeInterval(1))
+        #expect(hold.face == .artwork("A") && hold.deadline != nil)
+        let actions = session.handle(.empty, at: Self.t0.addingTimeInterval(1.2))
+        #expect(actions.contains(.endArtworkHold))
+        for action in actions where action == .endArtworkHold { hold.endHold() }
+        #expect(hold.face == .placeholder && hold.deadline == nil)
+        // B's cover arriving afterwards still shows.
+        hold.arrived("B")
+        #expect(hold.face == .artwork("B"))
+    }
+
+    @Test func endingAHoldLeavesARealCoverAlone() {
+        var hold = ArtworkHold()
+        hold.want("A", available: true, now: Self.t0)
+        hold.endHold()
+        #expect(hold.face == .artwork("A"))
     }
 
     @Test func aFreshSessionNeverHolds() {
