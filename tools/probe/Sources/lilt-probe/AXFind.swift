@@ -21,6 +21,27 @@ enum AXFind {
         return found.filter { $0.label.localizedCaseInsensitiveContains(text) }
     }
 
+    struct Ambiguous: Error {
+        let reason: String
+    }
+
+    /// The one element whose label contains `text`. Buttons win over other roles; no match, or
+    /// two or more equally good ones, is an error rather than a guess.
+    static func single(pid: pid_t, matching text: String) -> Result<Element, Ambiguous> {
+        let matches = elements(pid: pid, matching: text)
+        let buttons = matches.filter { $0.role == "AXButton" }
+        let candidates = buttons.isEmpty ? matches : buttons
+        switch candidates.count {
+        case 1:
+            return .success(candidates[0])
+        case 0:
+            return .failure(Ambiguous(reason: "no element labelled '\(text)' in pid \(pid)"))
+        default:
+            let list = candidates.prefix(4).map { "\($0.role) '\($0.label)' at \(Int($0.frame.midX)),\(Int($0.frame.midY))" }
+            return .failure(Ambiguous(reason: "\(candidates.count) elements labelled '\(text)' in pid \(pid): \(list.joined(separator: "; "))"))
+        }
+    }
+
     private static func walk(_ element: AXUIElement, depth: Int, into found: inout [Element]) {
         guard depth < 30 else { return }
         let role = string(element, kAXRoleAttribute) ?? "?"

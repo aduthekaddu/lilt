@@ -17,15 +17,22 @@ func usage() -> Never {
       lilt-probe identity <pid>
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
-    Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
+    Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
+    `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
+    windows (an AXButton if any match; two or more equal matches stop the scenario).
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
     accessibility hit test puts it in its owner's window and Mission Control is closed. The owner
     is, in order: the step's "ownerPid", --owner-pid, the step's "owner" name, --owner (a process
-    id always beats a name). Otherwise the scenario stops there and the
-    command exits with status 3. A malformed scenario exits with status 2 before any input.
-    Shell steps are not checked and must not post input. A notify step with "pid" addresses
-    that process only, as `notify --pid` does: the userInfo carries "pid", and Lilt and the
-    test player ignore notifications naming another process.
+    id always beats a name). An `up` that ends a drag is a drop and gets the same check at the
+    release point, against a pid only: the step's "ownerPid", else --owner-pid; a scenario with
+    a drop that names neither is malformed.
+    When a check fails, the scenario stops there: a held drag is cancelled (Escape, then the
+    button is released where the cursor is), so nothing is dropped, and the command exits with
+    status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup and exit 130, 143 or 129.
+    A malformed scenario (including a notify "pid" of zero or below) exits with status 2 before
+    any input. Shell steps are not checked and must not post input.
+    A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
+    carries "pid", and Lilt and the test player ignore notifications naming another process.
     `launch` opens a new instance through Launch Services and, as soon as the instance exists and
     before waiting for it to finish launching, prints "<pid> <start>" as the first line of stdout
     (start as `identity` prints it). It exits 0 once the instance has finished launching. If the
@@ -129,18 +136,33 @@ case "scenario":
     guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let scenario = try JSONDecoder().decode(Scenario.self, from: data)
-    let problems = ScenarioRunner.problems(in: scenario)
-    guard problems.isEmpty else {
-        FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
-        exit(2)
-    }
     var ownerPid: pid_t?
     if let text = value(after: "--owner-pid", in: args) {
         guard let pid = pid_t(text) else { usage() }
         ownerPid = pid
     }
+    let problems = ScenarioRunner.problems(in: scenario, defaultOwnerPid: ownerPid)
+    guard problems.isEmpty else {
+        FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
+        exit(2)
+    }
     let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out),
                                 defaultOwnerPid: ownerPid, defaultOwnerName: value(after: "--owner", in: args))
+    // SIGINT, SIGTERM and SIGHUP go through the runner's own cleanup (a held drag is cancelled
+    // with Escape, a held button released) before the probe exits with 128 + the signal number.
+    // The handlers run on their own queue, because the scenario blocks its thread while it waits.
+    let signalQueue = DispatchQueue(label: "lilt-probe.signals")
+    let signalSources = [(SIGINT, "SIGINT"), (SIGTERM, "SIGTERM"), (SIGHUP, "SIGHUP")].map { number, name -> DispatchSourceSignal in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: signalQueue)
+        source.setEventHandler {
+            runner.interrupt(name)
+            FileHandle.standardError.write("scenario \(scenario.name) interrupted by \(name)\n".data(using: .utf8)!)
+            exit(128 + number)
+        }
+        source.resume()
+        return source
+    }
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
     Task {
@@ -150,9 +172,10 @@ case "scenario":
     while done.wait(timeout: .now() + 0.01) == .timedOut {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
+    signalSources.forEach { $0.cancel() }
     if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
     if let aborted = runner.aborted {
-        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press: \(aborted)\n".data(using: .utf8)!)
+        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press or drop: \(aborted)\n".data(using: .utf8)!)
         exit(3)
     }
     print("scenario \(scenario.name) written to \(out)")

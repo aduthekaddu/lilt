@@ -167,7 +167,11 @@ final class IslandHostView: NSView {
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
+    /// True while the drag watcher follows the current drag; it then decides when the drag has left.
+    var dragExitIsWatched: () -> Bool = { false }
+
     override func draggingExited(_ sender: NSDraggingInfo?) {
+        guard !dragExitIsWatched() else { return }
         controller.send(.dragExited)
     }
 
