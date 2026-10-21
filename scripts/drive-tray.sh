@@ -2,23 +2,31 @@
 # Drive the shake-summoned tray and the early drop zone with real drag sessions from the drag
 # fixture, and report each check. Needs the Accessibility and Screen Recording grants and
 # LiltDebugInterface on.
-# Exits 0 when every check passed, 1 when one failed (listed in status.txt), 3 when it could not run.
+# Exits 0 when every check passed, 1 when one failed (listed in status.txt), 3 when it could not
+# run, and 130, 143 or 129 when interrupted by INT, TERM or HUP (after cleaning up).
 #
 # Refuses to run, sending and signalling nothing, while any Lilt or any Lilt fixture
 # (LiltTestPlayer, LiltDragSource, LiltFullscreenFixture, wherever it was built) is running.
-# It starts Lilt and each drag fixture with `lilt-probe launch` and records the pid that prints;
-# every `lilt` command goes through this checkout's CLI with --pid, and only while the one
-# running Lilt is the run's own. Cleanup, on every exit including INT and TERM, stops only the
-# pids the run launched (SIGTERM and 3 s, then SIGKILL and 2 s), puts the shelfPaths default
-# back as it was, and deletes the run's private mktemp -d folder, where every file it creates
-# lives. Needing SIGKILL, or a process that survives it, makes the status CLEANUP FAILED and a
+# It starts Lilt and each drag fixture with `lilt-probe launch`, which prints the pid as soon as
+# the instance exists into launch-*.txt in the out-dir; cleanup reads it from there if a signal
+# arrived before the drive recorded it. Each launched process is identified by pid, start time
+# and executable (which must lie inside the app launched) and is signalled only while all three
+# still match; a pid that now belongs to something else counts as already stopped.
+# Every `lilt` command goes through this checkout's CLI with --pid. A base build hears every
+# command whatever its pid, so before each one the drive checks that the only Lilt running is
+# its own, and stops the run otherwise; a Lilt started in the instant between that check and
+# the command could still hear it.
+# Cleanup, on every exit including INT, TERM and HUP, stops only what the run launched (SIGTERM
+# and 3 s, then SIGKILL and 2 s), puts the shelfPaths default back as it was, and deletes the
+# run's private mktemp -d folder, where every file it drags lives. Needing SIGKILL, a process
+# that survives it, or a shelf that cannot be restored makes the status CLEANUP FAILED and a
 # passing run exit 1.
 # usage: scripts/drive-tray.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-tray.sh <Lilt.app> <out-dir>" >&2; exit 2; }
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 [ -x "$1/Contents/MacOS/Lilt" ] || { echo "not a Lilt app: $1" >&2; exit 2; }
-app=$(CDPATH='' cd -- "$1" && pwd)
+app=$(CDPATH='' cd -- "$1" && pwd -P)
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
 probe="$root/tools/probe/.build/release/lilt-probe"
@@ -26,15 +34,25 @@ probe="$root/tools/probe/.build/release/lilt-probe"
 cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 fixture_app="$root/build/LiltDragSource.app"
 domain=dev.lilt.Lilt
-rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt"
+rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt" \
+    "$out"/launch-lilt.txt "$out"/launch-lilt.err "$out"/launch-source-*.txt "$out"/launch-source-*.err
 
 # What this run started; cleanup acts on these and nothing else.
 lilt_pid=
 source_pid=
+# "<start time>|<executable>" of each, recorded as soon as its pid is known.
+lilt_id=
+source_id=
+# The launch file of the drag fixture being started or running, for recovery.
+source_launch=
 work=
 shelf_saved=0
 cleanup_failed=0
-finished=0
+cleaned=0
+cleaning=0
+
+lilt_exe="$app/Contents/MacOS/"
+source_exe="$fixture_app/Contents/MacOS/"
 
 # Only to detect other instances; the run's own pids come from `lilt-probe launch`.
 lilt_pids() { pgrep -x Lilt; }
@@ -45,53 +63,79 @@ fixture_pids() {
 source_pids() {
     ps -axo pid=,comm= | awk '/\/LiltDragSource\.app\// { print $1 }'
 }
-alive() { kill -0 "$1" 2> /dev/null; }
 note() { echo "cleanup: $1" >> "$out/cleanup.txt"; }
 
+# identity <pid>: "<start time>|<executable>" of the process with this pid, or nothing.
+identity() {
+    started=$(ps -o lstart= -p "$1" 2> /dev/null)
+    exe=$(ps -o comm= -p "$1" 2> /dev/null)
+    [ -n "$started" ] && [ -n "$exe" ] && printf '%s|%s\n' "$started" "$exe"
+}
+
+# adopt <pid> <executable prefix>: the identity of a process this run launched, or nothing when
+# the pid is gone or runs another executable (it exited, and the pid may have been reused).
+adopt() {
+    id=$(identity "$1")
+    case "$id" in *"|$2"*) printf '%s\n' "$id" ;; esac
+}
+
+# owned <pid> <identity>: the pid is still the process recorded with that identity.
+owned() { [ -n "$1" ] && [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]; }
+
+# launched_pid <file>: the pid `lilt-probe launch` printed as its first line, if any.
+launched_pid() {
+    value=$(head -n 1 "$1" 2> /dev/null)
+    case "$value" in '' | *[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$value"
+}
+
 # lilt <command...>: the drive's CLI, addressed to the Lilt this run launched. A base build
-# ignores the pid, so nothing goes out unless the one running Lilt is the run's own.
+# ignores the pid, so the command goes out only while the one running Lilt is the run's own;
+# otherwise nothing is sent and the run stops (during cleanup, the command is just skipped).
 lilt() {
-    [ -n "$lilt_pid" ] && [ "$(lilt_pids)" = "$lilt_pid" ] || {
-        echo "not sent (lilt $*): the running Lilt is not only this run's ($(lilt_pids | tr '\n' ' '))" >&2
-        return 1
-    }
+    running=$(lilt_pids | tr '\n' ' ' | sed 's/ $//')
+    if [ -z "$lilt_pid" ] || [ "$running" != "$lilt_pid" ] || ! owned "$lilt_pid" "$lilt_id"; then
+        [ "$cleaning" = 1 ] && return 1
+        if [ -z "$running" ]; then
+            finish "stopped: the run's Lilt (pid $lilt_pid) is no longer running" 3
+        fi
+        finish "stopped: another Lilt is running alongside the run's (running: $running; the run's: $lilt_pid)" 3
+    fi
     "$cli" --pid "$lilt_pid" "$@"
 }
 
-# stop <pid> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Needing SIGKILL, or a
-# process that survives it, fails the run.
+# stop <pid> <identity> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Each signal
+# goes only to the recorded process: once the pid stops matching its identity, the run's
+# process has exited. Needing SIGKILL, or a process that survives it, fails the run.
 stop() {
-    alive "$1" || return 0
+    owned "$1" "$2" || return 0
     kill -TERM "$1" 2> /dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$1" || return 0; sleep 0.3; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do owned "$1" "$2" || return 0; sleep 0.3; done
+    owned "$1" "$2" || return 0
     cleanup_failed=1
     kill -KILL "$1" 2> /dev/null
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        alive "$1" || { note "$2 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL"; return 0; }
+        owned "$1" "$2" || { note "$3 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL"; return 0; }
         sleep 0.2
     done
-    note "$2 (pid $1) still exists after SIGKILL"
+    note "$3 (pid $1) still exists after SIGKILL"
 }
 
 quit_source() {
-    [ -n "$source_pid" ] && stop "$source_pid" "the drag fixture"
+    [ -n "$source_pid" ] && stop "$source_pid" "$source_id" "the drag fixture"
     source_pid=
+    source_id=
+    source_launch=
 }
 
-# launch <lilt_pid|source_pid> <what> <app> [launch options...]: launches a new instance and
-# records the pid `lilt-probe launch` printed in the named variable at once, so cleanup knows
-# it; a launch that prints no pid stops the run.
-launch() {
-    var=$1 what=$2; shift 2
-    "$probe" launch "$@" > "$work/launch.txt" 2> "$work/launch.err"
-    pid=$(cat "$work/launch.txt" 2> /dev/null)
-    case "$pid" in
-        '' | *[!0-9]*) finish "setup failed: could not launch $what: $(cat "$work/launch.err" 2> /dev/null)" 3 ;;
-    esac
-    case "$var" in
-        lilt_pid) lilt_pid=$pid ;;
-        source_pid) source_pid=$pid ;;
-    esac
+# recover: pids a launch printed before a signal stopped the drive from recording them.
+recover() {
+    if [ -z "$source_pid" ] && [ -n "$source_launch" ] && source_pid=$(launched_pid "$source_launch"); then
+        source_id=$(adopt "$source_pid" "$source_exe")
+    fi
+    if [ -z "$lilt_pid" ] && lilt_pid=$(launched_pid "$out/launch-lilt.txt"); then
+        lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+    fi
 }
 
 # Puts shelfPaths back as it was before the run and leaves every other key alone. `defaults
@@ -137,11 +181,21 @@ sys.exit(0 if before.get("shelfPaths", None) == now.get("shelfPaths", None) and 
 }
 
 cleanup() {
+    [ "$cleaned" = 1 ] && return 0
+    cleaned=1
+    cleaning=1
+    # Cleanup runs to the end once started; a second signal must not cut it short.
+    trap '' INT TERM HUP
+    recover
     quit_source
     if [ -n "$lilt_pid" ]; then
-        lilt close > /dev/null 2>> "$out/cleanup.txt"
+        if owned "$lilt_pid" "$lilt_id" && [ "$(lilt_pids)" = "$lilt_pid" ]; then
+            lilt close > /dev/null 2>&1
+        elif [ -n "$(lilt_pids)" ]; then
+            note "skipped closing the island: another Lilt is running ($(lilt_pids | tr '\n' ' '))"
+        fi
         # Lilt saves its shelf as it changes, so it goes before the default is put back.
-        stop "$lilt_pid" "Lilt"
+        stop "$lilt_pid" "$lilt_id" "Lilt"
     fi
     restore_shelf
     [ -n "$work" ] && rm -rf "$work"
@@ -155,9 +209,6 @@ write_status() {
 }
 
 finish() {
-    [ "$finished" = 1 ] && exit "$2"
-    finished=1
-    trap - INT TERM HUP
     cleanup
     if [ "$cleanup_failed" = 1 ]; then
         write_status "CLEANUP FAILED
@@ -168,6 +219,14 @@ $1"
     write_status "$1"
     exit "$2"
 }
+
+# interrupted <exit status>: a signal arrived; clean up as usual and say so.
+interrupted() {
+    finish "NOT VERIFIED: interrupted" "$1"
+}
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+trap 'interrupted 129' HUP
 
 # refuse <reason>: nothing was started, so nothing is sent, signalled or cleaned up.
 refuse() {
@@ -181,12 +240,17 @@ check() {
 }
 
 # start_source <file in $work> <name>: launches a new drag fixture holding <file>, reporting its
-# handle to $work/handle-<name>.json, and sets $sx $sy (handle centre) and $source_pid. The
-# fixture activates itself so the drag starts in a frontmost window.
+# handle to $work/handle-<name>.json, and sets $sx $sy (handle centre), $source_pid and
+# $source_id. The fixture activates itself so the drag starts in a frontmost window.
 start_source() {
     quit_source
     report="$work/handle-$2.json"
-    launch source_pid "the drag fixture" "$fixture_app" -- --report "$report" --file "$1"
+    source_launch="$out/launch-source-$2.txt"
+    "$probe" launch "$fixture_app" -- --report "$report" --file "$1" > "$source_launch" 2> "$out/launch-source-$2.err"
+    status=$?
+    source_pid=$(launched_pid "$source_launch") && source_id=$(adopt "$source_pid" "$source_exe")
+    [ "$status" = 0 ] && [ -n "$source_id" ] ||
+        finish "setup failed: could not launch the drag fixture (status $status): $(cat "$out/launch-source-$2.err")" 3
     [ "$(source_pids)" = "$source_pid" ] || finish "setup failed: another drag fixture started alongside this run's" 3
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -s "$report" ] && break; sleep 0.3; done
     sleep 0.8
@@ -213,7 +277,6 @@ running=$(fixture_pids | tr '\n' ' ')
 "$probe" guard > "$out/guard.txt" || refuse "$(cat "$out/guard.txt")"
 
 # --- Setup ---------------------------------------------------------------------------------
-trap 'finish "NOT VERIFIED: interrupted" 3' INT TERM HUP
 work=$(mktemp -d "${TMPDIR:-/tmp}/lilt-drive-tray.XXXXXX") || { work=; finish "setup failed: cannot create a private folder" 3; }
 defaults export "$domain" "$work/prefs-before.plist" || finish "setup failed: cannot save $domain" 3
 shelf_saved=1
@@ -221,7 +284,12 @@ defaults delete "$domain" shelfPaths 2> /dev/null
 
 printf '%s\n' '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}' > "$out/away.json"
 "$probe" scenario "$out/away.json" --out "$out/away" > /dev/null 2>&1
-launch lilt_pid "$app" "$app"
+# The launch prints its pid into launch-lilt.txt as soon as the instance exists; the drive
+# records it with the process's identity. A failed launch has already terminated its instance.
+"$probe" launch "$app" > "$out/launch-lilt.txt" 2> "$out/launch-lilt.err"
+status=$?
+lilt_pid=$(launched_pid "$out/launch-lilt.txt") && lilt_id=$(adopt "$lilt_pid" "$lilt_exe")
+[ "$status" = 0 ] && [ -n "$lilt_id" ] || finish "setup failed: could not launch $app (status $status): $(cat "$out/launch-lilt.err")" 3
 [ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 3
 lilt state > "$out/state-launch.json" 2> "$out/state-launch.err" || finish "setup failed: could not read the debug state: $(cat "$out/state-launch.err")" 3
