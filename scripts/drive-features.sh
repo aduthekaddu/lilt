@@ -132,28 +132,62 @@ state 07-after-fullscreen
 "$root/scripts/drive-shelf.sh" "$out/shelf" || fail "shelf: $(cat "$out/shelf/status.txt" 2>/dev/null)"
 state 08-after-shelf
 
-# 7. Helper resilience: kill the media bridge and send it commands.
+# 7. Helper resilience: kill this Lilt's media helper (never another Lilt's), then prove the
+# replacement works end to end: it reports Now Playing, and a play/pause sent through it changes
+# the test player's state. A new pid alone would pass a replacement that hangs or crashes.
+is_pid() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
+# The helper is a direct child of Lilt; -x matches its executable name exactly.
+helper_of() { pgrep -P "$1" -x LiltMediaBridge; }
+# Prints one field of this Lilt's Now Playing from `lilt state`, or nothing when it has none.
+now_playing() {
+    "$lilt" --pid "$lilt_pid" state > "$out/bridge-state.json" 2>&1 \
+        && plutil -extract "nowPlaying.$1" raw -o - "$out/bridge-state.json" 2>/dev/null
+}
+bridge_resilience() {
+    lilt_pid=$(pgrep -x Lilt)
+    is_pid "$lilt_pid" || { fail "bridge: expected one Lilt, found '$(echo $lilt_pid)'"; return; }
+    old_bridge=$(helper_of "$lilt_pid")
+    is_pid "$old_bridge" || { fail "bridge: expected one media helper under Lilt $lilt_pid, found '$(echo $old_bridge)'"; return; }
+    kill -TERM "$old_bridge"
+    # The old helper goes, and Lilt starts another after its backoff (about a second).
+    new_bridge=
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+        sleep 0.3
+        kill -0 "$old_bridge" 2>/dev/null && continue
+        candidate=$(helper_of "$lilt_pid")
+        if is_pid "$candidate" && [ "$candidate" != "$old_bridge" ]; then new_bridge=$candidate; break; fi
+    done
+    is_pid "$new_bridge" || { fail "bridge: no new media helper replaced $old_bridge under Lilt $lilt_pid within 9 s"; return; }
+    # The Now Playing on screen must come from the new helper, not linger from the old one.
+    reported=
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        reported=$(now_playing reportedByHelper)
+        [ "$reported" = "$new_bridge" ] && break
+        sleep 0.5
+    done
+    [ "$reported" = "$new_bridge" ] || { fail "bridge: helper $new_bridge never reported Now Playing (last report from '$reported')"; return; }
+    before=$(now_playing isPlaying)
+    case $before in true|false) ;; *) fail "bridge: Now Playing has no play state ('$before')"; return ;; esac
+    # Only now that the replacement serves the player does the command go out.
+    "$probe" notify dev.lilt.debug media:toggle --pid "$lilt_pid"
+    after=$before
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        after=$(now_playing isPlaying)
+        case $after in true|false) [ "$after" != "$before" ] && break ;; esac
+    done
+    case $after in
+        true|false) [ "$after" != "$before" ] || fail "bridge: play/pause through helper $new_bridge left isPlaying at $before" ;;
+        *) fail "bridge: Now Playing went away after play/pause through helper $new_bridge ('$after')" ;;
+    esac
+    [ "$(now_playing reportedByHelper)" = "$new_bridge" ] || fail "bridge: helper $new_bridge stopped reporting after play/pause"
+    kill -0 "$lilt_pid" 2>/dev/null || fail "bridge: Lilt $lilt_pid exited during the helper restart"
+}
 open -g "$root/build/LiltTestPlayer.app" --args --silent
 sleep 3
-old_bridge=$(pgrep -f LiltMediaBridge)
-new_bridge=
-if [ -z "$old_bridge" ]; then
-    fail "bridge: no media helper was running before the kill"
-else
-    kill -TERM $old_bridge
-    "$probe" notify dev.lilt.debug media:toggle
-    # The app restarts the helper with backoff (about a second); wait up to six for a new one.
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        sleep 0.3
-        new_bridge=$(pgrep -f LiltMediaBridge)
-        [ -n "$new_bridge" ] && [ "$new_bridge" != "$old_bridge" ] && break
-    done
-    if [ -z "$new_bridge" ] || [ "$new_bridge" = "$old_bridge" ]; then
-        fail "bridge: no new media helper replaced $old_bridge"
-    fi
-fi
-pgrep -x Lilt > /dev/null || fail "bridge: Lilt is not running after the helper was killed"
-echo "old_bridge=$old_bridge new_bridge=$new_bridge lilt=$(pgrep -x Lilt)" > "$out/bridge-restart.txt"
+lilt_pid= old_bridge= new_bridge= before= after=
+bridge_resilience
+echo "lilt=$lilt_pid old_bridge=$old_bridge new_bridge=$new_bridge isPlaying before=$before after=$after" > "$out/bridge-restart.txt"
 "$probe" notify dev.lilt.testplayer.command quit
 
 defaults delete dev.lilt.Lilt shelfPaths 2>/dev/null

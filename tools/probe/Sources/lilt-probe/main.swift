@@ -32,7 +32,10 @@ func usage() -> Never {
     status 3. SIGINT, SIGTERM and SIGHUP get the same cleanup and exit 130, 143 or 129.
     A malformed scenario exits with status 2 before any input: among others, a notify "pid" of
     zero or below, a duration not above 0 or over 30 s, an unknown key name, an `up` with no
-    button held by an earlier down or drag, or a capture rect without four values. Shell steps are not checked and must not post input.
+    button held by an earlier down or drag, or a capture rect without four values. A shell step may only expand variables set (and not empty) in the
+    probe's environment, and `LILT_CLI`, when used, must be an executable file; both are checked
+    before any input. Shell steps run to completion (at most 15 s); one that exits non-zero, is
+    killed or times out stops the scenario with status 3, naming the step. They must not post input.
     A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
     carries "pid", and Lilt and the test player ignore notifications naming another process.
     `launch` opens a new instance through Launch Services and, as soon as the instance exists and
@@ -179,7 +182,8 @@ case "scenario":
     signalSources.forEach { $0.cancel() }
     if let failure { FileHandle.standardError.write("scenario failed: \(failure)\n".data(using: .utf8)!); exit(1) }
     if let aborted = runner.aborted {
-        FileHandle.standardError.write("scenario \(scenario.name) stopped before a press or drop: \(aborted)\n".data(using: .utf8)!)
+        // A refused press or drop, or a failed shell step.
+        FileHandle.standardError.write("scenario \(scenario.name) stopped: \(aborted)\n".data(using: .utf8)!)
         exit(3)
     }
     print("scenario \(scenario.name) written to \(out)")

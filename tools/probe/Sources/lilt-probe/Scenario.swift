@@ -31,6 +31,11 @@ struct PressRefused: Error {
     let reason: String
 }
 
+/// A step that ran and failed (a shell step's non-zero exit); the scenario stops there.
+struct StepFailed: Error {
+    let reason: String
+}
+
 struct Scenario: Codable {
     var name: String
     var capture: CaptureSpec?
@@ -76,7 +81,8 @@ final class ScenarioRunner {
     /// a notify pid that is not positive, a press while the button is already down, an `up` with
     /// no button down, a drop without an owner pid, or a button still down at the end. Checked
     /// before any input, so a refused step never leaves the button held.
-    static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil) -> [String] {
+    static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil,
+                         environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var problems: [String] = []
         if let capture = scenario.capture { problems += Self.problems(in: capture) }
         var buttonDown = false
@@ -118,7 +124,9 @@ final class ScenarioRunner {
                 }
             case "notify":
                 if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
-            case "move", "glide", "shell", "mark", "end":
+            case "shell":
+                problems += shellProblems(step.command, step: i, environment: environment)
+            case "move", "glide", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")
@@ -127,6 +135,77 @@ final class ScenarioRunner {
         }
         if buttonDown { problems.append("the scenario ends with the button down") }
         return problems
+    }
+
+    /// The longest a shell step may run before it is stopped and the scenario fails.
+    static let shellTimeout = 15.0
+
+    /// A shell step needs a command, and every variable it expands must be set (and not empty) in
+    /// the probe's environment, which the shell inherits; `LILT_CLI` must also name an executable
+    /// file. Otherwise every run of the step would fail, after input had started.
+    static func shellProblems(_ command: String?, step i: Int, environment: [String: String]) -> [String] {
+        guard let command, !command.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return ["step \(i): shell needs a command"]
+        }
+        var problems: [String] = []
+        for name in shellVariables(in: command) {
+            guard let value = environment[name], !value.isEmpty else {
+                problems.append("step \(i): shell uses $\(name), which is not set")
+                continue
+            }
+            if name == "LILT_CLI" {
+                var isDirectory: ObjCBool = false
+                if !FileManager.default.fileExists(atPath: value, isDirectory: &isDirectory) || isDirectory.boolValue
+                    || !FileManager.default.isExecutableFile(atPath: value) {
+                    problems.append("step \(i): LILT_CLI is not an executable file: \(value)")
+                }
+            }
+        }
+        return problems
+    }
+
+    /// The names of the variables `command` expands (`$NAME` and `${NAME...}`), in order, once
+    /// each. Text in single quotes and backslash-escaped dollars expand nothing, so they are
+    /// skipped; positional and special parameters (`$1`, `$?`) are not names and are ignored.
+    static func shellVariables(in command: String) -> [String] {
+        let chars = Array(command)
+        var names: [String] = []
+        var inSingle = false, inDouble = false
+        var i = 0
+        func isNameStart(_ c: Character) -> Bool { c == "_" || (c.isASCII && c.isLetter) }
+        func isNamePart(_ c: Character) -> Bool { isNameStart(c) || (c.isASCII && c.isNumber) }
+        while i < chars.count {
+            let c = chars[i]
+            if inSingle {
+                if c == "'" { inSingle = false }
+                i += 1
+                continue
+            }
+            switch c {
+            case "\\":
+                i += 2
+                continue
+            case "'" where !inDouble:
+                inSingle = true
+            case "\"":
+                inDouble.toggle()
+            case "$":
+                var j = i + 1
+                if j < chars.count, chars[j] == "{" { j += 1 }
+                if j < chars.count, isNameStart(chars[j]) {
+                    var end = j
+                    while end < chars.count, isNamePart(chars[end]) { end += 1 }
+                    let name = String(chars[j..<end])
+                    if !names.contains(name) { names.append(name) }
+                    i = end
+                    continue
+                }
+            default:
+                break
+            }
+            i += 1
+        }
+        return names
     }
 
     /// A capture region needs four finite values with a positive size, and settings the stream
@@ -158,15 +237,20 @@ final class ScenarioRunner {
             try await r.start()
             recorder = r
         }
-        for step in scenario.steps.sorted(by: { $0.at < $1.at }) {
+        // Indexed as `problems(in:)` numbers the steps, so a failure names the same step.
+        for (index, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
             Clock.sleep(until: start + step.at)
             let fired = Clock.now() - start
             let detail: String
             do {
-                detail = try perform(step)
+                detail = try perform(step, index: index)
             } catch let refused as PressRefused {
                 record(fired, "abort", refused.reason)
                 aborted = refused.reason
+                break
+            } catch let failed as StepFailed {
+                record(fired, "fail", failed.reason)
+                aborted = failed.reason
                 break
             }
             record(fired, step.action, detail)
@@ -235,7 +319,7 @@ final class ScenarioRunner {
     }
 
     /// Presses are checked at the point they use, immediately before the button goes down.
-    private func perform(_ step: Step) throws -> String {
+    private func perform(_ step: Step, index: Int) throws -> String {
         switch step.action {
         case "move":
             Input.move(to: point(step))
@@ -313,12 +397,33 @@ final class ScenarioRunner {
             Input.press(key)
             return name
         case "shell":
+            // The command was validated before the scenario started. It runs to completion here,
+            // so later steps follow its effect, and any failure stops the scenario.
             guard let command = step.command else { return "no command" }
+            let name = String(format: "step %d (shell at %.2f s)", index, step.at)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", command]
-            try? process.run()
-            return command
+            let exited = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in exited.signal() }
+            do {
+                try process.run()
+            } catch {
+                throw StepFailed(reason: "\(name) could not start: \(error.localizedDescription): \(command)")
+            }
+            if exited.wait(timeout: .now() + Self.shellTimeout) == .timedOut {
+                process.terminate()
+                _ = exited.wait(timeout: .now() + 1)
+                throw StepFailed(reason: "\(name) did not finish within \(Int(Self.shellTimeout)) s: \(command)")
+            }
+            switch (process.terminationReason, process.terminationStatus) {
+            case (.exit, 0):
+                return command
+            case (.exit, let status):
+                throw StepFailed(reason: "\(name) exited with status \(status): \(command)")
+            case (_, let signal):
+                throw StepFailed(reason: "\(name) was killed by signal \(signal): \(command)")
+            }
         case "notify":
             Notify.post(step.command ?? "", object: step.note, pid: step.pid)
             return "\(step.command ?? "") \(step.note ?? "")" + (step.pid.map { " pid=\($0)" } ?? "")

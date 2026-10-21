@@ -60,6 +60,8 @@ final class DebugInterface: NSObject {
     private(set) var eventCounts: [String: Int] = [:]
     var simulatePower: ((PowerSnapshot) -> Void)?
     var sendMedia: ((MediaCommand) -> Void)?
+    /// The pid of the media helper whose report the Now Playing activity shows.
+    var mediaHelper: (() -> pid_t?)?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -178,7 +180,8 @@ final class DebugInterface: NSObject {
             json["origin"] = origin.rawValue
         }
         if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
-            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying]
+            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying,
+                                  "reportedByHelper": mediaHelper?().map { Int($0) as Any } ?? NSNull()]
         }
         let url = Self.stateURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
