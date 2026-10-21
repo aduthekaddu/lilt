@@ -41,6 +41,7 @@ public enum Drives {
     /// A removable or external volume the user would see in the Finder. Not the boot volume, not
     /// network shares, and not what the system mounts for itself: hidden disk images (simulator
     /// runtimes, cryptexes, installers' payloads), Time Machine snapshots and anything outside /Volumes.
+    /// Disk images the user opens (an installer from Downloads) do count: ejecting one from the island saves a trip to the Finder.
     public static func counts(_ volume: VolumeFacts) -> Bool {
         guard !volume.isRootFileSystem, volume.isLocal, volume.isBrowsable else { return false }
         guard volume.isInternal != true, volume.isRemovable || volume.isEjectable else { return false }
@@ -95,5 +96,36 @@ public enum Drives {
         let totalText = formatter.string(fromByteCount: total)
         guard let available = volume.availableBytes, available >= 0 else { return totalText }
         return "\(formatter.string(fromByteCount: min(available, total))) free of \(totalText)"
+    }
+}
+
+/// Orders a mount's slow facts read against the notifications around it. Each mount gets a new
+/// generation; an unmount, or the source stopping, retires it, so facts that arrive late for a
+/// volume already gone (or mounted again since) are dropped instead of bringing back its Eject.
+public struct DriveMounts: Equatable, Sendable {
+    private var live: [String: UInt64] = [:]
+    private var counter: UInt64 = 0
+
+    public init() {}
+
+    /// A volume mounted at `path`; its facts read carries the returned generation.
+    public mutating func mounted(_ path: String) -> UInt64 {
+        counter &+= 1
+        live[path] = counter
+        return counter
+    }
+
+    public mutating func unmounted(_ path: String) {
+        live[path] = nil
+    }
+
+    public mutating func reset() {
+        live.removeAll()
+    }
+
+    /// Whether facts read for the mount `generation` at `path` may still show it: that mount is the
+    /// latest at the path, not unmounted since, and the volume was still mounted when they were read.
+    public func accepts(_ path: String, generation: UInt64, stillMounted: Bool) -> Bool {
+        stillMounted && live[path] == generation
     }
 }

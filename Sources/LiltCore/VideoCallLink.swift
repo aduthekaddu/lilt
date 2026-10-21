@@ -40,18 +40,21 @@ public struct VideoCallLink: Equatable, Sendable {
     /// support, a calendar) do not count; only paths that join a meeting do.
     public static func link(for text: String) -> VideoCallLink? {
         var text = text
-        if !text.contains("://") { text = "https://" + text }
+        if text.range(of: #"^[a-z][a-z0-9+.\-]*:/"#, options: [.regularExpression, .caseInsensitive]) == nil {
+            text = "https://" + text
+        }
         guard let components = URLComponents(string: text), let url = components.url,
               let scheme = components.scheme?.lowercased() else { return nil }
+        let path = components.path.lowercased()
         switch scheme {
         case "zoommtg", "zoomus": return VideoCallLink(provider: .zoom, url: url)
-        case "msteams": return VideoCallLink(provider: .teams, url: url)
+        // The app's scheme also opens chats, channels and files; only a meeting joins a call.
+        case "msteams": return isTeamsMeeting(path) ? VideoCallLink(provider: .teams, url: url) : nil
         case "facetime", "facetime-audio": return VideoCallLink(provider: .faceTime, url: url)
         case "http", "https": break
         default: return nil
         }
         guard let host = components.host?.lowercased() else { return nil }
-        let path = components.path.lowercased()
         func on(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
 
         if on("safelinks.protection.outlook.com"),
@@ -67,8 +70,7 @@ public struct VideoCallLink: Equatable, Sendable {
             return code || path.hasPrefix("/lookup/") ? VideoCallLink(provider: .googleMeet, url: url) : nil
         }
         if host == "teams.microsoft.com" || host == "teams.live.com" {
-            let joins = path.hasPrefix("/l/meetup-join/") || path.hasPrefix("/meet/")
-            return joins ? VideoCallLink(provider: .teams, url: url) : nil
+            return isTeamsMeeting(path) ? VideoCallLink(provider: .teams, url: url) : nil
         }
         if on("webex.com") {
             let joins = ["/meet/", "/join/", "/j.php", "/wbxmjs/"].contains(where: path.contains)
@@ -78,6 +80,12 @@ public struct VideoCallLink: Equatable, Sendable {
             return path.hasPrefix("/join") ? VideoCallLink(provider: .faceTime, url: url) : nil
         }
         return nil
+    }
+
+    /// A Teams meeting: the classic join path, or the shorter meeting-ID link Teams now sends
+    /// (`/meet/<id>`). Chats (`/l/chat/`), channels, teams and files are not calls.
+    private static func isTeamsMeeting(_ path: String) -> Bool {
+        path.hasPrefix("/l/meetup-join/") || path.hasPrefix("/meet/")
     }
 
     /// Everything in `text` that looks like a URL: anything with a scheme, and bare addresses on
@@ -91,7 +99,8 @@ public struct VideoCallLink: Equatable, Sendable {
 
     private static let pattern: NSRegularExpression = {
         let stop = #"[^\s<>"'()\[\]{}]"#
-        let schemed = #"[a-z][a-z0-9+.\-]*://"# + stop + "+"
+        // Teams writes its app links with one slash ("msteams:/l/meetup-join/…").
+        let schemed = #"(?:[a-z][a-z0-9+.\-]*://|msteams:/)"# + stop + "+"
         let bare = #"(?<![\w.@/\-])(?:[a-z0-9\-]+\.)*(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|facetime\.apple\.com)/"#
             + stop + "*"
         // The pattern is a constant; a failure here is a programming error caught by the tests.

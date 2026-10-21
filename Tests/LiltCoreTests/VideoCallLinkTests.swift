@@ -87,3 +87,38 @@ struct VideoCallLinkTests {
         #expect(VideoCallLink.find(in: [nil, nil]) == nil)
     }
 }
+
+@Suite("Teams links")
+struct TeamsLinkTests {
+    private let chat = "msteams://teams.microsoft.com/l/chat/0/0?users=alex@example.com"
+    private let meeting = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0"
+
+    @Test func chatsChannelsAndFilesAreNotCalls() {
+        for text in [
+            chat,
+            "msteams:/l/chat/0/0?users=alex@example.com",
+            "https://teams.microsoft.com/l/chat/0/0?users=alex@example.com",
+            "https://teams.microsoft.com/l/channel/19%3aabc%40thread.tacv2/General",
+            "https://teams.microsoft.com/l/team/19%3aabc%40thread.tacv2/conversations",
+            "https://teams.microsoft.com/l/file/ABC?tenantId=1",
+            "msteams://teams.microsoft.com/",
+        ] {
+            #expect(VideoCallLink.find(in: [text]) == nil, "\(text)")
+        }
+    }
+
+    @Test func aChatLinkBeforeAMeetingLinkIsPassedOver() {
+        let notes = "Questions? Chat with me: \(chat)\nJoin the meeting: \(meeting)"
+        let link = VideoCallLink.find(in: [notes])
+        #expect(link?.provider == .teams)
+        #expect(link?.url.absoluteString == meeting)
+        // Across fields too: a chat link in the event's URL does not hide the meeting in its notes.
+        #expect(VideoCallLink.find(in: [chat, "Room 2", notes])?.url.absoluteString == meeting)
+    }
+
+    @Test func meetingsInTheAppScheme() {
+        #expect(VideoCallLink.find(in: ["msteams:/l/meetup-join/19%3ameeting_abc%40thread.v2/0"])?.provider == .teams)
+        #expect(VideoCallLink.find(in: ["msteams://teams.microsoft.com/l/meetup-join/abc"])?.provider == .teams)
+        #expect(VideoCallLink.find(in: ["https://teams.microsoft.com/meet/2345678901?p=abc"])?.provider == .teams)
+    }
+}

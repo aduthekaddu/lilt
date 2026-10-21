@@ -3,9 +3,10 @@ import EventKit
 import LiltCore
 
 /// Upcoming calendar events, opt-in. It reads the calendar only while the user has it on and
-/// has granted access, and asks for access only when the user turns it on. It looks again when
-/// EventKit reports a change, after the Mac wakes or the clock changes, and otherwise only at the
-/// moments `UpcomingEvents` names (never sooner than a minute apart).
+/// has granted access, and asks for access only when the user turns it on. It reads at the moments
+/// `UpcomingEvents` names, and sooner when EventKit reports a change, the Mac wakes or the clock
+/// changes; `CalendarRefreshPlan` keeps reads a minute apart and never lets a change postpone one.
+/// A time-zone or locale change rebuilds the activities from the last read, without reading again.
 @MainActor
 final class CalendarSource: ActivitySource, ActionHandling {
     static let source = "calendar"
@@ -20,6 +21,9 @@ final class CalendarSource: ActivitySource, ActionHandling {
     private var store: EKEventStore?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var refreshWork: DispatchWorkItem?
+    private var plan = CalendarRefreshPlan()
+    /// What the last read found, kept to rebuild activities when the time zone or locale changes.
+    private var events: [CalendarEventFacts] = []
     private var shown: [ActivityID: UpcomingEvents.Phase] = [:]
     private var links: [ActivityID: URL] = [:]
     /// Events the user closed; they stay closed until they leave on their own.
@@ -38,6 +42,8 @@ final class CalendarSource: ActivitySource, ActionHandling {
         isRunning = false
         refreshWork?.cancel()
         refreshWork = nil
+        plan.reset()
+        events.removeAll()
         observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         for id in shown.keys { host?.end(id) }
@@ -105,28 +111,53 @@ final class CalendarSource: ActivitySource, ActionHandling {
         ]
         for (center, name) in changes {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleRefresh(after: 1) }
+                MainActor.assumeIsolated { self?.changeNoticed() }
             }
             observers.append((center, observer))
+        }
+        // Times in subtitles are written for the time zone and locale; rewrite them when either changes.
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.rebuild() }
+            }
+            observers.append((NotificationCenter.default, observer))
         }
         refresh()
     }
 
-    /// Coalesces bursts (a sync delivers many change notifications) into one look.
-    private func scheduleRefresh(after delay: TimeInterval) {
+    private func changeNoticed() {
+        guard isRunning, let date = plan.changeNoticed(at: Date()) else { return }
+        schedule(at: date)
+    }
+
+    private func schedule(at date: Date) {
         refreshWork?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
         refreshWork = work
         // Wall-clock time, so a refresh due during sleep runs at wake rather than later.
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay, execute: work)
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
     }
 
     private func refresh() {
         guard isRunning, let store else { return }
+        refreshWork = nil
         let now = Date()
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-UpcomingEvents.linger),
                                                  end: now.addingTimeInterval(UpcomingEvents.window), calendars: nil)
-        let events = store.events(matching: predicate).map(Self.facts)
+        events = store.events(matching: predicate).map(Self.facts)
+        publish(at: now)
+        schedule(at: plan.read(at: now, events: events))
+    }
+
+    private func rebuild() {
+        guard isRunning else { return }
+        // Foundation caches the system time zone until told it changed.
+        NSTimeZone.resetSystemTimeZone()
+        publish(at: Date())
+    }
+
+    /// Shows, updates and ends activities for the events of the last read.
+    private func publish(at now: Date) {
         var live: Set<ActivityID> = []
         for event in events {
             let id = UpcomingEvents.activityID(for: event)
@@ -145,7 +176,6 @@ final class CalendarSource: ActivitySource, ActionHandling {
         }
         links = links.filter { live.contains($0.key) }
         dismissed.formIntersection(live)
-        scheduleRefresh(after: UpcomingEvents.nextRefresh(in: events, after: now).timeIntervalSince(now))
     }
 
     private static func facts(_ event: EKEvent) -> CalendarEventFacts {

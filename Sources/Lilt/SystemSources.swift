@@ -359,6 +359,8 @@ final class DriveSource: ActivitySource, ActionHandling {
     private var observers: [NSObjectProtocol] = []
     /// Drives with an activity, by mount path.
     private var drives: [String: (volume: VolumeFacts, stage: Drives.Stage)] = [:]
+    /// Mounts whose facts are being read, so a late read for a volume already gone is dropped.
+    private var mounts = DriveMounts()
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -377,6 +379,7 @@ final class DriveSource: ActivitySource, ActionHandling {
     func stop() {
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
+        mounts.reset()
         for path in drives.keys { host?.end(Drives.activityID(for: path)) }
         drives.removeAll()
     }
@@ -411,21 +414,28 @@ final class DriveSource: ActivitySource, ActionHandling {
     }
 
     private func mounted(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        let generation = mounts.mounted(path)
         // Resource reads on a just-mounted disk can take a moment; keep them off the main thread.
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let facts = Self.facts(for: url)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(facts) } }
+            let stillMounted = Self.isMounted(path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.show(facts, at: path, generation: generation, stillMounted: stillMounted) }
+            }
         }
     }
 
-    private func show(_ volume: VolumeFacts?) {
-        guard let volume, !observers.isEmpty, Drives.counts(volume) else { return }
-        drives[volume.path] = (volume, .connected)
-        publish(volume.path, alert: true)
+    private func show(_ volume: VolumeFacts?, at path: String, generation: UInt64, stillMounted: Bool) {
+        guard mounts.accepts(path, generation: generation, stillMounted: stillMounted) else { return }
+        guard let volume, volume.path == path, Drives.counts(volume) else { return }
+        drives[path] = (volume, .connected)
+        publish(path, alert: true)
     }
 
     private func unmounted(_ url: URL) {
         let path = url.standardizedFileURL.path
+        mounts.unmounted(path)
         guard let drive = drives[path], Drives.endsOnUnmount(drive.stage) else { return }
         drives[path] = nil
         host?.end(Drives.activityID(for: path))
@@ -451,6 +461,11 @@ final class DriveSource: ActivitySource, ActionHandling {
         host?.upsert(Activity(id: Drives.activityID(for: path), source: Self.source, priority: .active,
                               content: .generic(Drives.content(for: drive.volume, stage: drive.stage)),
                               startedAt: now, expiresAt: now.addingTimeInterval(Drives.linger)), alert: alert)
+    }
+
+    nonisolated private static func isMounted(_ path: String) -> Bool {
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []
+        return volumes.contains { $0.standardizedFileURL.path == path }
     }
 
     nonisolated private static func facts(for url: URL) -> VolumeFacts? {

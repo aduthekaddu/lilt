@@ -84,3 +84,100 @@ struct UpcomingEventsTests {
         #expect(UpcomingEvents.nextRefresh(in: [far], after: now) == refresh)
     }
 }
+
+@Suite("Calendar refresh plan")
+struct CalendarRefreshPlanTests {
+    private let t0 = Date(timeIntervalSince1970: 3_000_000)
+
+    private func event(startingIn seconds: TimeInterval, from date: Date) -> CalendarEventFacts {
+        CalendarEventFacts(id: "e", title: "Standup", start: date.addingTimeInterval(seconds))
+    }
+
+    @Test func aBurstOfNotificationsReadsOnceAMinuteAfterTheLastRead() {
+        var plan = CalendarRefreshPlan()
+        _ = plan.read(at: t0, events: [])
+        let firstMove = plan.changeNoticed(at: t0.addingTimeInterval(2))
+        #expect(firstMove == t0.addingTimeInterval(60))
+        // Every later notification, under a second or two seconds apart, leaves that read alone.
+        for offset in stride(from: 2.5, through: 58, by: 0.5) {
+            #expect(plan.changeNoticed(at: t0.addingTimeInterval(offset)) == nil)
+        }
+        #expect(plan.next == t0.addingTimeInterval(60))
+    }
+
+    @Test func aNotificationNeverPostponesADueMoment() {
+        var plan = CalendarRefreshPlan()
+        // Read at t0; an event shows at its ten-minute mark, 120 s from now.
+        let due = plan.read(at: t0, events: [event(startingIn: 720, from: t0)])
+        #expect(due == t0.addingTimeInterval(120))
+        // A notification just before that moment leaves it where it is.
+        #expect(plan.changeNoticed(at: t0.addingTimeInterval(119.5)) == nil)
+        #expect(plan.next == due)
+        // A flood may bring the read forward, but never moves it past the due moment.
+        var flooded = CalendarRefreshPlan()
+        _ = flooded.read(at: t0, events: [event(startingIn: 720, from: t0)])
+        for offset in stride(from: 61.0, through: 119.9, by: 0.3) {
+            _ = flooded.changeNoticed(at: t0.addingTimeInterval(offset))
+            #expect(flooded.next.map { $0 <= due } == true)
+        }
+        #expect(flooded.next == t0.addingTimeInterval(62))
+    }
+
+    @Test func aNotificationBringsAFarReadForward() {
+        var plan = CalendarRefreshPlan()
+        let far = plan.read(at: t0, events: [])
+        #expect(far > t0.addingTimeInterval(3600))
+        // Shortly after the read: no sooner than a minute after it.
+        #expect(plan.changeNoticed(at: t0.addingTimeInterval(10)) == t0.addingTimeInterval(60))
+        // Long after the read: as soon as the burst settles.
+        var later = CalendarRefreshPlan()
+        _ = later.read(at: t0, events: [])
+        #expect(later.changeNoticed(at: t0.addingTimeInterval(600)) == t0.addingTimeInterval(600 + CalendarRefreshPlan.settleDelay))
+    }
+
+    @Test func beforeAnyReadANotificationOnlySettles() {
+        var plan = CalendarRefreshPlan()
+        #expect(plan.changeNoticed(at: t0) == t0.addingTimeInterval(CalendarRefreshPlan.settleDelay))
+        #expect(plan.changeNoticed(at: t0.addingTimeInterval(0.5)) == nil)
+    }
+
+    @Test func aClockSetBackDoesNotBlockReads() {
+        var plan = CalendarRefreshPlan()
+        _ = plan.read(at: t0, events: [])
+        let earlier = t0.addingTimeInterval(-3600)
+        #expect(plan.changeNoticed(at: earlier) == earlier.addingTimeInterval(60))
+    }
+
+    @Test func resetForgetsTheLastRead() {
+        var plan = CalendarRefreshPlan()
+        _ = plan.read(at: t0, events: [])
+        plan.reset()
+        #expect(plan.lastRead == nil)
+        #expect(plan.next == nil)
+        #expect(plan.changeNoticed(at: t0.addingTimeInterval(5)) == t0.addingTimeInterval(5 + CalendarRefreshPlan.settleDelay))
+    }
+}
+
+@Suite("Event times")
+struct EventTimeTests {
+    @Test func theStartTimeFollowsTheTimeZoneAndLocale() throws {
+        // 14:30 UTC.
+        let midnight: TimeInterval = 1_799_971_200 // 2027-01-15 00:00 UTC
+        let start = Date(timeIntervalSince1970: midnight + 52_200)
+        let event = CalendarEventFacts(id: "e", title: "Review", start: start)
+        func subtitle(_ zone: String, _ locale: String) throws -> String? {
+            let activity = UpcomingEvents.activity(for: event, phase: .upcoming, now: start.addingTimeInterval(-300),
+                                                   timeZone: try #require(TimeZone(identifier: zone)),
+                                                   locale: Locale(identifier: locale))
+            guard case .generic(let content)? = activity?.content else { return nil }
+            return content.subtitle
+        }
+        let utc = try subtitle("UTC", "en_GB")
+        let kolkata = try subtitle("Asia/Kolkata", "en_GB")
+        #expect(utc == "14:30")
+        #expect(kolkata == "20:00")
+        let us = try #require(try subtitle("America/New_York", "en_US"))
+        #expect(us.contains("9:30"))
+        #expect(us.contains("AM"))
+    }
+}

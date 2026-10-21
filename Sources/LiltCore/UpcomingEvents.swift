@@ -49,10 +49,16 @@ public enum UpcomingEvents {
 
     public static func activityID(for event: CalendarEventFacts) -> ActivityID { ActivityID("event:\(event.id)") }
 
-    /// The event's activity in `phase`; it removes itself five minutes after the start.
-    public static func activity(for event: CalendarEventFacts, phase: Phase, now: Date) -> Activity? {
+    /// The event's activity in `phase`; it removes itself five minutes after the start. The start
+    /// time in its subtitle is written for `timeZone` and `locale`, so the source rebuilds the
+    /// activity when either changes.
+    public static func activity(for event: CalendarEventFacts, phase: Phase, now: Date,
+                                timeZone: TimeZone = .current, locale: Locale = .current) -> Activity? {
         guard let start = event.start else { return nil }
-        let when = phase == .upcoming ? start.formatted(date: .omitted, time: .shortened) : "Now"
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = timeZone
+        style.locale = locale
+        let when = phase == .upcoming ? start.formatted(style) : "Now"
         let subtitle = [when, event.calendarTitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let content = GenericContent(title: title.isEmpty ? "Event" : title, subtitle: subtitle,
@@ -79,5 +85,44 @@ public enum UpcomingEvents {
         let horizon = now.addingTimeInterval(window - lead)
         let change = nextChange(in: events, after: now).map { min($0, horizon) } ?? horizon
         return max(change, now.addingTimeInterval(minimumRefreshInterval))
+    }
+}
+
+/// When the upcoming-events source reads the calendar next. A read schedules the next one at the
+/// next moment that matters (`UpcomingEvents.nextRefresh`). A change notification may bring that
+/// read forward, never push it back, so a stream of notifications cannot postpone an event's
+/// ten-minute mark; and no read follows another within a minute, however many notifications arrive.
+public struct CalendarRefreshPlan: Equatable, Sendable {
+    /// Notifications come in bursts (a sync sends many); the read waits this long to take them all.
+    public static let settleDelay: TimeInterval = 1
+
+    public private(set) var lastRead: Date?
+    /// The read already scheduled, if any.
+    public private(set) var next: Date?
+
+    public init() {}
+
+    /// The calendar was read at `now`; returns when to read it again.
+    public mutating func read(at now: Date, events: [CalendarEventFacts]) -> Date {
+        lastRead = now
+        let date = UpcomingEvents.nextRefresh(in: events, after: now)
+        next = date
+        return date
+    }
+
+    /// Something may have changed at `now` (the calendar, the clock, a wake). Returns the new time
+    /// of the next read if it moved, or nil if the read already scheduled stands.
+    public mutating func changeNoticed(at now: Date) -> Date? {
+        var earliest = now.addingTimeInterval(Self.settleDelay)
+        // A clock set backwards leaves the last read in the future; measure the minute from now instead.
+        if let lastRead { earliest = max(earliest, min(lastRead, now).addingTimeInterval(UpcomingEvents.minimumRefreshInterval)) }
+        guard next.map({ earliest < $0 }) ?? true else { return nil }
+        next = earliest
+        return earliest
+    }
+
+    public mutating func reset() {
+        lastRead = nil
+        next = nil
     }
 }

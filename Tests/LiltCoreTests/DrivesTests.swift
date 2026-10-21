@@ -106,3 +106,54 @@ struct AudioOutputTests {
         #expect(AudioOutputChange.content(deviceName: "AirPods", transport: .bluetooth).title == "Playing through AirPods")
     }
 }
+
+@Suite("Drive mount ordering")
+struct DriveMountsTests {
+    private let path = "/Volumes/USB"
+
+    @Test func factsForALiveMountShowIt() {
+        var mounts = DriveMounts()
+        let generation = mounts.mounted(path)
+        #expect(mounts.accepts(path, generation: generation, stillMounted: true))
+    }
+
+    @Test func factsArrivingAfterTheUnmountAreDropped() {
+        var mounts = DriveMounts()
+        let generation = mounts.mounted(path)
+        mounts.unmounted(path)
+        #expect(!mounts.accepts(path, generation: generation, stillMounted: true))
+    }
+
+    @Test func factsArrivingAfterStopAreDropped() {
+        var mounts = DriveMounts()
+        let generation = mounts.mounted(path)
+        mounts.reset()
+        #expect(!mounts.accepts(path, generation: generation, stillMounted: true))
+    }
+
+    @Test func aRemountRetiresTheEarlierRead() {
+        var mounts = DriveMounts()
+        let first = mounts.mounted(path)
+        mounts.unmounted(path)
+        let second = mounts.mounted(path)
+        #expect(first != second)
+        #expect(!mounts.accepts(path, generation: first, stillMounted: true))
+        #expect(mounts.accepts(path, generation: second, stillMounted: true))
+    }
+
+    @Test func aVolumeGoneWhenReadIsDroppedEvenBeforeItsUnmountArrives() {
+        var mounts = DriveMounts()
+        let generation = mounts.mounted(path)
+        #expect(!mounts.accepts(path, generation: generation, stillMounted: false))
+    }
+
+    @Test func otherDrivesAreUnaffected() {
+        var mounts = DriveMounts()
+        let usb = mounts.mounted(path)
+        let ssd = mounts.mounted("/Volumes/T7")
+        mounts.unmounted("/Volumes/T7")
+        #expect(mounts.accepts(path, generation: usb, stillMounted: true))
+        #expect(!mounts.accepts("/Volumes/T7", generation: ssd, stillMounted: true))
+        #expect(!mounts.accepts("/Volumes/T7", generation: usb, stillMounted: true))
+    }
+}
