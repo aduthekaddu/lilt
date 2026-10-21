@@ -60,6 +60,13 @@ extension IslandModel {
         return .dormant
     }
 
+    /// Whether a HUD sent now would be on screen: not while the island is open or hidden,
+    /// except for HUDs kept in fullscreen apps. Keys Lilt cannot answer visibly go to the system.
+    public var showsHUD: Bool {
+        if isSuppressed { return behavior.hudsInFullscreen && suppressions == [.fullscreen] }
+        return !isExpanded
+    }
+
     /// The pointer rests on the collapsed island: it should acknowledge the hover.
     public var isBreathing: Bool {
         pointer == .inside && !isExpanded && !isSuppressed

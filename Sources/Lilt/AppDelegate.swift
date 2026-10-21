@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
     private let volume = VolumeSource()
     private let brightness = BrightnessSource()
+    private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource()
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
@@ -23,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
-    private lazy var settings = SettingsWindowController(preferences: preferences)
+    private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         power.start()
         updateVisualizerMode()
+        wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
         window.host.contextMenu = makeIslandMenu()
@@ -98,6 +100,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragWatcher.start()
     }
 
+    /// The opt-in key tap. While it runs, volume and brightness keys change the levels here and
+    /// only Lilt's HUD appears; a key Lilt cannot answer visibly (island open or hidden, no
+    /// adjustable output, no built-in display) goes to the system as before.
+    private func wireHUDReplacement() {
+        let tap = hudReplacement.tap
+        tap.canTake = { [weak self] key in
+            guard let self, self.controller.model.showsHUD else { return false }
+            return key.isVolume ? self.volume.handles(key) : self.brightness.handles(key)
+        }
+        tap.apply = { [weak self] key, steps in
+            guard let self else { return }
+            if key.isVolume { self.volume.press(key, steps: steps) } else { self.brightness.press(key, steps: steps) }
+        }
+        hudReplacement.setWanted(preferences.replaceSystemHUD)
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Returning from System Settings activates Lilt (its settings window), so a new grant is seen here.
+    @objc private func applicationActivated() {
+        hudReplacement.refresh()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // A Compress copy still being written to another volume must not outlive the app.
         PartialArchiveLedger.shared.removeLive()
@@ -133,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
         if !preferences.shakeForTray { tray.hide() }
+        if preferences.replaceSystemHUD != hudReplacement.isWanted { hudReplacement.setWanted(preferences.replaceSystemHUD) }
     }
 
     @objc private func accessibilityChanged() {

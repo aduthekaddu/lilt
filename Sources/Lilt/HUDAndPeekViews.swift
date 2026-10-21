@@ -5,6 +5,8 @@ struct HUDView: View {
     let hud: HUDState
     let notch: NotchMetrics
     @Environment(\.islandMotion) private var motion
+    /// Signed stretch of the level bar, in points (see `HUDStretch`).
+    @LocalState private var reach: CGFloat = 0
 
     private var symbol: String {
         switch hud.kind {
@@ -27,11 +29,30 @@ struct HUDView: View {
                 .frame(width: 22, alignment: .leading)
         } trailing: {
             LevelBar(level: hud.isMuted ? 0 : hud.level)
-                .frame(width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
+                // The bar keeps its far end and reaches past the pressed one.
+                .frame(width: Self.barWidth + abs(reach), height: 5)
+                .offset(x: reach / 2)
+                .frame(width: Self.barWidth, height: 5)
                 .animation(motion.map { Animation.spring(response: $0.spring(.hud).response, dampingFraction: 0.86) } ?? .default, value: hud.level)
+        }
+        .onAppear { if let stretch = hud.stretch { stretchBar(stretch) } }
+        .onChange(of: hud.stretch) { _, stretch in
+            if let stretch { stretchBar(stretch) }
         }
         .accessibilityElement()
         .accessibilityLabel(Text("\(hud.kind.rawValue) \(Int((hud.level * 100).rounded())) percent"))
+    }
+
+    private static let barWidth = IslandLayout.hudWing - LiltStyle.wingPadding - 14
+
+    /// A press against the limit changed nothing: the bar stretches toward it and springs back.
+    private func stretchBar(_ stretch: HUDStretch) {
+        let back = (motion ?? MotionSystem()).stretchReturn
+        withAnimation(.easeOut(duration: HUDStretch.reach)) {
+            reach = stretch.offset
+        } completion: {
+            withAnimation(.spring(response: back.response, dampingFraction: back.dampingRatio)) { reach = 0 }
+        }
     }
 }
 

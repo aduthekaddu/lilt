@@ -9,14 +9,18 @@ import SwiftUI
 final class SettingsWindowController {
     private var window: NSWindow?
     private let preferences: Preferences
+    private let hudReplacement: SystemHUDReplacement
 
-    init(preferences: Preferences) {
+    init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
         self.preferences = preferences
+        self.hudReplacement = hudReplacement
     }
 
     func show() {
+        // A permission granted since the window last opened takes effect now.
+        hudReplacement.refresh()
         if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences))
+            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement))
             let window = NSWindow(contentViewController: hosting)
             window.title = "Lilt Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
@@ -34,10 +38,11 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
 
     var body: some View {
         TabView {
-            IslandSettings(preferences: preferences)
+            IslandSettings(preferences: preferences, hudReplacement: hudReplacement)
                 .tabItem { Label("Island", systemImage: "capsule.fill") }
             MotionSettings(preferences: preferences)
                 .tabItem { Label("Motion", systemImage: "wind") }
@@ -54,6 +59,7 @@ struct SettingsView: View {
 
 private struct IslandSettings: View {
     @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
 
     var body: some View {
         Form {
@@ -89,6 +95,18 @@ private struct IslandSettings: View {
                 Text("Lilt follows only drags of files, and only while the mouse button is held.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
+                if preferences.replaceSystemHUD {
+                    HUDReplacementStatus(replacement: hudReplacement)
+                }
+            } header: {
+                Text("Volume and brightness")
+            } footer: {
+                Text("Lilt answers the volume and brightness keys itself, so only its HUD appears. This needs the Accessibility permission; without it, the system's HUD appears beside Lilt's.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("Fullscreen apps") {
                 Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen)
                 Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen)
@@ -96,6 +114,31 @@ private struct IslandSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Where the replacement stands. Lilt never grants the permission itself; it only opens the pane.
+private struct HUDReplacementStatus: View {
+    let replacement: SystemHUDReplacement
+
+    var body: some View {
+        switch replacement.status {
+        case .needsAccessibility:
+            LabeledContent {
+                Button("Open Accessibility Settings") { replacement.openAccessibilitySettings() }
+            } label: {
+                Label("Needs Accessibility", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        case .unavailable:
+            Text("Lilt could not watch the keys, so the system's HUD still appears beside Lilt's.")
+                .foregroundStyle(.secondary)
+        case .active:
+            Label("On", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        case .off:
+            EmptyView()
+        }
     }
 }
 

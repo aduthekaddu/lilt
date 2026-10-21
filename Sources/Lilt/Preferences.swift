@@ -27,6 +27,7 @@ final class Preferences {
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
     var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
+    /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
     /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
@@ -49,7 +50,7 @@ final class Preferences {
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
             Key.hudsInFullscreen.rawValue: true,
-            Key.replaceSystemHUD.rawValue: true,
+            Key.replaceSystemHUD.rawValue: false,
             Key.showMenuBarIcon.rawValue: true,
             Key.visualizer.rawValue: "auto",
             Key.shakeForTray.rawValue: true,
