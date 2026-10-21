@@ -72,6 +72,8 @@ final class NowPlayingSource: ActivitySource {
                 timers.removeValue(forKey: deadline)?.work.cancel()
             case .launchHelper:
                 launch()
+            case .endArtworkHold:
+                artwork.endHold()
             }
         }
     }

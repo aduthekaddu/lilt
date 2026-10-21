@@ -41,6 +41,8 @@ public struct NowPlayingSession: Equatable, Sendable {
         case schedule(Deadline, at: Date)
         case cancel(Deadline)
         case launchHelper
+        /// Stop holding the previous cover while a new one loads (`ArtworkHold.endHold`).
+        case endArtworkHold
     }
 
     public static let staleAfter: TimeInterval = 5
@@ -66,6 +68,7 @@ public struct NowPlayingSession: Equatable, Sendable {
     /// never after the player reported nothing, since what follows may be another player.
     public func holdsPreviousArtwork(for content: NowPlayingContent) -> Bool {
         guard let current, !reportedEmpty else { return false }
+        // MediaRemote names nearly every player; two tracks naming none are taken as one player so a track change keeps its cover.
         return current.sourceBundleID == content.sourceBundleID
     }
 
@@ -102,6 +105,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             // Players report no item for a moment between tracks; only a lasting gap ends the activity.
             set(.stale, nil, &actions)
             if current != nil { reportedEmpty = true }
+            actions.append(.endArtworkHold)
             presence.receivedEmpty(at: now)
             set(.presence, presence.deadline, &actions)
 

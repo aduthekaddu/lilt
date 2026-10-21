@@ -55,32 +55,47 @@ public struct MorphAnchor: Hashable, Sendable {
     }
 }
 
-/// The activity and stage whose shared elements are on screen. Only anchors at the focus are
-/// matched-geometry sources, so each element has exactly one source even while the outgoing
-/// presentation fades out with its own anchors for the same element.
-public struct MorphFocus: Hashable, Sendable {
-    public let activity: ActivityID
-    public let stage: MorphStage
-
-    public init(activity: ActivityID, stage: MorphStage) {
-        self.activity = activity
-        self.stage = stage
+/// Which anchor each shared element follows. Exactly one anchor per element is the source: the
+/// one laid out by the last presentation actually rendered that has an anchor for it. While that
+/// presentation fades out, its anchor stays the source of an element with no counterpart, until the
+/// element's removal has finished.
+///
+/// It learns only from presentations that are rendered: the content view calls `rendered` as it
+/// lays a presentation out, in that update and its transaction. A presentation the model passed
+/// through between two frames is never laid out and never becomes a source, so a source is always
+/// an anchor that mounted, and a hand-over to the incoming presentation's anchor happens in the
+/// update that mounts it, on the transition's spring. An interruption hands the source back.
+public struct MorphSources: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        var stage: MorphStage
+        /// When the anchor's presentation left the screen; nil while it is on screen.
+        var leftAt: Date?
     }
-}
 
-extension MorphAnchor {
-    /// Whether this anchor is the source its element follows. Anchors of a presentation on its
-    /// way out (another stage or activity) are not; when an interruption reverses a transition,
-    /// the focus moves back and so does the source.
-    public func isSource(focus: MorphFocus?) -> Bool {
-        guard let focus else { return false }
-        return id.activity == focus.activity && stage == focus.stage
+    private(set) var entries: [MorphID: Entry] = [:]
+
+    public init() {}
+
+    /// `presentation` is being laid out. Anchors of presentations that stopped being rendered at
+    /// least `removal` ago are forgotten: their fade and their elements' removal have finished.
+    /// Rendering the same presentation again changes nothing.
+    public mutating func rendered(_ presentation: Presentation, at now: Date, removal: TimeInterval) {
+        entries = entries.filter { _, entry in entry.leftAt.map { now.timeIntervalSince($0) < removal } ?? true }
+        for id in entries.keys where entries[id]?.leftAt == nil { entries[id]?.leftAt = now }
+        for anchor in presentation.morphAnchors { entries[anchor.id] = Entry(stage: anchor.stage, leftAt: nil) }
+    }
+
+    public func isSource(_ anchor: MorphAnchor) -> Bool {
+        entries[anchor.id]?.stage == anchor.stage
     }
 }
 
 extension Presentation {
-    public var morphFocus: MorphFocus? {
-        morphSubject.map { MorphFocus(activity: $0.activity.id, stage: $0.stage) }
+    /// The anchors this presentation's views lay out for shared elements.
+    public var morphAnchors: Set<MorphAnchor> {
+        guard let subject = morphSubject else { return [] }
+        return Set(MorphRole.travelling(for: subject.activity.content.template)
+            .map { MorphAnchor(MorphID(activity: subject.activity.id, role: $0), stage: subject.stage) })
     }
 
     /// The activity whose shared elements are on screen, and in which stage.

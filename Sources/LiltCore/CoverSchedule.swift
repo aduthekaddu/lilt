@@ -55,3 +55,17 @@ public struct CoverSchedule: Equatable, Sendable {
         }
     }
 }
+
+/// The identity of `CoverArt`'s task. It includes the motion settings, so changing the preset or
+/// Reduce Motion while a change is queued restarts the task, and the restarted task starts that
+/// change with the settings current then. `CoverSchedule.step` depends only on the turn and the
+/// time, so a restart sleeps until the same moment and never skips or repeats a step.
+public struct CoverTaskKey: Equatable, Sendable {
+    public let turn: CoverTurn?
+    public let motion: MotionSystem
+
+    public init(turn: CoverTurn?, motion: MotionSystem) {
+        self.turn = turn
+        self.motion = motion
+    }
+}
