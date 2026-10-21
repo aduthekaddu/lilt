@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.shelf.add(urls) ?? false }
+        actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
             if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }

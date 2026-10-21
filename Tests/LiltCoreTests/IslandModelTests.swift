@@ -333,7 +333,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 22 {
+            switch rng.next() % 24 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -356,6 +356,7 @@ struct EventStormTests {
             case 15: event = .pointerRested
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
+            case 18: event = .menuTracking(rng.next() % 2 == 0)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -385,6 +386,7 @@ struct EventStormTests {
             if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
+            if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
             if model.isDragging {
                 #expect(model.expansion.page == .dropZone)
                 #expect(model.timers[.collapse] == nil)

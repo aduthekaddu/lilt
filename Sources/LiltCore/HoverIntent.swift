@@ -6,7 +6,8 @@ import Foundation
 /// over the island, with timestamps it supplies. A pointer rests once it has moved at least once
 /// since entering and has then stayed slower than `speedLimit` for `restDuration`. A fast
 /// movement restarts the clock. An island that grows under a still pointer reports an entry
-/// but no movement, so it never rests until the pointer moves.
+/// but no movement, so it never rests until the pointer moves. Movement after a pause of
+/// `idleGap` starts afresh: speed is measured from there, and a new rest can follow.
 ///
 /// Mouse-moved events stop when the pointer stops, so the host also calls `check(at:)` at
 /// `deadline`; that is how a pointer that stopped dead is seen to rest.
@@ -15,6 +16,8 @@ public struct HoverIntent: Equatable, Sendable {
     public static let speedLimit = 120.0
     /// Speed is path length over at least this long, so single jittery events don't read as fast.
     static let window: TimeInterval = 0.05
+    /// Without samples for this long, the next movement starts a new speed segment and a new rest.
+    public static let idleGap: TimeInterval = 0.25
 
     public var restDuration: TimeInterval
 
@@ -74,6 +77,15 @@ public struct HoverIntent: Equatable, Sendable {
         let step = ((x - previous.x) * (x - previous.x) + (y - previous.y) * (y - previous.y)).squareRoot()
         guard step > 0 else { return check(at: time) }
 
+        if time - previous.time > Self.idleGap {
+            // A long gap would make any jump read as slow, and a pointer that already rested
+            // would never arm again. Treat this as the start of a new movement.
+            segmentStart = sample
+            segmentLength = 0
+            restingSince = time
+            hasFired = false
+            return false
+        }
         segmentLength += step
         let elapsed = time - start.time
         if segmentLength > Self.speedLimit * max(elapsed, Self.window) {

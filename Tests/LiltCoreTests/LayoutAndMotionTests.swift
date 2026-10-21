@@ -145,3 +145,40 @@ struct ContentMathTests {
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
 }
+
+@Suite("Page buttons")
+struct PageButtonLayoutTests {
+    private let templates: [ActivityContent.Template?] = [nil] + ActivityContent.Template.allCases.map { $0 }
+
+    @Test func aWideNotchLeavesRoomForFewerButtons() {
+        let wide = NotchMetrics(width: 230, height: 32, hasNotch: true)
+        #expect(IslandLayout.pageButtonSlots(notch: wide) == 2)
+        #expect(IslandLayout.pageButtonSlots(notch: notch) == 4)
+        // Six pages on the wide notch: one button and the overflow menu.
+        let split = IslandLayout.pageButtonSplit(pageCount: 6, slots: IslandLayout.pageButtonSlots(notch: wide))
+        #expect(split.direct == 1 && split.overflow)
+    }
+
+    @Test(arguments: [150.0, 179, 200, 230, 260, 300])
+    func buttonsNeverReachTheNotch(notchWidth: Double) {
+        let metrics = NotchMetrics(width: notchWidth, height: 32, hasNotch: true)
+        for template in templates {
+            let width = IslandLayout.expandedSize(for: template, notch: metrics).width
+            for pages in 1...12 {
+                let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics)
+                let notchRight = (width + notchWidth) / 2
+                #expect(row.lowerBound >= notchRight + IslandLayout.pageButtonNotchClearance - 1e-9,
+                        "template \(String(describing: template)), \(pages) pages")
+            }
+        }
+    }
+
+    @Test func splitFoldsTheRestIntoTheLastSlot() {
+        #expect(IslandLayout.pageButtonSplit(pageCount: 1, slots: 5) == (0, false))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 5, slots: 5) == (5, false))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 6, slots: 5) == (4, true))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 3, slots: 1) == (0, true))
+        #expect(IslandLayout.pageButtonSplit(pageCount: 3, slots: 0) == (0, false))
+        #expect(IslandLayout.pageButtonSlots(notch: NotchMetrics(width: 179, height: 32, hasNotch: true)) <= IslandLayout.maximumPageButtons)
+    }
+}
