@@ -1,15 +1,18 @@
 #!/bin/sh
 # Drive the running Lilt through real pointer input and record what happened.
 # Needs a shell with the Accessibility (post event) and Screen Recording grants.
+# Stops at the first refused or failed scenario and exits non-zero (see failures.txt).
 # usage: scripts/drive-island.sh <out-dir> [scenario ...]
 #   default scenarios: hover-click-leave hover-jitter mouse-elsewhere click-path
 set -u
+[ $# -ge 1 ] || { echo "usage: scripts/drive-island.sh <out-dir> [scenario ...]" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 out=$1; shift
+[ $# -eq 0 ] && set -- hover-click-leave hover-jitter mouse-elsewhere click-path
 probe="$root/tools/probe/.build/release/lilt-probe"
 state_file="$HOME/Library/Caches/dev.lilt.Lilt/debug-state.json"
 mkdir -p "$out"
-rm -f "$out/.done"
+rm -f "$out/.done" "$out/failures.txt"
 
 state() {
     rm -f "$state_file"
@@ -27,30 +30,40 @@ relaunch() {
     sleep 1.5
 }
 
-scenarios=${*:-hover-click-leave hover-jitter mouse-elsewhere click-path}
+# Runs one scenario against Lilt; records a refusal or failure and returns its status.
+run() {
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner Lilt > "$out/$2.log" 2>&1
+    status=$?
+    [ "$status" -eq 0 ] || echo "$1: status $status: $(cat "$out/$2.log")" >> "$out/failures.txt"
+    return "$status"
+}
+
 state start
-for name in $scenarios; do
+for name in "$@"; do
     case $name in
         mouse-elsewhere)
             pid=$(pgrep -x Lilt)
             "$probe" rusage --pid "$pid" --seconds 30 --label lilt-mouse-elsewhere --csv "$out/mouse-elsewhere.rusage.csv" > "$out/mouse-elsewhere.rusage.txt" 2>&1 &
-            "$probe" scenario "$root/research/scenarios/mouse-elsewhere.json" --out "$out/mouse-elsewhere" --owner Lilt > "$out/mouse-elsewhere.log" 2>&1
+            run mouse-elsewhere mouse-elsewhere
             wait
             ;;
         click-path)
             defaults write dev.lilt.Lilt expandOnHover -bool false
             relaunch
             state click-path-start
-            "$probe" scenario "$root/research/scenarios/click-toggle.json" --out "$out/click-toggle" --owner Lilt > "$out/click-toggle.log" 2>&1
+            run click-toggle click-toggle
             state click-path-end
             defaults delete dev.lilt.Lilt expandOnHover 2>/dev/null
             relaunch
             ;;
         *)
-            "$probe" scenario "$root/research/scenarios/$name.json" --out "$out/$name" --owner Lilt > "$out/$name.log" 2>&1
+            run "$name" "$name"
             ;;
     esac
+    [ -s "$out/failures.txt" ] && break
     sleep 1
     state "after-$name"
 done
-echo "$scenarios" > "$out/.done"
+echo "$*" > "$out/.done"
+[ -s "$out/failures.txt" ] && exit 1
+exit 0

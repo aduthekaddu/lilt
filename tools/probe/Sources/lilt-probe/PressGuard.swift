@@ -1,42 +1,63 @@
+import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
-/// Checks made before the probe presses a mouse button, so a scenario never clicks or drags
-/// something it did not mean to: another app's window, or a window thumbnail in Mission Control.
+/// The app a press is meant for: a window-owner name (an app's display name) or a process id.
+enum Owner: CustomStringConvertible {
+    case name(String)
+    case pid(pid_t)
+
+    var description: String {
+        switch self {
+        case .name(let name): name
+        case .pid(let pid): "pid \(pid)"
+        }
+    }
+}
+
+/// Checks made at the moment the probe presses a mouse button, so a scenario does not click or
+/// drag something it did not mean to: another app's window, or a window thumbnail in Mission
+/// Control. The input target comes from the accessibility hit test, which follows the window
+/// server's routing: transparent, click-through pixels report the window underneath.
+///
+/// Limits: the check and the press are separate calls, so a window that appears in the few
+/// microseconds between them is not caught; `shell` steps run commands and are not checked.
 enum PressGuard {
-    /// Why the screen is not safe to press on at all, or nil when it is.
-    static func screenRefusal() -> String? {
+    enum ScreenState: Equatable {
+        case clear
+        case missionControlOpen
+        case unknown(String)
+    }
+
+    static func screenState() -> ScreenState {
         // Window names, which identify Mission Control, are only visible with Screen Recording.
-        guard CGPreflightScreenCaptureAccess() else { return "cannot check the screen without Screen Recording" }
-        let open = onScreenWindows().contains { ["Spaces Bar", "ExposeShieldWindow"].contains($0.name) }
-        return open ? "Mission Control is open" : nil
-    }
-
-    /// Why a press at `point` must not happen, or nil when the topmost window there belongs to `owner`.
-    static func refusal(at point: CGPoint, owner: String?) -> String? {
-        guard let owner else { return "a press needs an owner: pass --owner or set owner on the step" }
-        if let refusal = screenRefusal() { return refusal }
-        let hit = onScreenWindows().first { $0.alpha > 0 && $0.bounds.contains(point) }
-        guard let hit else { return "no window under \(point)" }
-        return hit.owner == owner ? nil : "the window under \(point) belongs to \(hit.owner), not \(owner)"
-    }
-
-    private struct Window {
-        var owner: String
-        var name: String
-        var alpha: Double
-        var bounds: CGRect
-    }
-
-    /// On-screen windows, front to back.
-    private static func onScreenWindows() -> [Window] {
+        guard CGPreflightScreenCaptureAccess() else { return .unknown("cannot check the screen without Screen Recording") }
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-        return list.map { info in
-            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
-            return Window(owner: info[kCGWindowOwnerName as String] as? String ?? "",
-                          name: info[kCGWindowName as String] as? String ?? "",
-                          alpha: info[kCGWindowAlpha as String] as? Double ?? 0,
-                          bounds: bounds)
+        let open = list.contains { ["Spaces Bar", "ExposeShieldWindow"].contains($0[kCGWindowName as String] as? String ?? "") }
+        return open ? .missionControlOpen : .clear
+    }
+
+    /// Why a press at `point` must not happen, or nil when it would reach `owner`.
+    static func refusal(at point: CGPoint, owner: Owner?) -> String? {
+        guard let owner else { return "a press needs an owner: pass --owner or --owner-pid, or set owner on the step" }
+        switch screenState() {
+        case .clear: break
+        case .missionControlOpen: return "Mission Control is open"
+        case .unknown(let reason): return reason
+        }
+        guard AXIsProcessTrusted() else { return "cannot find the input target without Accessibility" }
+        var element: AXUIElement?
+        let error = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element)
+        var pid: pid_t = 0
+        guard error == .success, let element, AXUIElementGetPid(element, &pid) == .success else {
+            return "no input target found at \(point)"
+        }
+        let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+        switch owner {
+        case .name(let expected) where name == expected: return nil
+        case .pid(let expected) where pid == expected: return nil
+        default: return "a press at \(point) would reach \(name), not \(owner)"
         }
     }
 }

@@ -13,8 +13,13 @@ struct Step: Codable {
     var dy: Int32?
     var command: String?
     var note: String?
-    /// The app whose window must be under the pointer for a press step to go ahead.
+    /// The app (its display name) a press step must reach.
     var owner: String?
+}
+
+/// A press the guard refused; the scenario stops there.
+struct PressRefused: Error {
+    let reason: String
 }
 
 struct Scenario: Codable {
@@ -29,16 +34,45 @@ final class ScenarioRunner {
     let scenario: Scenario
     let outDir: URL
     /// Owner for press steps that do not name one.
-    let defaultOwner: String?
-    /// Set when a guard stopped the scenario before a press.
+    let defaultOwner: Owner?
+    /// Set when the guard stopped the scenario before a press.
     private(set) var aborted: String?
     private var events: [String] = ["t,action,detail"]
-    private static let presses: Set<String> = ["click", "rightclick", "down", "drag"]
 
-    init(scenario: Scenario, outDir: URL, defaultOwner: String? = nil) {
+    init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
         self.scenario = scenario
         self.outDir = outDir
         self.defaultOwner = defaultOwner
+    }
+
+    /// What makes a scenario unsafe to start: an unknown action, a malformed drag path, a press
+    /// while the button is already down, or a button still down at the end. Checked before any
+    /// input, so a refused press never leaves the button held.
+    static func problems(in scenario: Scenario) -> [String] {
+        var problems: [String] = []
+        var buttonDown = false
+        for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
+            switch step.action {
+            case "click", "rightclick", "down", "drag":
+                if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
+                if step.action == "drag" {
+                    let path = step.path ?? []
+                    if path.count < 2 || path.contains(where: { $0.count != 2 || !$0.allSatisfy(\.isFinite) }) {
+                        problems.append("step \(i): a drag path needs two or more [x, y] points")
+                    }
+                }
+                if step.action == "down" || step.action == "drag" { buttonDown = true }
+            case "up":
+                buttonDown = false
+            case "move", "glide", "swipe", "key", "shell", "notify", "mark", "end":
+                break
+            default:
+                problems.append("step \(i): unknown action \(step.action)")
+            }
+            if step.action == "end" { break }
+        }
+        if buttonDown { problems.append("the scenario ends with the button down") }
+        return problems
     }
 
     func run() async throws {
@@ -53,13 +87,14 @@ final class ScenarioRunner {
         for step in scenario.steps.sorted(by: { $0.at < $1.at }) {
             Clock.sleep(until: start + step.at)
             let fired = Clock.now() - start
-            if Self.presses.contains(step.action),
-               let refusal = PressGuard.refusal(at: pressPoint(step), owner: step.owner ?? defaultOwner) {
-                events.append(String(format: "%.5f,abort,%@", fired, refusal.replacingOccurrences(of: ",", with: ";")))
-                aborted = refusal
+            let detail: String
+            do {
+                detail = try perform(step)
+            } catch let refused as PressRefused {
+                events.append(String(format: "%.5f,abort,%@", fired, refused.reason.replacingOccurrences(of: ",", with: ";")))
+                aborted = refused.reason
                 break
             }
-            let detail = perform(step)
             events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
             if step.action == "end" { break }
         }
@@ -82,13 +117,15 @@ final class ScenarioRunner {
         CGPoint(x: step.x ?? Input.cursor.x, y: step.y ?? Input.cursor.y)
     }
 
-    /// Where a press step puts the button down.
-    private func pressPoint(_ step: Step) -> CGPoint {
-        if step.action == "drag", let first = step.path?.first, first.count == 2 { return CGPoint(x: first[0], y: first[1]) }
-        return point(step)
+    /// Throws unless a press at `point`, made right now, would reach the step's owner.
+    private func check(_ point: CGPoint, _ step: Step) throws {
+        if let reason = PressGuard.refusal(at: point, owner: step.owner.map(Owner.name) ?? defaultOwner) {
+            throw PressRefused(reason: reason)
+        }
     }
 
-    private func perform(_ step: Step) -> String {
+    /// Presses are checked at the point they use, immediately before the button goes down.
+    private func perform(_ step: Step) throws -> String {
         switch step.action {
         case "move":
             Input.move(to: point(step))
@@ -96,23 +133,26 @@ final class ScenarioRunner {
         case "glide":
             Input.glide(to: point(step), duration: step.duration ?? 0.25)
             return "\(point(step)) over \(step.duration ?? 0.25)s"
-        case "click":
-            Input.click(at: point(step))
-            return "\(point(step))"
-        case "rightclick":
-            Input.click(at: point(step), right: true)
-            return "\(point(step))"
+        case "click", "rightclick":
+            let target = point(step)
+            try check(target, step)
+            Input.click(at: target, right: step.action == "rightclick")
+            return "\(target)"
         case "down":
-            Input.mouseDown(at: point(step))
-            return "\(point(step))"
+            let target = point(step)
+            try check(target, step)
+            Input.mouseDown(at: target)
+            return "\(target)"
         case "up":
             Input.mouseUp(at: point(step))
             return "\(point(step))"
         case "drag":
+            // The path was validated before the scenario started: two or more [x, y] points.
             let pts = (step.path ?? []).map { CGPoint(x: $0[0], y: $0[1]) }
             guard let first = pts.first else { return "empty path" }
             Input.move(to: first)
             usleep(30_000)
+            try check(first, step)
             Input.mouseDown(at: first)
             usleep(60_000)
             let segment = (step.duration ?? 0.6) / Double(max(1, pts.count - 1))
@@ -129,6 +169,7 @@ final class ScenarioRunner {
                 "illumination_up": .illuminationUp, "illumination_down": .illuminationDown,
             ]
             guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
+            if case .missionControlOpen = PressGuard.screenState() { throw PressRefused(reason: "Mission Control is open") }
             Input.press(key)
             return name
         case "shell":

@@ -7,6 +7,7 @@ import AppKit
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var entered = false
+    var exited = false
     let seconds: TimeInterval = Double(Fixture.argument("--seconds") ?? "") ?? 4
     let report = Fixture.argument("--report")
 
@@ -49,9 +50,16 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         entered = true
         note("entered")
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { self.window.toggleFullScreen(nil) }
+        // Quit even if leaving fullscreen never completes, so the fixture cannot linger.
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 4) {
+            guard !self.exited else { return }
+            self.note("exit timed out")
+            NSApp.terminate(nil)
+        }
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        exited = true
         note("exited")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
     }

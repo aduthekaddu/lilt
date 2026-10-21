@@ -2,17 +2,33 @@
 # Drive every v1 feature of the running Lilt through its real entry points and record
 # what happened. Needs a shell with the Accessibility (post event) and Screen Recording grants,
 # a fresh `make app`, `make probe`, `make testplayer`, and the LiltDebugInterface default on.
+# Writes status.txt ("ok" or what failed) and exits non-zero when any step failed.
 # usage: scripts/drive-features.sh <out-dir>
 set -u
+[ $# -eq 1 ] || { echo "usage: scripts/drive-features.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 out=$1
 probe="$root/tools/probe/.build/release/lilt-probe"
 lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 mkdir -p "$out"
-rm -f "$out/.done"
+rm -f "$out/.done" "$out/status.txt" "$out/failures.txt"
 
 state() { "$lilt" state > "$out/state-$1.json" 2>&1; }
 note() { echo "$(date +%H:%M:%S) $*" >> "$out/log.txt"; }
+fail() { note "$*"; echo "$*" >> "$out/failures.txt"; }
+
+volume_before=$(osascript -e 'output volume of (get volume settings)')
+
+# Leaves the machine as the drive found it, then records the outcome.
+finish() {
+    "$probe" notify dev.lilt.testplayer.command quit
+    "$lilt" activity end fs > /dev/null 2>&1
+    osascript -e "set volume output volume $volume_before"
+    if [ -s "$out/failures.txt" ]; then cp "$out/failures.txt" "$out/status.txt"; else echo ok > "$out/status.txt"; fi
+    touch "$out/.done"
+    [ -s "$out/failures.txt" ] && exit 1
+    exit 0
+}
 
 # Runs a scenario against Lilt. A press the probe refuses (Mission Control open, or another
 # app's window under the pointer) stops the whole drive, since later steps would be unsafe too.
@@ -20,16 +36,11 @@ scenario() {
     "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner Lilt > "$out/$2.log" 2>&1
     status=$?
     [ "$status" -eq 0 ] && return 0
-    note "scenario $1 stopped (status $status): $(cat "$out/$2.log")"
-    touch "$out/.done"
-    exit 3
+    fail "scenario $1 stopped (status $status): $(cat "$out/$2.log")"
+    finish
 }
 
-if ! "$probe" guard > "$out/guard.txt"; then
-    note "not starting: $(cat "$out/guard.txt")"
-    touch "$out/.done"
-    exit 3
-fi
+"$probe" guard > "$out/guard.txt" || { fail "not starting: $(cat "$out/guard.txt")"; finish; }
 
 relaunch() {
     pid=$(pgrep -x Lilt)
@@ -39,7 +50,6 @@ relaunch() {
     sleep 3
 }
 
-volume_before=$(osascript -e 'output volume of (get volume settings)')
 "$probe" notify dev.lilt.testplayer.command quit
 relaunch
 state 00-start
@@ -74,32 +84,34 @@ osascript -e "set volume output volume $volume_before"
 state 05-after-features
 
 # 5. Fullscreen: a fixture app goes fullscreen for four seconds. Sample once it reports that
-# it really is fullscreen; if it never gets there, say so instead of blaming Lilt.
+# it is fullscreen, and keep the sample only if it had not left fullscreen by then.
 "$lilt" activity start fs --title "Fullscreen check" --symbol rectangle.inset.filled --quiet
-rm -f "$out/fullscreen-fixture.txt"
-open "$root/build/LiltFullscreenFixture.app" --args --seconds 4 --report "$out/fullscreen-fixture.txt"
+report="$out/fullscreen-fixture.txt"
+rm -f "$report"
+open "$root/build/LiltFullscreenFixture.app" --args --seconds 4 --report "$report"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    grep -q -e entered -e "gave up" "$out/fullscreen-fixture.txt" 2>/dev/null && break
+    grep -q -e entered -e "gave up" "$report" 2>/dev/null && break
     sleep 0.3
 done
-if grep -q entered "$out/fullscreen-fixture.txt" 2>/dev/null; then
+if grep -q entered "$report" 2>/dev/null; then
     sleep 1
     state 06-during-fullscreen
+    grep -q exited "$report" && fail "fullscreen: the fixture left fullscreen before the sample"
 else
-    note "fullscreen: the fixture never went fullscreen; state 06 is INCONCLUSIVE"
+    fail "fullscreen: the fixture never went fullscreen ($(cat "$report" 2>/dev/null))"
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
     pgrep -f LiltFullscreenFixture.app/Contents/MacOS/fixture > /dev/null || break
     sleep 0.3
 done
+pgrep -f LiltFullscreenFixture.app/Contents/MacOS/fixture > /dev/null && fail "fullscreen: the fixture did not quit"
 sleep 1
 state 07-after-fullscreen
 "$lilt" activity end fs
 
-# 6. Shelf: drag a real file from a fixture window onto the notch, then clear the shelf.
-"$root/scripts/drive-shelf.sh" "$out/shelf"
+# 6. Shelf: drag a real file from a fixture window onto the notch.
+"$root/scripts/drive-shelf.sh" "$out/shelf" || fail "shelf: $(cat "$out/shelf/status.txt" 2>/dev/null)"
 state 08-after-shelf
-"$probe" notify dev.lilt.debug state
 
 # 7. Helper resilience: kill the media bridge and send it commands.
 open -g "$root/build/LiltTestPlayer.app" --args --silent
@@ -115,4 +127,4 @@ defaults delete dev.lilt.Lilt shelfPaths 2>/dev/null
 relaunch
 state 09-end
 echo "volume before=$volume_before after=$(osascript -e 'output volume of (get volume settings)')" > "$out/volume.txt"
-touch "$out/.done"
+finish

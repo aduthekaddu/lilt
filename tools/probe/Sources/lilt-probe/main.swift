@@ -8,17 +8,19 @@ func usage() -> Never {
 
       lilt-probe perms
       lilt-probe windows [--owner <substring>] [--json <file>]
-      lilt-probe scenario <scenario.json> --out <dir> [--owner <app>]
+      lilt-probe scenario <scenario.json> --out <dir> [--owner <app name> | --owner-pid <pid>]
       lilt-probe guard
       lilt-probe geometry
       lilt-probe notify <name> [object]
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
-    A press (click, rightclick, down, drag) goes ahead only when the topmost window under it
-    belongs to its owner (the step's "owner", else --owner) and Mission Control is closed;
-    otherwise the scenario stops there and the command exits with status 3.
-    `guard` exits with status 3 when Mission Control is open.
+    A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
+    accessibility hit test puts it in its owner's window (the step's "owner", else --owner or
+    --owner-pid) and Mission Control is closed. Otherwise the scenario stops there and the
+    command exits with status 3. A malformed scenario exits with status 2 before any input.
+    Shell steps are not checked and must not post input.
+    `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
     """)
     exit(2)
 }
@@ -80,7 +82,18 @@ case "scenario":
     guard args.count >= 2, let out = value(after: "--out", in: args) else { usage() }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let scenario = try JSONDecoder().decode(Scenario.self, from: data)
-    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: value(after: "--owner", in: args))
+    let problems = ScenarioRunner.problems(in: scenario)
+    guard problems.isEmpty else {
+        FileHandle.standardError.write("scenario \(scenario.name) not started:\n\(problems.joined(separator: "\n"))\n".data(using: .utf8)!)
+        exit(2)
+    }
+    var owner: Owner?
+    if let name = value(after: "--owner", in: args) { owner = .name(name) }
+    if let text = value(after: "--owner-pid", in: args) {
+        guard let pid = pid_t(text) else { usage() }
+        owner = .pid(pid)
+    }
+    let runner = ScenarioRunner(scenario: scenario, outDir: URL(fileURLWithPath: out), defaultOwner: owner)
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
     Task {
@@ -97,11 +110,16 @@ case "scenario":
     }
     print("scenario \(scenario.name) written to \(out)")
 case "guard":
-    if let refusal = PressGuard.screenRefusal() {
-        print(refusal)
+    switch PressGuard.screenState() {
+    case .clear:
+        print("ok")
+    case .missionControlOpen:
+        print("Mission Control is open")
         exit(3)
+    case .unknown(let reason):
+        print(reason)
+        exit(4)
     }
-    print("ok")
 default:
     usage()
 }
