@@ -238,13 +238,34 @@ public struct HUDStretch: Equatable, Sendable {
 
 /// When an observed brightness change may show the HUD. DisplayServices reports every change,
 /// including automatic ones (ambient light, dimming before sleep, the ramp back after unlock),
-/// so only a change within a second of user input counts as the user's. The input age is
-/// sampled when DisplayServices reports the change, not when the main thread gets to it, so a
-/// delay on the way cannot cost a real press its HUD.
-public enum ObservedBrightness {
+/// so only a change within a second of a media key counts as the user's. Both ages are sampled
+/// when DisplayServices reports the change, not when the main thread gets to it, so a delay on
+/// the way cannot cost a real press its HUD.
+///
+/// Brightness keys arrive as system-defined events (type 14), so the age of the last one is the
+/// precise signal: typing or moving the mouse does not refresh it. Whether the window server
+/// tracks that type for `CGEventSourceSecondsSinceLastEventType` is not documented, and an
+/// untracked type reads as a huge age even right after a key. So the rule trusts the media key
+/// age only once it has seen it fresh (which a real key press proves); until then it falls
+/// back to the age of any input, which a real key also refreshes. Either way a real brightness
+/// key always shows the HUD; once tracking is proven, unrelated input no longer does.
+public struct ObservedBrightness: Equatable, Sendable {
     public static let inputWindow: TimeInterval = 1
 
-    public static func showsHUD(inputAgeAtChange age: TimeInterval) -> Bool {
+    /// The media key age has been seen within the window at least once.
+    public private(set) var mediaKeysTracked = false
+
+    public init() {}
+
+    public mutating func showsHUD(mediaKeyAge: TimeInterval, inputAge: TimeInterval) -> Bool {
+        if Self.isRecent(mediaKeyAge) {
+            mediaKeysTracked = true
+            return true
+        }
+        return mediaKeysTracked ? false : Self.isRecent(inputAge)
+    }
+
+    static func isRecent(_ age: TimeInterval) -> Bool {
         age >= 0 && age <= inputWindow
     }
 }

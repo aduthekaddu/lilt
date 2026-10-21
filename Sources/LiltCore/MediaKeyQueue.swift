@@ -193,6 +193,15 @@ public struct ChannelReading: Equatable, Sendable {
     }
 }
 
+/// An output's mute as read before a press.
+public enum MuteReading: Equatable, Sendable {
+    /// The output has no mute control.
+    case unsupported
+    /// It has one, but reading it failed.
+    case unreadable
+    case known(Bool)
+}
+
 /// What a key press writes and what the HUD then shows. Nil when Lilt cannot apply it, so the
 /// key goes to the system.
 public struct KeyPlan: Equatable, Sendable {
@@ -209,17 +218,23 @@ public struct KeyPlan: Equatable, Sendable {
     }
 
     /// `readings`: the master alone, or every settable channel (all of them, or none if any
-    /// could not be read). `muted` is nil when the mute cannot be read.
-    public static func volume(_ key: MediaKey, readings: [ChannelReading], muted: Bool?, muteSettable: Bool,
+    /// could not be read). A mute that exists but cannot be read is never guessed at: the press
+    /// goes to the system, since an output that is in fact muted must unmute (or toggle) as macOS would.
+    public static func volume(_ key: MediaKey, readings: [ChannelReading], mute: MuteReading, muteSettable: Bool,
                               steps: Int) -> KeyPlan? {
+        let wasMuted: Bool
+        switch mute {
+        case .unreadable: return nil
+        case .unsupported: wasMuted = false
+        case .known(let muted): wasMuted = muted
+        }
         let shown = readings.map(\.level).max() ?? 0
         if key == .mute {
             // Mute needs no volume control, only a mute that can be read and set.
-            guard let muted, muteSettable else { return nil }
-            return KeyPlan(writes: [LevelWrite(.mute, from: muted ? 1 : 0, to: muted ? 0 : 1)], level: shown, isMuted: !muted)
+            guard case .known = mute, muteSettable else { return nil }
+            return KeyPlan(writes: [LevelWrite(.mute, from: wasMuted ? 1 : 0, to: wasMuted ? 0 : 1)], level: shown, isMuted: !wasMuted)
         }
         guard key.isVolume, !readings.isEmpty else { return nil }
-        let wasMuted = muted ?? false
         let unmutes = wasMuted && muteSettable
         let change = LevelChange.press(key, levels: readings.map(\.level), isMuted: wasMuted, steps: steps)
         var writes = zip(readings, change.levels).compactMap { reading, level in

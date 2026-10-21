@@ -392,6 +392,8 @@ enum DisplayBrightness {
 
 /// `kCGAnyInputEventType`, which Swift does not import.
 private let anyInputEventType = CGEventType(rawValue: ~0)!
+/// `NSEvent.EventType.systemDefined` (14), the type brightness and volume keys arrive as.
+private let systemDefinedEventType = CGEventType(rawValue: 14)!
 
 /// Shows the brightness HUD when the user changes the built-in display's brightness, through
 /// DisplayServices' change notifications. If the private symbols are missing it does nothing.
@@ -418,10 +420,15 @@ final class BrightnessSource: ActivitySource {
         registered = register(display, observer, { _, observer, _, _, userInfo in
             guard let observer else { return }
             // Sampled here, not on the main thread: a delay on the way must not age a real press.
+            // The media key age is the precise signal, the any-input age its fallback (see
+            // `ObservedBrightness` for why both).
+            let mediaKeyAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: systemDefinedEventType)
             let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
             let value = (userInfo as NSDictionary?)?["value"] as? Float
             let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { source.changed(value, inputAge: inputAge) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { source.changed(value, mediaKeyAge: mediaKeyAge, inputAge: inputAge) }
+            }
         }) == 0
     }
 
@@ -438,13 +445,15 @@ final class BrightnessSource: ActivitySource {
         onAvailabilityChange?(available)
     }
 
-    private func changed(_ value: Float?, inputAge: TimeInterval) {
+    private var recency = ObservedBrightness()
+
+    private func changed(_ value: Float?, mediaKeyAge: TimeInterval, inputAge: TimeInterval) {
         guard let value else { return }
         defer { lastValue = value }
         if let lastValue, abs(lastValue - value) < 0.001 { return }
         // Automatic changes (ambient light, dimming before sleep, the ramp after unlock) come
-        // with no input; only a change right after input is the user's.
-        guard ObservedBrightness.showsHUD(inputAgeAtChange: inputAge) else { return }
+        // with no key press; only a change right after one is the user's.
+        guard recency.showsHUD(mediaKeyAge: mediaKeyAge, inputAge: inputAge) else { return }
         host?.hud(HUDState(kind: .brightness, level: Double(value)))
     }
 }
@@ -466,7 +475,9 @@ final class LevelKeys: @unchecked Sendable {
         let elements = device.volumeElements()
         let readings = elements.compactMap { element in device.scalar(element).map { ChannelReading(element: element, level: Double($0)) } }
         let complete = readings.count == elements.count ? readings : []
-        guard let plan = KeyPlan.volume(key, readings: key == .mute ? readings : complete, muted: device.mute(),
+        let mute: MuteReading = !device.has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain) ? .unsupported
+            : device.mute().map(MuteReading.known) ?? .unreadable
+        guard let plan = KeyPlan.volume(key, readings: key == .mute ? readings : complete, mute: mute,
                                         muteSettable: device.isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
                                         steps: steps),
               AllOrNothing.perform(plan.writes, write: { control, value in

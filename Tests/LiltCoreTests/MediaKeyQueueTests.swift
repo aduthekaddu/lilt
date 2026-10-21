@@ -194,39 +194,51 @@ struct MediaKeyQueueTests {
     // MARK: Plans
 
     @Test func muteNeedsOnlyAMute() {
-        let plan = KeyPlan.volume(.mute, readings: [], muted: false, muteSettable: true, steps: 16)
+        let plan = KeyPlan.volume(.mute, readings: [], mute: .known(false), muteSettable: true, steps: 16)
         #expect(plan == KeyPlan(writes: [LevelWrite(.mute, from: 0, to: 1)], level: 0, isMuted: true))
-        #expect(KeyPlan.volume(.mute, readings: [], muted: nil, muteSettable: true, steps: 16) == nil)
-        #expect(KeyPlan.volume(.mute, readings: [], muted: true, muteSettable: false, steps: 16) == nil)
+        #expect(KeyPlan.volume(.mute, readings: [], mute: .unreadable, muteSettable: true, steps: 16) == nil)
+        #expect(KeyPlan.volume(.mute, readings: [], mute: .known(true), muteSettable: false, steps: 16) == nil)
+    }
+
+    @Test func anUnreadableMuteIsNeverGuessed() {
+        let master = [ChannelReading(element: 0, level: 0.5)]
+        // The output may be muted: stepping without unmuting, or toggling blind, would differ from macOS.
+        for key in [MediaKey.soundUp, .soundDown, .mute] {
+            #expect(KeyPlan.volume(key, readings: master, mute: .unreadable, muteSettable: true, steps: 16) == nil)
+        }
+        // An output with no mute at all steps as unmuted.
+        #expect(KeyPlan.volume(.soundUp, readings: master, mute: .unsupported, muteSettable: false, steps: 16)
+            == KeyPlan(writes: [LevelWrite(.volume(element: 0), from: 0.5, to: 0.5625)], level: 0.5625))
+        #expect(KeyPlan.volume(.mute, readings: master, mute: .unsupported, muteSettable: false, steps: 16) == nil)
     }
 
     @Test func steppingMutedUnmutesInTheSamePlan() {
         let master = [ChannelReading(element: 0, level: 0.5)]
-        let plan = KeyPlan.volume(.soundUp, readings: master, muted: true, muteSettable: true, steps: 16)
+        let plan = KeyPlan.volume(.soundUp, readings: master, mute: .known(true), muteSettable: true, steps: 16)
         #expect(plan == KeyPlan(writes: [LevelWrite(.volume(element: 0), from: 0.5, to: 0.5625), LevelWrite(.mute, from: 1, to: 0)],
                                 level: 0.5625, isMuted: false))
     }
 
     @Test func channelPlansKeepBalance() {
         let stereo = [ChannelReading(element: 1, level: 0.25), ChannelReading(element: 2, level: 0.75)]
-        let plan = KeyPlan.volume(.soundUp, readings: stereo, muted: false, muteSettable: true, steps: 16)
+        let plan = KeyPlan.volume(.soundUp, readings: stereo, mute: .known(false), muteSettable: true, steps: 16)
         #expect(plan?.writes == [LevelWrite(.volume(element: 1), from: 0.25, to: 0.3125), LevelWrite(.volume(element: 2), from: 0.75, to: 0.8125)])
         #expect(plan?.level == 0.8125)
     }
 
     @Test func unusablePlansGoToTheSystem() {
         // No readable, settable volume.
-        #expect(KeyPlan.volume(.soundUp, readings: [], muted: false, muteSettable: true, steps: 16) == nil)
+        #expect(KeyPlan.volume(.soundUp, readings: [], mute: .known(false), muteSettable: true, steps: 16) == nil)
         // Muted at the limit with a mute Lilt cannot clear: nothing to do, no stretch.
         let full = [ChannelReading(element: 0, level: 1)]
-        #expect(KeyPlan.volume(.soundUp, readings: full, muted: true, muteSettable: false, steps: 16) == nil)
+        #expect(KeyPlan.volume(.soundUp, readings: full, mute: .known(true), muteSettable: false, steps: 16) == nil)
         #expect(KeyPlan.brightness(.brightnessUp, level: nil, steps: 16) == nil)
         #expect(KeyPlan.brightness(.soundUp, level: 0.5, steps: 16) == nil)
     }
 
     @Test func limitPlansStretchWithoutWrites() {
         let full = [ChannelReading(element: 0, level: 1)]
-        #expect(KeyPlan.volume(.soundUp, readings: full, muted: false, muteSettable: true, steps: 16)
+        #expect(KeyPlan.volume(.soundUp, readings: full, mute: .known(false), muteSettable: true, steps: 16)
             == KeyPlan(writes: [], level: 1, stretch: .up))
         #expect(KeyPlan.brightness(.brightnessDown, level: 0, steps: 16) == KeyPlan(writes: [], level: 0, stretch: .down))
         #expect(KeyPlan.brightness(.brightnessUp, level: 0.5, steps: 16)

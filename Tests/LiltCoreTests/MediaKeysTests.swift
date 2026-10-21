@@ -243,21 +243,52 @@ struct MediaKeysTests {
 
     // MARK: Observed brightness
 
-    @Test func observedBrightnessNeedsInput() {
-        #expect(ObservedBrightness.showsHUD(inputAgeAtChange: 0))
-        #expect(ObservedBrightness.showsHUD(inputAgeAtChange: 0.4))
-        #expect(ObservedBrightness.showsHUD(inputAgeAtChange: 1))
+    /// What the window server reports for a type it does not track.
+    private let untracked = 1e9
+
+    @Test func observedBrightnessNeedsAKey() {
+        var recency = ObservedBrightness()
+        let shown1 = recency.showsHUD(mediaKeyAge: 0.2, inputAge: 0.2)
+        #expect(shown1)
+        #expect(recency.mediaKeysTracked)
         // Auto-brightness, dimming before sleep and the ramp after unlock come with no input.
-        #expect(!ObservedBrightness.showsHUD(inputAgeAtChange: 1.2))
-        #expect(!ObservedBrightness.showsHUD(inputAgeAtChange: 300))
-        #expect(!ObservedBrightness.showsHUD(inputAgeAtChange: -1))
+        let shown2 = recency.showsHUD(mediaKeyAge: 300, inputAge: 300)
+        #expect(!shown2)
+        let shown3 = recency.showsHUD(mediaKeyAge: 1.2, inputAge: 1.2)
+        #expect(!shown3)
+        let shown4 = recency.showsHUD(mediaKeyAge: -1, inputAge: -1)
+        #expect(!shown4)
+        let shown5 = recency.showsHUD(mediaKeyAge: 1, inputAge: 1)
+        #expect(shown5)
+    }
+
+    @Test func unrelatedInputNoLongerCounts() {
+        var recency = ObservedBrightness()
+        _ = recency.showsHUD(mediaKeyAge: 0.1, inputAge: 0.1)
+        // Typing or moving the mouse while the ambient sensor changes brightness.
+        let shown6 = recency.showsHUD(mediaKeyAge: 40, inputAge: 0.05)
+        #expect(!shown6)
+    }
+
+    @Test func untrackedMediaKeysFallBackToAnyInput() {
+        var recency = ObservedBrightness()
+        // The window server never reports a fresh system-defined age: a real key still shows,
+        // through the any-input age, and an automatic change with no input still does not.
+        let shown7 = recency.showsHUD(mediaKeyAge: untracked, inputAge: 0.1)
+        #expect(shown7)
+        let shown8 = recency.showsHUD(mediaKeyAge: untracked, inputAge: 30)
+        #expect(!shown8)
+        #expect(!recency.mediaKeysTracked)
     }
 
     @Test func recencyComesFromTheSampledAge() {
         // A press 0.4 s before the change still counts after a 0.8 s wait for the main thread,
         // where an age read on arrival (1.2 s) would have dropped its HUD.
         let sampled = 0.4, delivery = 0.8
-        #expect(ObservedBrightness.showsHUD(inputAgeAtChange: sampled))
-        #expect(!ObservedBrightness.showsHUD(inputAgeAtChange: sampled + delivery))
+        var onTime = ObservedBrightness(), late = ObservedBrightness()
+        let shown9 = onTime.showsHUD(mediaKeyAge: sampled, inputAge: sampled)
+        #expect(shown9)
+        let shown10 = late.showsHUD(mediaKeyAge: sampled + delivery, inputAge: sampled + delivery)
+        #expect(!shown10)
     }
 }
