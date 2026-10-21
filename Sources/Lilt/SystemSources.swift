@@ -220,7 +220,9 @@ final class VolumeSource: ActivitySource {
 }
 
 /// Reports whether the frontmost app is fullscreen on the island's display. It re-checks only
-/// when the active Space or the frontmost app changes, so it costs nothing in between.
+/// when the active Space or the frontmost app changes, so it costs nothing in between. Native
+/// fullscreen always switches Space; a borderless window resized over the screen in place is
+/// noticed at the next app or Space change rather than polled for.
 @MainActor
 final class FullscreenWatcher {
     var onChange: ((Bool) -> Void)?
@@ -232,18 +234,30 @@ final class FullscreenWatcher {
         self.screenFrame = screenFrame
     }
 
+    private var pending: DispatchWorkItem?
+
     func start() {
+        guard observers.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                // Let the Space switch finish before looking at windows.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { MainActor.assumeIsolated { self?.evaluate() } }
+                MainActor.assumeIsolated { self?.scheduleEvaluation() }
             })
         }
         evaluate()
     }
 
+    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce.
+    private func scheduleEvaluation() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
     func stop() {
+        pending?.cancel()
+        pending = nil
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
         if isFullscreen {

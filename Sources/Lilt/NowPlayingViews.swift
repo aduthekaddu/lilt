@@ -91,7 +91,8 @@ struct Scrubber: View {
     }
 
     static func format(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded(.down))
+        guard seconds.isFinite else { return "--:--" }
+        let total = Int(min(max(0, seconds), 359_999).rounded(.down))
         return total >= 3600
             ? String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
             : String(format: "%d:%02d", total / 60, total % 60)

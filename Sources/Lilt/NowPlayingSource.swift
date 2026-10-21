@@ -16,6 +16,8 @@ final class NowPlayingSource: ActivitySource {
     private var current: NowPlayingContent?
     private var idleWork: DispatchWorkItem?
     private var restartDelay: TimeInterval = 1
+    private var launchedAt = Date()
+    private var staleWork: DispatchWorkItem?
     private var stopped = false
     /// How long a paused player keeps its spot before the island lets it go.
     var pausedLinger: TimeInterval = 20
@@ -87,6 +89,7 @@ final class NowPlayingSource: ActivitySource {
             try process.run()
             self.process = process
             input = stdin.fileHandleForWriting
+            launchedAt = Date()
         } catch {
             scheduleRestart()
         }
@@ -97,6 +100,19 @@ final class NowPlayingSource: ActivitySource {
         input = nil
         buffer.removeAll()
         guard !stopped else { return }
+        // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
+        if Date().timeIntervalSince(launchedAt) > 30 { restartDelay = 1 }
+        // If no restarted helper confirms the player within a few seconds, stop showing it.
+        staleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.current != nil else { return }
+                self.host?.end(Self.activityID)
+                self.current = nil
+            }
+        }
+        staleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
         scheduleRestart()
     }
 
@@ -124,8 +140,9 @@ final class NowPlayingSource: ActivitySource {
               let type = message["type"] as? String else { return }
         switch type {
         case "hello":
-            restartDelay = 1
+            break
         case "empty":
+            staleWork?.cancel()
             idleWork?.cancel()
             if current != nil { host?.end(Self.activityID) }
             current = nil
@@ -138,21 +155,30 @@ final class NowPlayingSource: ActivitySource {
 
     private func apply(_ message: [String: Any]) {
         guard let title = message["title"] as? String, !title.isEmpty else { return }
+        staleWork?.cancel()
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
         }
         let playing = message["playing"] as? Bool ?? false
+        // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
+        func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
+            guard let value = message[key] as? Double, value.isFinite, range.contains(value) else { return nil }
+            return value
+        }
+        let now = Date().timeIntervalSince1970
+        let duration = number("duration", in: 0.5...(7 * 86_400))
+        let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
         let content = NowPlayingContent(
-            title: title,
-            artist: message["artist"] as? String ?? "",
-            album: message["album"] as? String ?? "",
+            title: String(title.prefix(300)),
+            artist: String((message["artist"] as? String ?? "").prefix(300)),
+            album: String((message["album"] as? String ?? "").prefix(300)),
             sourceBundleID: message["bundle"] as? String,
             isPlaying: playing,
-            duration: message["duration"] as? Double,
-            elapsed: message["elapsed"] as? Double ?? 0,
-            elapsedAnchor: Date(timeIntervalSince1970: message["timestamp"] as? Double ?? Date().timeIntervalSince1970),
-            rate: message["rate"] as? Double ?? (playing ? 1 : 0),
+            duration: duration,
+            elapsed: elapsed,
+            elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
+            rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
             artworkID: message["artworkId"] as? String)
 
         // Peek when something new starts, not when the same track pauses or seeks.

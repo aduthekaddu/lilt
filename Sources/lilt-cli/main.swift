@@ -29,7 +29,7 @@ func fail(_ message: String) -> Never {
 
 /// Parses "90", "90s", "5m", "1h30m" into seconds.
 func duration(_ text: String) -> Double? {
-    if let plain = Double(text) { return plain }
+    if let plain = Double(text) { return plain.isFinite ? plain : nil }
     var total = 0.0
     var number = ""
     for character in text {
@@ -110,7 +110,9 @@ case "activity":
     }
 
 case "timer":
-    guard args.count >= 2, let seconds = duration(args[1]), seconds <= 86_400 else { fail("timer needs a duration such as 5m") }
+    guard args.count >= 2, let seconds = duration(args[1]), seconds.isFinite, seconds >= 1, seconds <= 86_400 else {
+        fail("timer needs a duration from 1s to 24h, such as 5m")
+    }
     let label = args.count > 2 ? args[2...].joined(separator: " ") : "Timer"
     post("dev.lilt.command", object: "timer:\(Int(seconds.rounded())):\(label)")
 
