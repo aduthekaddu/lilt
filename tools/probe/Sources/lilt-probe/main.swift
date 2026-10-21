@@ -12,7 +12,8 @@ func usage() -> Never {
       lilt-probe guard
       lilt-probe ax --pid <pid> [--match <text>]
       lilt-probe geometry
-      lilt-probe notify <name> [object]
+      lilt-probe notify <name> [object] [--pid <pid>]
+      lilt-probe launch <app> [--background] [-- <arguments...>]
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
     Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
@@ -27,6 +28,10 @@ func usage() -> Never {
     (Escape, then the button is released where the cursor is), so nothing is dropped; the
     command exits with status 3. SIGINT and SIGTERM get the same cleanup, then exit 130 or 143. A malformed scenario exits with status 2 before any input.
     Shell steps are not checked and must not post input.
+    A notify step with "pid" addresses that process only, as `notify --pid` does: the userInfo
+    carries "pid", and Lilt and the test player ignore notifications naming another process.
+    `launch` opens a new instance through Launch Services, waits for it to finish launching,
+    and prints its process id; it exits 1 with the error if the launch fails.
     `guard` exits 0 when the screen is clear, 3 when Mission Control is open, 4 when it cannot tell.
     """)
     exit(2)
@@ -80,9 +85,28 @@ case "rusage":
     let interval = Double(value(after: "--interval", in: args) ?? "1") ?? 1
     RusageSampler.run(pids: pids, seconds: seconds, interval: interval, label: value(after: "--label", in: args) ?? "run", csvPath: value(after: "--csv", in: args))
 case "notify":
-    guard args.count >= 2 else { usage() }
-    DistributedNotificationCenter.default().postNotificationName(Notification.Name(args[1]), object: args.count > 2 ? args[2] : nil, userInfo: nil, deliverImmediately: true)
+    var rest = Array(args.dropFirst())
+    var pid: pid_t?
+    if let i = rest.firstIndex(of: "--pid") {
+        guard i + 1 < rest.count, let value = pid_t(rest[i + 1]), value > 0 else { usage() }
+        pid = value
+        rest.removeSubrange(i...(i + 1))
+    }
+    guard let name = rest.first else { usage() }
+    Notify.post(name, object: rest.count > 1 ? rest[1] : nil, pid: pid)
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+case "launch":
+    guard args.count >= 2, args[1] != "--" else { usage() }
+    let separator = args.firstIndex(of: "--")
+    let own = Array(args[..<(separator ?? args.endIndex)])
+    let passed = separator.map { Array(args[($0 + 1)...]) } ?? []
+    switch Launcher.launch(URL(fileURLWithPath: args[1]), background: own.contains("--background"), arguments: passed) {
+    case .success(let pid):
+        print(pid)
+    case .failure(let error):
+        FileHandle.standardError.write("launch failed: \(error.localizedDescription)\n".data(using: .utf8)!)
+        exit(1)
+    }
 case "windows":
     listWindows(owner: value(after: "--owner", in: args), jsonPath: value(after: "--json", in: args))
 case "scenario":

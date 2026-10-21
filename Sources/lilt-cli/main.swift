@@ -15,6 +15,11 @@ usage:
   lilt open | close | toggle | settings
   lilt state                              needs the LiltDebugInterface default
 
+Global option, anywhere in the arguments:
+  --pid <pid>    address the command to the Lilt with this process id; other running
+                 instances ignore it. Without it, LILT_PID is used if set; otherwise
+                 every running Lilt hears the command.
+
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
   lilt activity update build --progress 0.8 --subtitle "Linking"
@@ -50,9 +55,33 @@ func duration(_ text: String) -> Double? {
     return total > 0 ? total : nil
 }
 
+/// Splits off the global `--pid <pid>` wherever it appears; falls back to `LILT_PID`.
+func addressed(_ all: [String]) -> (args: [String], pid: Int32?) {
+    var rest: [String] = []
+    var pid: Int32?
+    var i = 0
+    while i < all.count {
+        if all[i] == "--pid" {
+            guard i + 1 < all.count, let value = CommandAddress.parse(all[i + 1]) else { fail("--pid needs a process id") }
+            pid = value
+            i += 2
+            continue
+        }
+        rest.append(all[i])
+        i += 1
+    }
+    if pid == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.environmentVariable], !text.isEmpty {
+        guard let value = CommandAddress.parse(text) else { fail("\(CommandAddress.environmentVariable) is not a process id") }
+        pid = value
+    }
+    return (rest, pid)
+}
+
 func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil) {
+    var info = userInfo ?? [:]
+    if let target { info[CommandAddress.key] = Int(target) }
     DistributedNotificationCenter.default().postNotificationName(Notification.Name(name), object: object,
-                                                                 userInfo: userInfo, deliverImmediately: true)
+                                                                 userInfo: info.isEmpty ? nil : info, deliverImmediately: true)
     // Give the notification a moment to leave before the process exits.
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 }
@@ -73,7 +102,7 @@ func options(_ args: ArraySlice<String>) -> [String: String] {
     return result
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
+let (args, target) = addressed(Array(CommandLine.arguments.dropFirst()))
 guard let command = args.first else { print(usage); exit(0) }
 
 switch command {

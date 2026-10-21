@@ -506,6 +506,42 @@ struct TrackingAreaTests {
         #expect(p.model.isExpanded)
     }
 
+    @Test func movementQueuedBeforeAReconcileIsDropped() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        // A callback AppKit queued before the measurement, with an older position.
+        #expect(tracker.moved(x: 9, y: 0, at: 9.99) == nil)
+        #expect(tracker.deadline == nil)
+        #expect(tracker.check(at: 20) == nil)
+    }
+
+    @Test func movementAfterAReconcileStillCounts() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        #expect(tracker.moved(x: 11, y: 0, at: 10.02) == nil)
+        #expect(tracker.deadline == 10.02 + 0.35)
+        #expect(tracker.check(at: 10.37) == .pointerRested)
+    }
+
+    @Test func movementStampedAtTheBoundaryCounts() {
+        // The host reads the time before the position, so a move made between the two reads
+        // carries a stamp at or after the boundary and must not be dropped.
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        #expect(tracker.reconciledAt == 10)
+        #expect(tracker.moved(x: 11, y: 0, at: 10) == nil)
+        #expect(tracker.deadline == 10 + 0.35)
+    }
+
+    @Test func anEarlierReconcileKeepsTheBoundary() {
+        var tracker = PointerTracker(restDuration: 0.35)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 10, reducer: .outside)
+        _ = tracker.reconcile(pointerInside: true, x: 10, y: 0, at: 9, reducer: .inside)
+        #expect(tracker.reconciledAt == 10)
+        #expect(tracker.moved(x: 11, y: 0, at: 9.5) == nil)
+        #expect(tracker.deadline == nil)
+    }
+
     @Test func reconcilingAgreesWithTheReducerSendsNothing() {
         var tracker = PointerTracker(restDuration: 0.35)
         #expect(tracker.reconcile(pointerInside: false, x: 0, y: 0, at: 0, reducer: .outside) == nil)

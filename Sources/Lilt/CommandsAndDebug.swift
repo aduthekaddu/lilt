@@ -1,6 +1,13 @@
 import AppKit
 import LiltCore
 
+extension Notification {
+    /// False when the sender addressed it to another Lilt process (`lilt --pid`).
+    var isForThisProcess: Bool {
+        CommandAddress.isFor(ProcessInfo.processInfo.processIdentifier, userInfo: userInfo)
+    }
+}
+
 /// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
 /// These are harmless, so they are always on.
 @MainActor
@@ -20,7 +27,7 @@ final class CommandReceiver: NSObject {
     }
 
     @objc private func received(_ notification: Notification) {
-        guard let command = notification.object as? String else { return }
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
         let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
         switch parts.first {
         case "expand": controller.send(.command(.expand))
@@ -92,7 +99,7 @@ final class DebugInterface: NSObject {
     }
 
     @objc private func received(_ notification: Notification) {
-        guard let command = notification.object as? String else { return }
+        guard notification.isForThisProcess, let command = notification.object as? String else { return }
         let parts = command.split(separator: ":").map(String.init)
         switch parts.first {
         case "event":
@@ -148,8 +155,8 @@ final class DebugInterface: NSObject {
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),
             "liveTimers": model.timers.count,
-            // Reducer timers plus the host view's rest check, so zero means nothing is scheduled.
-            "pendingWorkItems": controller.pendingTimerCount + (window?.host.pendingWorkCount ?? 0),
+            // Reducer timers, render-settling callbacks and the host view's rest check: everything scheduled to run later.
+            "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],

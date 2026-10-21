@@ -23,6 +23,7 @@ lilt activity update build --progress 0.8
 lilt activity end build
 lilt timer 10m "Tea"
 lilt state            # current island state as JSON
+lilt --pid 4242 close # address one instance; LILT_PID works too
 ```
 
 For contributors adding a built-in source:
@@ -61,7 +62,8 @@ Lilt (app)
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
   MediaRemote -> JSON lines on stdout; commands on stdin. Exits when Lilt closes the pipe.
 
-lilt (CLI)  posts ExternalActivityRequest as a distributed notification.
+lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --pid (or LILT_PID)
+            every notification carries "pid" in its userInfo, and other Lilt processes ignore it.
 ```
 
 ### State lives in one place

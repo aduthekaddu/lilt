@@ -113,10 +113,13 @@ final class IslandHostView: NSView {
     /// current tracking area. Never counts as movement.
     private func reconcilePointer() {
         guard let window else { return }
+        // Time first, then position: the boundary is never later than the position it describes,
+        // so a move made between the two reads is not dropped as stale.
+        let time = ProcessInfo.processInfo.systemUptime
         let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         deliver(tracker.reconcile(pointerInside: areaRect.contains(point), x: point.x, y: point.y,
-                                  at: ProcessInfo.processInfo.systemUptime, reducer: controller.model.pointer))
+                                  at: time, reducer: controller.model.pointer))
     }
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.

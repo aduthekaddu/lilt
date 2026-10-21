@@ -75,7 +75,7 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
-        switch template {
+        let size: (width: Double, height: Double) = switch template {
         case .nowPlaying: (430, notch.height + 150)
         case .shelf: (430, notch.height + 122)
         case .timer: (390, notch.height + 104)
@@ -83,6 +83,13 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: (390, notch.height + 100)
         case nil: (390, notch.height + 112)
         }
+        // Beside a very wide notch, keep room for one page button (the overflow menu) in each wing.
+        return (max(size.width, minimumExpandedWidth(notch: notch)), size.height)
+    }
+
+    /// The narrowest open island that still fits one page button beside the notch.
+    public static func minimumExpandedWidth(notch: NotchMetrics) -> Double {
+        notch.width + 2 * (pageButtonEdgeInset + pageButtonNotchClearance + pageButtonWidth)
     }
 
     public func geometry(for presentation: Presentation, breathing: Bool = false) -> IslandGeometry {
@@ -126,12 +133,14 @@ public struct IslandLayout: Equatable, Sendable {
     public static let pageButtonNotchClearance = 8.0
 
     /// How many page buttons, the overflow menu included, fit in the right wing of the
-    /// narrowest page. Every page uses this count, so buttons never jump between pages.
+    /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
+    /// never narrower than `minimumExpandedWidth`, so there is always at least one.
     public static func pageButtonSlots(notch: NotchMetrics) -> Int {
         let templates: [ActivityContent.Template?] = [nil] + ActivityContent.Template.allCases.map { $0 }
         let narrowest = templates.map { expandedSize(for: $0, notch: notch).width }.min() ?? 0
         let room = (narrowest - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
-        return max(0, min(maximumPageButtons, Int((room / pageButtonWidth).rounded(.down))))
+        // The epsilon keeps an exact fit from rounding down to one fewer.
+        return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
     }
 
     /// Of `pageCount` pages, how many get a button of their own, and whether the rest are

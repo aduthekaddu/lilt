@@ -1,9 +1,11 @@
 #!/bin/sh
-# Drive the island's pointer and trackpad rules on a running Lilt and report each check.
+# Drive the island's pointer and trackpad rules on a Lilt this script starts, and report each check.
 # Needs the Accessibility and Screen Recording grants and LiltDebugInterface on.
 # Exits 0 when every check passed, 1 when one failed (listed in status.txt), 3 when it could not run.
-# Stops only Lilt instances built in this repository or one of its worktrees; refuses to run
-# while any other Lilt (for example one in /Applications) is running.
+# Refuses to run, touching nothing, while any Lilt or LiltTestPlayer is running. It starts Lilt
+# and the test player with `lilt-probe launch`, addresses every command to their pids, and quits
+# only what it started (by pid), so the machine is left as it was found, with no Lilt running.
+# A run whose checks passed but whose processes could not be quit reports CLEANUP FAILED, exit 1.
 # usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>" >&2; exit 2; }
@@ -13,19 +15,78 @@ app=$(CDPATH='' cd -- "$1" && pwd)
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
 probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$app/Contents/Helpers/lilt"
+# The drive's own CLI, which knows --pid, so a base build without it can still be driven.
+cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 player="$root/build/LiltTestPlayer.app"
-rm -f "$out/.done" "$out/status.txt" "$out/checks.txt"
+rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt"
 
-finish() {
-    "$probe" notify dev.lilt.testplayer.command quit > /dev/null 2>&1
-    "$lilt" activity end build > /dev/null 2>&1
-    "$lilt" activity end deploy > /dev/null 2>&1
-    "$lilt" close > /dev/null 2>&1
+# What this run started; cleanup acts on these and nothing else.
+lilt_pid=
+player_pid=
+created=
+cleanup_failed=0
+
+# Only to detect other instances; the run's own pids come from `lilt-probe launch`.
+lilt_pids() { pgrep -x Lilt; }
+player_pids() { pgrep -f LiltTestPlayer.app/Contents/MacOS; }
+alive() { kill -0 "$1" 2> /dev/null; }
+
+# lilt <command...>: the drive's CLI, addressed to the Lilt this run launched.
+lilt() { "$cli" --pid "$lilt_pid" "$@"; }
+
+# stop <pid> <what>: SIGTERM and up to 3 s; then SIGKILL and up to 2 s. Needing SIGKILL, or a
+# process that survives it, fails the run.
+stop() {
+    alive "$1" || return 0
+    kill -TERM "$1" 2> /dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$1" || return 0; sleep 0.3; done
+    cleanup_failed=1
+    kill -KILL "$1" 2> /dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        alive "$1" || { echo "cleanup: $2 (pid $1) ignored SIGTERM for 3 s and needed SIGKILL" >> "$out/cleanup.txt"; return 0; }
+        sleep 0.2
+    done
+    echo "cleanup: $2 (pid $1) still exists after SIGKILL" >> "$out/cleanup.txt"
+}
+
+# A base build ignores the pid in a command, so commands go out only while the one running
+# Lilt is the one this run started.
+cleanup() {
+    [ -n "$player_pid" ] && stop "$player_pid" "the test player"
+    if [ -n "$lilt_pid" ]; then
+        if [ "$(lilt_pids)" = "$lilt_pid" ]; then
+            for id in $created; do lilt activity end "$id" > /dev/null 2>&1; done
+            lilt close > /dev/null 2>&1
+        elif [ -n "$(lilt_pids)" ]; then
+            echo "cleanup: skipped ending activities: another Lilt is running ($(lilt_pids | tr '\n' ' '))" >> "$out/cleanup.txt"
+        fi
+        stop "$lilt_pid" "Lilt"
+    fi
+}
+
+write_status() {
     printf '%s\n' "$1" > "$out/status.txt"
     cat "$out/checks.txt" >> "$out/status.txt" 2> /dev/null
+    cat "$out/cleanup.txt" >> "$out/status.txt" 2> /dev/null
     touch "$out/.done"
+}
+
+finish() {
+    cleanup
+    if [ "$cleanup_failed" = 1 ]; then
+        write_status "CLEANUP FAILED
+$1"
+        [ "$2" = 0 ] && exit 1
+        exit "$2"
+    fi
+    write_status "$1"
     exit "$2"
+}
+
+# refuse <reason>: nothing was started, so nothing is sent, signalled or cleaned up.
+refuse() {
+    write_status "refused: $1"
+    exit 3
 }
 
 # get <state file> <key path, parts separated by "/"> [default]
@@ -46,7 +107,7 @@ delta() {
 
 # state <name>: a fresh debug state in state-<name>.json.
 state() {
-    "$lilt" state > "$out/state-$1.json" 2> "$out/state-$1.err" || finish "could not read the debug state ($1): $(cat "$out/state-$1.err")" 3
+    lilt state > "$out/state-$1.json" 2> "$out/state-$1.err" || finish "could not read the debug state ($1): $(cat "$out/state-$1.err")" 3
 }
 
 # setup <what> <command...>: a setup step that must succeed.
@@ -68,62 +129,43 @@ run() {
     "$probe" scenario "$out/$name.json" --out "$out/$name" "$@" > "$out/$name.log" 2>&1 || finish "could not run $name: $(cat "$out/$name.log")" 3
 }
 
-# --- Which Lilt processes may be stopped ---------------------------------------------------
-worktrees=$(git -C "$root" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
-[ -n "$worktrees" ] || worktrees=$root
-
-# ours <executable>: true when it lives in <a worktree of this repository>/build/Lilt.app/.
-ours() {
-    [ -n "$1" ] || return 1
-    printf '%s\n' "$worktrees" | {
-        while IFS= read -r tree; do
-            case "$1" in "$tree"/build/Lilt.app/*) exit 0 ;; esac
-        done
-        exit 1
-    }
-}
-
-lilt_pids() { pgrep -x Lilt; }
-exe_of() { ps -p "$1" -o comm= 2> /dev/null; }
-
-for pid in $(lilt_pids); do
-    exe=$(exe_of "$pid")
-    ours "$exe" || finish "refusing to start: another Lilt is running (pid $pid, $exe). Quit it first; this drive only stops builds from this repository." 3
-done
-
-"$probe" guard > "$out/guard.txt" || finish "not started: $(cat "$out/guard.txt")" 3
+# --- Preconditions: nothing of ours may be running ----------------------------------------
+running=$(lilt_pids | tr '\n' ' ')
+[ -z "$running" ] || refuse "Lilt is already running (pid $running). Quit it first; this drive only quits what it starts."
+running=$(player_pids | tr '\n' ' ')
+[ -z "$running" ] || refuse "LiltTestPlayer is already running (pid $running). Quit it first; this drive only quits what it starts."
+[ -d "$player" ] || refuse "no test player at $player (build it first)"
+[ -x "$cli" ] || refuse "no lilt command at $cli (build the app in this checkout first)"
+# `help` posts nothing; a CLI without --pid rejects the option.
+"$cli" --pid 1 help > /dev/null 2>&1 || refuse "$cli does not support --pid (rebuild the app in this checkout)"
+[ -x "$probe" ] || refuse "no probe at $probe (build it with swift build -c release in tools/probe)"
+"$probe" guard > "$out/guard.txt" || refuse "$(cat "$out/guard.txt")"
 run away '{"name":"away","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":0.2,"action":"end"}]}'
-for pid in $(lilt_pids); do
-    # Checked again: one could have started since.
-    ours "$(exe_of "$pid")" || finish "refusing to stop pid $pid: not a build from this repository" 3
-    kill -TERM "$pid"
-done
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(lilt_pids)" ] && break; sleep 0.3; done
-[ -z "$(lilt_pids)" ] || finish "a previous Lilt did not quit" 3
 
 # --- Setup ---------------------------------------------------------------------------------
-setup "open $app" open "$app"
-lilt_pid=
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    for pid in $(lilt_pids); do [ "$(exe_of "$pid")" = "$app/Contents/MacOS/Lilt" ] && lilt_pid=$pid; done
-    [ -n "$lilt_pid" ] && break
-    sleep 0.25
-done
-[ -n "$lilt_pid" ] || finish "setup failed: $app did not start" 3
+# Each launch records the pid `lilt-probe launch` printed; anything else stops the run.
+"$probe" launch "$app" > "$out/launch-lilt.txt" 2> "$out/launch-lilt.err"
+lilt_pid=$(cat "$out/launch-lilt.txt" 2> /dev/null)
+case "$lilt_pid" in
+    '' | *[!0-9]*) lilt_pid=; finish "setup failed: could not launch $app: $(cat "$out/launch-lilt.err")" 3 ;;
+esac
+[ "$(lilt_pids)" = "$lilt_pid" ] || finish "setup failed: another Lilt started alongside this run's" 3
 sleep 2.5
 state launch
 [ "$(get "$out/state-launch.json" pid)" = "$lilt_pid" ] || finish "setup failed: the debug state belongs to another process" 3
 
-[ -d "$player" ] || finish "setup failed: no test player at $player (build it first)" 3
-"$probe" notify dev.lilt.testplayer.command quit > /dev/null 2>&1
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do pgrep -f LiltTestPlayer.app/Contents/MacOS > /dev/null || break; sleep 0.25; done
-setup "open the test player" open -g "$player" --args --silent --gap 0.3
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do pgrep -f LiltTestPlayer.app/Contents/MacOS > /dev/null && break; sleep 0.25; done
-pgrep -f LiltTestPlayer.app/Contents/MacOS > /dev/null || finish "setup failed: the test player did not start" 3
+"$probe" launch "$player" --background -- --silent --gap 0.3 > "$out/launch-player.txt" 2> "$out/launch-player.err"
+player_pid=$(cat "$out/launch-player.txt" 2> /dev/null)
+case "$player_pid" in
+    '' | *[!0-9]*) player_pid=; finish "setup failed: could not launch $player: $(cat "$out/launch-player.err")" 3 ;;
+esac
+[ "$(player_pids)" = "$player_pid" ] || finish "setup failed: another test player started alongside this run's" 3
 sleep 4
-setup "start the build activity" "$lilt" activity start build --title "Building Lilt" --progress 0.4 --priority ambient --quiet
-setup "start the deploy activity" "$lilt" activity start deploy --title "Deploying" --symbol paperplane.fill --priority ambient --quiet
-setup "close the island" "$lilt" close
+setup "start the build activity" lilt activity start build --title "Building Lilt" --progress 0.4 --priority ambient --quiet
+created="$created build"
+setup "start the deploy activity" lilt activity start deploy --title "Deploying" --symbol paperplane.fill --priority ambient --quiet
+created="$created deploy"
+setup "close the island" lilt close
 sleep 0.8
 state setup
 python3 -I - "$out/state-setup.json" <<'PY' || finish "setup failed: expected now playing, build and deploy activities (see state-setup.json)" 3
@@ -136,7 +178,7 @@ PY
 
 # --- 1. A peek grows under a still pointer: it must never open the island ------------------
 state growth-before
-run growth-peek '{"name":"growth-peek","steps":[{"at":0.0,"action":"move","x":735,"y":58},{"at":1.0,"action":"notify","command":"dev.lilt.testplayer.command","note":"next"},{"at":1.5,"action":"end"}]}'
+run growth-peek "{\"name\":\"growth-peek\",\"steps\":[{\"at\":0.0,\"action\":\"move\",\"x\":735,\"y\":58},{\"at\":1.0,\"action\":\"notify\",\"command\":\"dev.lilt.testplayer.command\",\"note\":\"next\",\"pid\":$player_pid},{\"at\":1.5,\"action\":\"end\"}]}"
 state growth-peek
 p=$(get "$out/state-growth-peek.json" presentation)
 if [ "$p" != peek ]; then
@@ -175,7 +217,7 @@ opened=$(delta "$out/state-rest-before.json" "$out/state-rest.json" expansions)
 [ "$p" = expanded ] && [ "$origin" = hover ] && [ "$opened" = 1 ]; check "move-in-and-rest-opens" $? "presentation=$p origin=$origin expansions +$opened"
 
 # --- 4. Swipes: a vertical swipe down opens the closed island (positive control) -----------
-setup "close the island" "$lilt" close
+setup "close the island" lilt close
 sleep 0.6
 state swipe-down-before
 swiped=1
@@ -224,7 +266,7 @@ fi
 
 # --- 7. Reopening soon after returns to the page it closed on ------------------------------
 run close '{"name":"close","steps":[{"at":0.0,"action":"glide","x":735,"y":600,"duration":0.15},{"at":1.4,"action":"end"}]}'
-setup "close the island" "$lilt" close
+setup "close the island" lilt close
 sleep 0.6
 run reopen '{"name":"reopen","steps":[{"at":0.0,"action":"click","x":735,"y":14},{"at":1.0,"action":"end"}]}' --owner-pid "$lilt_pid"
 state reopen

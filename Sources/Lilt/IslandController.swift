@@ -86,8 +86,11 @@ final class IslandController {
         state.motion = motion
     }
 
-    /// Scheduled work items still pending, for leak checks in the debug state.
-    var pendingTimerCount: Int { timers.count }
+    /// Reducer timers and render-settling callbacks still pending, for leak checks in the debug state.
+    var pendingWork: Int { timers.count + pendingSettles }
+
+    /// Render-settling callbacks scheduled and not yet run.
+    private var pendingSettles = 0
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -133,8 +136,11 @@ final class IslandController {
         // Once the shape has settled, shrink the content frame to the shape again.
         let settle = state.motion.spring(token).settlingTime()
         let revision = state.revision
+        pendingSettles += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [weak self] in
-            guard let self, self.state.revision == revision else { return }
+            guard let self else { return }
+            self.pendingSettles -= 1
+            guard self.state.revision == revision else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) {
