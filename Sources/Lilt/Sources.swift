@@ -228,33 +228,20 @@ struct TokenBucket {
     }
 }
 
-/// Files dropped on the island, kept across launches. A drop does no file system work (the
-/// drag source vouches for its files); existence checks run off the main thread on launch and
+/// Files dropped on the island, kept across launches. A thin adapter around `ShelfLedger`,
+/// which holds every rule: this class saves to UserDefaults, runs the file checks the ledger
+/// asks for off the main thread, times them out, and publishes the shelf. A drop does no file
+/// system work (the drag source vouches for its files); existence checks run on launch and
 /// every few seconds while the shelf is open.
 @MainActor
 final class ShelfSource: ActivitySource {
     private var host: ActivityHost?
-    private(set) var shelf = ShelfContent(items: [])
+    private var ledger = ShelfLedger()
+    var shelf: ShelfContent { ledger.shelf }
     private let defaults: UserDefaults
     private static let key = "shelfPaths"
     private var stopped = false
-
-    /// While saved paths are being checked on launch, changes are not saved: the merged list is.
-    /// Clear abandons the restore: `restoreGeneration` moves on, so its result is ignored.
-    private var restoring = false
-    private var restoreGeneration = 0
-    private var removedWhileRestoring = Set<String>()
-
-    /// Bumped by every change and every accepted drop, so a check that started before one is
-    /// not applied after it.
-    private var revision = 0
-    /// The generation of the check that is running and has not timed out, if any.
-    private var liveCheck: Int?
-    private var checkGeneration = 0
-    /// Checks that have not returned yet, stale ones included. A hung file system call never
-    /// returns, so this is capped at two: one stale and one live.
-    private var outstandingChecks = 0
-    private static let checkTimeout: Duration = .seconds(5)
+    private var watchdogs: [Int: Task<Void, Never>] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -263,28 +250,7 @@ final class ShelfSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         stopped = false
-        let paths = ShelfContent.restorablePaths(defaults.stringArray(forKey: Self.key) ?? [])
-        guard !paths.isEmpty else { return }
-        restoring = true
-        restoreGeneration += 1
-        let generation = restoreGeneration
-        Task { [weak self] in
-            let found = await Self.existing(paths)
-            // A Clear since the restore began abandoned it, and has been saving ever since.
-            guard let self, self.restoreGeneration == generation else { return }
-            let skip = self.stopped
-            let removed = self.removedWhileRestoring
-            self.restoring = false
-            self.removedWhileRestoring.removeAll()
-            guard !skip else {
-                // Changes made while restoring were not saved; save what the shelf holds now.
-                self.defaults.set(self.shelf.items.map(\.path), forKey: Self.key)
-                return
-            }
-            // Anything dropped while the check ran is newer than what was saved.
-            self.shelf = ShelfContent(items: found.filter { !removed.contains($0.path) }).adding(self.shelf.items)
-            self.changed()
-        }
+        send(.launch(saved: defaults.stringArray(forKey: Self.key) ?? []))
     }
 
     func stop() {
@@ -292,70 +258,67 @@ final class ShelfSource: ActivitySource {
     }
 
     /// Keeps dropped files. Returns whether there was a file to keep. Only the last few hundred
-    /// files of a drop are looked at, and only items that can still make the shelf are built.
+    /// files of a drop are looked at.
     @discardableResult
     func add(_ urls: [URL]) -> Bool {
-        let incoming = urls.suffix(4 * ShelfContent.maximumItems).lazy.filter(\.isFileURL).map {
+        let items = urls.suffix(4 * ShelfContent.maximumItems).filter(\.isFileURL).map {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
-        guard !incoming.isEmpty else { return false }
-        // Even a drop that changes nothing confirms its files exist; an older check must not win.
-        revision += 1
-        let updated = shelf.adding(incoming)
-        if updated != shelf {
-            shelf = updated
-            changed()
-        }
+        guard !items.isEmpty else { return false }
+        send(.drop(items))
         return true
     }
 
     func remove(_ path: String) {
-        if restoring { removedWhileRestoring.insert(path) }
-        shelf.items.removeAll { $0.path == path }
-        changed()
+        send(.remove(path: path))
     }
 
     func clear() {
-        // Abandon a restore in flight: from now on changes save at once.
-        restoring = false
-        restoreGeneration += 1
-        removedWhileRestoring.removeAll()
-        shelf.items.removeAll()
-        changed(saveNow: true)
+        send(.clear)
     }
 
-    /// Forgets files that were moved or deleted since they were shelved. One live check runs at
-    /// a time; a check that runs into a change is thrown away and run again. A check that has
-    /// not returned in 5 s is stale: its result is ignored and a new one may start, but never
-    /// with two checks outstanding.
+    /// Forgets files that were moved or deleted since they were shelved.
     func revalidate() {
-        guard liveCheck == nil, outstandingChecks < 2, !shelf.items.isEmpty else { return }
-        checkGeneration += 1
-        let generation = checkGeneration
-        liveCheck = generation
-        outstandingChecks += 1
-        let paths = shelf.items.map(\.path)
-        let revisionAtStart = revision
-        let watchdog = Task { [weak self] in
-            try? await Task.sleep(for: Self.checkTimeout)
-            guard !Task.isCancelled, let self, self.liveCheck == generation else { return }
-            self.liveCheck = nil
-        }
-        Task { [weak self] in
-            let present = Set(await Self.existing(paths).map(\.path))
-            watchdog.cancel()
-            guard let self else { return }
-            self.outstandingChecks -= 1
-            guard self.liveCheck == generation else { return }
-            self.liveCheck = nil
-            guard self.revision == revisionAtStart else {
-                self.revalidate()
-                return
+        send(.revalidate)
+    }
+
+    private func send(_ event: ShelfEvent) {
+        for effect in ledger.reduce(event, now: Date()) { perform(effect) }
+    }
+
+    private func perform(_ effect: ShelfEffect) {
+        switch effect {
+        case .save(let paths):
+            defaults.set(paths, forKey: Self.key)
+        case .publish(let content):
+            guard !stopped else { return }
+            host?.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                                  content: .shelf(content), startedAt: Date()), alert: false)
+        case .end:
+            guard !stopped else { return }
+            host?.end(IslandModel.shelfID)
+        case .restore(let paths, let generation):
+            Task { [weak self] in
+                let found = await Self.existing(paths)
+                self?.send(.restoreReturned(generation: generation, found: found))
             }
-            let missing = Set(paths).subtracting(present)
-            guard !missing.isEmpty else { return }
-            self.shelf.items.removeAll { missing.contains($0.path) }
-            self.changed()
+        case .check(let paths, let generation):
+            // A hung file system call (a dead network volume) never returns; the watchdog lets
+            // the ledger move on without it.
+            watchdogs[generation] = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(ShelfLedger.checkTimeout))
+                guard !Task.isCancelled, let self else { return }
+                self.watchdogs[generation] = nil
+                self.send(.checkTimedOut(generation: generation))
+            }
+            Task { [weak self] in
+                let present = Set(await Self.existing(paths).map(\.path))
+                guard let self else { return }
+                self.watchdogs.removeValue(forKey: generation)?.cancel()
+                self.send(.checkReturned(generation: generation, present: present))
+            }
+        case .ignored:
+            break
         }
     }
 
@@ -368,17 +331,5 @@ final class ShelfSource: ActivitySource {
                 return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
             }
         }.value
-    }
-
-    private func changed(saveNow: Bool = false) {
-        revision += 1
-        if saveNow || !restoring { defaults.set(shelf.items.map(\.path), forKey: Self.key) }
-        guard !stopped else { return }
-        if shelf.items.isEmpty {
-            host?.end(IslandModel.shelfID)
-        } else {
-            host?.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
-                                  content: .shelf(shelf), startedAt: Date()), alert: false)
-        }
     }
 }

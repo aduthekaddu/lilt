@@ -107,7 +107,12 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
     sleep 0.3
 done
 pgrep -f LiltFullscreenFixture.app/Contents/MacOS/fixture > /dev/null && fail "fullscreen: the fixture did not quit"
-grep -q "timed out" "$report" 2>/dev/null && fail "fullscreen: the fixture could not leave fullscreen"
+# The complete report has one passing ending: it entered and exited fullscreen, and never hit its
+# deadline, gave up or timed out. Anything else, a missing report included, fails the step.
+if ! grep -q entered "$report" 2>/dev/null || ! grep -q exited "$report" \
+    || grep -q -e deadline -e "gave up" -e "timed out" "$report"; then
+    fail "fullscreen: the fixture did not enter and leave fullscreen cleanly ($(tr '\n' ' ' < "$report" 2>/dev/null))"
+fi
 sleep 1
 state 07-after-fullscreen
 "$lilt" activity end fs
