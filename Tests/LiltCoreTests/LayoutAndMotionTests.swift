@@ -174,3 +174,14 @@ struct ContentMathTests {
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
 }
+
+@Suite("Progress rings")
+struct ProgressRingMotionTests {
+    @Test func reduceMotionSetsProgressAtOnce() {
+        #expect(MotionSystem(reduceMotion: true).progressSpring == nil)
+        for preset in MotionPreset.all {
+            let spring = MotionSystem(preset: preset).progressSpring
+            #expect(spring?.overshoot == 0)
+        }
+    }
+}

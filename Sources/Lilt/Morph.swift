@@ -323,18 +323,32 @@ private struct MorphTitle: ViewModifier {
 // MARK: - Artwork
 
 /// The cover on screen. A new track's cover turns over about the vertical axis on the `flip`
-/// spring. Changes to or from the placeholder, and every change with Reduce Motion, cross-fade.
+/// spring. Changes to or from the placeholder, every change with Reduce Motion, and any change
+/// during a cross-fade, cross-fade instead. `CoverTurn` decides which face each change replaces,
+/// so a change mid-flight never replaces a face still on screen.
 struct CoverArt: View {
     let radius: CGFloat
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
     @LocalState private var turn: CoverTurn?
+    /// Identifies this cover's pins in the artwork cache.
+    @LocalState private var owner = UUID()
 
     var body: some View {
         let face = artwork?.face ?? .placeholder
         let shown = turn ?? CoverTurn(resting: face)
-        CoverTurnView(angle: shown.angle, radius: radius, turn: shown)
+        CoverTurnView(angle: shown.angle, fade: shown.fade, radius: radius, turn: shown)
             .onChange(of: face) { old, new in advance(from: old, to: new) }
+            .onAppear { artwork?.pin(shown.needed(at: Date()), owner: owner) }
+            .onDisappear { artwork?.unpin(owner: owner) }
+            .task(id: turn) {
+                // Once the turn has finished, let go of the faces it no longer shows.
+                guard let turn else { return }
+                let wait = turn.settleDate.timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled else { return }
+                artwork?.pin(turn.needed(at: Date()), owner: owner)
+            }
     }
 
     private func advance(from old: ArtworkHold.Face, to new: ArtworkHold.Face) {
@@ -342,38 +356,48 @@ struct CoverArt: View {
         let flip = motion.spring(.flip)
         let now = Date()
         var next = turn ?? CoverTurn(resting: old)
-        let fading = motion.reduceMotion || !old.isArtwork || !new.isArtwork
-        next.turn(to: new, fading: fading, from: next.onScreenAngle(at: now, spring: flip), at: now)
-        let animation: Animation = fading
+        let fades = next.change(to: new, prefersFade: motion.reduceMotion || !old.isArtwork || !new.isArtwork,
+                                flip: flip, fadeDuration: MotionSystem.artworkCrossFade, at: now)
+        // Pin before anything else can arrive, so the next image stored cannot evict these faces.
+        artwork?.pin(next.needed(at: now), owner: owner)
+        // Each channel only ever moves on its own animation, which is what `CoverTurn` predicts.
+        let animation: Animation = fades
             ? .easeInOut(duration: MotionSystem.artworkCrossFade)
             : .spring(response: flip.response, dampingFraction: flip.dampingRatio)
         withAnimation(animation) { turn = next }
     }
 }
 
-/// Draws the cover at any point of a turn: the old face turns away to edge-on, then the new one
-/// turns in from the other edge. When fading, the new face fades in over the old one instead.
+/// Draws the cover at any point of a change: the card shows the face turning away until edge-on,
+/// then the one turning in from the other edge; over it lie the frozen blend of an interrupted
+/// fade and the face fading in.
 private struct CoverTurnView: View, Animatable {
     var angle: Double
+    var fade: Double
     var radius: CGFloat
     let turn: CoverTurn
 
-    var animatableData: AnimatablePair<Double, CGFloat> {
-        get { AnimatablePair(angle, radius) }
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(angle, fade), radius) }
         set {
-            angle = newValue.first
+            angle = newValue.first.first
+            fade = newValue.first.second
             radius = newValue.second
         }
     }
 
     var body: some View {
         let (from, to, t) = turn.faces(at: angle)
-        let fades = turn.fades
-        let turnedIn = !fades && t >= 0.5
+        let turnedIn = t >= 0.5
         ZStack {
             card(turnedIn ? to : from)
-                .rotation3DEffect(.degrees(fades ? 0 : (turnedIn ? t - 1 : t) * 180), axis: (x: 0, y: 1, z: 0))
-            card(to).opacity(fades ? t : 0)
+                .rotation3DEffect(.degrees((turnedIn ? t - 1 : t) * 180), axis: (x: 0, y: 1, z: 0))
+            ForEach(Array(turn.under.enumerated()), id: \.offset) { _, layer in
+                card(layer.face).opacity(layer.opacity)
+            }
+            if let incoming = turn.incoming {
+                card(incoming).opacity(turn.fadeFraction(at: fade))
+            }
         }
     }
 

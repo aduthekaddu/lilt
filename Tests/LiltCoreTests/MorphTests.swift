@@ -26,8 +26,36 @@ struct MorphTests {
         #expect(compact.morphElements(anchors: anchors(timer, .compact)).isEmpty)
     }
 
-    @Test func aPeekKeepsTheWingsAsTheyAre() {
-        #expect(Presentation.peek(music).morphSubject?.stage == .compact)
+    private func generic(_ id: ActivityID) -> Activity {
+        Activity(id: id, source: "cli", priority: .active,
+                 content: .generic(GenericContent(title: id.rawValue, symbol: "hammer.fill")), startedAt: now)
+    }
+
+    /// Two activities of the same kind share every role, so only the activity id keeps them apart.
+    @Test func sameKindActivitiesNeverMatchEachOther() {
+        let build = generic("ext.build")
+        let deploy = generic("ext.deploy")
+        #expect(MorphID(activity: build.id, role: .symbol) != MorphID(activity: deploy.id, role: .symbol))
+        // `build` is leaving the wings while `deploy` arrives: both sets of anchors are laid out.
+        let outgoing = anchors(build, .compact).union(anchors(build, .expanded))
+        let incoming = Presentation.compact(primary: deploy, secondary: nil)
+        #expect(incoming.morphElements(anchors: outgoing).isEmpty)
+        let both = outgoing.union(anchors(deploy, .compact))
+        #expect(incoming.morphElements(anchors: both) == [MorphID(activity: deploy.id, role: .symbol)])
+        #expect(Presentation.compact(primary: build, secondary: nil).morphElements(anchors: both)
+            == [MorphID(activity: build.id, role: .symbol)])
+    }
+
+    @Test func aNewPlayerDoesNotMatchTheOldOne() {
+        let other = Activity(id: "nowplaying.2", source: "nowplaying", priority: .active, content: music.content, startedAt: now)
+        let both = anchors(music, .compact).union(anchors(other, .expanded))
+        let open = Presentation.expanded(page: .activity(other.id), activity: other)
+        #expect(open.morphElements(anchors: anchors(music, .compact).union(anchors(music, .expanded))).isEmpty)
+        #expect(open.morphElements(anchors: both).allSatisfy { $0.activity == other.id })
+        #expect(open.morphElements(anchors: both).count == 2)
+    }
+
+    @Test func aPeekKeepsTheWingsAsTheyAre() {        #expect(Presentation.peek(music).morphSubject?.stage == .compact)
         #expect(Presentation.peek(music).morphElements(anchors: anchors(music, .compact)).count == 2)
     }
 

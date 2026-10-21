@@ -131,6 +131,7 @@ struct ProgressRing: View {
     let progress: Double
     let color: Color
     var lineWidth: CGFloat = 3
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         ZStack {
@@ -140,7 +141,9 @@ struct ProgressRing: View {
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .animation(.spring(response: 0.4, dampingFraction: 1), value: progress)
+        // With Reduce Motion the arc jumps to each new value instead of sliding.
+        .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) },
+                   value: progress)
     }
 }
 

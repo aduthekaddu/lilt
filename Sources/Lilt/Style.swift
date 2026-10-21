@@ -71,23 +71,43 @@ final class ArtworkProvider {
     /// The cover the island draws: the current track's, or the previous one while it loads.
     private(set) var face: ArtworkHold.Face = .placeholder
     @ObservationIgnored private var hold = ArtworkHold()
-    @ObservationIgnored private var order: [String] = []
+    @ObservationIgnored private var retention = ArtworkRetention()
     @ObservationIgnored private var expiry: DispatchWorkItem?
-    /// Enough for the cover on screen, the one replacing it and one more in flight.
-    private static let kept = 3
+    /// Faces each cover on screen still shows or is turning to, so they are never evicted mid-turn.
+    @ObservationIgnored private var pins: [UUID: Set<String>] = [:]
 
     func store(_ image: NSImage, for id: String) {
         images[id] = image
         tints[id] = Self.tint(of: image)
-        order.removeAll { $0 == id }
-        order.append(id)
-        let shown: String? = if case .artwork(let shownID) = face { shownID } else { nil }
-        while order.count > Self.kept, let old = order.first(where: { $0 != shown && $0 != hold.wanted }) {
-            order.removeAll { $0 == old }
-            images[old] = nil
-            tints[old] = nil
-        }
+        evict(retention.stored(id, protecting: protected))
         update { $0.arrived(id) }
+    }
+
+    /// Keeps `faces` decoded for `owner` until it pins others or unpins.
+    func pin(_ faces: Set<ArtworkHold.Face>, owner: UUID) {
+        let ids = Set(faces.compactMap(\.artworkID))
+        guard pins[owner] != ids else { return }
+        pins[owner] = ids
+        evict(retention.trim(protecting: protected))
+    }
+
+    func unpin(owner: UUID) {
+        guard pins.removeValue(forKey: owner) != nil else { return }
+        evict(retention.trim(protecting: protected))
+    }
+
+    private var protected: Set<String> {
+        var ids = pins.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        if let shown = face.artworkID { ids.insert(shown) }
+        if let wanted = hold.wanted { ids.insert(wanted) }
+        return ids
+    }
+
+    private func evict(_ ids: [String]) {
+        for id in ids {
+            images[id] = nil
+            tints[id] = nil
+        }
     }
 
     /// The current track's artwork. `holdPrevious` is false for a new player, which should not
