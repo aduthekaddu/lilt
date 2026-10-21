@@ -47,6 +47,11 @@ public enum ExpansionOrigin: String, Sendable {
 public enum Expansion: Equatable, Sendable {
     case collapsed
     case expanded(page: ExpandedPage, origin: ExpansionOrigin)
+
+    public var page: ExpandedPage? {
+        if case .expanded(let page, _) = self { return page }
+        return nil
+    }
 }
 
 public enum HUDKind: String, Sendable, Codable, CaseIterable {
@@ -115,6 +120,9 @@ public enum IslandEvent: Equatable, Sendable {
     case dragExited
     /// The app accepted dropped files (and has already published them).
     case dropped
+    /// The drag session is over, dropped or cancelled. AppKit may send this after `dropped`,
+    /// or instead of `dragExited` when a drag is cancelled over the island.
+    case dragEnded
 }
 
 public enum IslandEffect: Equatable, Sendable {
@@ -176,7 +184,8 @@ public struct IslandModel: Equatable, Sendable {
             guard pointer != .outside else { return [] }
             pointer = .outside
             cancel(.hoverIntent, &effects)
-            if isExpanded {
+            // A drop zone stays open until the drag itself ends.
+            if isExpanded, !isDragging {
                 schedule(.collapse, after: behavior.collapseDelay, &effects)
             }
 
@@ -226,7 +235,7 @@ public struct IslandModel: Equatable, Sendable {
             case .hoverIntent:
                 if pointer == .inside, !isExpanded, !isSuppressed { expand(origin: .hover, &effects) }
             case .collapse:
-                if pointer == .outside, isExpanded { collapse(&effects) }
+                if pointer == .outside, isExpanded, !isDragging { collapse(&effects) }
             case .hud:
                 hud = nil
             case .peek:
@@ -255,7 +264,7 @@ public struct IslandModel: Equatable, Sendable {
             }
 
         case .selectPage(let page):
-            if case .expanded(_, let origin) = expansion, pages.contains(page) {
+            if !isDragging, case .expanded(_, let origin) = expansion, pages.contains(page) {
                 expansion = .expanded(page: page, origin: origin)
             }
 
@@ -269,7 +278,7 @@ public struct IslandModel: Equatable, Sendable {
             if case .expanded(_, let current) = expansion { origin = current } else { origin = .drag }
             expansion = .expanded(page: .dropZone, origin: origin)
 
-        case .dragExited:
+        case .dragExited, .dragEnded:
             guard isDragging else { break }
             isDragging = false
             if case .expanded(.dropZone, let origin) = expansion {
@@ -325,6 +334,7 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func collapse(_ effects: inout [IslandEffect]) {
         cancel(.hoverIntent, &effects)
         cancel(.collapse, &effects)
+        isDragging = false
         expansion = .collapsed
     }
 

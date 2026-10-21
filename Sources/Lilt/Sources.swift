@@ -228,15 +228,16 @@ struct TokenBucket {
     }
 }
 
-/// Files dropped on the island, kept as paths until dragged out or cleared, and remembered
-/// across launches.
+/// Files dropped on the island, kept across launches. A drop does no file system work (the
+/// drag source vouches for its files); existence checks run off the main thread on launch and
+/// whenever the shelf is opened.
 @MainActor
 final class ShelfSource: ActivitySource {
     private var host: ActivityHost?
-    private(set) var items: [ShelfItem] = []
+    private(set) var shelf = ShelfContent(items: [])
     private let defaults: UserDefaults
-    static let maximumItems = 50
     private static let key = "shelfPaths"
+    private var checking = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -244,50 +245,78 @@ final class ShelfSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
-        let saved = defaults.stringArray(forKey: Self.key) ?? []
-        items = saved.compactMap { Self.item(for: URL(fileURLWithPath: $0)) }
-        publish(save: false)
+        let paths = ShelfContent.restorablePaths(defaults.stringArray(forKey: Self.key) ?? [])
+        guard !paths.isEmpty else { return }
+        Task { [weak self] in
+            let found = await Self.existing(paths)
+            guard let self else { return }
+            // Anything dropped while the check ran is newer than what was saved.
+            self.shelf = ShelfContent(items: found).adding(self.shelf.items)
+            self.publish()
+        }
     }
 
     func stop() {}
 
-    /// Adds files not already on the shelf. Returns how many were added.
+    /// Keeps dropped files. Returns whether there was a file to keep.
     @discardableResult
-    func add(_ urls: [URL]) -> Int {
-        var added = 0
-        for url in urls where url.isFileURL {
-            guard !items.contains(where: { $0.path == url.path }), let item = Self.item(for: url) else { continue }
-            items.append(item)
-            added += 1
+    func add(_ urls: [URL]) -> Bool {
+        let incoming = urls.filter(\.isFileURL).map {
+            ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
-        if items.count > Self.maximumItems { items.removeFirst(items.count - Self.maximumItems) }
-        if added > 0 { publish() }
-        return added
+        guard !incoming.isEmpty else { return false }
+        let updated = shelf.adding(incoming)
+        if updated != shelf {
+            shelf = updated
+            publish()
+        }
+        return true
     }
 
     func remove(_ path: String) {
-        items.removeAll { $0.path == path }
+        shelf.items.removeAll { $0.path == path }
         publish()
     }
 
     func clear() {
-        items.removeAll()
+        shelf.items.removeAll()
         publish()
     }
 
-    private static func item(for url: URL) -> ShelfItem? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
-        return ShelfItem(path: url.path, name: url.lastPathComponent, isDirectory: isDirectory.boolValue)
+    /// Forgets files that were moved or deleted since they were shelved.
+    func revalidate() {
+        guard !checking, !shelf.items.isEmpty else { return }
+        checking = true
+        let paths = shelf.items.map(\.path)
+        Task { [weak self] in
+            let present = Set(await Self.existing(paths).map(\.path))
+            guard let self else { return }
+            self.checking = false
+            let missing = Set(paths).subtracting(present)
+            guard !missing.isEmpty else { return }
+            self.shelf.items.removeAll { missing.contains($0.path) }
+            self.publish()
+        }
     }
 
-    private func publish(save: Bool = true) {
-        if save { defaults.set(items.map(\.path), forKey: Self.key) }
-        if items.isEmpty {
+    /// The items whose files still exist, checked on a background thread.
+    nonisolated private static func existing(_ paths: [String]) async -> [ShelfItem] {
+        await Task.detached(priority: .utility) {
+            paths.compactMap { path -> ShelfItem? in
+                var isDirectory: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
+                return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
+            }
+        }.value
+    }
+
+    private func publish() {
+        defaults.set(shelf.items.map(\.path), forKey: Self.key)
+        if shelf.items.isEmpty {
             host?.end(IslandModel.shelfID)
         } else {
             host?.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
-                                  content: .shelf(ShelfContent(items: items)), startedAt: Date()), alert: false)
+                                  content: .shelf(shelf), startedAt: Date()), alert: false)
         }
     }
 }

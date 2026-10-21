@@ -69,6 +69,11 @@ public struct IslandLayout: Equatable, Sendable {
         return (widest * 1.1 + 64, tallest * 1.1 + 56)
     }
 
+    /// The open island's size for a page. The shell and the content laid out inside it both use this.
+    public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics) -> (width: Double, height: Double) {
+        expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch)
+    }
+
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
         switch template {
         case .nowPlaying: (430, notch.height + 150)
@@ -98,7 +103,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .peek:
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48, topRadius: 8, bottomRadius: 24, shadow: 0.6)
         case .expanded(let page, let activity):
-            let size = Self.expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch)
+            let size = Self.expandedSize(for: page, activity: activity, notch: notch)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
         }
         if breathing {

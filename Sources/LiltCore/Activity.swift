@@ -106,10 +106,35 @@ public struct NowPlayingContent: Equatable, Sendable {
 
 /// Files dropped on the island and kept until the user drags them out or clears them.
 public struct ShelfContent: Equatable, Sendable {
+    /// Oldest first.
     public var items: [ShelfItem]
+    public static let maximumItems = 50
 
     public init(items: [ShelfItem]) {
         self.items = items
+    }
+
+    /// Adds items whose paths are not on the shelf yet and keeps the newest `limit`. Only the
+    /// last `limit` new items are ever looked at, so a huge drop costs no more than a small one.
+    public func adding(_ incoming: [ShelfItem], limit: Int = maximumItems) -> ShelfContent {
+        var seen = Set(items.map(\.path))
+        var fresh: [ShelfItem] = []
+        for item in incoming.reversed() {
+            if fresh.count >= limit { break }
+            if seen.insert(item.path).inserted { fresh.append(item) }
+        }
+        return ShelfContent(items: Array((items + fresh.reversed()).suffix(limit)))
+    }
+
+    /// Saved paths worth checking on launch: the newest `limit` distinct ones, oldest first.
+    public static func restorablePaths(_ saved: [String], limit: Int = maximumItems) -> [String] {
+        var seen = Set<String>()
+        var kept: [String] = []
+        for path in saved.reversed() {
+            if kept.count >= limit { break }
+            if seen.insert(path).inserted { kept.append(path) }
+        }
+        return kept.reversed()
     }
 }
 

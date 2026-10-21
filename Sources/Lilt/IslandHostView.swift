@@ -111,6 +111,10 @@ final class IslandHostView: NSView {
         controller.send(.dragExited)
     }
 
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        controller.send(.dragEnded)
+    }
+
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

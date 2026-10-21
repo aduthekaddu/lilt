@@ -102,17 +102,21 @@ final class NowPlayingSource: ActivitySource {
         guard !stopped else { return }
         // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
         if Date().timeIntervalSince(launchedAt) > 30 { restartDelay = 1 }
-        // If no restarted helper confirms the player within a few seconds, stop showing it.
-        staleWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.current != nil else { return }
-                self.host?.end(Self.activityID)
-                self.current = nil
+        // If no restarted helper confirms the player within a few seconds, stop showing it. The
+        // first death sets the deadline; later deaths must not push it back.
+        if staleWork == nil {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.staleWork = nil
+                    guard self.current != nil else { return }
+                    self.host?.end(Self.activityID)
+                    self.current = nil
+                }
             }
+            staleWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
         }
-        staleWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
         scheduleRestart()
     }
 
@@ -142,7 +146,7 @@ final class NowPlayingSource: ActivitySource {
         case "hello":
             break
         case "empty":
-            staleWork?.cancel()
+            confirmPlayerState()
             idleWork?.cancel()
             if current != nil { host?.end(Self.activityID) }
             current = nil
@@ -153,9 +157,15 @@ final class NowPlayingSource: ActivitySource {
         }
     }
 
+    /// A helper reported the player, so the deadline set by a helper's death no longer applies.
+    private func confirmPlayerState() {
+        staleWork?.cancel()
+        staleWork = nil
+    }
+
     private func apply(_ message: [String: Any]) {
         guard let title = message["title"] as? String, !title.isEmpty else { return }
-        staleWork?.cancel()
+        confirmPlayerState()
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)

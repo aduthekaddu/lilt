@@ -34,6 +34,7 @@ final class IslandActions {
     var media: (MediaCommand) -> Void = { _ in }
     var removeShelfItem: (String) -> Void = { _ in }
     var clearShelf: () -> Void = {}
+    var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
 }
 

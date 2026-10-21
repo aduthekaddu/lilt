@@ -303,7 +303,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 14 {
+            switch rng.next() % 19 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -318,6 +318,11 @@ struct EventStormTests {
             case 7: event = .hud(HUDState(kind: .volume, level: Double(rng.next() % 11) / 10))
             case 8: event = .suppress(.fullscreen, rng.next() % 2 == 0)
             case 9: event = .command([.expand, .collapse, .toggle][Int(rng.next() % 3)])
+            case 10: event = .dragEntered
+            case 11: event = .dragExited
+            case 12: event = .dropped
+            case 13: event = .dragEnded
+            case 14: event = .selectPage(.home)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -342,6 +347,11 @@ struct EventStormTests {
             }
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
+            }
+            if model.isDragging {
+                #expect(model.expansion.page == .dropZone)
+                #expect(model.timers[.collapse] == nil)
+                #expect(!model.isSuppressed)
             }
         }
     }
@@ -425,5 +435,95 @@ struct DragTests {
         let zone = layout.geometry(for: .expanded(page: .dropZone, activity: nil))
         let size = IslandLayout.expandedSize(for: .shelf, notch: layout.notch)
         #expect(zone.width == size.width && zone.height == size.height)
+        let content = IslandLayout.expandedSize(for: .dropZone, activity: nil, notch: layout.notch)
+        #expect(content.width == size.width && content.height == size.height)
+    }
+
+    @Test func cancelledDragCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.dragEnded)
+        #expect(!h.model.isDragging)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func dragEndAfterADropChangesNothing() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        let collapse = h.pending[.collapse]
+        h.send(.dragEnded)
+        #expect(h.pending[.collapse] == collapse)
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+    }
+
+    @Test func dismissingDuringADragEndsIt() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.escape)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func pointerLeavingDuringADragKeepsTheDropZone() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.pointerEntered)
+        h.send(.pointerExited)
+        #expect(h.pending[.collapse] == nil)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+    }
+
+    @Test func staleCollapseCannotCloseADropZone() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.pointerEntered)
+        h.send(.pointerExited)
+        let collapse = h.pending[.collapse]!
+        h.send(.dragEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .command))
+    }
+
+    @Test func pagesStayPutDuringADrag() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.selectPage(.home))
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+    }
+}
+
+@Suite("Shelf contents")
+struct ShelfContentTests {
+    private func items(_ names: [String]) -> [ShelfItem] {
+        names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) }
+    }
+
+    @Test func addingSkipsFilesAlreadyThere() {
+        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["b", "c", "c"]))
+        #expect(shelf.items.map(\.name) == ["a", "b", "c"])
+    }
+
+    @Test func addingKeepsTheNewest() {
+        let shelf = ShelfContent(items: items(["a", "b", "c"])).adding(items(["d", "e"]), limit: 3)
+        #expect(shelf.items.map(\.name) == ["c", "d", "e"])
+    }
+
+    @Test func aHugeDropStaysWithinTheLimit() {
+        let names = (0..<10_000).map { "f\($0)" }
+        let shelf = ShelfContent(items: []).adding(items(names))
+        #expect(shelf.items.count == ShelfContent.maximumItems)
+        #expect(shelf.items.last?.name == "f9999")
+        #expect(shelf.items.first?.name == "f9950")
+    }
+
+    @Test func restoringDropsDuplicatesAndOverflow() {
+        let saved = (0..<80).map { "/tmp/f\($0 % 60)" }
+        let paths = ShelfContent.restorablePaths(saved)
+        #expect(paths.count == ShelfContent.maximumItems)
+        #expect(Set(paths).count == paths.count)
+        #expect(paths.last == "/tmp/f19")
     }
 }

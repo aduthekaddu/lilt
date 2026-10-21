@@ -10,7 +10,7 @@ struct ExpandedView: View {
     @Environment(\.islandPages) private var pages
 
     var body: some View {
-        let size = IslandLayout.expandedSize(for: activity?.content.template, notch: notch)
+        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch)
         VStack(spacing: 0) {
             header(width: size.width)
             Group {
@@ -307,14 +307,23 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover to remove it.
+/// Files kept on the island. Drag one out to use it; hover to remove it. Older files are a
+/// page away, behind the chevron on the left.
 struct ShelfExpanded: View {
     let items: [ShelfItem]
     let dropping: Bool
     @Environment(\.islandActions) private var actions
-    private static let visible = 5
+    @Environment(\.islandMotion) private var motion
+    @LocalState private var page = 0
+
+    /// Pages count from the newest files backwards. While dropping, one slot holds the target.
+    private var perPage: Int { dropping ? 3 : 4 }
 
     var body: some View {
+        let lastPage = max(0, (items.count - 1) / perPage)
+        let shown = min(page, lastPage)
+        let end = items.count - shown * perPage
+        let start = max(0, end - perPage)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(dropping ? "Drop to keep it here" : "\(items.count) \(items.count == 1 ? "item" : "items") · drag out to use")
@@ -328,14 +337,14 @@ struct ShelfExpanded: View {
                 }
             }
             HStack(spacing: 8) {
-                ForEach(items.suffix(Self.visible)) { item in
+                if start > 0 {
+                    pager("chevron.left", help: "\(start) older") { turn(to: shown + 1) }
+                }
+                ForEach(items[start..<end]) { item in
                     ShelfItemView(item: item)
                 }
-                if items.count > Self.visible {
-                    Text("+\(items.count - Self.visible)")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(LiltStyle.secondary)
-                        .frame(width: 44)
+                if shown > 0 {
+                    pager("chevron.right", help: "Newer") { turn(to: shown - 1) }
                 }
                 if dropping {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -347,6 +356,46 @@ struct ShelfExpanded: View {
                 Spacer(minLength: 0)
             }
         }
+        .onAppear { actions?.revalidateShelf() }
+    }
+
+    private func turn(to newPage: Int) {
+        let spring = motion?.spring(.content)
+        withAnimation(spring.map { Animation.spring(response: $0.response, dampingFraction: $0.dampingRatio) }) {
+            page = newPage
+        }
+    }
+
+    private func pager(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LiltStyle.secondary)
+                .frame(width: 26, height: 64)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(Text(help))
+    }
+}
+
+/// File icons for shelf tiles, loaded off the main thread and kept for reuse.
+@MainActor
+final class FileIconCache {
+    static let shared = FileIconCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    func cached(_ path: String) -> NSImage? {
+        cache.object(forKey: path as NSString)
+    }
+
+    func icon(for path: String) async -> NSImage {
+        if let image = cached(path) { return image }
+        let image = await Task.detached(priority: .utility) { NSWorkspace.shared.icon(forFile: path) }.value
+        cache.setObject(image, forKey: path as NSString)
+        return image
     }
 }
 
@@ -354,13 +403,27 @@ struct ShelfItemView: View {
     let item: ShelfItem
     @Environment(\.islandActions) private var actions
     @LocalState private var hovering = false
+    @LocalState private var icon: NSImage?
+
+    init(item: ShelfItem) {
+        self.item = item
+        _icon = LocalState(initialValue: FileIconCache.shared.cached(item.path))
+    }
 
     var body: some View {
         VStack(spacing: 3) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 36, height: 36)
+            Group {
+                if let icon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                } else {
+                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(LiltStyle.tertiary)
+                        .padding(6)
+                }
+            }
+            .frame(width: 36, height: 36)
             Text(item.name)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(LiltStyle.secondary)
@@ -381,7 +444,13 @@ struct ShelfItemView: View {
             }
         }
         .onHover { hovering = $0 }
-        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) ?? NSItemProvider() }
+        .task(id: item.path) { icon = await FileIconCache.shared.icon(for: item.path) }
+        .onDrag {
+            if let provider = NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) { return provider }
+            // The file moved or was deleted since it was shelved.
+            actions?.revalidateShelf()
+            return NSItemProvider()
+        }
         .help(item.path)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(item.name))

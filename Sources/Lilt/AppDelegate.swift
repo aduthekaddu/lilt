@@ -77,7 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
         actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
-        window.host.onDrop = { [weak self] urls in (self?.shelf.add(urls) ?? 0) > 0 }
+        actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
+        window.host.onDrop = { [weak self] urls in self?.shelf.add(urls) ?? false }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
             if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }
@@ -100,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func accessibilityChanged() {
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        updateVisualizerMode()
     }
 
     private func makeIslandMenu() -> NSMenu {
@@ -118,9 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// "auto" keeps the bars moving at ~15 fps on power and holds them still in Low Power Mode.
+    /// Reduce Motion, Lilt's own or the system's, always holds them still.
     private func updateVisualizerMode() {
         let mode: VisualizerMode
         switch preferences.visualizer {
+        case _ where preferences.motion.reduceMotion: mode = .still
         case "smooth": mode = .smooth
         case "ticked": mode = .ticked
         case "still": mode = .still

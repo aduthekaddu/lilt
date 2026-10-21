@@ -84,6 +84,7 @@ final class DebugInterface: NSObject {
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"
         case .dropped: name = "dropped"
+        case .dragEnded: name = "dragEnded"
         }
         eventCounts[name, default: 0] += 1
     }
