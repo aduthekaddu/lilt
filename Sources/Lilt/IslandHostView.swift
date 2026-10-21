@@ -18,6 +18,10 @@ final class IslandHostView: NSView {
     private var target: IslandGeometry
     private var scrollMonitor: Any?
     private var swipe = SwipeAccumulator()
+    private var intent = HoverIntent(restDuration: IslandBehavior().hoverDelay)
+    private var restCheck: DispatchWorkItem?
+    /// Whether the tracking area currently asks for mouse-moved events.
+    private var tracksMoves = false
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
         self.controller = controller
@@ -58,7 +62,17 @@ final class IslandHostView: NSView {
     func setTarget(_ geometry: IslandGeometry) {
         let oldRect = islandRect
         target = geometry
-        if islandRect != oldRect { updateTrackingAreas() }
+        if islandRect != oldRect || wantsMoves != tracksMoves { updateTrackingAreas() }
+    }
+
+    /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves.
+    func behaviorChanged() {
+        if wantsMoves != tracksMoves { updateTrackingAreas() }
+    }
+
+    /// Mouse-moved samples only matter while resting could open the island.
+    private var wantsMoves: Bool {
+        controller.model.behavior.expandOnHover && controller.state.presentation.kind != .expanded
     }
 
     /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
@@ -69,9 +83,10 @@ final class IslandHostView: NSView {
 
     override func updateTrackingAreas() {
         if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: islandRect.insetBy(dx: -1, dy: -1),
-                                  options: [.mouseEnteredAndExited, .activeAlways],
-                                  owner: self, userInfo: nil)
+        tracksMoves = wantsMoves
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
+        if tracksMoves { options.insert(.mouseMoved) }
+        let area = NSTrackingArea(rect: islandRect.insetBy(dx: -1, dy: -1), options: options, owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
         super.updateTrackingAreas()
@@ -128,11 +143,50 @@ final class IslandHostView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        // A rebuilt tracking area re-sends "entered" while the pointer never left (for example
+        // when the island breathes); restarting the intent then would lose the movement so far.
+        if !intent.isTracking {
+            intent.restDuration = controller.model.behavior.hoverDelay
+            let point = event.locationInWindow
+            intent.enter(x: point.x, y: point.y, at: event.timestamp)
+        }
         controller.send(.pointerEntered)
     }
 
     override func mouseExited(with event: NSEvent) {
+        intent.exit()
+        restCheck?.cancel()
+        restCheck = nil
         controller.send(.pointerExited)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard tracksMoves else { return }
+        let point = event.locationInWindow
+        if intent.move(x: point.x, y: point.y, at: event.timestamp) {
+            controller.send(.pointerRested)
+        } else {
+            scheduleRestCheck()
+        }
+    }
+
+    /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
+    /// One check is pending at a time; if the deadline moved later, it re-arms itself.
+    private func scheduleRestCheck() {
+        guard restCheck == nil, let deadline = intent.deadline else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.restCheck = nil
+                if self.intent.check(at: ProcessInfo.processInfo.systemUptime) {
+                    self.controller.send(.pointerRested)
+                } else {
+                    self.scheduleRestCheck()
+                }
+            }
+        }
+        restCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - ProcessInfo.processInfo.systemUptime), execute: item)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -155,7 +209,7 @@ struct IslandEnvironment: View {
     }
 }
 
-/// Turns a two-finger trackpad gesture into at most one swipe per gesture.
+/// Turns a two-finger trackpad gesture into at most one vertical swipe per gesture.
 struct SwipeAccumulator {
     private var dx: CGFloat = 0
     private var dy: CGFloat = 0
@@ -181,9 +235,9 @@ struct SwipeAccumulator {
             fired = true
             return dy > 0 ? .down : .up
         }
+        // A sideways gesture does nothing, but it claims the gesture so drift can't fire a vertical swipe.
         if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
             fired = true
-            return dx > 0 ? .right : .left
         }
         return nil
     }

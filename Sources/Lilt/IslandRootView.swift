@@ -51,8 +51,9 @@ struct IslandContentView: View {
                     .id("peek.\(activity.id)")
                     .transition(.islandContent(state.motion))
             case .expanded(let page, let activity):
+                // One identity for the whole time it is open; ExpandedView cross-fades page bodies itself.
                 ExpandedView(page: page, activity: activity, notch: notch, send: send)
-                    .id("expanded.\(page)")
+                    .id("expanded")
                     .transition(.islandContent(state.motion))
             }
         }

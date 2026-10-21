@@ -97,7 +97,8 @@ Content enters 40 ms after the silhouette starts growing (opacity, blur from 6 t
 - One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
 - Hit testing is the window server's: transparent pixels pass clicks through to the menu bar, and the island's own black pixels receive them. The dormant island is an opaque shape exactly under the hardware notch: invisible, but it receives the pointer.
 - Hover uses an `NSTrackingArea` on the island's bounds, so Lilt hears about the pointer only while it is over the island. There are no global mouse monitors. An outside-click monitor exists only while expanded.
-- Hover intent: the island "breathes" (a micro grow) at once, opens after the hover delay, and stays open across brief exits (collapse delay). All three are reducer timers.
+- Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested`. A peek or HUD under the pointer is held instead of opened, and its dismiss timer restarts when the pointer leaves. The open island stays open across brief exits (collapse delay).
+- Pages change with buttons in the header's right wing, not sideways swipes, which fired by accident. Two-finger swipes are vertical only (down opens, up dismisses) and can be turned off. Opening without a peek returns to the last viewed page if the island closed less than five minutes ago.
 
 ### Extensibility
 

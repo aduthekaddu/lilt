@@ -10,6 +10,7 @@ func usage() -> Never {
       lilt-probe windows [--owner <substring>] [--json <file>]
       lilt-probe scenario <scenario.json> --out <dir> [--owner <app name> | --owner-pid <pid>]
       lilt-probe guard
+      lilt-probe ax --pid <pid> [--match <text>]
       lilt-probe geometry
       lilt-probe notify <name> [object]
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
@@ -109,6 +110,13 @@ case "scenario":
         exit(3)
     }
     print("scenario \(scenario.name) written to \(out)")
+case "ax":
+    // Needs Accessibility. Prints role, label and frame (x y w h, top-left screen origin).
+    guard let text = value(after: "--pid", in: args), let pid = pid_t(text) else { usage() }
+    for element in AXFind.elements(pid: pid, matching: value(after: "--match", in: args)) {
+        let f = element.frame
+        print("\(element.role)\t\(element.label)\t\(Int(f.minX)) \(Int(f.minY)) \(Int(f.width)) \(Int(f.height))")
+    }
 case "guard":
     switch PressGuard.screenState() {
     case .clear:

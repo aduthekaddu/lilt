@@ -69,6 +69,7 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerExited: name = "pointerExited"
+        case .pointerRested: name = "pointerRested"
         case .clicked: name = "clicked"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -97,6 +98,7 @@ final class DebugInterface: NSObject {
             switch parts.dropFirst().first {
             case "enter": controller.send(.pointerEntered)
             case "exit": controller.send(.pointerExited)
+            case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
