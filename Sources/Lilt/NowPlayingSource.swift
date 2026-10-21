@@ -179,7 +179,6 @@ final class NowPlayingSource: ActivitySource {
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
         }
-        artwork.want(message["artworkId"] as? String, holdPrevious: session.current != nil)
         let playing = message["playing"] as? Bool ?? false
         // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
         func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
@@ -189,7 +188,7 @@ final class NowPlayingSource: ActivitySource {
         let now = Date().timeIntervalSince1970
         let duration = number("duration", in: 0.5...(7 * 86_400))
         let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
-        return NowPlayingContent(
+        let content = NowPlayingContent(
             title: String(title.prefix(300)),
             artist: String((message["artist"] as? String ?? "").prefix(300)),
             album: String((message["album"] as? String ?? "").prefix(300)),
@@ -200,5 +199,7 @@ final class NowPlayingSource: ActivitySource {
             elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
             rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
             artworkID: message["artworkId"] as? String)
+        artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content))
+        return content
     }
 }

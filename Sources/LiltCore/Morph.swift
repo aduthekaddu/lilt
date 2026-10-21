@@ -55,7 +55,34 @@ public struct MorphAnchor: Hashable, Sendable {
     }
 }
 
+/// The activity and stage whose shared elements are on screen. Only anchors at the focus are
+/// matched-geometry sources, so each element has exactly one source even while the outgoing
+/// presentation fades out with its own anchors for the same element.
+public struct MorphFocus: Hashable, Sendable {
+    public let activity: ActivityID
+    public let stage: MorphStage
+
+    public init(activity: ActivityID, stage: MorphStage) {
+        self.activity = activity
+        self.stage = stage
+    }
+}
+
+extension MorphAnchor {
+    /// Whether this anchor is the source its element follows. Anchors of a presentation on its
+    /// way out (another stage or activity) are not; when an interruption reverses a transition,
+    /// the focus moves back and so does the source.
+    public func isSource(focus: MorphFocus?) -> Bool {
+        guard let focus else { return false }
+        return id.activity == focus.activity && stage == focus.stage
+    }
+}
+
 extension Presentation {
+    public var morphFocus: MorphFocus? {
+        morphSubject.map { MorphFocus(activity: $0.activity.id, stage: $0.stage) }
+    }
+
     /// The activity whose shared elements are on screen, and in which stage.
     public var morphSubject: (activity: Activity, stage: MorphStage)? {
         switch self {

@@ -52,11 +52,21 @@ public struct NowPlayingSession: Equatable, Sendable {
     public private(set) var current: NowPlayingContent?
     public private(set) var deadlines: [Deadline: Date] = [:]
     public private(set) var isRunning = false
+    /// The player reported no item and no state has arrived since: the empty-state grace period.
+    public private(set) var reportedEmpty = false
     private var launchedAt: Date?
     private var restartDelay: TimeInterval = 1
 
     public init(presence: NowPlayingPresence = NowPlayingPresence()) {
         self.presence = presence
+    }
+
+    /// Whether `content`'s artwork may keep the previous cover on screen while it loads: only for a
+    /// track change within the same player (the same bundle identifier, or none on both), and
+    /// never after the player reported nothing, since what follows may be another player.
+    public func holdsPreviousArtwork(for content: NowPlayingContent) -> Bool {
+        guard let current, !reportedEmpty else { return false }
+        return current.sourceBundleID == content.sourceBundleID
     }
 
     public mutating func handle(_ input: Input, at now: Date) -> [Action] {
@@ -78,6 +88,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             scheduleRestart(at: now, &actions)
 
         case .state(let content):
+            reportedEmpty = false
             set(.stale, nil, &actions)
             let isNewItem = current.map { content.isDifferentTrack(from: $0) } ?? true
             let resumed = current.map { !$0.isPlaying && content.isPlaying } ?? false
@@ -90,6 +101,7 @@ public struct NowPlayingSession: Equatable, Sendable {
         case .empty:
             // Players report no item for a moment between tracks; only a lasting gap ends the activity.
             set(.stale, nil, &actions)
+            if current != nil { reportedEmpty = true }
             presence.receivedEmpty(at: now)
             set(.presence, presence.deadline, &actions)
 
@@ -129,6 +141,7 @@ public struct NowPlayingSession: Equatable, Sendable {
 
     private mutating func end(_ actions: inout [Action]) {
         presence.reset()
+        reportedEmpty = false
         set(.presence, nil, &actions)
         guard current != nil else { return }
         current = nil

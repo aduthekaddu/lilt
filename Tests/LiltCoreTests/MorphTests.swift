@@ -83,3 +83,70 @@ struct MorphTests {
         }
     }
 }
+
+@Suite("Morph sources")
+struct MorphSourceTests {
+    private let build = Activity(id: "ext.build", source: "cli", priority: .active,
+                                 content: .generic(GenericContent(title: "Build", symbol: "hammer.fill")), startedAt: now)
+
+    private func anchors(_ activity: Activity, _ stage: MorphStage) -> Set<MorphAnchor> {
+        Set(MorphRole.travelling(for: activity.content.template).map { MorphAnchor(MorphID(activity: activity.id, role: $0), stage: stage) })
+    }
+
+    private var presentations: [Presentation] {
+        [.compact(primary: music, secondary: nil), .peek(music), .expanded(page: .activity(music.id), activity: music),
+         .hud(HUDState(kind: .volume, level: 0.4)), .expanded(page: .home, activity: nil), .dormant,
+         .compact(primary: build, secondary: nil), .expanded(page: .activity(build.id), activity: build)]
+    }
+
+    /// Every anchor any of these presentations lays out, as if all were fading in or out at once.
+    private var everyAnchor: Set<MorphAnchor> {
+        [music, build].reduce(into: Set<MorphAnchor>()) { $0.formUnion(anchors($1, .compact).union(anchors($1, .expanded))) }
+    }
+
+    private func sources(_ anchors: Set<MorphAnchor>, on screen: Presentation) -> [MorphID: Int] {
+        anchors.filter { $0.isSource(focus: screen.morphFocus) }.reduce(into: [:]) { $0[$1.id, default: 0] += 1 }
+    }
+
+    /// One source per element for every pair of presentations, with both sets of anchors laid out.
+    @Test func eachElementHasOneSourceAcrossEveryTransition() {
+        for from in presentations {
+            for to in presentations {
+                var laidOut = Set<MorphAnchor>()
+                for p in [from, to] {
+                    if let subject = p.morphSubject { laidOut.formUnion(anchors(subject.activity, subject.stage)) }
+                }
+                let counts = sources(laidOut, on: to)
+                #expect(counts.values.allSatisfy { $0 == 1 }, "\(from.kind) to \(to.kind)")
+                // Everything drawn follows exactly one source.
+                for id in to.morphElements(anchors: laidOut) { #expect(counts[id] == 1, "\(from.kind) to \(to.kind): \(id.role)") }
+            }
+        }
+    }
+
+    /// Opening and closing again before the open has finished: all three presentations' anchors
+    /// are laid out, and the source moves back with the focus.
+    @Test func anInterruptionHandsTheSourceBack() {
+        let compact = Presentation.compact(primary: music, secondary: nil)
+        let open = Presentation.expanded(page: .activity(music.id), activity: music)
+        let laidOut = anchors(music, .compact).union(anchors(music, .expanded))
+        let artwork = MorphID(activity: music.id, role: .artwork)
+        #expect(sources(laidOut, on: open)[artwork] == 1)
+        #expect(MorphAnchor(artwork, stage: .expanded).isSource(focus: open.morphFocus))
+        #expect(!MorphAnchor(artwork, stage: .compact).isSource(focus: open.morphFocus))
+        #expect(sources(laidOut, on: compact)[artwork] == 1)
+        #expect(MorphAnchor(artwork, stage: .compact).isSource(focus: compact.morphFocus))
+        #expect(!MorphAnchor(artwork, stage: .expanded).isSource(focus: compact.morphFocus))
+        // A peek in the middle keeps the wings' anchors as the source.
+        #expect(MorphAnchor(artwork, stage: .compact).isSource(focus: Presentation.peek(music).morphFocus))
+    }
+
+    @Test func nothingIsASourceWithoutAFocus() {
+        for p in [Presentation.hud(HUDState(kind: .brightness, level: 0.5)), .expanded(page: .home, activity: nil), .dormant, .hidden] {
+            #expect(p.morphFocus == nil)
+            #expect(sources(everyAnchor, on: p).isEmpty)
+        }
+        let buildSources = sources(everyAnchor, on: .compact(primary: build, secondary: nil))
+        #expect(buildSources == [MorphID(activity: build.id, role: .symbol): 1])
+    }
+}

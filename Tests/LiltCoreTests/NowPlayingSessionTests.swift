@@ -180,3 +180,50 @@ struct NowPlayingSessionTests {
         #expect(h.timers[.restart] == at(3))
     }
 }
+
+@Suite("Now Playing artwork hold")
+struct NowPlayingArtworkHoldTests {
+    private static let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func track(_ title: String, player: String?) -> NowPlayingContent {
+        NowPlayingContent(title: title, artist: "Artist", sourceBundleID: player, isPlaying: true, elapsedAnchor: Self.t0, artworkID: title)
+    }
+
+    private func session(playing content: NowPlayingContent) -> NowPlayingSession {
+        var session = NowPlayingSession()
+        _ = session.handle(.start, at: Self.t0)
+        _ = session.handle(.state(content), at: Self.t0)
+        return session
+    }
+
+    @Test func aTrackChangeInTheSamePlayerHolds() {
+        let session = session(playing: track("One", player: "com.apple.Music"))
+        #expect(session.holdsPreviousArtwork(for: track("Two", player: "com.apple.Music")))
+        // A bridge that cannot name the player reports none for both.
+        #expect(self.session(playing: track("One", player: nil)).holdsPreviousArtwork(for: track("Two", player: nil)))
+    }
+
+    @Test func aDifferentPlayerDoesNotHold() {
+        let session = session(playing: track("One", player: "com.apple.Music"))
+        #expect(!session.holdsPreviousArtwork(for: track("Two", player: "com.spotify.client")))
+        #expect(!session.holdsPreviousArtwork(for: track("Two", player: nil)))
+        #expect(!self.session(playing: track("One", player: nil)).holdsPreviousArtwork(for: track("Two", player: "com.apple.Music")))
+    }
+
+    @Test func nothingHoldsAfterAnEmptyReport() {
+        var session = session(playing: track("One", player: "com.apple.Music"))
+        _ = session.handle(.empty, at: Self.t0.addingTimeInterval(1))
+        // Still in the grace period: the activity stays, but its cover is not carried over.
+        #expect(session.current != nil)
+        #expect(!session.holdsPreviousArtwork(for: track("Two", player: "com.apple.Music")))
+        // Once a state arrives, the next track change in that player holds again.
+        _ = session.handle(.state(track("Two", player: "com.apple.Music")), at: Self.t0.addingTimeInterval(1.2))
+        #expect(session.holdsPreviousArtwork(for: track("Three", player: "com.apple.Music")))
+    }
+
+    @Test func aFreshSessionNeverHolds() {
+        var session = NowPlayingSession()
+        _ = session.handle(.start, at: Self.t0)
+        #expect(!session.holdsPreviousArtwork(for: track("One", player: "com.apple.Music")))
+    }
+}

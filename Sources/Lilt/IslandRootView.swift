@@ -63,6 +63,7 @@ struct IslandContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.morphFocus, presentation.morphFocus)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
             MorphLayer(presentation: presentation, anchors: anchors, motion: motion)
                 .allowsHitTesting(false)

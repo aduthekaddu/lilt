@@ -40,6 +40,10 @@ private struct MorphNamespaceKey: EnvironmentKey {
     static let defaultValue: Namespace.ID? = nil
 }
 
+private struct MorphFocusKey: EnvironmentKey {
+    static let defaultValue: MorphFocus? = nil
+}
+
 private struct ReportsMorphFramesKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -49,6 +53,14 @@ extension EnvironmentValues {
     var morphNamespace: Namespace.ID? {
         get { self[MorphNamespaceKey.self] }
         set { self[MorphNamespaceKey.self] = newValue }
+    }
+
+    /// The presentation on screen's activity and stage. Only slots at the focus are sources; the
+    /// root sets it in the same transaction as the presentation, and views fading out still see
+    /// the new value, so an outgoing slot stops being a source the moment the incoming one starts.
+    var morphFocus: MorphFocus? {
+        get { self[MorphFocusKey.self] }
+        set { self[MorphFocusKey.self] = newValue }
     }
 
     /// Whether shared elements report where they are drawn (debug interface only).
@@ -104,13 +116,18 @@ struct SharedSlot: View {
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.islandMotion) private var motion
     @Environment(\.reportsMorphFrames) private var reportsFrames
+    @Environment(\.morphFocus) private var focus
 
     var body: some View {
         if let namespace, motion?.reduceMotion != true {
             let id = MorphID(activity: activity.id, role: role)
+            let anchor = MorphAnchor(id, stage: stage)
+            // Exactly one slot per element is the source: the one in the presentation on screen.
+            // Toggling `isSource` keeps the slot's identity, so a reversed transition simply hands
+            // the source back and the element retargets on the spring from where it is.
             sizing.opacity(0)
-                .matchedGeometryEffect(id: id, in: namespace, properties: .position)
-                .preference(key: MorphAnchorsKey.self, value: [MorphAnchor(id, stage: stage)])
+                .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: anchor.isSource(focus: focus))
+                .preference(key: MorphAnchorsKey.self, value: [anchor])
                 .accessibilityHidden(true)
         } else {
             sizing.opacity(0)
@@ -331,6 +348,8 @@ struct CoverArt: View {
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
     @LocalState private var turn: CoverTurn?
+    /// When to wake and which faces to keep pinned; `CoverSchedule` decides, this view performs it.
+    @LocalState private var schedule = CoverSchedule()
     /// Identifies this cover's pins in the artwork cache.
     @LocalState private var owner = UUID()
 
@@ -339,20 +358,33 @@ struct CoverArt: View {
         let shown = turn ?? CoverTurn(resting: face)
         CoverTurnView(angle: shown.angle, fade0: shown.fadeTargets[0], fade1: shown.fadeTargets[1], radius: radius, turn: shown)
             .onChange(of: face) { old, new in advance(from: old, to: new) }
-            .onAppear { artwork?.pin(shown.needed(at: Date()), owner: owner) }
-            .onDisappear { artwork?.unpin(owner: owner) }
+            .onAppear {
+                schedule.appeared(shown, at: Date())
+                syncPins()
+            }
+            .onDisappear {
+                schedule.disappeared()
+                syncPins()
+            }
             .task(id: turn) {
-                guard let turn else { return }
-                let wake = turn.nextWake
-                // Sleeping can end a moment early, so wait until the moment has really passed.
-                while wake.date.timeIntervalSinceNow > 0 {
-                    try? await Task.sleep(for: .seconds(wake.date.timeIntervalSinceNow))
-                    guard !Task.isCancelled else { return }
-                }
-                switch wake.action {
-                case .startPending: wakeTurn()
-                // Once everything has settled, let go of the faces the cover no longer shows.
-                case .settled: artwork?.pin(turn.needed(at: Date()), owner: owner)
+                // A new turn cancels this task and starts another. SwiftUI also cancels it when the
+                // view goes away, and `schedule` stops on its own once the view has disappeared, so
+                // a sleeping task can never start a change or pin images after that. Each step runs
+                // on the main actor with no suspension between the check and the action.
+                while let turn {
+                    switch schedule.step(turn, cancelled: Task.isCancelled, at: Date()) {
+                    case .sleep(let until):
+                        // Sleeping can end a moment early; the next step sleeps again if so.
+                        try? await Task.sleep(for: .seconds(max(0.001, until.timeIntervalSinceNow)))
+                    case .startPending:
+                        wakeTurn()
+                        return
+                    case .released:
+                        syncPins()
+                        return
+                    case .stop:
+                        return
+                    }
                 }
             }
     }
@@ -375,7 +407,8 @@ struct CoverArt: View {
 
     private func apply(_ next: CoverTurn, _ outcome: CoverTurn.Outcome, at now: Date) {
         // Pin before anything else can arrive, so the next image stored cannot evict these faces.
-        artwork?.pin(next.needed(at: now), owner: owner)
+        schedule.changed(next, at: now)
+        syncPins()
         // The card only ever moves on the flip spring and each fade channel only on its own
         // ease-in-out, which is what `CoverTurn` predicts. A queued change moves nothing yet.
         let flip = (motion ?? MotionSystem()).spring(.flip)
@@ -383,6 +416,14 @@ struct CoverArt: View {
         case .fade: withAnimation(.easeInOut(duration: MotionSystem.artworkCrossFade)) { turn = next }
         case .flip: withAnimation(.spring(response: flip.response, dampingFraction: flip.dampingRatio)) { turn = next }
         case .queued: turn = next
+        }
+    }
+
+    private func syncPins() {
+        if schedule.isOnScreen {
+            artwork?.pin(schedule.pinned, owner: owner)
+        } else {
+            artwork?.unpin(owner: owner)
         }
     }
 }
