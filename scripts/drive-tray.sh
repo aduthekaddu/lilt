@@ -94,23 +94,46 @@ launch() {
     esac
 }
 
-# Puts shelfPaths back as it was before the run (or removes it if it was not set), leaving
-# every other key as it is now.
+# Puts shelfPaths back as it was before the run and leaves every other key alone. `defaults
+# import` only merges keys into the domain, so a key that was absent is deleted instead; a key
+# that was present is imported from a plist holding only that key. The key is then read back, and
+# a mismatch fails the run like a process that would not stop.
 restore_shelf() {
     [ "$shelf_saved" = 1 ] || return 0
     shelf_saved=0
     cp "$work/prefs-before.plist" "$out/prefs-before.plist" 2> /dev/null
-    defaults export "$domain" "$work/prefs-after.plist" &&
-        python3 -I -c '
+    restored=1
+    if saved=$(python3 -I -c '
+import plistlib, sys
+with open(sys.argv[1], "rb") as f: before = plistlib.load(f)
+if "shelfPaths" not in before:
+    print("absent")
+else:
+    with open(sys.argv[2], "wb") as f: plistlib.dump({"shelfPaths": before["shelfPaths"]}, f)
+    print("present")
+' "$work/prefs-before.plist" "$work/shelf-only.plist" 2> /dev/null); then
+        case "$saved" in
+            absent) defaults delete "$domain" shelfPaths > /dev/null 2>&1; restored=0 ;;
+            present) defaults import "$domain" "$work/shelf-only.plist" > /dev/null 2>&1 && restored=0 ;;
+        esac
+    fi
+    # Read it back: the key must now be exactly what it was (or still absent).
+    if [ "$restored" = 0 ]; then
+        restored=1
+        if defaults export "$domain" "$work/prefs-check.plist" > /dev/null 2>&1 &&
+            python3 -I -c '
 import plistlib, sys
 with open(sys.argv[1], "rb") as f: before = plistlib.load(f)
 with open(sys.argv[2], "rb") as f: now = plistlib.load(f)
-if "shelfPaths" in before: now["shelfPaths"] = before["shelfPaths"]
-else: now.pop("shelfPaths", None)
-with open(sys.argv[3], "wb") as f: plistlib.dump(now, f)
-' "$work/prefs-before.plist" "$work/prefs-after.plist" "$work/prefs-restore.plist" &&
-        defaults import "$domain" "$work/prefs-restore.plist" ||
+sys.exit(0 if before.get("shelfPaths", None) == now.get("shelfPaths", None) and ("shelfPaths" in before) == ("shelfPaths" in now) else 1)
+' "$work/prefs-before.plist" "$work/prefs-check.plist" 2> /dev/null; then
+            restored=0
+        fi
+    fi
+    if [ "$restored" != 0 ]; then
+        cleanup_failed=1
         note "could not restore shelfPaths; the saved copy is in $out/prefs-before.plist"
+    fi
 }
 
 cleanup() {
