@@ -30,12 +30,17 @@ enum Input {
         }
     }
 
+    /// Whether this process has posted a left-button down without its up.
+    private(set) static var buttonHeld = false
+
     static func mouseDown(at point: CGPoint) {
         CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        buttonHeld = true
     }
 
     static func mouseUp(at point: CGPoint) {
         CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        buttonHeld = false
     }
 
     static func click(at point: CGPoint, right: Bool = false) {

@@ -1,15 +1,18 @@
 import AppKit
 
 /// Opens a window, takes it fullscreen for `--seconds` (default 4), leaves fullscreen and quits.
-/// Used to check that the island steps aside for fullscreen apps. With `--report <file>` it
-/// appends "entered", "exited" or "gave up" there; it gives up and quits when the window is
-/// not fullscreen 4 seconds after launch (for example while Mission Control is open).
+/// Used to check that the island steps aside for fullscreen apps. With `--release <file>` it
+/// leaves fullscreen as soon as that file exists (still within `--seconds`). With `--report
+/// <file>` it appends "entered", "exited", "gave up" or "exit timed out" there; it gives up
+/// when the window is not fullscreen 4 seconds after launch (for example while Mission
+/// Control is open).
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var entered = false
     var exited = false
     let seconds: TimeInterval = Double(Fixture.argument("--seconds") ?? "") ?? 4
     let report = Fixture.argument("--report")
+    let release = Fixture.argument("--release")
 
     static func argument(_ flag: String) -> String? {
         let args = CommandLine.arguments
@@ -49,13 +52,22 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidEnterFullScreen(_ notification: Notification) {
         entered = true
         note("entered")
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { self.window.toggleFullScreen(nil) }
+        leave(after: Date().addingTimeInterval(seconds))
         // Quit even if leaving fullscreen never completes, so the fixture cannot linger.
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 4) {
             guard !self.exited else { return }
             self.note("exit timed out")
             NSApp.terminate(nil)
         }
+    }
+
+    /// Leaves fullscreen once the release file exists, or at the deadline.
+    func leave(after deadline: Date) {
+        if Date() >= deadline || release.map({ FileManager.default.fileExists(atPath: $0) }) == true {
+            window.toggleFullScreen(nil)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.leave(after: deadline) }
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {

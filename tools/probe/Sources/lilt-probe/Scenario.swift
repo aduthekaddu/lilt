@@ -13,8 +13,9 @@ struct Step: Codable {
     var dy: Int32?
     var command: String?
     var note: String?
-    /// The app (its display name) a press step must reach.
+    /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
     var owner: String?
+    var ownerPid: Int32?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -64,7 +65,10 @@ final class ScenarioRunner {
                 if step.action == "down" || step.action == "drag" { buttonDown = true }
             case "up":
                 buttonDown = false
-            case "move", "glide", "swipe", "key", "shell", "notify", "mark", "end":
+            case "key", "swipe":
+                // Steps that can be refused, or that make no sense mid-press, stay outside a press.
+                if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
+            case "move", "glide", "shell", "notify", "mark", "end":
                 break
             default:
                 problems.append("step \(i): unknown action \(step.action)")
@@ -98,6 +102,8 @@ final class ScenarioRunner {
             events.append(String(format: "%.5f,%@,%@", fired, step.action, detail.replacingOccurrences(of: ",", with: ";")))
             if step.action == "end" { break }
         }
+        // Validation keeps refusals outside a press, but never leave the button held on any exit.
+        if Input.buttonHeld { Input.mouseUp(at: Input.cursor) }
         await recorder?.stop()
         let text = events.joined(separator: "\n") + "\n"
         try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
@@ -119,7 +125,8 @@ final class ScenarioRunner {
 
     /// Throws unless a press at `point`, made right now, would reach the step's owner.
     private func check(_ point: CGPoint, _ step: Step) throws {
-        if let reason = PressGuard.refusal(at: point, owner: step.owner.map(Owner.name) ?? defaultOwner) {
+        let owner = step.ownerPid.map { Owner.pid($0) } ?? step.owner.map(Owner.name) ?? defaultOwner
+        if let reason = PressGuard.refusal(at: point, owner: owner) {
             throw PressRefused(reason: reason)
         }
     }
@@ -169,7 +176,11 @@ final class ScenarioRunner {
                 "illumination_up": .illuminationUp, "illumination_down": .illuminationDown,
             ]
             guard let name = step.key, let key = map[name] else { return "unknown key \(step.key ?? "")" }
-            if case .missionControlOpen = PressGuard.screenState() { throw PressRefused(reason: "Mission Control is open") }
+            switch PressGuard.screenState() {
+            case .clear: break
+            case .missionControlOpen: throw PressRefused(reason: "Mission Control is open")
+            case .unknown(let reason): throw PressRefused(reason: reason)
+            }
             Input.press(key)
             return name
         case "shell":

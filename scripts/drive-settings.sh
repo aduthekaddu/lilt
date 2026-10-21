@@ -27,7 +27,7 @@ readback() {
 }
 
 run() {
-    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner Lilt > "$out/$2.log" 2>&1
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$(pgrep -x Lilt)" > "$out/$2.log" 2>&1
     status=$?
     [ "$status" -eq 0 ] && return 0
     fail "$1: status $status: $(cat "$out/$2.log")"

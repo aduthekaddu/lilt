@@ -33,7 +33,7 @@ finish() {
 # Runs a scenario against Lilt. A press the probe refuses (Mission Control open, or another
 # app's window under the pointer) stops the whole drive, since later steps would be unsafe too.
 scenario() {
-    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner Lilt > "$out/$2.log" 2>&1
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$(pgrep -x Lilt)" > "$out/$2.log" 2>&1
     status=$?
     [ "$status" -eq 0 ] && return 0
     fail "scenario $1 stopped (status $status): $(cat "$out/$2.log")"
@@ -83,12 +83,13 @@ scenario features features
 osascript -e "set volume output volume $volume_before"
 state 05-after-features
 
-# 5. Fullscreen: a fixture app goes fullscreen for four seconds. Sample once it reports that
-# it is fullscreen, and keep the sample only if it had not left fullscreen by then.
+# 5. Fullscreen: a fixture app goes fullscreen and stays there until the drive has sampled
+# the island (it gives up after ten seconds). Any other ending fails the step.
 "$lilt" activity start fs --title "Fullscreen check" --symbol rectangle.inset.filled --quiet
 report="$out/fullscreen-fixture.txt"
-rm -f "$report"
-open "$root/build/LiltFullscreenFixture.app" --args --seconds 4 --report "$report"
+release="$out/fullscreen-release"
+rm -f "$report" "$release"
+open "$root/build/LiltFullscreenFixture.app" --args --seconds 10 --release "$release" --report "$report"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     grep -q -e entered -e "gave up" "$report" 2>/dev/null && break
     sleep 0.3
@@ -96,7 +97,8 @@ done
 if grep -q entered "$report" 2>/dev/null; then
     sleep 1
     state 06-during-fullscreen
-    grep -q exited "$report" && fail "fullscreen: the fixture left fullscreen before the sample"
+    grep -q -e exited -e "timed out" "$report" && fail "fullscreen: the fixture left fullscreen before the sample"
+    touch "$release"
 else
     fail "fullscreen: the fixture never went fullscreen ($(cat "$report" 2>/dev/null))"
 fi
@@ -105,6 +107,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
     sleep 0.3
 done
 pgrep -f LiltFullscreenFixture.app/Contents/MacOS/fixture > /dev/null && fail "fullscreen: the fixture did not quit"
+grep -q "timed out" "$report" 2>/dev/null && fail "fullscreen: the fixture could not leave fullscreen"
 sleep 1
 state 07-after-fullscreen
 "$lilt" activity end fs
