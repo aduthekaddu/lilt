@@ -89,8 +89,8 @@ struct CoverTurnTests {
     private func later(_ seconds: Double) -> Date { now.addingTimeInterval(seconds) }
 
     @discardableResult
-    private func change(_ turn: inout CoverTurn, to face: ArtworkHold.Face, fading: Bool, at time: Date) -> CoverTurn.Outcome {
-        turn.change(to: face, prefersFade: fading, flip: flip, fadeDuration: fadeTime, at: time)
+    private func change(_ turn: inout CoverTurn, to face: ArtworkHold.Face, fading reduceMotion: Bool, at time: Date) -> CoverTurn.Outcome {
+        turn.change(to: face, reduceMotion: reduceMotion, flip: flip, fadeDuration: fadeTime, at: time)
     }
 
     @Test func aFlipShowsTheOldFaceThenTheNewOne() {
@@ -168,15 +168,37 @@ struct CoverTurnTests {
         }.max()!
     }
 
-    /// Plays `deliveries` (seconds after start, cover) as the view would: each change at its time,
-    /// a queued change started when the running fade ends. Samples every 60 Hz frame and returns
-    /// the frames and the largest change in any face's weight from one frame to the next.
-    private func play(_ deliveries: [(Double, ArtworkHold.Face)], from start: ArtworkHold.Face)
-        -> (frames: [[ArtworkHold.Face: Double]], largestStep: Double, turn: CoverTurn) {
-        var turn = CoverTurn(resting: start)
+    /// One 60 Hz frame of a played sequence.
+    private struct Frame {
+        let time: Double
+        let weights: [ArtworkHold.Face: Double]
+    }
+
+    /// A played sequence: its frames, what each change did (by face), and the final state.
+    private struct Run {
+        var frames: [Frame] = []
+        var outcomes: [(face: ArtworkHold.Face, outcome: CoverTurn.Outcome)] = []
+        var mostLayers = 0
+        var turn: CoverTurn
+
+        /// The largest change in any face's weight between consecutive frames in `range`.
+        func largestStep(in range: ClosedRange<Double> = 0...10) -> Double {
+            let frames = self.frames.filter { range.contains($0.time) }
+            return zip(frames, frames.dropFirst()).map { last, next in
+                Set(last.weights.keys).union(next.weights.keys)
+                    .map { abs(next.weights[$0, default: 0] - last.weights[$0, default: 0]) }.max() ?? 0
+            }.max() ?? 0
+        }
+
+        func outcome(of face: ArtworkHold.Face) -> CoverTurn.Outcome? { outcomes.last { $0.face == face }?.outcome }
+    }
+
+    /// Plays `deliveries` (seconds after start, cover) as `CoverArt` does: each change at its time,
+    /// and whatever `nextWake` schedules at that moment through `wake(at:)`. Samples every 60 Hz
+    /// frame, and checks that no change or wake alters what is on screen at the moment it happens.
+    private func play(_ deliveries: [(Double, ArtworkHold.Face)], from start: ArtworkHold.Face, reduceMotion: Bool) -> Run {
+        var run = Run(turn: CoverTurn(resting: start))
         var queue = deliveries
-        var frames: [[ArtworkHold.Face: Double]] = []
-        var largest = 0.0
         let step = 0.0005
         let frame = 1.0 / 60
         var nextFrame = 0.0
@@ -185,49 +207,126 @@ struct CoverTurnTests {
             let time = later(t)
             while let first = queue.first, first.0 <= t + 1e-12 {
                 queue.removeFirst()
-                let before = turn.weights(at: time)
-                change(&turn, to: first.1, fading: true, at: time)
-                // A change never alters what is on screen at the moment it arrives.
-                #expect(close(turn.weights(at: time), before, 1e-9), "change at \(first.0)")
+                let before = run.turn.weights(at: time)
+                let outcome = change(&run.turn, to: first.1, fading: reduceMotion, at: time)
+                if outcome != .queued { run.outcomes.append((first.1, outcome)) }
+                #expect(close(run.turn.weights(at: time), before, 1e-9), "change at \(first.0)")
             }
-            if turn.pending != nil, let end = turn.fadeEnd, time >= end {
-                let before = turn.weights(at: time)
-                #expect(turn.startPending(at: time) == .fade)
-                #expect(close(turn.weights(at: time), before, 1e-9), "queued change started at \(t)")
+            let wake = run.turn.nextWake
+            if wake.action == .startPending, time >= wake.date {
+                let before = run.turn.weights(at: time)
+                let face = run.turn.pending!.face
+                let outcome = run.turn.wake(at: time)
+                #expect(outcome != nil && outcome != .queued)
+                if let outcome { run.outcomes.append((face, outcome)) }
+                #expect(close(run.turn.weights(at: time), before, 1e-9), "queued change started at \(t)")
             }
-            // Never more than the composite a fade started from and the face fading in.
-            #expect(turn.under.count <= 1)
+            run.mostLayers = max(run.mostLayers, run.turn.under.count)
             if t + 1e-12 >= nextFrame {
-                let weights = turn.weights(at: time)
-                if let last = frames.last {
-                    for face in Set(last.keys).union(weights.keys) {
-                        largest = max(largest, abs(weights[face, default: 0] - last[face, default: 0]))
-                    }
-                }
-                frames.append(weights)
+                run.frames.append(Frame(time: t, weights: run.turn.weights(at: time)))
                 nextFrame += frame
             }
         }
-        return (frames, largest, turn)
+        return run
     }
 
     // The case from the second review: with Reduce Motion, four covers inside one fade's length.
     @Test func reviewedFadeSequenceStaysContinuous() {
-        let run = play([(0, b), (0.125, c), (0.1875, d), (0.25, e)], from: a)
-        #expect(run.largestStep > 0.02 && run.largestStep <= largestFrameStep + 1e-9)
+        let run = play([(0, b), (0.125, c), (0.1875, d), (0.25, e)], from: a, reduceMotion: true)
+        #expect(run.largestStep() > 0.02 && run.largestStep() <= largestFrameStep + 1e-9)
         // The bound is far below the 23 % a dropped layer used to jump by.
         #expect(largestFrameStep < 0.15)
-        #expect(run.frames.last == [e: 1])
+        #expect(run.frames.last?.weights == [e: 1])
         // `c` was replaced while it waited, so it never reached the screen.
-        #expect(run.frames.allSatisfy { $0[c] == nil })
+        #expect(run.frames.allSatisfy { $0.weights[c] == nil })
+        // Never more than the composite a fade started from and the face fading in.
+        #expect(run.mostLayers <= 1)
     }
 
     @Test func fasterFadeSequenceStaysContinuous() {
         let faces = [b, c, d, e, a, b, c, d]
-        let run = play(faces.enumerated().map { (Double($0.offset) * 0.03, $0.element) }, from: a)
-        #expect(run.largestStep > 0.02 && run.largestStep <= largestFrameStep + 1e-9)
-        #expect(run.frames.last == [d: 1])
+        let run = play(faces.enumerated().map { (Double($0.offset) * 0.03, $0.element) }, from: a, reduceMotion: true)
+        #expect(run.largestStep() > 0.02 && run.largestStep() <= largestFrameStep + 1e-9)
+        #expect(run.frames.last?.weights == [d: 1])
         #expect(run.turn.pending == nil)
+        #expect(run.mostLayers <= 1)
+    }
+
+    // The case from the third review, with motion: the hold expires and the placeholder starts to
+    // fade in at 0 ms, decoded B arrives at 50 ms and decoded C at 100 ms.
+    @Test func aStalePlaceholderGivesWayToRealCovers() {
+        let run = play([(0, .placeholder), (0.05, b), (0.1, c)], from: a, reduceMotion: false)
+        let atC = run.frames.last { $0.time <= 0.1 }!.weights[.placeholder, default: 0]
+        let atB = run.frames.last { $0.time <= 0.05 }!.weights[.placeholder, default: 0]
+        #expect(atB > 0 && atB < 0.25)
+        // The placeholder stops growing the moment a real cover arrives and only fades from then on.
+        #expect(run.frames.filter { $0.time >= 0.05 }.allSatisfy { $0.weights[.placeholder, default: 0] <= atB + 1e-9 })
+        #expect(run.frames.filter { $0.time >= 0.1 }.allSatisfy { $0.weights[.placeholder, default: 0] <= atC + 1e-9 })
+        // B did not wait for the placeholder: it fades in at once over it and A, which fade out together.
+        #expect(run.outcomes.map(\.face) == [.placeholder, b, c])
+        #expect(run.outcome(of: b) == .fade)
+        #expect(run.largestStep(in: 0...0.3) <= largestFrameStep + 1e-9)
+        #expect(run.mostLayers <= 2)
+        // C waited behind B's fade and starts from B alone, a real cover, so it turns over.
+        #expect(run.outcome(of: c) == .flip)
+        #expect(run.frames.filter { $0.time > 0.3 }.allSatisfy { $0.weights[.placeholder] == nil })
+        #expect(run.frames.last?.weights == [c: 1])
+    }
+
+    // The same ordering with Reduce Motion: every change fades, and C is reached by a fade.
+    @Test func aStalePlaceholderGivesWayWithReduceMotion() {
+        let run = play([(0, .placeholder), (0.05, b), (0.1, c)], from: a, reduceMotion: true)
+        let atC = run.frames.last { $0.time <= 0.1 }!.weights[.placeholder, default: 0]
+        #expect(run.frames.filter { $0.time >= 0.1 }.allSatisfy { $0.weights[.placeholder, default: 0] <= atC + 1e-9 })
+        #expect(run.outcome(of: b) == .fade && run.outcome(of: c) == .fade)
+        #expect(run.largestStep() <= largestFrameStep + 1e-9)
+        #expect(run.frames.last?.weights == [c: 1])
+    }
+
+    // A cover arriving while the placeholder is still appearing fades in from that blend, never flips out of it.
+    @Test func aCoverDuringAPlaceholderFadeFadesIn() {
+        let run = play([(0, .placeholder), (0.1, c)], from: a, reduceMotion: false)
+        let atC = run.frames.last { $0.time <= 0.1 }!.weights[.placeholder, default: 0]
+        #expect(atC > 0)
+        #expect(run.frames.filter { $0.time >= 0.1 }.allSatisfy { $0.weights[.placeholder, default: 0] <= atC + 1e-9 })
+        #expect(run.outcome(of: c) == .fade)
+        #expect(run.turn.angle == 0)
+        #expect(run.largestStep() <= largestFrameStep + 1e-9)
+        #expect(run.frames.last?.weights == [c: 1])
+    }
+
+    // The provider's previous face was the placeholder, but C starts from A alone: it turns over.
+    @Test func aQueuedChangeDecidesItsTransitionWhenItStarts() {
+        var turn = CoverTurn(resting: .placeholder)
+        #expect(change(&turn, to: a, fading: false, at: now) == .fade)
+        #expect(change(&turn, to: .placeholder, fading: false, at: later(0.1)) == .queued)
+        #expect(change(&turn, to: c, fading: false, at: later(0.15)) == .queued)
+        #expect(turn.nextWake.action == .startPending)
+        #expect(turn.nextWake.date == later(fadeTime))
+        #expect(turn.wake(at: later(fadeTime)) == .flip)
+        #expect(turn.weights(at: later(fadeTime)) == [a: 1])
+        #expect(turn.weights(at: later(3)) == [c: 1])
+        // Queued behind a fade that started from the placeholder, a cover still turns over from
+        // the real cover that fade ends on.
+        var other = CoverTurn(resting: a)
+        change(&other, to: .placeholder, fading: false, at: now)
+        change(&other, to: b, fading: false, at: later(0.05))
+        #expect(change(&other, to: c, fading: false, at: later(0.1)) == .queued)
+        #expect(other.wake(at: later(0.05 + fadeTime)) == .flip)
+    }
+
+    @Test func theViewWakesOnlyWhenSomethingIsDue() {
+        var turn = CoverTurn(resting: a)
+        change(&turn, to: b, fading: true, at: now)
+        #expect(turn.nextWake.action == .settled && turn.nextWake.date == later(fadeTime))
+        change(&turn, to: c, fading: true, at: later(0.1))
+        #expect(turn.nextWake.action == .startPending && turn.nextWake.date == later(fadeTime))
+        // Woken a moment early, nothing starts and the change still waits.
+        #expect(turn.wake(at: later(fadeTime - 0.001)) == nil)
+        #expect(turn.pending?.face == c)
+        #expect(turn.wake(at: later(fadeTime)) == .fade)
+        #expect(turn.nextWake.action == .settled && turn.nextWake.date == later(2 * fadeTime))
+        #expect(turn.wake(at: later(1)) == nil)
     }
 
     @Test func aFadeInterruptedEarlyQueuesTheNextCover() {
@@ -240,9 +339,9 @@ struct CoverTurnTests {
         // The running fade carries on untouched: `a` stays dominant and `c` waits.
         #expect(close(turn.weights(at: moment), before))
         #expect(turn.weights(at: later(0.2))[c] == nil)
-        #expect(turn.startPending(at: later(0.2)) == nil)
+        #expect(turn.wake(at: later(0.2)) == nil)
         #expect(turn.weights(at: later(fadeTime)) == [b: 1])
-        #expect(turn.startPending(at: later(fadeTime)) == .fade)
+        #expect(turn.wake(at: later(fadeTime)) == .fade)
         #expect(turn.weights(at: later(fadeTime)) == [b: 1])
         #expect(turn.weights(at: later(2 * fadeTime)) == [c: 1])
     }
@@ -255,7 +354,7 @@ struct CoverTurnTests {
         #expect(before[b, default: 0] > 0.5)
         #expect(change(&turn, to: c, fading: true, at: moment) == .queued)
         #expect(close(turn.weights(at: moment), before))
-        #expect(turn.startPending(at: later(fadeTime)) == .fade)
+        #expect(turn.wake(at: later(fadeTime)) == .fade)
         // The queued fade starts from `b` alone; `a` is no longer part of the blend.
         let mid = turn.weights(at: later(fadeTime * 1.5))
         #expect(mid[a] == nil && mid[b, default: 0] > 0 && mid[c, default: 0] > 0)
@@ -269,7 +368,7 @@ struct CoverTurnTests {
         change(&turn, to: d, fading: true, at: later(0.1))
         #expect(turn.pending?.face == d)
         #expect(turn.needed(at: later(0.1)).contains(d))
-        turn.startPending(at: later(fadeTime))
+        turn.wake(at: later(fadeTime))
         #expect(turn.pending == nil)
         #expect(turn.weights(at: later(2 * fadeTime)) == [d: 1])
     }
@@ -278,7 +377,7 @@ struct CoverTurnTests {
         var turn = CoverTurn(resting: .placeholder)
         change(&turn, to: a, fading: true, at: now)
         #expect(change(&turn, to: b, fading: false, at: later(0.1)) == .queued)
-        #expect(turn.startPending(at: later(fadeTime)) == .flip)
+        #expect(turn.wake(at: later(fadeTime)) == .flip)
         #expect(turn.weights(at: later(fadeTime)) == [a: 1])
         #expect(turn.weights(at: later(3)) == [b: 1])
     }
@@ -331,7 +430,7 @@ struct ArtworkRetentionTests {
             for face in turn.weights(at: time).keys {
                 #expect(!evicted.contains(face.artworkID ?? ""))
             }
-            turn.change(to: .artwork(id), prefersFade: false, flip: flip, fadeDuration: MotionSystem.artworkCrossFade, at: time)
+            turn.change(to: .artwork(id), reduceMotion: false, flip: flip, fadeDuration: MotionSystem.artworkCrossFade, at: time)
             shown = id
         }
         #expect(turn.weights(at: time) == [.artwork("a"): 1])

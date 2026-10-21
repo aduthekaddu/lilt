@@ -59,23 +59,24 @@ public struct ArtworkHold: Equatable, Sendable {
 
 /// How the cover on screen changes from one face to the next.
 ///
-/// Two channels animate it, each only ever by one kind of animation, so what is on screen can be
-/// predicted from the animation actually running:
-/// - `angle` turns a card about the vertical axis on the `flip` spring. Faces alternate between
-///   its even and odd half-turns. SwiftUI retargets a running spring from where it is, keeping
-///   its velocity, and so does the estimate here.
-/// - `fade` cross-fades a face in over the card (Reduce Motion, or to or from the placeholder)
-///   with ease-in-out, one fade at a time.
+/// A card turns about the vertical axis on the `flip` spring (`angle`); faces alternate between
+/// its even and odd half-turns. SwiftUI retargets a running spring from where it is, keeping its
+/// velocity, and so does the estimate here. Over the card, a face can cross-fade in with
+/// ease-in-out. Fades alternate between two channels, so a new fade never retargets one still
+/// animating: what is on screen can always be predicted from the animations actually running.
 ///
-/// A change never replaces a face that is visible. A flip replaces the face turned away from the
-/// viewer. A change that arrives while a fade is running waits (`pending`; a later change replaces
-/// an earlier one) and starts when that fade has finished, from the face it finished on. A fade
-/// therefore only ever blends the composite it started from with one incoming face, and no layer
-/// that is still visible is ever dropped.
+/// Each change picks its transition when it starts, from what is on screen then: it fades with
+/// Reduce Motion, to or from the placeholder (or a blend that includes it), and over a card still
+/// turning; otherwise it turns the card. A flip replaces the face turned away from the viewer. A
+/// fade freezes the blend on screen and fades the new face in over it.
+///
+/// A change that arrives during a fade to a real cover waits (`pending`; a later change replaces
+/// an earlier one) and starts when that fade has finished. A fade to the placeholder never makes a
+/// real cover wait: the cover fades in at once over the partly faded placeholder.
 public struct CoverTurn: Equatable, Sendable {
     public typealias Face = ArtworkHold.Face
 
-    /// A face drawn over the card at a fixed opacity: the face a fade started from.
+    /// A face drawn over the card at a fixed opacity: part of the blend a fade started from.
     public struct Layer: Equatable, Sendable {
         public var face: Face
         public var opacity: Double
@@ -86,10 +87,18 @@ public struct CoverTurn: Equatable, Sendable {
         case flip, fade, queued
     }
 
-    /// A change waiting for the running fade to finish.
+    /// What the view has to do next, and when (`nextWake`).
+    public enum Wake: Equatable, Sendable {
+        /// Start the pending change: the fade it waits for has finished.
+        case startPending
+        /// Everything has settled: release the faces no longer shown.
+        case settled
+    }
+
+    /// A change waiting for the running fade to finish. Its transition is chosen when it starts.
     public struct Pending: Equatable, Sendable {
         public var face: Face
-        var prefersFade: Bool
+        var reduceMotion: Bool
         var spring: SpringSpec
         var fadeDuration: Double
     }
@@ -102,22 +111,34 @@ public struct CoverTurn: Equatable, Sendable {
         var spring: SpringSpec
     }
 
+    /// One ease-in-out run of a fade channel, from `from` to `from + 1`.
+    struct FadeRun: Equatable, Sendable {
+        var from: Double
+        var began: Date
+        var duration: Double
+
+        var end: Date { began.addingTimeInterval(duration) }
+
+        func value(at now: Date) -> Double {
+            from + TimingCurve.easeInOut.value(at: duration > 0 ? now.timeIntervalSince(began) / duration : 1)
+        }
+    }
+
     /// Where the flip is heading, in degrees.
     public private(set) var angle: Double = 0
     public private(set) var even: Face
     public private(set) var odd: Face
     private var release: FlipRelease?
 
-    /// The face the running fade started from, drawn opaque over the card (at most one layer).
+    /// The blend on screen when the running fade began, bottom to top, drawn over the card.
     public private(set) var under: [Layer] = []
     /// The face fading in over everything else, if a fade has happened since the last flip.
     public private(set) var incoming: Face?
-    /// Where the fade channel is heading, and where it was when the incoming face began to fade in.
-    public private(set) var fade: Double = 0
-    public private(set) var fadeStart: Double = 0
-    /// When the running (or last) fade began, and how long it lasts.
-    private var fadeBegan: Date?
-    private var fadeDuration: Double = 0
+    /// Where each fade channel is heading; the view animates both.
+    public private(set) var fadeTargets: [Double] = [0, 0]
+    /// The channel `incoming` fades in on.
+    public private(set) var fadeChannel = 0
+    private var runs: [FadeRun?] = [nil, nil]
     public private(set) var pending: Pending?
 
     /// Within this many degrees of its target the card counts as at rest.
@@ -150,29 +171,28 @@ public struct CoverTurn: Equatable, Sendable {
         return (angle + state.offset, state.velocity)
     }
 
-    /// When the running fade finishes, or nil if no fade has run.
-    public var fadeEnd: Date? { fadeBegan?.addingTimeInterval(fadeDuration) }
+    /// When the fade of `incoming` finishes, or nil if no fade has run.
+    public var fadeEnd: Date? { runs[fadeChannel]?.end }
 
-    /// Whether a fade is still running at `now`.
+    /// Whether the fade of `incoming` is still running at `now`.
     public func isFading(at now: Date) -> Bool {
         guard let fadeEnd else { return false }
         return now < fadeEnd
     }
 
-    /// The fade channel's value on screen at `now`.
+    /// The value on screen at `now` of the channel `incoming` fades in on.
     public func fadeValue(at now: Date) -> Double {
-        guard let fadeBegan, fadeDuration > 0 else { return fade }
-        return fadeStart + (fade - fadeStart) * TimingCurve.easeInOut.value(at: now.timeIntervalSince(fadeBegan) / fadeDuration)
+        runs[fadeChannel]?.value(at: now) ?? fadeTargets[fadeChannel]
     }
 
-    /// The incoming face's opacity when the fade channel is at `value`.
+    /// The incoming face's opacity when its channel is at `value`.
     public func fadeFraction(at value: Double) -> Double {
-        guard fade > fadeStart else { return 1 }
-        return min(1, max(0, (value - fadeStart) / (fade - fadeStart)))
+        guard let run = runs[fadeChannel] else { return 1 }
+        return min(1, max(0, value - run.from))
     }
 
-    /// Each face's share of the pixels on screen when the channels are at `angle` and `fade`.
-    /// Faces covered completely are left out.
+    /// Each face's share of the pixels on screen when the card is at `angle` and the incoming
+    /// face's channel at `fade`. Faces covered completely are left out.
     public func weights(angle: Double, fade value: Double) -> [Face: Double] {
         let (from, to, t) = faces(at: angle)
         var layers = [Layer(face: t < 0.5 ? from : to, opacity: 1)] + under
@@ -193,7 +213,7 @@ public struct CoverTurn: Equatable, Sendable {
     /// When every running animation has finished. A pending change is not counted: it starts its
     /// own animation when the running fade ends.
     public var settleDate: Date {
-        var date = fadeEnd ?? .distantPast
+        var date = runs.compactMap { $0?.end }.max() ?? .distantPast
         if let release {
             let time = release.spring.settlingTime(offset: release.angle - angle, velocity: release.velocity, within: Self.restAngle)
             date = max(date, release.at.addingTimeInterval(time))
@@ -214,16 +234,20 @@ public struct CoverTurn: Equatable, Sendable {
         return faces
     }
 
+    /// When the view must act next, and what to do then (`wake(at:)`).
+    public var nextWake: (date: Date, action: Wake) {
+        if pending != nil, let fadeEnd { return (fadeEnd, .startPending) }
+        return (settleDate, .settled)
+    }
+
     // MARK: Changing
 
-    /// Moves to `face`. While a fade is running the change waits as `pending` (replacing any
-    /// earlier pending change) and `startPending` begins it when the fade ends. Otherwise it fades
-    /// when `prefersFade` or when a finished fade lies over a card that is still turning, and
-    /// turns the card over in every other case.
+    /// Moves to `face`, now or, during a fade to a real cover, once that fade has finished.
     @discardableResult
-    public mutating func change(to face: Face, prefersFade: Bool, flip spring: SpringSpec, fadeDuration: Double, at now: Date) -> Outcome {
-        let change = Pending(face: face, prefersFade: prefersFade, spring: spring, fadeDuration: fadeDuration)
-        if isFading(at: now) {
+    public mutating func change(to face: Face, reduceMotion: Bool, flip spring: SpringSpec, fadeDuration: Double, at now: Date) -> Outcome {
+        let change = Pending(face: face, reduceMotion: reduceMotion, spring: spring, fadeDuration: fadeDuration)
+        // A real cover never waits for the placeholder to finish appearing.
+        if isFading(at: now), !(incoming == .placeholder && face.isArtwork) {
             pending = change
             return .queued
         }
@@ -231,9 +255,9 @@ public struct CoverTurn: Equatable, Sendable {
         return start(change, at: now)
     }
 
-    /// Starts the pending change once the running fade has finished; nil if there is nothing to
-    /// start yet.
-    public mutating func startPending(at now: Date) -> Outcome? {
+    /// Does what `nextWake` scheduled: starts the pending change once the fade it waits for has
+    /// finished. Returns nil if nothing was due.
+    public mutating func wake(at now: Date) -> Outcome? {
         guard let pending, !isFading(at: now) else { return nil }
         self.pending = nil
         return start(pending, at: now)
@@ -241,16 +265,25 @@ public struct CoverTurn: Equatable, Sendable {
 
     private mutating func start(_ change: Pending, at now: Date) -> Outcome {
         let flipNow = flipState(at: now)
+        let fadeNow = fadeValue(at: now)
+        let onScreen = weights(angle: flipNow.angle, fade: fadeNow)
         let cardAtRest = abs(flipNow.angle - angle) < Self.restAngle
-        if change.prefersFade || (incoming != nil && !cardAtRest) {
-            // No fade is running, so a previous incoming face is fully opaque: it alone is the
-            // composite on screen, and the new face fades in over it.
-            under = incoming.map { [Layer(face: $0, opacity: 1)] } ?? []
+        let fades = change.reduceMotion || !change.face.isArtwork || onScreen[.placeholder] != nil
+            || isFading(at: now) || (incoming != nil && !cardAtRest)
+        if fades {
+            // Freeze the blend on screen over the card and fade the new face in over it.
+            var layers = under
+            if let incoming { layers.append(Layer(face: incoming, opacity: fadeFraction(at: fadeNow))) }
+            // Layers under an opaque one, and transparent ones, show nothing; dropping them changes no pixel.
+            if let opaque = layers.lastIndex(where: { $0.opacity >= 1 }) { layers.removeFirst(opaque) }
+            layers.removeAll { $0.opacity <= 0 }
+            under = layers
             incoming = change.face
-            fadeStart = fade
-            fade += 1
-            fadeBegan = now
-            fadeDuration = change.fadeDuration
+            // The other channel finished at least one fade length ago, so it is at rest.
+            fadeChannel = 1 - fadeChannel
+            let from = fadeTargets[fadeChannel]
+            fadeTargets[fadeChannel] = from + 1
+            runs[fadeChannel] = FadeRun(from: from, began: now, duration: change.fadeDuration)
             return .fade
         }
         if let incoming {

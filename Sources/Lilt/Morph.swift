@@ -323,9 +323,9 @@ private struct MorphTitle: ViewModifier {
 // MARK: - Artwork
 
 /// The cover on screen. A new track's cover turns over about the vertical axis on the `flip`
-/// spring. Changes to or from the placeholder, and every change with Reduce Motion, cross-fade.
-/// A change during a cross-fade waits for it to finish. `CoverTurn` decides which face each
-/// change replaces, so a change mid-flight never replaces a face still on screen.
+/// spring; changes involving the placeholder, and every change with Reduce Motion, cross-fade.
+/// `CoverTurn` decides each change's transition when it starts, queues changes behind a fade to a
+/// real cover, and never replaces a face still on screen. This view only applies its decisions.
 struct CoverArt: View {
     let radius: CGFloat
     @Environment(\.artwork) private var artwork
@@ -337,24 +337,22 @@ struct CoverArt: View {
     var body: some View {
         let face = artwork?.face ?? .placeholder
         let shown = turn ?? CoverTurn(resting: face)
-        CoverTurnView(angle: shown.angle, fade: shown.fade, radius: radius, turn: shown)
+        CoverTurnView(angle: shown.angle, fade0: shown.fadeTargets[0], fade1: shown.fadeTargets[1], radius: radius, turn: shown)
             .onChange(of: face) { old, new in advance(from: old, to: new) }
             .onAppear { artwork?.pin(shown.needed(at: Date()), owner: owner) }
             .onDisappear { artwork?.unpin(owner: owner) }
             .task(id: turn) {
-                // A queued change starts when the running fade ends; once everything has settled,
-                // let go of the faces the cover no longer shows.
                 guard let turn else { return }
-                let wake = turn.pending != nil ? (turn.fadeEnd ?? Date()) : turn.settleDate
+                let wake = turn.nextWake
                 // Sleeping can end a moment early, so wait until the moment has really passed.
-                while wake.timeIntervalSinceNow > 0 {
-                    try? await Task.sleep(for: .seconds(wake.timeIntervalSinceNow))
+                while wake.date.timeIntervalSinceNow > 0 {
+                    try? await Task.sleep(for: .seconds(wake.date.timeIntervalSinceNow))
                     guard !Task.isCancelled else { return }
                 }
-                if turn.pending != nil {
-                    startPending()
-                } else {
-                    artwork?.pin(turn.needed(at: Date()), owner: owner)
+                switch wake.action {
+                case .startPending: wakeTurn()
+                // Once everything has settled, let go of the faces the cover no longer shows.
+                case .settled: artwork?.pin(turn.needed(at: Date()), owner: owner)
                 }
             }
     }
@@ -363,23 +361,23 @@ struct CoverArt: View {
         let motion = motion ?? MotionSystem()
         let now = Date()
         var next = turn ?? CoverTurn(resting: old)
-        let outcome = next.change(to: new, prefersFade: motion.reduceMotion || !old.isArtwork || !new.isArtwork,
-                                  flip: motion.spring(.flip), fadeDuration: MotionSystem.artworkCrossFade, at: now)
+        let outcome = next.change(to: new, reduceMotion: motion.reduceMotion, flip: motion.spring(.flip),
+                                  fadeDuration: MotionSystem.artworkCrossFade, at: now)
         apply(next, outcome, at: now)
     }
 
-    private func startPending() {
+    private func wakeTurn() {
         guard var next = turn else { return }
         let now = Date()
-        guard let outcome = next.startPending(at: now) else { return }
+        guard let outcome = next.wake(at: now) else { return }
         apply(next, outcome, at: now)
     }
 
     private func apply(_ next: CoverTurn, _ outcome: CoverTurn.Outcome, at now: Date) {
         // Pin before anything else can arrive, so the next image stored cannot evict these faces.
         artwork?.pin(next.needed(at: now), owner: owner)
-        // Each channel only ever moves on its own animation, which is what `CoverTurn` predicts.
-        // A queued change moves nothing yet.
+        // The card only ever moves on the flip spring and each fade channel only on its own
+        // ease-in-out, which is what `CoverTurn` predicts. A queued change moves nothing yet.
         let flip = (motion ?? MotionSystem()).spring(.flip)
         switch outcome {
         case .fade: withAnimation(.easeInOut(duration: MotionSystem.artworkCrossFade)) { turn = next }
@@ -390,19 +388,21 @@ struct CoverArt: View {
 }
 
 /// Draws the cover at any point of a change: the card shows the face turning away until edge-on,
-/// then the one turning in from the other edge; over it lie the face a fade started from and the
-/// face fading in.
+/// then the one turning in from the other edge; over it lie the frozen blend a fade started from
+/// and the face fading in.
 private struct CoverTurnView: View, Animatable {
     var angle: Double
-    var fade: Double
+    var fade0: Double
+    var fade1: Double
     var radius: CGFloat
     let turn: CoverTurn
 
-    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, CGFloat> {
-        get { AnimatablePair(AnimatablePair(angle, fade), radius) }
+    var animatableData: AnimatablePair<AnimatablePair<Double, AnimatablePair<Double, Double>>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(angle, AnimatablePair(fade0, fade1)), radius) }
         set {
             angle = newValue.first.first
-            fade = newValue.first.second
+            fade0 = newValue.first.second.first
+            fade1 = newValue.first.second.second
             radius = newValue.second
         }
     }
@@ -417,7 +417,7 @@ private struct CoverTurnView: View, Animatable {
                 card(layer.face).opacity(layer.opacity)
             }
             if let incoming = turn.incoming {
-                card(incoming).opacity(turn.fadeFraction(at: fade))
+                card(incoming).opacity(turn.fadeFraction(at: turn.fadeChannel == 0 ? fade0 : fade1))
             }
         }
     }
