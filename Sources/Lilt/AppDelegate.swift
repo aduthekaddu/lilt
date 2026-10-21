@@ -128,7 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func wireActions() {
-        actions.startTimer = { [weak self] seconds, label in self?.timers.startTimer(duration: seconds, label: label) }
+        // A timer started from the open island takes the user to its page at once, as its page
+        // button would; the island is open, so it does not peek. `lilt timer` still peeks.
+        actions.startTimer = { [weak self] seconds, label in
+            guard let self, let id = self.timers.startTimer(duration: seconds, label: label) else { return }
+            self.controller.send(.selectPage(.activity(id)))
+        }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }

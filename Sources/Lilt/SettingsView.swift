@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
+    private var hosting: NSHostingController<SettingsView>?
     private let preferences: Preferences
 
     init(preferences: Preferences) {
@@ -15,15 +16,23 @@ final class SettingsWindowController {
     }
 
     func show() {
-        if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences))
+        // Measured on every show, so a change of text size since the last one is picked up.
+        let width = SettingsWidth.measured()
+        if let window, let hosting {
+            if hosting.rootView.width != width {
+                hosting.rootView = SettingsView(preferences: preferences, width: width)
+                window.setContentSize(NSSize(width: width, height: SettingsView.height))
+            }
+        } else {
+            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, width: width))
             let window = NSWindow(contentViewController: hosting)
             window.title = "Lilt Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 560, height: 470))
+            window.setContentSize(NSSize(width: width, height: SettingsView.height))
             window.center()
             self.window = window
+            self.hosting = hosting
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -32,28 +41,114 @@ final class SettingsWindowController {
     var windowNumber: Int? { window?.windowNumber }
 }
 
+/// How wide the settings window is: wide enough for the tab row with every title in full, and
+/// never narrower than the 560 pt the pages were laid out for (at 560 pt the row cut "Now
+/// Playing" to "Now Playi…").
+///
+/// Two measurements are taken and the larger wins, because neither is enough alone:
+/// - the label estimate (each title's width in the system font, plus fixed room per tab and at the
+///   row's ends) is what showed every label in full on a real Mac, since SwiftUI's tab row needs
+///   more room than AppKit's controls report; but it is a fixed formula and knows nothing of
+///   the control's own metrics;
+/// - the AppKit measurement (the fitting width of a tab view and of a segmented control with
+///   the same titles at the tab view's control size and font) follows the system's text and
+///   control settings, so the window still grows if those need more than the estimate allows,
+///   but on its own it came out too narrow.
+@MainActor
+enum SettingsWidth {
+    static let minimum: CGFloat = 560
+    /// Room on each side between the window's edge and the tab row in the AppKit measurement.
+    static let margin: CGFloat = 20
+    /// Room each tab adds around its title in the label estimate, and the row's end margins, both
+    /// generous so the last title is never cut.
+    static let perTab: CGFloat = 26
+    static let rowMargins: CGFloat = 40
+
+    static func measured() -> CGFloat {
+        max(minimum, labelEstimate(), appKitMeasurement()).rounded(.up)
+    }
+
+    /// The titles at the system font size, plus room around each and at the row's ends.
+    private static func labelEstimate() -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let titles = SettingsTab.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
+        return titles.reduce(0, +) + CGFloat(titles.count) * perTab + rowMargins
+    }
+
+    /// The fitting widths of the controls the tab row resembles, with the same seven titles: a
+    /// tab view's minimum size, and a segmented control at the tab view's control size and font.
+    private static func appKitMeasurement() -> CGFloat {
+        let titles = SettingsTab.allCases.map(\.title)
+        let tabs = NSTabView()
+        for title in titles {
+            let item = NSTabViewItem(identifier: title)
+            item.label = title
+            tabs.addTabViewItem(item)
+        }
+        let row = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
+        row.controlSize = tabs.controlSize
+        row.font = tabs.font
+        return max(row.fittingSize.width, tabs.minimumSize.width) + 2 * margin
+    }
+}
+
 struct SettingsView: View {
     @Bindable var preferences: Preferences
+    /// From `SettingsWidth.measured()`.
+    let width: CGFloat
 
     var body: some View {
         TabView {
             IslandSettings(preferences: preferences)
-                .tabItem { Label("Island", systemImage: "capsule.fill") }
+                .tabItem { SettingsTab.island.label }
             MotionSettings(preferences: preferences)
-                .tabItem { Label("Motion", systemImage: "wind") }
+                .tabItem { SettingsTab.motion.label }
             AppearanceSettings(preferences: preferences)
-                .tabItem { Label("Appearance", systemImage: "paintpalette") }
+                .tabItem { SettingsTab.appearance.label }
             MediaSettings(preferences: preferences)
-                .tabItem { Label("Now Playing", systemImage: "music.note") }
+                .tabItem { SettingsTab.nowPlaying.label }
             ActivitySettings(preferences: preferences)
-                .tabItem { Label("Activities", systemImage: "square.stack.3d.up.fill") }
+                .tabItem { SettingsTab.activities.label }
             GeneralSettings(preferences: preferences)
-                .tabItem { Label("General", systemImage: "gearshape") }
+                .tabItem { SettingsTab.general.label }
             AutomationSettings()
-                .tabItem { Label("Automation", systemImage: "terminal") }
+                .tabItem { SettingsTab.automation.label }
         }
-        .frame(width: 560, height: 470)
+        .frame(width: width, height: Self.height)
     }
+
+    static let height: CGFloat = 470
+}
+
+/// The settings tabs, in order. Their titles also decide the window's width (`SettingsWidth`).
+private enum SettingsTab: CaseIterable {
+    case island, motion, appearance, nowPlaying, activities, general, automation
+
+    var title: String {
+        switch self {
+        case .island: "Island"
+        case .motion: "Motion"
+        case .appearance: "Appearance"
+        case .nowPlaying: "Now Playing"
+        case .activities: "Activities"
+        case .general: "General"
+        case .automation: "Automation"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .island: "capsule.fill"
+        case .motion: "wind"
+        case .appearance: "paintpalette"
+        case .nowPlaying: "music.note"
+        case .activities: "square.stack.3d.up.fill"
+        case .general: "gearshape"
+        case .automation: "terminal"
+        }
+    }
+
+    var label: Label<Text, Image> { Label(title, systemImage: symbol) }
 }
 
 private struct IslandSettings: View {

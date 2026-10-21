@@ -19,9 +19,12 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             header(width: size.width)
             ZStack(alignment: .top) {
+                // The old page leaves quickly and the new one starts fading in while the old is
+                // mostly gone, so at most a faint trace of the old page shows under the new one
+                // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
                 pageBody
                     .id(page)
-                    .transition(.islandFade(motion ?? MotionSystem()))
+                    .transition(.pageSwap(motion ?? MotionSystem()))
             }
             .padding(.horizontal, spacing.horizontal)
             .padding(.top, spacing.top)
@@ -52,9 +55,12 @@ struct ExpandedView: View {
     private func header(width: Double) -> some View {
         let wing = (width - notch.width) / 2
         return HStack(spacing: 0) {
-            HStack(spacing: 5) {
-                Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
-                Text(headerTitle).font(.system(size: 11, weight: .semibold))
+            // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
+            InPlaceSwap(key: headerSymbol + "\n" + headerTitle, alignment: .leading) {
+                HStack(spacing: 5) {
+                    Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
+                    Text(headerTitle).font(.system(size: 11, weight: .semibold))
+                }
             }
             .foregroundStyle(LiltStyle.secondary)
             .lineLimit(1)
@@ -310,6 +316,7 @@ struct GenericExpanded: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let spacing = OpenSpacing(openSize)
@@ -318,14 +325,21 @@ struct GenericExpanded: View {
                 SharedSlot(activity: activity, role: .symbol, stage: .expanded)
                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
-                        .morphTitle(activity)
-                        .lineLimit(1)
+                    // Words that change while the page is open (a drive ejecting) are replaced,
+                    // as in the peek, rather than cross-faded on the presentation's spring.
+                    InPlaceSwap(key: content.title) {
+                        Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    }
+                    .morphTitle(activity)
+                    .lineLimit(1)
                     if let subtitle = content.subtitle {
                         // A built-in source's subtitle can be the system's own explanation (why a
                         // drive did not eject); the action row leaves room for a second line.
-                        Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
-                            .lineLimit(activity.actions.isEmpty ? 1 : 2)
+                        InPlaceSwap(key: subtitle) {
+                            Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                        }
+                        .lineLimit(activity.actions.isEmpty ? 1 : 2)
+                        .transition(.textReplace(motion ?? MotionSystem()))
                     }
                 }
                 Spacer(minLength: 8)
@@ -424,9 +438,11 @@ struct TimerExpanded: View {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
-                Text(timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
+                InPlaceSwap(key: status) {
+                    Text(status)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                }
             }
             Spacer(minLength: 8)
             if !timer.isFinished {
@@ -443,6 +459,10 @@ struct TimerExpanded: View {
                 .help("Stop")
         }
     }
+
+    private var status: String {
+        timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label)
+    }
 }
 
 struct BatteryExpanded: View {
@@ -457,7 +477,9 @@ struct BatteryExpanded: View {
                 Text("\(Int((battery.level * 100).rounded()))%")
                     .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(LiltStyle.primary)
-                Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                InPlaceSwap(key: status) {
+                    Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                }
             }
             Spacer()
         }

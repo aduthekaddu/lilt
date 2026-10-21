@@ -35,6 +35,10 @@ final class IslandViewState {
     /// presentation; the controller does not, since it also sees presentations SwiftUI skips.
     /// Not observed, so updating it never causes a render.
     @ObservationIgnored var morphSources = MorphSources()
+    /// The presentation the content view last laid out, and whether laying it out changed the open
+    /// island's page (`renderSwapsPage`). Not observed, for the same reason as `morphSources`.
+    @ObservationIgnored var laidOut: Presentation?
+    @ObservationIgnored var laidOutSwapsPage = false
 
     init(notch: NotchMetrics) {
         self.notch = notch

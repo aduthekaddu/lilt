@@ -37,6 +37,14 @@ public enum Presentation: Equatable, Sendable {
 
         public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
     }
+
+    /// Whether going from `old` to `new` changes the page of an island that stays open, so one
+    /// page body replaces another (`MotionSystem.pageSwap`). An activity updating on its own page,
+    /// and opening or closing, are not page changes.
+    public static func swapsPage(from old: Presentation?, to new: Presentation) -> Bool {
+        guard case .expanded(let oldPage, _)? = old, case .expanded(let newPage, _) = new else { return false }
+        return oldPage != newPage
+    }
 }
 
 extension IslandModel {
