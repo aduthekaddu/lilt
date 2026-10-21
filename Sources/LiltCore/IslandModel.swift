@@ -36,10 +36,12 @@ public enum Pointer: String, Equatable, Sendable {
 public enum ExpandedPage: Hashable, Sendable {
     case home
     case activity(ActivityID)
+    /// Shown while files are dragged over the island.
+    case dropZone
 }
 
 public enum ExpansionOrigin: String, Sendable {
-    case hover, click, swipe, command
+    case hover, click, swipe, command, drag
 }
 
 public enum Expansion: Equatable, Sendable {
@@ -108,6 +110,11 @@ public enum IslandEvent: Equatable, Sendable {
     case command(IslandCommand)
     case selectPage(ExpandedPage)
     case setBehavior(IslandBehavior)
+    /// Files are being dragged over the island.
+    case dragEntered
+    case dragExited
+    /// The app accepted dropped files (and has already published them).
+    case dropped
 }
 
 public enum IslandEffect: Equatable, Sendable {
@@ -129,6 +136,7 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var suppressions: Set<Suppression> = []
     public private(set) var behavior: IslandBehavior
     public private(set) var timers: [TimerSlot: UInt64] = [:]
+    public private(set) var isDragging = false
     private var nextSerial: UInt64 = 1
 
     public static let maximumActivities = 64
@@ -230,6 +238,7 @@ public struct IslandModel: Equatable, Sendable {
         case .suppress(let reason, let on):
             if on {
                 suppressions.insert(reason)
+                isDragging = false
                 if isExpanded { collapse(&effects) }
                 cancel(.hoverIntent, &effects)
                 clearPeek(&effects)
@@ -250,6 +259,32 @@ public struct IslandModel: Equatable, Sendable {
                 expansion = .expanded(page: page, origin: origin)
             }
 
+        case .dragEntered:
+            guard !isSuppressed else { break }
+            isDragging = true
+            cancel(.hoverIntent, &effects)
+            cancel(.collapse, &effects)
+            clearPeek(&effects)
+            let origin: ExpansionOrigin
+            if case .expanded(_, let current) = expansion { origin = current } else { origin = .drag }
+            expansion = .expanded(page: .dropZone, origin: origin)
+
+        case .dragExited:
+            guard isDragging else { break }
+            isDragging = false
+            if case .expanded(.dropZone, let origin) = expansion {
+                expansion = .expanded(page: shelfPage, origin: origin)
+                if pointer == .outside { schedule(.collapse, after: behavior.collapseDelay, &effects) }
+            }
+
+        case .dropped:
+            isDragging = false
+            if case .expanded(_, let origin) = expansion {
+                expansion = .expanded(page: shelfPage, origin: origin)
+                // The pointer often reports nothing during a drag; close after a while unless it comes back.
+                if pointer == .outside { schedule(.collapse, after: behavior.peekDuration, &effects) }
+            }
+
         case .setBehavior(let newBehavior):
             behavior = newBehavior
             if !behavior.expandOnHover { cancel(.hoverIntent, &effects) }
@@ -260,6 +295,14 @@ public struct IslandModel: Equatable, Sendable {
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
         }
         return effects
+    }
+
+    public static let shelfID: ActivityID = "shelf"
+
+    /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
+    private var shelfPage: ExpandedPage {
+        if activities[Self.shelfID] != nil { return .activity(Self.shelfID) }
+        return activities.primary.map { .activity($0.id) } ?? .home
     }
 
     // MARK: - Transitions

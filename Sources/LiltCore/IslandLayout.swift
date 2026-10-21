@@ -51,6 +51,7 @@ public struct IslandLayout: Equatable, Sendable {
     public static func wing(for template: ActivityContent.Template) -> Double {
         switch template {
         case .nowPlaying: 44
+        case .shelf: 50
         case .timer: 62
         case .battery: 54
         case .generic: 58
@@ -71,6 +72,7 @@ public struct IslandLayout: Equatable, Sendable {
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
         switch template {
         case .nowPlaying: (430, notch.height + 150)
+        case .shelf: (430, notch.height + 122)
         case .timer: (390, notch.height + 104)
         case .battery: (370, notch.height + 92)
         case .generic: (390, notch.height + 100)
@@ -95,8 +97,8 @@ public struct IslandLayout: Equatable, Sendable {
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek:
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48, topRadius: 8, bottomRadius: 24, shadow: 0.6)
-        case .expanded(_, let activity):
-            let size = Self.expandedSize(for: activity?.content.template, notch: notch)
+        case .expanded(let page, let activity):
+            let size = Self.expandedSize(for: page == .dropZone ? .shelf : activity?.content.template, notch: notch)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
         }
         if breathing {

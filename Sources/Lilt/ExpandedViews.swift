@@ -14,12 +14,15 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             header(width: size.width)
             Group {
-                if let activity {
+                if page == .dropZone {
+                    ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
+                } else if let activity {
                     switch activity.content {
                     case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                     case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
                     case .battery(let battery): BatteryExpanded(battery: battery)
                     case .generic(let generic): GenericExpanded(activity: activity, content: generic)
+                    case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
                     }
                 } else {
                     HomeExpanded()
@@ -53,8 +56,10 @@ struct ExpandedView: View {
     }
 
     private var headerTitle: String {
+        if page == .dropZone { return "Shelf" }
         guard let activity else { return "Lilt" }
         switch activity.content {
+        case .shelf: return "Shelf"
         case .nowPlaying: return "Now Playing"
         case .timer(let t): return t.label
         case .battery: return "Battery"
@@ -63,8 +68,10 @@ struct ExpandedView: View {
     }
 
     private var headerSymbol: String {
+        if page == .dropZone { return "tray.and.arrow.down.fill" }
         guard let activity else { return "sparkles" }
         switch activity.content {
+        case .shelf: return "tray.full.fill"
         case .nowPlaying: return "waveform"
         case .timer: return "timer"
         case .battery(let b): return b.isCharging ? "bolt.fill" : "battery.75percent"
@@ -297,5 +304,86 @@ extension EnvironmentValues {
     var islandPages: [ExpandedPage] {
         get { self[IslandPagesKey.self] }
         set { self[IslandPagesKey.self] = newValue }
+    }
+}
+
+/// Files kept on the island. Drag one out to use it; hover to remove it.
+struct ShelfExpanded: View {
+    let items: [ShelfItem]
+    let dropping: Bool
+    @Environment(\.islandActions) private var actions
+    private static let visible = 5
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(dropping ? "Drop to keep it here" : "\(items.count) \(items.count == 1 ? "item" : "items") · drag out to use")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
+                Spacer()
+                if !dropping, !items.isEmpty {
+                    Button("Clear") { actions?.clearShelf() }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(items.suffix(Self.visible)) { item in
+                    ShelfItemView(item: item)
+                }
+                if items.count > Self.visible {
+                    Text("+\(items.count - Self.visible)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(LiltStyle.secondary)
+                        .frame(width: 44)
+                }
+                if dropping {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .foregroundStyle(LiltStyle.tertiary)
+                        .frame(width: 64, height: 64)
+                        .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(LiltStyle.secondary))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct ShelfItemView: View {
+    let item: ShelfItem
+    @Environment(\.islandActions) private var actions
+    @LocalState private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 36, height: 36)
+            Text(item.name)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(LiltStyle.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 58)
+        }
+        .frame(width: 64, height: 64)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                Button { actions?.removeShelfItem(item.path) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 4, y: -4)
+                .help("Remove from the shelf")
+            }
+        }
+        .onHover { hovering = $0 }
+        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) ?? NSItemProvider() }
+        .help(item.path)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(item.name))
     }
 }

@@ -94,6 +94,7 @@ struct PeekView: View {
             case .lowPowerOn: ("Low Power Mode", "On")
             }
         case .generic(let g): (g.title, g.subtitle)
+        case .shelf(let s): ("\(s.items.count) on the shelf", s.items.last?.name)
         }
     }
 

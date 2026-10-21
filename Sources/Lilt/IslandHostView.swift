@@ -38,6 +38,7 @@ final class IslandHostView: NSView {
             hosting.topAnchor.constraint(equalTo: topAnchor),
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        registerForDraggedTypes([.fileURL])
         // Scroll events only reach this app while the pointer is over the island's pixels,
         // so a local monitor is free the rest of the time.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -95,6 +96,32 @@ final class IslandHostView: NSView {
     }
 
     var contextMenu: NSMenu?
+
+    /// Accepts dropped files; returns whether any were kept.
+    var onDrop: (([URL]) -> Bool)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        controller.send(.dragEntered)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        controller.send(.dragExited)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty, onDrop?(urls) == true else {
+            controller.send(.dragExited)
+            return false
+        }
+        controller.send(.dropped)
+        return true
+    }
 
     override func mouseEntered(with event: NSEvent) {
         controller.send(.pointerEntered)

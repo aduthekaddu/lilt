@@ -56,6 +56,10 @@ struct CompactLeading: View {
             .overlay(Image(systemName: timer.isFinished ? "checkmark" : "timer").font(.system(size: 7, weight: .bold)).foregroundStyle(LiltStyle.timer))
         case .battery(let battery):
             BatteryGlyph(battery: battery)
+        case .shelf:
+            Image(systemName: "tray.full.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(LiltStyle.secondary)
         case .generic(let generic):
             Image(systemName: generic.symbol)
                 .font(.system(size: 14, weight: .semibold))
@@ -81,6 +85,10 @@ struct CompactTrailing: View {
             Text("\(Int((battery.level * 100).rounded()))%")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(BatteryGlyph.color(for: battery))
+        case .shelf(let shelf):
+            Text("\(shelf.items.count)")
+                .font(LiltStyle.monoDigits)
+                .foregroundStyle(LiltStyle.secondary)
         case .generic(let generic):
             if let progress = generic.progress {
                 ProgressRing(progress: progress, color: LiltStyle.accent(generic.accent), lineWidth: 2.5)
@@ -190,6 +198,7 @@ enum ActivityText {
         case .nowPlaying(let c): c.artist.isEmpty ? c.title : "\(c.title), \(c.artist)"
         case .timer(let t): t.isFinished ? "\(t.label) finished" : "\(t.label) timer"
         case .battery(let b): "Battery \(Int((b.level * 100).rounded())) percent\(b.isCharging ? ", charging" : "")"
+        case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
         }
     }

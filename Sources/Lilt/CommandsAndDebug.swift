@@ -81,6 +81,9 @@ final class DebugInterface: NSObject {
         case .command: name = "command"
         case .selectPage: name = "selectPage"
         case .setBehavior: name = "setBehavior"
+        case .dragEntered: name = "dragEntered"
+        case .dragExited: name = "dragExited"
+        case .dropped: name = "dropped"
         }
         eventCounts[name, default: 0] += 1
     }
@@ -132,7 +135,11 @@ final class DebugInterface: NSObject {
             "breathing": state.isBreathing,
             "pointer": model.pointer.rawValue,
             "expanded": model.isExpanded,
-            "activities": model.activities.ranked.map { ["id": $0.id.rawValue, "template": $0.content.template.rawValue, "priority": $0.priority.rawValue] },
+            "activities": model.activities.ranked.map { activity -> [String: Any] in
+                var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
+                if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }
+                return entry
+            },
             "hud": model.hud.map { ["kind": $0.kind.rawValue, "level": $0.level] } as Any,
             "peek": model.peek?.rawValue as Any,
             "suppressions": model.suppressions.map(\.rawValue).sorted(),

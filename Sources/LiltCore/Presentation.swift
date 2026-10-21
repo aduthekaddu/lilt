@@ -49,6 +49,9 @@ extension IslandModel {
             if case .activity(let id) = page, let activity = activities[id] {
                 return .expanded(page: page, activity: activity)
             }
+            if page == .dropZone {
+                return .expanded(page: .dropZone, activity: activities[IslandModel.shelfID])
+            }
             return .expanded(page: .home, activity: nil)
         }
         if let hud { return .hud(hud) }

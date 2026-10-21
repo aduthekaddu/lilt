@@ -227,3 +227,67 @@ struct TokenBucket {
         return true
     }
 }
+
+/// Files dropped on the island, kept as paths until dragged out or cleared, and remembered
+/// across launches.
+@MainActor
+final class ShelfSource: ActivitySource {
+    private var host: ActivityHost?
+    private(set) var items: [ShelfItem] = []
+    private let defaults: UserDefaults
+    static let maximumItems = 50
+    private static let key = "shelfPaths"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        let saved = defaults.stringArray(forKey: Self.key) ?? []
+        items = saved.compactMap { Self.item(for: URL(fileURLWithPath: $0)) }
+        publish(save: false)
+    }
+
+    func stop() {}
+
+    /// Adds files not already on the shelf. Returns how many were added.
+    @discardableResult
+    func add(_ urls: [URL]) -> Int {
+        var added = 0
+        for url in urls where url.isFileURL {
+            guard !items.contains(where: { $0.path == url.path }), let item = Self.item(for: url) else { continue }
+            items.append(item)
+            added += 1
+        }
+        if items.count > Self.maximumItems { items.removeFirst(items.count - Self.maximumItems) }
+        if added > 0 { publish() }
+        return added
+    }
+
+    func remove(_ path: String) {
+        items.removeAll { $0.path == path }
+        publish()
+    }
+
+    func clear() {
+        items.removeAll()
+        publish()
+    }
+
+    private static func item(for url: URL) -> ShelfItem? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
+        return ShelfItem(path: url.path, name: url.lastPathComponent, isDirectory: isDirectory.boolValue)
+    }
+
+    private func publish(save: Bool = true) {
+        if save { defaults.set(items.map(\.path), forKey: Self.key) }
+        if items.isEmpty {
+            host?.end(IslandModel.shelfID)
+        } else {
+            host?.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                                  content: .shelf(ShelfContent(items: items)), startedAt: Date()), alert: false)
+        }
+    }
+}

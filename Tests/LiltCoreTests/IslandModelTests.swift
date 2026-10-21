@@ -358,3 +358,72 @@ struct SplitMix64 {
         return z ^ (z >> 31)
     }
 }
+
+@Suite("Drag and drop")
+struct DragTests {
+    private func shelf(_ names: [String]) -> Activity {
+        Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                 content: .shelf(ShelfContent(items: names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) })),
+                 startedAt: t0)
+    }
+
+    @Test func dragOpensTheDropZoneAtOnce() {
+        var h = Harness()
+        h.send(.dragEntered)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .drag))
+        #expect(h.model.presentation == .expanded(page: .dropZone, activity: nil))
+        #expect(h.effects.contains(.watchOutsideClicks(true)))
+    }
+
+    @Test func leavingWithoutDroppingCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.dragExited)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func dropShowsTheShelfThenCloses() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func pointerReturningAfterADropKeepsItOpen() {
+        var h = Harness()
+        h.send(.dragEntered)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.dropped)
+        let collapse = h.pending[.collapse]!
+        h.send(.pointerEntered)
+        h.send(.timerFired(collapse))
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func suppressedIslandIgnoresDrags() {
+        var h = Harness()
+        h.send(.suppress(.fullscreen, true))
+        h.send(.dragEntered)
+        #expect(!h.model.isExpanded)
+        #expect(!h.model.isDragging)
+    }
+
+    @Test func dragKeepsTheOpenOrigin() {
+        var h = Harness()
+        h.send(.command(.expand))
+        h.send(.dragEntered)
+        #expect(h.model.expansion == .expanded(page: .dropZone, origin: .command))
+    }
+
+    @Test func dropZoneUsesTheShelfSize() {
+        let layout = IslandLayout(notch: NotchMetrics(width: 179, height: 32, hasNotch: true))
+        let zone = layout.geometry(for: .expanded(page: .dropZone, activity: nil))
+        let size = IslandLayout.expandedSize(for: .shelf, notch: layout.notch)
+        #expect(zone.width == size.width && zone.height == size.height)
+    }
+}

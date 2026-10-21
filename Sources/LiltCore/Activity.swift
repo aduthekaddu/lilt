@@ -42,6 +42,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
 
 public enum ActivityContent: Equatable, Sendable {
     case nowPlaying(NowPlayingContent)
+    case shelf(ShelfContent)
     case timer(TimerContent)
     case battery(BatteryContent)
     case generic(GenericContent)
@@ -49,6 +50,7 @@ public enum ActivityContent: Equatable, Sendable {
     public var template: Template {
         switch self {
         case .nowPlaying: .nowPlaying
+        case .shelf: .shelf
         case .timer: .timer
         case .battery: .battery
         case .generic: .generic
@@ -56,7 +58,7 @@ public enum ActivityContent: Equatable, Sendable {
     }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, timer, battery, generic
+        case nowPlaying, shelf, timer, battery, generic
     }
 }
 
@@ -99,6 +101,28 @@ public struct NowPlayingContent: Equatable, Sendable {
     /// True when a new item started, as opposed to a progress or play-state update.
     public func isDifferentTrack(from other: NowPlayingContent) -> Bool {
         title != other.title || artist != other.artist || album != other.album
+    }
+}
+
+/// Files dropped on the island and kept until the user drags them out or clears them.
+public struct ShelfContent: Equatable, Sendable {
+    public var items: [ShelfItem]
+
+    public init(items: [ShelfItem]) {
+        self.items = items
+    }
+}
+
+public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
+    public var path: String
+    public var name: String
+    public var isDirectory: Bool
+    public var id: String { path }
+
+    public init(path: String, name: String, isDirectory: Bool) {
+        self.path = path
+        self.name = name
+        self.isDirectory = isDirectory
     }
 }
 

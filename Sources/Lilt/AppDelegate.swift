@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
     private let volume = VolumeSource()
     private let brightness = BrightnessSource()
+    private let shelf = ShelfSource()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -38,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external, nowPlaying, battery, volume, brightness]
+        sources = [timers, external, nowPlaying, battery, volume, brightness, shelf]
         for source in sources { source.start(host) }
         power.onChange = { [weak self] previous, current in
             self?.battery.powerChanged(from: previous, to: current)
@@ -74,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
+        actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
+        actions.clearShelf = { [weak self] in self?.shelf.clear() }
+        window.host.onDrop = { [weak self] urls in (self?.shelf.add(urls) ?? 0) > 0 }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
             if self.timers.owns(id) { self.timers.cancel(id) } else { self.host.end(id) }
