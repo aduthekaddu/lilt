@@ -79,6 +79,26 @@ struct NowPlayingPresenceTests {
         #expect(presence.deadline == at(20))
     }
 
+    @Test func playingStateAfterTheGraceButBeforeTheTickKeepsIt() {
+        var presence = playing()
+        presence.receivedEmpty(at: at(10))
+        // The deadline (11.5) has passed, but its tick has not run yet.
+        presence.received(playing: true, at: at(11.75))
+        let ended = endings(&presence, at: [11.8, 60])
+        #expect(ended.isEmpty)
+        #expect(presence.deadline == nil)
+        #expect(presence.isShown)
+    }
+
+    @Test func pausedStateAfterTheGraceButBeforeTheTickLingers() {
+        var presence = playing()
+        presence.receivedEmpty(at: at(10))
+        presence.received(playing: false, at: at(11.75))
+        #expect(presence.deadline == at(31.75))
+        let ended = endings(&presence, at: [11.8, 31.7, 31.75])
+        #expect(ended == [31.75])
+    }
+
     @Test func emptyBeforeAnyStateDoesNothing() {
         var presence = NowPlayingPresence()
         presence.receivedEmpty(at: t0)

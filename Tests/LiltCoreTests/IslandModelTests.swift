@@ -244,6 +244,11 @@ struct ActivityFlowTests {
         #expect(content.title == "Two")
     }
 
+    /// `lilt state` reports pages this way, and scripts/drive-next-track.sh compares against it.
+    @Test func pageDescriptionIsTheDebugFormat() {
+        #expect(String(describing: ExpandedPage.activity("nowplaying")) == "activity(nowplaying)")
+    }
+
     @Test func swipeUpDismissesTheVisibleHUDBeforeAHiddenPeek() {
         var h = Harness()
         h.send(.upsert(activity("music"), alert: true))
