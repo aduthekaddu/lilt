@@ -14,10 +14,14 @@ public struct VolumeFacts: Equatable, Sendable {
     public var isBrowsable: Bool
     public var totalBytes: Int64?
     public var availableBytes: Int64?
+    /// The mount is a file system snapshot (`MNT_SNAPSHOT` in `statfs`).
+    public var isSnapshot: Bool
+    /// What `statfs` says is mounted: "/dev/disk4s1" for a drive, "<snapshot>@/dev/disk3s5" for a snapshot.
+    public var mountedFrom: String?
 
     public init(path: String, name: String, isRootFileSystem: Bool = false, isInternal: Bool? = false,
                 isRemovable: Bool = false, isEjectable: Bool = false, isLocal: Bool = true, isBrowsable: Bool = true,
-                totalBytes: Int64? = nil, availableBytes: Int64? = nil) {
+                totalBytes: Int64? = nil, availableBytes: Int64? = nil, isSnapshot: Bool = false, mountedFrom: String? = nil) {
         self.path = path
         self.name = name
         self.isRootFileSystem = isRootFileSystem
@@ -28,6 +32,8 @@ public struct VolumeFacts: Equatable, Sendable {
         self.isBrowsable = isBrowsable
         self.totalBytes = totalBytes
         self.availableBytes = availableBytes
+        self.isSnapshot = isSnapshot
+        self.mountedFrom = mountedFrom
     }
 }
 
@@ -45,13 +51,20 @@ public enum Drives {
     public static func counts(_ volume: VolumeFacts) -> Bool {
         guard !volume.isRootFileSystem, volume.isLocal, volume.isBrowsable else { return false }
         guard volume.isInternal != true, volume.isRemovable || volume.isEjectable else { return false }
+        guard !isTimeMachineSnapshot(volume) else { return false }
         let components = volume.path.split(separator: "/")
         guard components.count == 2, components[0] == "Volumes" else { return false }
-        let name = components[1]
-        // Time Machine mounts its snapshots as "/Volumes/.timemachine/…", "com.apple.TimeMachine.…"
-        // or "<date>.backup"; a backup drive itself is a real drive and counts.
-        if name.hasPrefix(".") || name.hasPrefix("com.apple.TimeMachine") || name.hasSuffix(".backup") { return false }
-        return true
+        return !components[1].hasPrefix(".")
+    }
+
+    /// A snapshot Time Machine mounted, told by how it is mounted rather than by its name, so a
+    /// drive the user named "archive.backup" still counts. A Time Machine backup drive itself is
+    /// an ordinary mount of a real disk and counts too.
+    public static func isTimeMachineSnapshot(_ volume: VolumeFacts) -> Bool {
+        if volume.isSnapshot { return true }
+        guard let source = volume.mountedFrom else { return false }
+        // Snapshots mount as "<snapshot name>@/dev/diskN…"; Time Machine's are "com.apple.TimeMachine.…".
+        return source.contains("@/dev/") || source.hasPrefix("com.apple.TimeMachine.")
     }
 
     public static func activityID(for path: String) -> ActivityID { ActivityID("drive:\(path)") }

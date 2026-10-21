@@ -47,7 +47,8 @@ public struct VideoCallLink: Equatable, Sendable {
               let scheme = components.scheme?.lowercased() else { return nil }
         let path = components.path.lowercased()
         switch scheme {
-        case "zoommtg", "zoomus": return VideoCallLink(provider: .zoom, url: url)
+        // The app's schemes also start meetings, open chats or just launch the app; only a join counts.
+        case "zoommtg", "zoomus": return isZoomJoin(components) ? VideoCallLink(provider: .zoom, url: url) : nil
         // The app's scheme also opens chats, channels and files; only a meeting joins a call.
         case "msteams": return isTeamsMeeting(path) ? VideoCallLink(provider: .teams, url: url) : nil
         case "facetime", "facetime-audio": return VideoCallLink(provider: .faceTime, url: url)
@@ -62,8 +63,7 @@ public struct VideoCallLink: Equatable, Sendable {
             return link(for: inner)
         }
         if on("zoom.us") || on("zoomgov.com") {
-            let joins = ["/j/", "/my/", "/w/", "/s/", "/wc/join/"].contains(where: path.hasPrefix)
-            return joins ? VideoCallLink(provider: .zoom, url: url) : nil
+            return isZoomJoin(components) ? VideoCallLink(provider: .zoom, url: url) : nil
         }
         if host == "meet.google.com" {
             let code = path.range(of: #"^/[a-z]{3}-[a-z]{4}-[a-z]{3}(/|$)"#, options: .regularExpression) != nil
@@ -80,6 +80,18 @@ public struct VideoCallLink: Equatable, Sendable {
             return path.hasPrefix("/join") ? VideoCallLink(provider: .faceTime, url: url) : nil
         }
         return nil
+    }
+
+    /// A Zoom meeting to join: "/j/<id>", a personal room "/my/<name>", a webinar "/w/<id>", the web
+    /// client's "/wc/join/<id>", or "/join" with the meeting number in `confno`. Starting a meeting
+    /// as its host ("/s/"), pricing, sign-in and chat links are not joins.
+    private static func isZoomJoin(_ components: URLComponents) -> Bool {
+        let path = components.path.lowercased()
+        if path.range(of: #"^/(j|w|wc/join)/\d+(/|$)"#, options: .regularExpression) != nil { return true }
+        if path.range(of: #"^/my/[a-z0-9._\-]+/?$"#, options: .regularExpression) != nil { return true }
+        guard path == "/join" || path == "/join/" else { return false }
+        let number = components.queryItems?.first { $0.name.lowercased() == "confno" }?.value ?? ""
+        return number.range(of: #"^\d+$"#, options: .regularExpression) != nil
     }
 
     /// A Teams meeting: the classic join path, or the shorter meeting-ID link Teams now sends

@@ -122,3 +122,51 @@ struct TeamsLinkTests {
         #expect(VideoCallLink.find(in: ["https://teams.microsoft.com/meet/2345678901?p=abc"])?.provider == .teams)
     }
 }
+
+@Suite("Zoom links")
+struct ZoomLinkTests {
+    private let meeting = "https://us02web.zoom.us/j/81234567890?pwd=abc"
+
+    @Test func meetingJoinsCount() {
+        for text in [
+            "zoommtg://zoom.us/join?action=join&confno=81234567890&pwd=abc",
+            "zoomus://us02web.zoom.us/join?confno=81234567890",
+            "zoommtg://zoom.us/j/81234567890",
+            "zoommtg://zoom.us/my/alex.rivera",
+            meeting,
+            "https://zoom.us/my/alex",
+            "https://zoom.us/w/91234567890?tk=abc",
+            "https://zoom.us/wc/join/81234567890",
+            "https://zoom.us/join?confno=81234567890",
+            "https://acme.zoomgov.com/j/1612345678",
+        ] {
+            #expect(VideoCallLink.find(in: [text])?.provider == .zoom, "\(text)")
+        }
+    }
+
+    @Test func otherZoomDestinationsDoNot() {
+        for text in [
+            "zoommtg://zoom.us/",
+            "zoommtg://zoom.us/start?confno=81234567890",
+            "zoommtg://zoom.us/join",
+            "zoommtg://zoom.us/join?confno=",
+            "zoomus://zoom.us/chat?jid=alex@xmpp.zoom.us",
+            "zoommtg://zoom.us/j/",
+            "https://zoom.us/join",
+            "https://zoom.us/s/81234567890?zak=abc",
+            "https://zoom.us/signin",
+            "https://zoom.us/j/",
+            "https://zoom.us/my/",
+            "https://zoom.us/meeting/schedule",
+            "https://zoom.us/rec/share/abc",
+        ] {
+            #expect(VideoCallLink.find(in: [text]) == nil, "\(text)")
+        }
+    }
+
+    @Test func aNonMeetingZoomLinkBeforeAMeetingIsPassedOver() {
+        let notes = "Open Zoom: zoommtg://zoom.us/ or sign in at https://zoom.us/signin\nJoin: \(meeting)"
+        #expect(VideoCallLink.find(in: [notes])?.url.absoluteString == meeting)
+        #expect(VideoCallLink.find(in: ["zoommtg://zoom.us/start?confno=1", "Room 2", notes])?.url.absoluteString == meeting)
+    }
+}

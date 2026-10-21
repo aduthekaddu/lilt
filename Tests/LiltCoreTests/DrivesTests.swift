@@ -38,9 +38,31 @@ struct DrivesTests {
     }
 
     @Test func timeMachineSnapshotsDoNot() {
+        // Mounted as a snapshot, whatever its name or place.
+        var flagged = usb("/Volumes/2026-10-21-101010.backup", name: "2026-10-21-101010.backup")
+        flagged.isSnapshot = true
+        #expect(!Drives.counts(flagged))
+        // Mounted from a snapshot of a disk, or by Time Machine, even without the flag.
+        var fromSnapshot = usb("/Volumes/Backup Snapshot", name: "Backup Snapshot")
+        fromSnapshot.mountedFrom = "com.apple.TimeMachine.2026-10-21-101010.backup@/dev/disk6s2"
+        #expect(!Drives.counts(fromSnapshot))
+        var namedSnapshot = usb("/Volumes/Snap", name: "Snap")
+        namedSnapshot.mountedFrom = "nightly@/dev/disk6s2"
+        #expect(!Drives.counts(namedSnapshot))
+        // Time Machine's own folders under /Volumes are hidden or nested.
         #expect(!Drives.counts(usb("/Volumes/.timemachine/ABCD-1234/2026-10-21-101010.backup", name: "2026-10-21-101010.backup")))
-        #expect(!Drives.counts(usb("/Volumes/com.apple.TimeMachine.localsnapshots", name: "Local Snapshots")))
-        #expect(!Drives.counts(usb("/Volumes/2026-10-21-101010.backup", name: "2026-10-21-101010.backup")))
+        #expect(!Drives.counts(usb("/Volumes/com.apple.TimeMachine.localsnapshots/Backups.backupdb/Mac", name: "Mac")))
+    }
+
+    @Test func aDriveNamedLikeABackupStillCounts() {
+        var archive = usb("/Volumes/archive.backup", name: "archive.backup")
+        archive.mountedFrom = "/dev/disk4s1"
+        #expect(Drives.counts(archive))
+        #expect(Drives.counts(usb("/Volumes/2026-10-21-101010.backup", name: "2026-10-21-101010.backup")))
+        // A Time Machine backup drive is mounted from its own disk, not a snapshot.
+        var destination = usb("/Volumes/Backups", name: "Backups")
+        destination.mountedFrom = "/dev/disk5s2"
+        #expect(Drives.counts(destination))
     }
 
     @Test func networkSharesDoNot() {
