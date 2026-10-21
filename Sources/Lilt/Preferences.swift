@@ -10,6 +10,7 @@ final class Preferences {
     enum Key: String {
         case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
+        case shakeForTray, shakeSensitivity, openShelfOnApproach
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -29,6 +30,10 @@ final class Preferences {
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
     /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
+    var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
+    /// A `ShakeSensitivity` raw value.
+    var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
+    var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -45,6 +50,9 @@ final class Preferences {
             Key.replaceSystemHUD.rawValue: true,
             Key.showMenuBarIcon.rawValue: true,
             Key.visualizer.rawValue: "auto",
+            Key.shakeForTray.rawValue: true,
+            Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
+            Key.openShelfOnApproach.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -58,6 +66,9 @@ final class Preferences {
         replaceSystemHUD = defaults.bool(forKey: Key.replaceSystemHUD.rawValue)
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon.rawValue)
         visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
+        shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
+        shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
+        openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -65,6 +76,11 @@ final class Preferences {
         IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(0, min(2, hoverDelay)),
                        collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                        hudsInFullscreen: hudsInFullscreen)
+    }
+
+    var dragOptions: DragWatcher.Options {
+        DragWatcher.Options(shake: shakeForTray, sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                            approach: openShelfOnApproach)
     }
 
     /// Lilt's own toggle, or the system's Reduce Motion setting.

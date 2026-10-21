@@ -1,0 +1,173 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import LiltCore
+
+/// Samples at 120 Hz along `path`, which maps seconds since the start to a position.
+private func drag(for duration: TimeInterval, start: TimeInterval = 1_000, _ path: (Double) -> (x: Double, y: Double)) -> [DragSample] {
+    stride(from: 0.0, through: duration, by: 1.0 / 120).map { t in
+        let p = path(t)
+        return DragSample(time: start + t, x: p.x, y: p.y)
+    }
+}
+
+/// A triangle wave between 0 and `amplitude`, one leg every `leg` seconds.
+private func zigzag(_ t: Double, amplitude: Double, leg: Double) -> Double {
+    let phase = (t / leg).truncatingRemainder(dividingBy: 2)
+    return amplitude * (phase < 1 ? phase : 2 - phase)
+}
+
+/// How many samples reported a shake.
+private func shakes(_ samples: [DragSample], _ sensitivity: ShakeSensitivity = .medium) -> Int {
+    var detector = ShakeDetector(sensitivity: sensitivity)
+    return samples.filter { detector.add($0) }.count
+}
+
+@Suite("Shake")
+struct ShakeTests {
+    @Test func quickSideToSideShakeIsDetected() {
+        let samples = drag(for: 0.6) { t in (500 + zigzag(t, amplitude: 60, leg: 0.1), 400) }
+        #expect(shakes(samples) == 1)
+    }
+
+    @Test func verticalShakeIsDetected() {
+        let samples = drag(for: 0.6) { t in (500, 400 + zigzag(t, amplitude: 50, leg: 0.09)) }
+        #expect(shakes(samples) == 1)
+    }
+
+    @Test func straightDragIsNotAShake() {
+        let samples = drag(for: 1.2) { t in (100 + 600 * t, 200 + 250 * t) }
+        #expect(shakes(samples, .high) == 0)
+    }
+
+    @Test func slowWiggleIsNotAShake() {
+        let wiggle = drag(for: 3) { t in (500 + zigzag(t, amplitude: 80, leg: 0.3), 400) }
+        #expect(shakes(wiggle) == 0)
+        let slower = drag(for: 3) { t in (500 + zigzag(t, amplitude: 80, leg: 0.55), 400) }
+        #expect(shakes(slower, .high) == 0)
+    }
+
+    @Test func tinyJitterIsNotAShake() {
+        let samples = drag(for: 1) { t in (500 + zigzag(t, amplitude: 10, leg: 0.03), 400 + zigzag(t, amplitude: 8, leg: 0.04)) }
+        #expect(shakes(samples, .high) == 0)
+    }
+
+    @Test func reversalsOnTheMinorAxisDoNotCount() {
+        // A fast vertical sweep with a sideways wobble: the wobble alone would pass as a shake.
+        let samples = drag(for: 0.6) { t in (500 + zigzag(t, amplitude: 30, leg: 0.1), 100 + 1_500 * t) }
+        #expect(shakes(samples) == 0)
+        let wobble = drag(for: 0.6) { t in (500 + zigzag(t, amplitude: 30, leg: 0.1), 400) }
+        #expect(shakes(wobble) == 1)
+    }
+
+    @Test func reportsOncePerDrag() {
+        let samples = drag(for: 3) { t in (500 + zigzag(t, amplitude: 70, leg: 0.08), 400) }
+        var detector = ShakeDetector()
+        let reported = samples.filter { detector.add($0) }.count
+        #expect(reported == 1)
+        #expect(detector.hasShaken)
+        // A new drag gets a new detector and can shake again.
+        #expect(shakes(samples) == 1)
+    }
+
+    @Test func samplesGoingBackInTimeAreIgnored() {
+        var detector = ShakeDetector()
+        let first = detector.add(DragSample(time: 10, x: 0, y: 0))
+        let earlier = detector.add(DragSample(time: 9, x: 100, y: 0))
+        #expect(!first && !earlier)
+        let samples = drag(for: 0.6, start: 10) { t in (zigzag(t, amplitude: 60, leg: 0.1), 0) }
+        let reported = samples.filter { detector.add($0) }.count
+        #expect(reported == 1)
+    }
+
+    @Test func sensitivityScalesLegLengthAndReversals() {
+        #expect(ShakeSensitivity.low.legLength > ShakeSensitivity.medium.legLength)
+        #expect(ShakeSensitivity.medium.legLength > ShakeSensitivity.high.legLength)
+        #expect(ShakeSensitivity.low.reversals > ShakeSensitivity.medium.reversals)
+        #expect(ShakeSensitivity.medium.reversals > ShakeSensitivity.high.reversals)
+        #expect(ShakeSensitivity.medium.legLength == 24 && ShakeSensitivity.medium.reversals == 3)
+
+        // 20 pt legs: only high sensitivity takes them.
+        let small = drag(for: 0.6) { t in (500 + zigzag(t, amplitude: 20, leg: 0.08), 400) }
+        #expect(shakes(small, .high) == 1)
+        #expect(shakes(small, .medium) == 0)
+
+        // Exactly three reversals of 30 pt legs: medium and high, not low.
+        let threeReversals = drag(for: 0.4) { t in (500 + zigzag(t, amplitude: 30, leg: 0.1), 400) }
+        #expect(shakes(threeReversals, .high) == 1)
+        #expect(shakes(threeReversals, .medium) == 1)
+        #expect(shakes(threeReversals, .low) == 0)
+    }
+
+    @Test func reversalsMustFallInsideTheWindow() {
+        // Three reversals 0.3 s apart span 0.6 s: too slow at medium.
+        let samples = drag(for: 1.25) { t in (500 + zigzag(t, amplitude: 60, leg: 0.3), 400) }
+        #expect(shakes(samples) == 0)
+        // At high, two reversals 0.3 s apart are enough.
+        #expect(shakes(samples, .high) == 1)
+    }
+}
+
+@Suite("Drag approach")
+struct DragApproachTests {
+    let zone = CGRect(x: 500, y: 700, width: 450, height: 154)
+
+    @Test func distanceIsZeroInsideAndEuclideanOutside() {
+        #expect(DragApproach.distance(from: CGPoint(x: 600, y: 800), to: zone) == 0)
+        #expect(DragApproach.distance(from: CGPoint(x: 700, y: 600), to: zone) == 100)
+        #expect(DragApproach.distance(from: CGPoint(x: 470, y: 660), to: zone) == 50)
+    }
+
+    @Test func turnsNearOnceWithinRange() {
+        var approach = DragApproach()
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 300), zone: zone) == nil)
+        #expect(!approach.isNear)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 561), zone: zone) == .approached)
+        #expect(approach.isNear)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 650), zone: zone) == nil)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 750), zone: zone) == nil)
+    }
+
+    @Test func leavesOnlyBeyondTheAwayDistance() {
+        var approach = DragApproach()
+        _ = approach.update(pointer: CGPoint(x: 700, y: 650), zone: zone)
+        // Between 140 and 200 pt it stays near.
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 530), zone: zone) == nil)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 501), zone: zone) == nil)
+        #expect(approach.isNear)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 499), zone: zone) == .left)
+        #expect(!approach.isNear)
+        // Coming back into the band does not turn it near again; only within 140 pt does.
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 530), zone: zone) == nil)
+        #expect(approach.update(pointer: CGPoint(x: 700, y: 570), zone: zone) == .approached)
+    }
+
+    @Test func dropZoneFrameHangsFromTheTopCentredOnTheNotch() {
+        let notch = NotchMetrics(width: 179, height: 32, hasNotch: true)
+        let layout = IslandLayout(notch: notch)
+        let frame = layout.dropZoneFrame(centerX: 756, top: 982)
+        let geometry = layout.geometry(for: .expanded(page: .dropZone, activity: nil))
+        #expect(frame.maxY == 982)
+        #expect(frame.midX == 756)
+        #expect(Double(frame.height) == geometry.height)
+        #expect(Double(frame.width) == geometry.width + 2 * geometry.topRadius)
+    }
+}
+
+@Suite("Floating placement")
+struct FloatingPlacementTests {
+    let screen = CGRect(x: 0, y: 0, width: 1512, height: 944)
+    let size = CGSize(width: 230, height: 210)
+
+    @Test func centresOnThePointWhenThereIsRoom() {
+        let frame = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 700, y: 500), within: screen)
+        #expect(frame == CGRect(x: 585, y: 395, width: 230, height: 210))
+    }
+
+    @Test func staysInsideTheVisibleFrame() {
+        let corner = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 3, y: 940), within: screen)
+        #expect(corner == CGRect(x: 8, y: 944 - 8 - 210, width: 230, height: 210))
+        let other = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 1510, y: 2), within: screen)
+        #expect(other == CGRect(x: 1512 - 8 - 230, y: 8, width: 230, height: 210))
+    }
+}

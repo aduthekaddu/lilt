@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let volume = VolumeSource()
     private let brightness = BrightnessSource()
     private let shelf = ShelfSource()
+    private let dragWatcher = DragWatcher()
+    private let tray = FloatingTray()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -68,6 +70,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if preferences.showMenuBarIcon { installStatusItem() }
+        wireDragWatcher()
+    }
+
+    /// Drags of files from other apps: a shake summons the tray, and coming near the notch
+    /// opens the drop zone before the drag reaches the top edge, where macOS would open
+    /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
+    /// decides when the drag has left; without its events the island behaves as before.
+    private func wireDragWatcher() {
+        tray.keep = { [weak self] urls in self?.shelf.add(urls) ?? false }
+        tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
+        dragWatcher.dropZone = { [weak self] in
+            guard let self, self.placement != nil else { return nil }
+            let frame = self.window.panel.frame
+            return self.controller.layout.dropZoneFrame(centerX: frame.midX, top: frame.maxY)
+        }
+        dragWatcher.onShake = { [weak self] point in self?.tray.show(at: point) }
+        dragWatcher.onApproach = { [weak self] near in self?.controller.send(near ? .dragEntered : .dragExited) }
+        dragWatcher.onSessionEnded = { [weak self] in
+            self?.controller.send(.dragEnded)
+            self?.tray.dragEnded()
+        }
+        window.host.dragExitIsWatched = { [weak self] in self?.dragWatcher.decidesDragExit ?? false }
+        dragWatcher.options = preferences.dragOptions
+        dragWatcher.start()
     }
 
     private func wireActions() {
@@ -96,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem = nil
         }
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
+        dragWatcher.options = preferences.dragOptions
+        if !preferences.shakeForTray { tray.hide() }
     }
 
     @objc private func accessibilityChanged() {
