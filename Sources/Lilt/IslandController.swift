@@ -20,6 +20,9 @@ final class IslandViewState {
     /// The user's fixed accent; nil follows the artwork.
     var accent: ActivityColor?
     var openSize = OpenSize.standard
+    /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
+    /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
+    var glassMounted = false
     var notch: NotchMetrics
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
@@ -107,6 +110,22 @@ final class IslandController {
     func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?) {
         if state.surface != surface { state.surface = surface }
         if state.accent != accent { state.accent = accent }
+        syncGlass()
+    }
+
+    func updateReduceTransparency(_ reduce: Bool) {
+        if state.reduceTransparency != reduce { state.reduceTransparency = reduce }
+        syncGlass()
+    }
+
+    /// After a change of style: an open island gains or loses its glass at once. A closing one
+    /// keeps it until its settle removes it.
+    private func syncGlass() {
+        if !state.usesGlass {
+            if state.glassMounted { state.glassMounted = false }
+        } else if state.presentation.kind == .expanded, !state.glassMounted {
+            state.glassMounted = true
+        }
     }
 
     func updateMotion(_ motion: MotionSystem) {
@@ -152,6 +171,8 @@ final class IslandController {
         noAnimation.disablesAnimations = true
         withTransaction(noAnimation) {
             state.contentSize = CGSize(width: max(target.width, state.geometry.width), height: max(target.height, state.geometry.height))
+            // The glass goes in before the silhouette moves; its parent's clip follows the spring.
+            if presentation.kind == .expanded, state.usesGlass, !state.glassMounted { state.glassMounted = true }
         }
         withAnimation(state.animation(token)) {
             state.presentation = presentation
@@ -172,6 +193,8 @@ final class IslandController {
             quiet.disablesAnimations = true
             withTransaction(quiet) {
                 self.state.contentSize = CGSize(width: self.state.geometry.width, height: self.state.geometry.height)
+                // A close has settled under solid black, so the glass can go without a visible change.
+                if self.state.glassMounted, self.state.presentation.kind != .expanded { self.state.glassMounted = false }
             }
         }
         onGeometryTarget?(target)

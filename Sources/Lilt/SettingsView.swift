@@ -278,7 +278,7 @@ private struct AppearancePreview: View {
         ZStack(alignment: .top) {
             wallpaper
             IslandSurface(geometry: geometry, notchHeight: notch.height, glass: surface == .glass && !reduceTransparency,
-                          open: true, dormant: false, highContrast: false)
+                          glassMounted: true, open: true, dormant: false, highContrast: false)
             content(tint: tint)
                 .padding(.top, notch.height + 6)
                 .padding(.horizontal, 14)

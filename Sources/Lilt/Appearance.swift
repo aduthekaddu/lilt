@@ -63,28 +63,41 @@ extension EnvironmentValues {
 // MARK: - Glass
 
 /// The island's fill. Black is one opaque shape. Glass lays three things in the island's shape,
-/// bottom to top: Liquid Glass (only while open), then black that is solid down to the notch's
-/// lower edge and fades toward the bottom, then the content. Closed, the black is solid
-/// everywhere and there is no glass at all, so a closed glass island costs what a black one does.
+/// bottom to top: Liquid Glass, then black that is solid down to the notch's lower edge and fades
+/// toward the bottom while open, then the content. The glass sits in a parent that always exists
+/// on a glass island and is clipped to the animated silhouette, so glass created at its open size,
+/// or shrinking from it, never shows outside the shape. It is mounted as opening starts and removed
+/// once a close has settled, under black that is solid again by then; closed, there is no glass
+/// view at all, so a closed glass island costs what a black one does.
 struct IslandSurface: View {
     let geometry: IslandGeometry
     let notchHeight: Double
     /// Glass is the chosen style and allowed (macOS 26, Reduce Transparency off).
     let glass: Bool
-    /// The island is open, so the glass shows.
+    /// Whether the glass view exists: from the start of opening until the close has settled.
+    let glassMounted: Bool
+    /// The island is open, so the black over the glass fades.
     let open: Bool
     let dormant: Bool
     let highContrast: Bool
 
     var body: some View {
         let shape = IslandShape(geometry)
+        let mounted = glass && glassMounted
         let glassShows = glass && open
-        let shadow = glassShows ? 0 : geometry.shadow
+        let shadow = mounted ? 0 : geometry.shadow
         ZStack(alignment: .top) {
-            if glassShows {
-                GlassBackdrop(shape: shape)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+            if glass {
+                ZStack {
+                    if mounted {
+                        GlassBackdrop(shape: shape)
+                            .transition(.identity)
+                    }
+                }
+                // Fills the same rectangle as the black, so the clip and the shape agree.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipShape(shape)
+                .allowsHitTesting(false)
             }
             Group {
                 if glass {

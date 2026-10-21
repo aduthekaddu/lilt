@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func accessibilityChanged() {
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        controller.state.reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         updateVisualizerMode()
     }
 

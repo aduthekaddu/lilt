@@ -33,7 +33,7 @@ struct NowPlayingExpanded: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 1), value: content.title)
 
-            Scrubber(content: content, tint: tint) { position in actions?.media(.seek(position)) }
+            Scrubber(content: content, tint: tint, tintsProgress: accent != nil) { position in actions?.media(.seek(position)) }
                 .frame(height: 16)
 
             HStack(spacing: 22) {
@@ -55,6 +55,8 @@ struct NowPlayingExpanded: View {
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
+    /// With a fixed accent the fill always takes the tint; matching the artwork, only while dragging.
+    var tintsProgress = false
     let seek: (TimeInterval) -> Void
     @LocalState private var dragFraction: Double?
 
@@ -69,7 +71,7 @@ struct Scrubber: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(LiltStyle.track).frame(height: dragFraction == nil ? 4 : 6)
-                        Capsule().fill(dragFraction == nil ? LiltStyle.primary.opacity(0.85) : tint)
+                        Capsule().fill(dragFraction == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
                             .frame(width: max(4, proxy.size.width * fraction), height: dragFraction == nil ? 4 : 6)
                     }
                     .frame(maxHeight: .infinity)

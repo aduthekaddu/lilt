@@ -14,7 +14,7 @@ struct IslandRootView: View {
         let kind = state.presentation.kind
         ZStack(alignment: .top) {
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
-                          open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
+                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)

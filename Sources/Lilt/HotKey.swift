@@ -34,9 +34,16 @@ final class GlobalHotKey {
     private(set) var shortcut = IslandShortcut.none
     /// False when another app already holds the combination.
     private(set) var isRegistered = false
-    private var hotKey: EventHotKeyRef?
-    private var handler: EventHandlerRef?
+    // Read in `deinit`, which is not isolated; every other use is on the main actor.
+    nonisolated(unsafe) private var hotKey: EventHotKeyRef?
+    nonisolated(unsafe) private var handler: EventHandlerRef?
     private nonisolated static let signature: OSType = 0x4C_49_4C_54   // "LILT"
+
+    /// Carbon holds an unretained pointer to this object, so nothing may outlive it.
+    deinit {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
+    }
 
     /// Replaces the current hot key; `.none` unregisters it.
     func set(_ shortcut: IslandShortcut) {
