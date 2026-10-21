@@ -478,7 +478,43 @@ struct ShelfLedgerTests {
             try relaunched.answer((name as NSString).lastPathComponent, exists: true)
         }
         #expect(relaunched.names == expected)
-        #expect(relaunched.saved == expected.map(path))
+        // The saved list already matches, so the relaunch has nothing to write.
+        #expect(relaunched.ledger.savedPaths == expected.map(path))
+        #expect(relaunched.saved == nil)
+    }
+
+    /// Review finding: redropping a restored "a" moved it after the pending "b" in the saved list,
+    /// but the visible shelf stayed `[a]`, so no save went out and the new order was lost.
+    @Test func aRedropThatOnlyReordersTheSavedListSavesAtOnce() throws {
+        let h = Harness()
+        h.launch(["a", "b"])
+        try h.answer("a", exists: true)
+        let redropped = h.send(.drop([item("a")]))
+        // The shelf is unchanged, so nothing is published; the saved list is.
+        #expect(redropped == [.save(["b", "a"].map(path))])
+        #expect(h.names == ["a"])
+    }
+
+    @Test func anEventThatChangesNothingEmitsNothing() throws {
+        let h = Harness()
+        // A launch whose saved list is already what the ledger would save writes nothing.
+        h.launch(["a"])
+        #expect(h.saved == nil)
+        try h.answer("a", exists: true)
+        h.send(.drop([item("x")]))
+        let quiet: [ShelfEvent] = [
+            .drop([item("x")]),
+            .remove(path: path("gone")),
+            .checkTimedOut(path: path("gone"), generation: 999),
+        ]
+        for event in quiet {
+            let effects = h.send(event)
+            #expect(effects.isEmpty, "\(event)")
+        }
+        // With every shelved file already in flight, a revalidation does nothing either.
+        #expect(h.revalidate() == ["a", "x"])
+        let again = h.send(.revalidate)
+        #expect(again.isEmpty)
     }
 
     // MARK: Revalidation queue

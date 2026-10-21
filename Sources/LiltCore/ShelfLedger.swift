@@ -95,10 +95,31 @@ public struct ShelfLedger: Sendable {
     /// Orders confirmations against check starts.
     private var tick = 0
     private var generation = 0
+    /// The list last saved, or read at launch: `.save` goes out whenever `savedPaths` differs.
+    private var persisted: [String] = []
 
     public init() {}
 
+    /// Applies `event`. Saving and publishing are decided here, once for every event: `.save`
+    /// whenever `savedPaths` changed, even if the shelf did not; `.publish` or `.end` only when
+    /// the shelf changed. An event that changes neither emits only its checks, if any.
     public mutating func reduce(_ event: ShelfEvent, now: Date) -> [ShelfEffect] {
+        let shelfBefore = shelf
+        if case .launch(let saved) = event { persisted = saved }
+        let work = apply(event, now: now)
+        settle()
+        var effects: [ShelfEffect] = []
+        let paths = savedPaths
+        if paths != persisted {
+            persisted = paths
+            effects.append(.save(paths))
+        }
+        if shelf != shelfBefore { effects.append(shelf.items.isEmpty ? .end : .publish(shelf)) }
+        return effects + work
+    }
+
+    /// Changes the state for `event` and returns the checks to start, or an ignored result.
+    private mutating func apply(_ event: ShelfEvent, now: Date) -> [ShelfEffect] {
         switch event {
         case .launch(let saved):
             let paths = ShelfContent.restorablePaths(saved)
@@ -129,24 +150,20 @@ public struct ShelfLedger: Sendable {
             restore?.pending.removeAll { dropped.contains($0) }
             for path in dropped { restore?.order[path] = nil }
             restoredOnShelf.subtract(incoming)
-            guard updated != shelf else { return [] }
             shelf = updated
-            return changed()
+            return []
 
         case .remove(let path):
-            let wasPending = restore?.pending.contains(path) == true
             restore?.pending.removeAll { $0 == path }
-            let wasShelved = shelf.items.contains { $0.path == path }
-            guard wasShelved || wasPending else { return [] }
             shelf.items.removeAll { $0.path == path }
             revalidationQueue.removeAll { $0 == path }
-            return changed(publish: wasShelved)
+            return []
 
         case .clear:
             restore = nil
             shelf.items.removeAll()
             revalidationQueue.removeAll()
-            return changed()
+            return []
 
         case .revalidate:
             // A check past its deadline is unreachable even if its watchdog never fired.
@@ -163,7 +180,8 @@ public struct ShelfLedger: Sendable {
                 return [.ignored(path: path, generation: generation)]
             }
             flights[path] = nil
-            return answer(path, found: found, startedAt: flight.tick) + startQueued(now: now)
+            answer(path, found: found, startedAt: flight.tick)
+            return startQueued(now: now)
 
         case .checkTimedOut(let path, let generation):
             guard flights[path]?.generation == generation else { return [] }
@@ -173,20 +191,18 @@ public struct ShelfLedger: Sendable {
     }
 
     /// Applies a returned check of `path` that started at tick `started`.
-    private mutating func answer(_ path: String, found: ShelfItem?, startedAt started: Int) -> [ShelfEffect] {
+    private mutating func answer(_ path: String, found: ShelfItem?, startedAt started: Int) {
         if restore?.pending.contains(path) == true {
             restore?.pending.removeAll { $0 == path }
-            guard let found else { return changed(publish: false) }
+            guard let found else { return }
             tick += 1
             confirmedAt[path] = tick
             restoredOnShelf.insert(path)
             insertRestored(found)
-            return changed()
+            return
         }
-        guard found == nil, shelf.items.contains(where: { $0.path == path }),
-              confirmedAt[path, default: 0] < started else { return [] }
+        guard found == nil, confirmedAt[path, default: 0] < started else { return }
         shelf.items.removeAll { $0.path == path }
-        return changed()
     }
 
     /// Starts checks while slots are free: queued restore paths first, then queued shelf paths.
@@ -233,13 +249,11 @@ public struct ShelfLedger: Sendable {
         return Array(paths.suffix(ShelfContent.maximumItems))
     }
 
-    private mutating func changed(publish: Bool = true) -> [ShelfEffect] {
+    /// Ends a restore with nothing left pending and forgets bookkeeping for paths off the shelf.
+    private mutating func settle() {
         if restore?.pending.isEmpty == true { restore = nil }
         let onShelf = Set(shelf.items.map(\.path))
         confirmedAt = confirmedAt.filter { onShelf.contains($0.key) }
         restoredOnShelf.formIntersection(onShelf)
-        var effects: [ShelfEffect] = [.save(savedPaths)]
-        if publish { effects.append(shelf.items.isEmpty ? .end : .publish(shelf)) }
-        return effects
     }
 }
