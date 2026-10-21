@@ -19,12 +19,39 @@ public struct CommandLineOptions: Equatable, Sendable {
     public enum Problem: Error, Equatable, CustomStringConvertible {
         case missingValue(String)
         case notAProcessID(String)
+        /// An option the command does not take, such as a misspelt `--progres`.
+        case unknownOption(String)
 
         public var description: String {
             switch self {
             case .missingValue(let option): "--\(option) needs a value"
             case .notAProcessID(let text): "--pid needs a process id, not '\(text)'"
+            case .unknownOption(let option): "unknown option --\(option)"
             }
+        }
+    }
+
+    /// The options `activity start` and `activity update` take.
+    public static let activityOptions: Set<String> = [
+        "title", "subtitle", "symbol", "progress", "countdown", "accent", "priority", "expires", "client", "quiet",
+    ]
+
+    /// The options the command in `positional` takes, besides `--pid` and `--help`.
+    public static func allowedOptions(for positional: [String]) -> Set<String> {
+        guard positional.first == "activity" else { return [] }
+        switch positional.dropFirst().first {
+        case "start", "update": return activityOptions
+        case "end": return ["client"]
+        default: return []
+        }
+    }
+
+    /// Throws for the first option (alphabetically) that the command does not take, so a typo
+    /// fails instead of being dropped silently.
+    public func checkOptions() throws(Problem) {
+        let allowed = Self.allowedOptions(for: positional).union(["help"])
+        if let unknown = options.keys.sorted().first(where: { !allowed.contains($0) }) {
+            throw .unknownOption(unknown)
         }
     }
 

@@ -20,6 +20,14 @@ struct HUDView: View {
         }
     }
 
+    /// The level the bar shows: a muted volume shows an empty bar whatever its level.
+    private var shownLevel: Double { hud.isMuted ? 0 : hud.level }
+
+    /// What VoiceOver reads, matching the bar: "volume muted" rather than the level under the mute.
+    private var spokenValue: String {
+        hud.isMuted ? "\(hud.kind.rawValue) muted" : "\(hud.kind.rawValue) \(Int((shownLevel * 100).rounded())) percent"
+    }
+
     var body: some View {
         WingRow(notch: notch, wing: IslandLayout.hudWing) {
             Image(systemName: symbol)
@@ -28,7 +36,7 @@ struct HUDView: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 22, alignment: .leading)
         } trailing: {
-            LevelBar(level: hud.isMuted ? 0 : hud.level)
+            LevelBar(level: shownLevel)
                 // The bar keeps its far end and reaches past the pressed one.
                 .frame(width: Self.barWidth + abs(reach), height: 5)
                 .offset(x: reach / 2)
@@ -40,7 +48,7 @@ struct HUDView: View {
             if let stretch { stretchBar(stretch) }
         }
         .accessibilityElement()
-        .accessibilityLabel(Text("\(hud.kind.rawValue) \(Int((hud.level * 100).rounded())) percent"))
+        .accessibilityLabel(Text(spokenValue))
     }
 
     private static let barWidth = IslandLayout.hudWing - LiltStyle.wingPadding - 14
@@ -74,10 +82,32 @@ struct LevelBar: View {
 struct PeekDetail: View {
     let activity: Activity
     let notch: NotchMetrics
+    @Environment(\.islandActions) private var actions
 
     var body: some View {
         let lines = Self.lines(for: activity)
-        VStack(spacing: 1) {
+        if let action = activity.peekAction {
+            // The button has a fixed frame (`IslandLayout.peekActionFrame`), which the host view
+            // hit-tests so a press reaches it instead of opening the island.
+            HStack(spacing: 10) {
+                text(lines, alignment: .leading)
+                    // VoiceOver can also eject from the text, without moving to the button.
+                    .namedAction(action, on: activity.id, actions)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ActionButton(activityID: activity.id, action: action, compact: true)
+                    .frame(width: IslandLayout.peekActionSize.width, height: IslandLayout.peekActionSize.height)
+            }
+            .padding(.horizontal, IslandLayout.peekInset)
+            .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
+        } else {
+            text(lines, alignment: .center)
+                .padding(.horizontal, IslandLayout.peekInset)
+                .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
+        }
+    }
+
+    private func text(_ lines: (String, String?), alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 1) {
             Text(lines.0)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
@@ -90,8 +120,13 @@ struct PeekDetail: View {
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .padding(.horizontal, 26)
-        .frame(width: notch.width + 2 * IslandLayout.peekWing, height: 44)
+        // Read as one element; the action beside it stays a separate button.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(Self.spoken(lines)))
+    }
+
+    static func spoken(_ lines: (String, String?)) -> String {
+        lines.1.map { "\(lines.0), \($0)" } ?? lines.0
     }
 
     static func lines(for activity: Activity) -> (String, String?) {

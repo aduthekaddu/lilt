@@ -20,6 +20,11 @@ final class NowPlayingSource: ActivitySource {
     /// Each timer remembers its serial, so a block that was replaced does nothing if it still runs.
     private var timers: [NowPlayingSession.Deadline: (serial: UInt64, work: DispatchWorkItem)] = [:]
     private var timerSerial: UInt64 = 0
+    /// A new track peeks with its cover (a setting). Off, the wings still update.
+    var peeksOnTrackChange = true
+    /// The process id of the helper whose report is on screen. The debug interface shows it, so
+    /// a drive can tell a restarted helper's report from the one its dead predecessor left.
+    private(set) var reportingHelper: pid_t?
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
@@ -62,7 +67,7 @@ final class NowPlayingSource: ActivitySource {
             case .show(let content, let peek):
                 let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
                                         content: .nowPlaying(content), startedAt: Date())
-                let alert = peek == .always || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
+                let alert = (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
                 host?.upsert(activity, alert: alert)
             case .end:
                 host?.end(Self.activityID)
@@ -168,7 +173,10 @@ final class NowPlayingSource: ActivitySource {
         case "empty":
             perform(session.handle(.empty, at: Date()))
         case "state":
-            if let content = content(from: message) { perform(session.handle(.state(content), at: Date())) }
+            if let content = content(from: message) {
+                reportingHelper = process?.processIdentifier
+                perform(session.handle(.state(content), at: Date()))
+            }
         default:
             break
         }

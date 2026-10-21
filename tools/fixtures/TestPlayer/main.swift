@@ -42,7 +42,10 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--track"), i + 1 < args.count, let n = Int(args[i + 1]) { index = n % tracks.count }
+        if let i = args.firstIndex(of: "--track"), i + 1 < args.count, let n = Int(args[i + 1]) {
+            // Swift's % keeps the sign of the dividend, so wrap negative values into range too.
+            index = ((n % tracks.count) + tracks.count) % tracks.count
+        }
         if args.contains("--silent") { volume = 0 }
         if let i = args.firstIndex(of: "--gap"), i + 1 < args.count, let g = Double(args[i + 1]), g > 0, g < 5 { gap = g }
         if let i = args.firstIndex(of: "--log"), i + 1 < args.count { log = URL(fileURLWithPath: args[i + 1]) }

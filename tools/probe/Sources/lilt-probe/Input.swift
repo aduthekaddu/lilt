@@ -147,12 +147,15 @@ enum Input {
     }
 
     /// Continuous (trackpad-like) scroll with gesture phases, which is what swipe handlers listen for.
+    /// The `steps` changes add up to exactly `dx` and `dy`: each takes its share of the running
+    /// total, so no remainder is lost and a delta smaller than `steps` still scrolls.
     static func swipe(dx: Int32, dy: Int32, steps: Int, duration: Double) {
+        let steps = max(1, steps)
         let begin = Clock.now()
         for step in 0...steps {
             let phase: Int64 = step == 0 ? 1 : (step == steps ? 4 : 2) // began, changed, ended
-            let deltaX = step == steps ? 0 : dx / Int32(steps)
-            let deltaY = step == steps ? 0 : dy / Int32(steps)
+            let deltaX = step == steps ? 0 : share(of: dx, step: step, steps: steps)
+            let deltaY = step == steps ? 0 : share(of: dy, step: step, steps: steps)
             if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: deltaY, wheel2: deltaX, wheel3: 0) {
                 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
@@ -160,6 +163,14 @@ enum Input {
             }
             Clock.sleep(until: begin + duration * Double(step + 1) / Double(steps + 1))
         }
+    }
+
+    /// Step `step`'s part of `total` split over `steps`: the difference of two rounded running
+    /// totals, computed in 64 bits, so the parts always sum to `total`.
+    static func share(of total: Int32, step: Int, steps: Int) -> Int32 {
+        let total = Int64(total), steps = Int64(steps), step = Int64(step)
+        func upTo(_ n: Int64) -> Int64 { (total * n) / steps }
+        return Int32(upTo(step + 1) - upTo(step))
     }
 
     enum MediaKey: Int32 {

@@ -203,6 +203,7 @@ struct SharedElement: View {
     let stage: MorphStage
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandAccent) private var accent
 
     var body: some View {
         let size = MorphMetrics.frame(role, activity, stage)
@@ -216,7 +217,7 @@ struct SharedElement: View {
             CoverArt(radius: MorphMetrics.artworkRadius(stage))
                 .shadow(color: tint.opacity(expanded ? 0.35 : 0), radius: expanded ? 10 : 0, y: expanded ? 3 : 0)
         case (.bars, .nowPlaying(let content)):
-            VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: tintEase)
+            VisualizerBars(isPlaying: content.isPlaying, color: accent ?? tint, tintEase: tintEase)
         case (.ring, .timer(let timer)):
             TimerRing(timer: timer, stage: stage)
         case (.remaining, .timer(let timer)):
@@ -251,17 +252,19 @@ struct SharedElement: View {
 private struct TimerRing: View {
     let timer: TimerContent
     let stage: MorphStage
+    @Environment(\.islandAccent) private var accent
 
     var body: some View {
         let glyph = MorphMetrics.ringGlyph(.expanded)
+        let color = accent ?? LiltStyle.timer
         // Ticks once a second, and only while a running timer is on screen.
         TimelineView(.periodic(from: .now, by: timer.isFinished || timer.pausedRemaining != nil ? 3600 : 1)) { context in
-            ProgressRing(progress: timer.progress(at: context.date), color: LiltStyle.timer, lineWidth: MorphMetrics.ringLineWidth(stage))
+            ProgressRing(progress: timer.progress(at: context.date), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
         }
         .overlay(
             Image(systemName: timer.isFinished ? "checkmark" : "timer")
                 .font(.system(size: glyph, weight: .bold))
-                .foregroundStyle(LiltStyle.timer)
+                .foregroundStyle(color)
                 .fixedSize()
                 .scaleEffect(MorphMetrics.ringGlyph(stage) / glyph)
         )
@@ -273,12 +276,14 @@ private struct TimerRing: View {
 private struct TimerRemaining: View {
     let timer: TimerContent
     let stage: MorphStage
+    @Environment(\.islandAccent) private var accent
 
     var body: some View {
         let expanded = stage == .expanded
         let font = MorphMetrics.timerFont(.expanded)
         ZStack {
-            TimerText(timer: timer, font: font).foregroundStyle(LiltStyle.timer).opacity(expanded ? 0 : 1)
+            // In the wings the time takes the ring's colour.
+            TimerText(timer: timer, font: font).foregroundStyle(accent ?? LiltStyle.timer).opacity(expanded ? 0 : 1)
             TimerText(timer: timer, font: font).foregroundStyle(LiltStyle.primary).opacity(expanded ? 1 : 0)
         }
         // Laid out at full size so the scaled text is never truncated by its smaller frame.

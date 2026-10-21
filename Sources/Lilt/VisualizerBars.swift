@@ -136,7 +136,11 @@ final class VisualizerView: NSView {
             if moving, mode == .smooth {
                 bar.transform = CATransform3DIdentity
                 bar.add(Self.smoothAnimation(i), forKey: "dance")
-            } else if !moving {
+            } else if moving {
+                // `ticked`: start from this moment's height, so a bar left at full height by
+                // `smooth` (its model transform is the identity) never shows until the first tick.
+                bar.transform = Self.tickedTransform(i, at: CACurrentMediaTime())
+            } else {
                 bar.transform = CATransform3DMakeScale(1, isPlaying ? Self.stillHeights[i] : Self.rest, 1)
             }
         }
@@ -163,12 +167,15 @@ final class VisualizerView: NSView {
         let t = link.targetTimestamp
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (i, bar) in bars.enumerated() {
-            let phase = (t / (Self.durations[i] * 2) + Double(i) * 0.13).truncatingRemainder(dividingBy: 1)
-            let wave = 0.5 - 0.5 * cos(phase * 2 * .pi)
-            bar.transform = CATransform3DMakeScale(1, Self.rest + (Self.peaks[i] - Self.rest) * CGFloat(wave), 1)
-        }
+        for (i, bar) in bars.enumerated() { bar.transform = Self.tickedTransform(i, at: t) }
         CATransaction.commit()
+    }
+
+    /// Bar `i`'s height in `ticked` mode at media time `t`.
+    private static func tickedTransform(_ i: Int, at t: CFTimeInterval) -> CATransform3D {
+        let phase = (t / (durations[i] * 2) + Double(i) * 0.13).truncatingRemainder(dividingBy: 1)
+        let wave = 0.5 - 0.5 * cos(phase * 2 * .pi)
+        return CATransform3DMakeScale(1, rest + (peaks[i] - rest) * CGFloat(wave), 1)
     }
 
     private static func smoothAnimation(_ i: Int) -> CAAnimation {

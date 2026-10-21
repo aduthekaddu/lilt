@@ -19,24 +19,33 @@ For scripts, through the bundled CLI:
 
 ```sh
 lilt activity start build --title "Building Lilt" --symbol hammer --progress 0.3
-lilt activity update build --progress 0.8
+lilt activity update build --title "Building Lilt" --progress 0.8   # updates replace the activity whole
 lilt activity end build
 lilt timer 10m "Tea"
 lilt state            # current island state as JSON
 lilt --pid 4242 close # address one instance; LILT_PID works too
 ```
 
-For contributors adding a built-in source:
+For contributors adding a built-in source (a simplified battery source; the real one is fed by the app delegate's `PowerMonitor`):
 
 ```swift
 @MainActor final class BatterySource: ActivitySource {
+    private let monitor = PowerMonitor()
+
     func start(_ host: ActivityHost) {
-        monitor.onChange = { snapshot in
-            host.upsert(Activity(id: "battery", priority: .ambient,
-                                 content: .battery(snapshot), alert: snapshot.didStartCharging))
+        monitor.onChange = { previous, current in
+            // The rules are pure and tested in LiltCore; the source only feeds them readings.
+            guard let event = BatteryEvents.event(from: previous, to: current) else { return }
+            let now = Date()
+            host.upsert(Activity(id: "battery", source: "battery", priority: BatteryEvents.priority(for: event),
+                                 content: .battery(BatteryEvents.content(for: current, event: event)),
+                                 startedAt: now, expiresAt: now.addingTimeInterval(3)),
+                        alert: true)
         }
+        monitor.start()
     }
-    func stop() { monitor.cancel() }
+
+    func stop() { monitor.stop() }
 }
 ```
 
@@ -46,7 +55,7 @@ For contributors adding a built-in source:
 LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Activity, ActivityContent      what wants to be shown, as data
   ActivityStore                  ordered by priority, then recency; picks primary and secondary
-  IslandModel + reduce()         (model, event) -> effects; timers are effects with tokens
+  IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow)
   MotionSpec / Spring            named springs, analytic overshoot and settle time
@@ -56,7 +65,8 @@ Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking area on the island's own pixels
   Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages
-  Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External
+  Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
+                                 Drives, AudioOutput, Calendar (opt-in)
   Settings window, status item, debug interface
 
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
@@ -72,12 +82,14 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the activities;
 - the active HUD;
 - the active peek;
-- the pointer (`outside`, `hovering`, `pressed`);
-- the user's expansion (`collapsed` or `expanded(page)`);
-- suppressions (fullscreen, user-hidden);
+- the pointer (`outside` or `inside`; hover intent and clicks arrive as events, not pointer states);
+- the user's expansion (`collapsed` or `expanded(page:origin:)`) and the page last viewed;
+- whether a file drag is over the island and whether a page menu is open;
+- suppressions (fullscreen, user-hidden, no display);
+- the behaviour settings (hover delays, haptics and the like);
 - the live timer tokens.
 
-Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `reduce(_:_:now:)` returns effects (schedule or cancel a timer, play a haptic), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
+Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, play a haptic, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
 
 The presentation follows a fixed order. A suppressed island is hidden. Otherwise the user's expansion wins, then a HUD, then a peek, then the top activity in compact form, and finally the dormant shape.
 
@@ -106,8 +118,10 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 
 ### Extensibility
 
-- Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `timer`, `battery`, `generic`) that the app knows how to render at fixed sizes.
+- Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`) that the app knows how to render at fixed sizes.
 - External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
+- Built-in generic activities may carry actions (`ActivityAction`: id, title, symbol, role): pills in the open island, the first as a button in the peek. A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions. The peek's button has a fixed frame (`IslandLayout.peekActionFrame`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page with actions is taller by `IslandLayout.actionRowHeight`, scaled with the open size like the rest of the page, and the canvas is measured to fit it at Large.
+- System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Upcoming events is the one source with a timer, and only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
 - No third-party code ever runs inside Lilt.
 
 ## Decisions and the alternatives that lost
@@ -143,6 +157,7 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 - **Test input is guarded.** The probe presses a mouse button only when, at that moment, the accessibility hit test puts the press in the app under test and Mission Control is closed. The hit test follows the window server's routing, so a transparent part of a window reports the window underneath. Scenarios with malformed drag paths, or that would leave the button held, are refused before any input. This came after a drive ran with Mission Control left open by an earlier shelf test and dragged another app's window thumbnail into the Spaces bar.
 - **Replacing the system HUD is opt-in.** By default Lilt observes volume and brightness changes and its HUD appears beside the system's. The setting "Replace the system volume and brightness HUD" (off by default) runs an active `CGEventTap` at the session level, inserted at the head, for system-defined events only, so the window server wakes Lilt for those and nothing else, and nothing runs while idle. Turning the setting on asks macOS to show its Accessibility prompt (`AXIsProcessTrustedWithOptions`); Lilt never changes the permission itself. Until it is granted the setting reads "Needs Accessibility" with a button to the Accessibility pane, and Lilt re-checks when it becomes active and when settings open. The rule throughout: a key the user presses always does what macOS would have done, by Lilt or by the system.
   - *What the tap takes.* Media key events (subtype 8) for sound up, sound down, mute, brightness up and brightness down (`MediaKeyPress`); everything else goes back unchanged, keyboard illumination included. Lilt takes a press only when its HUD would be on screen (`IslandModel.showsHUD`: not while the island is open or hidden) and the key can be applied: a settable volume (master, or channels) for up and down, a settable mute for mute, a built-in display for brightness. Presses with Control or Command, and with Option but not Shift, are macOS shortcuts (an external display's brightness, mirroring, Sound or Displays settings) and stay the system's (`MediaKeyModifiers`). `MediaKeyClaims` keeps each press whole and rechecks every event: if the HUD can no longer show while a key is held (the island opens under it), the remaining repeats and the key up go to the system.
+  - *With the HUD switches.* The setting sits with the Volume and Brightness switches in the Activities tab, and each switch also decides its keys. A switch that is off stops its source, and a stopped source reports nothing it could take (the volume source no settable volume or mute, the brightness source no display), so the tap passes those keys to macOS, which shows its own HUD: Lilt never takes a key it would answer with nothing on screen. With both switches off the tap is not installed at all.
   - *One key at a time, answered in place.* The tap runs on its own thread and run loop (asleep until a key arrives) and handles each key synchronously inside its callback, in arrival order (`MediaKeyDecider`). It decides from a snapshot of what the main thread knows (`MediaKeyEligibility`: the HUD's visibility from the model after every event, the output's settable controls when the device attaches or reports a change, brightness availability on start and when displays change), read under a lock at that key. If Lilt takes the key it applies the change right there, on the tap's thread, never on main. Only if every read and write succeeded is the event consumed, and the HUD goes to the main queue, which keeps HUDs in order. If anything failed, the original event is returned unchanged, so macOS handles that very key in its place in the stream, and the rest of that press goes to macOS too; the same happens to the rest of a press once the HUD can no longer show. Nothing is queued or re-posted, so no later key can overtake one macOS is handling, and stopping the tap leaves nothing pending. At 100 %, a Down whose read fails followed by an Up ends at 100 %.
   - *All or nothing.* Each press reads what it needs and plans its writes (`KeyPlan`): every settable channel or the master, the mute. It is applied only if every write succeeds; otherwise the values already written are put back, newest first and best effort (`AllOrNothing`), and the key goes to macOS whether or not the undo worked. A mute that exists but cannot be read is never guessed at: the press goes to the system.
   - *Recovery.* If the window server disables the tap (a callback timed out on a stalled driver, or secure input), keys go to macOS while it is off, and Lilt turns it back on once, a second later, or stops it if the permission is gone; if the tap cannot be created, Lilt keeps observing. Ad hoc builds change identity on every build, so a grant must be renewed after rebuilding. The tap's pure rules are unit-tested; the tap itself has not yet been driven on a machine with the grant.

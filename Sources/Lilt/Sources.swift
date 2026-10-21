@@ -8,6 +8,15 @@ protocol ActivitySource: AnyObject {
     func stop()
 }
 
+/// A source whose activities offer actions. The app hands it presses on its own activities
+/// only, after checking that the activity still offers the action (`ActivityActionRouting`).
+@MainActor
+protocol ActionHandling: AnyObject {
+    func perform(_ action: String, on id: ActivityID)
+    /// The user closed the activity from the open island.
+    func dismiss(_ id: ActivityID)
+}
+
 /// The narrow surface a source may use. Sources never touch the model directly.
 @MainActor
 final class ActivityHost {
@@ -46,6 +55,8 @@ final class TimerSource: ActivitySource {
     private var timers: [ActivityID: TimerContent] = [:]
     private var finishWork: [ActivityID: DispatchWorkItem] = [:]
     private var counter = 0
+    /// Plays a chime when a timer finishes (a setting).
+    var playsSound = true
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -72,11 +83,19 @@ final class TimerSource: ActivitySource {
 
     func toggle(_ id: ActivityID) {
         guard var timer = timers[id], !timer.isFinished else { return }
+        let now = Date()
         if let paused = timer.pausedRemaining {
-            timer.endsAt = Date().addingTimeInterval(paused)
+            timer.endsAt = now.addingTimeInterval(paused)
             timer.pausedRemaining = nil
         } else {
-            timer.pausedRemaining = timer.remaining(at: Date())
+            let remaining = timer.remaining(at: now)
+            // At or past the deadline, before the queued finish work has run: the timer is
+            // done. Pausing would store zero and cancel the only finish, so it would never alert.
+            guard remaining > 0 else {
+                finish(id)
+                return
+            }
+            timer.pausedRemaining = remaining
         }
         timers[id] = timer
         publish(id)
@@ -126,12 +145,12 @@ final class TimerSource: ActivitySource {
     }
 
     private func finish(_ id: ActivityID) {
-        guard var timer = timers[id] else { return }
+        guard var timer = timers[id], !timer.isFinished else { return }
         timer.isFinished = true
         timers[id] = timer
-        finishWork[id] = nil
+        finishWork.removeValue(forKey: id)?.cancel()
         publish(id, alert: true)
-        NSSound(named: "Glass")?.play()
+        if playsSound { NSSound(named: "Glass")?.play() }
         // The finished timer expires on its own; forget it once the island drops it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 46) { [weak self] in
             MainActor.assumeIsolated {

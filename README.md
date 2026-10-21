@@ -12,9 +12,13 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes) or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
+- **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
+- **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
+- **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
 - **A shelf for files.** Drag files onto the notch and the island opens as a drop zone; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
-- **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+- **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and an optional keyboard shortcut to open and close the island (no permission needed).
 
 ## Build and run
 
@@ -68,7 +72,7 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 
 ## Permissions
 
-Lilt asks for none by default. No default feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone. The volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. To show only Lilt's, turn on "Replace the system volume and brightness HUD" in Settings: Lilt then answers those keys itself, which needs the Accessibility permission. Lilt asks macOS to prompt for it and never changes the setting itself.
+Lilt asks for none by default. Two opt-in features ask at the moment you turn them on, never at launch: Upcoming events asks for calendar access, and "Replace the system volume and brightness HUD" asks for Accessibility. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 
 ## Known issues
 
@@ -76,7 +80,7 @@ Lilt asks for none by default. No default feature needs Accessibility, Screen Re
 
 ## Roadmap
 
-- Calendar, Focus and Bluetooth device activities.
+- Focus and Bluetooth device activities.
 - Summon the shelf from anywhere during a drag, so files need not travel to the notch.
 - Lock Screen presence.
 - Multiple displays: an island on each.

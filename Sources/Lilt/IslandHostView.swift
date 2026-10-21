@@ -138,13 +138,22 @@ final class IslandHostView: NSView {
     }
 
     /// While the island is not open, a press anywhere on it opens it immediately (on mouse
-    /// down, not up). Once open, clicks go to the SwiftUI controls inside.
+    /// down, not up), except on a peek's action button. Once open, clicks go to the SwiftUI
+    /// controls inside.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if controller.state.presentation.kind != .expanded {
+            if peekActionRect?.contains(local) == true { return super.hitTest(point) }
             return islandRect.contains(local) ? self : nil
         }
         return super.hitTest(point)
+    }
+
+    /// The peek's action button in this view's coordinates, while a peek with one is on screen.
+    private var peekActionRect: NSRect? {
+        guard case .peek(let activity) = controller.state.presentation, activity.peekAction != nil else { return nil }
+        let frame = controller.layout.peekActionFrame()
+        return NSRect(x: bounds.midX + frame.x, y: bounds.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -216,19 +225,26 @@ final class IslandHostView: NSView {
     /// The page buttons' overflow menu. Popping it up here, rather than with a SwiftUI menu,
     /// gives its exact lifetime, which the reducer needs to hold the island open meanwhile.
     func showPageMenu(_ pages: [PageLabel], current: ExpandedPage) {
+        guard !pages.isEmpty else { return }
+        let target = PageMenuTarget(pages: pages.map(\.page)) { [weak self] page in self?.controller.send(.selectPage(page)) }
+        let menu = NSMenu()
+        for (index, label) in pages.enumerated() {
+            let item = NSMenuItem(title: label.title, action: #selector(PageMenuTarget.choose(_:)), keyEquivalent: "")
+            item.target = target
+            item.tag = index
+            item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
+            item.state = label.page == current ? .on : .off
+            menu.addItem(item)
+        }
+        popUp(menu, keeping: target)
+    }
+
+    /// Pops up `menu` at the pointer, holding the island open while it tracks. `target` is kept
+    /// alive until the menu closes, for menu items that need an Objective-C target.
+    func popUp(_ menu: NSMenu, keeping target: AnyObject? = nil) {
         // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, !pages.isEmpty else { return }
-            let target = PageMenuTarget(pages: pages.map(\.page)) { [weak self] page in self?.controller.send(.selectPage(page)) }
-            let menu = NSMenu()
-            for (index, label) in pages.enumerated() {
-                let item = NSMenuItem(title: label.title, action: #selector(PageMenuTarget.choose(_:)), keyEquivalent: "")
-                item.target = target
-                item.tag = index
-                item.image = NSImage(systemSymbolName: label.symbol, accessibilityDescription: nil)
-                item.state = label.page == current ? .on : .off
-                menu.addItem(item)
-            }
+            guard let self, let window = self.window, !menu.items.isEmpty else { return }
             self.controller.send(.menuTracking(true))
             let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
@@ -284,6 +300,8 @@ struct IslandEnvironment: View {
             .environment(\.islandPages, state.pages)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
+            .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })
+            .environment(\.islandOpenSize, state.openSize)
     }
 }
 
