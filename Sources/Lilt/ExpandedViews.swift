@@ -268,8 +268,10 @@ struct PillButtonStyle: ButtonStyle {
 
 struct HomeExpanded: View {
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
+        let spacing = OpenSpacing(openSize)
         HStack(alignment: .center, spacing: 0) {
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: 2) {
@@ -284,12 +286,12 @@ struct HomeExpanded: View {
                         .minimumScaleFactor(0.85)
                 }
             }
-            Spacer(minLength: 12)
-            VStack(alignment: .trailing, spacing: 8) {
+            Spacer(minLength: spacing.gap(12))
+            VStack(alignment: .trailing, spacing: spacing.gap(8)) {
                 Text("Timer")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(LiltStyle.tertiary)
-                HStack(spacing: 6) {
+                HStack(spacing: spacing.gap(6)) {
                     ForEach([5, 10, 25], id: \.self) { minutes in
                         Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
                             .buttonStyle(PillButtonStyle())

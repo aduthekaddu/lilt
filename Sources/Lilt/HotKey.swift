@@ -45,18 +45,22 @@ final class GlobalHotKey {
         if let handler { RemoveEventHandler(handler) }
     }
 
-    /// Replaces the current hot key; `.none` unregisters it.
+    /// Replaces the current hot key; `.none` unregisters it. The handler goes in first, so a key
+    /// that could never reach it is not registered; if either step fails, nothing stays registered
+    /// and `isRegistered` is false.
     func set(_ shortcut: IslandShortcut) {
         guard shortcut != self.shortcut else { return }
         unregister()
         self.shortcut = shortcut
         guard let key = shortcut.key else { return }
-        installHandler()
+        guard installHandler() else { return }
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: Self.signature, id: 1)
         if RegisterEventHotKey(key.code, key.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
             hotKey = ref
             isRegistered = true
+        } else {
+            unregister()
         }
     }
 
@@ -68,11 +72,12 @@ final class GlobalHotKey {
         handler = nil
     }
 
-    private func installHandler() {
-        guard handler == nil else { return }
+    private func installHandler() -> Bool {
+        guard handler == nil else { return true }
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+        var installed: EventHandlerRef?
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var id = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
@@ -82,6 +87,9 @@ final class GlobalHotKey {
             let hotKey = Unmanaged<GlobalHotKey>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated { hotKey.onPress() }
             return noErr
-        }, 1, &pressed, context, &handler)
+        }, 1, &pressed, context, &installed)
+        guard status == noErr, let installed else { return false }
+        handler = installed
+        return true
     }
 }
