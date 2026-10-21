@@ -158,6 +158,9 @@ final class DebugInterface: NSObject {
                              "level": panel.level.rawValue, "visible": panel.isVisible]
         }
         if case .expanded(let page, _) = model.expansion { json["page"] = String(describing: page) }
+        if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
+            json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying]
+        }
         let url = Self.stateURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
