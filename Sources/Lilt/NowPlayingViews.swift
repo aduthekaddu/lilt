@@ -6,12 +6,14 @@ struct NowPlayingExpanded: View {
     let content: NowPlayingContent
     @Environment(\.islandActions) private var actions
     @Environment(\.artwork) private var artwork
+    @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
-    /// The tint of the cover on screen, which can lag the track briefly while its artwork loads.
-    private var tint: Color { artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
+    /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
+    private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: OpenSpacing(openSize).gap(10)) {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 VStack(alignment: .leading, spacing: 2) {
@@ -31,7 +33,7 @@ struct NowPlayingExpanded: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 1), value: content.title)
 
-            Scrubber(content: content, tint: tint) { position in actions?.media(.seek(position)) }
+            Scrubber(content: content, tint: tint, tintsProgress: accent != nil) { position in actions?.media(.seek(position)) }
                 .frame(height: 16)
 
             HStack(spacing: 22) {
@@ -53,6 +55,8 @@ struct NowPlayingExpanded: View {
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
+    /// With a fixed accent the fill always takes the tint; matching the artwork, only while dragging.
+    var tintsProgress = false
     let seek: (TimeInterval) -> Void
     @LocalState private var dragFraction: Double?
 
@@ -72,7 +76,7 @@ struct Scrubber: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
-                        Capsule().fill(dragging == nil ? LiltStyle.primary.opacity(0.85) : tint)
+                        Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
                             .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
                     }
                     .frame(maxHeight: .infinity)

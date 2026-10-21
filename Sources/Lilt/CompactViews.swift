@@ -78,6 +78,7 @@ struct CompactLeading: View {
 struct CompactTrailing: View {
     let activity: Activity
     let stage: MorphStage
+    @Environment(\.islandAccent) private var accent
 
     var body: some View {
         switch activity.content {
@@ -95,7 +96,7 @@ struct CompactTrailing: View {
                 .foregroundStyle(LiltStyle.secondary)
         case .generic(let generic):
             if let progress = generic.progress {
-                ProgressRing(progress: progress, color: LiltStyle.accent(generic.accent), lineWidth: 2.5)
+                ProgressRing(progress: progress, color: accent ?? LiltStyle.accent(generic.accent), lineWidth: 2.5)
                     .frame(width: 16, height: 16)
             } else if let target = generic.countdownTo {
                 Text(timerInterval: Date()...max(Date(), target), countsDown: true)

@@ -11,9 +11,11 @@ struct ExpandedView: View {
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch)
+        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        let spacing = OpenSpacing(openSize)
         VStack(spacing: 0) {
             header(width: size.width)
             ZStack(alignment: .top) {
@@ -21,9 +23,9 @@ struct ExpandedView: View {
                     .id(page)
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
-            .padding(.bottom, 16)
+            .padding(.horizontal, spacing.horizontal)
+            .padding(.top, spacing.top)
+            .padding(.bottom, spacing.bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
@@ -62,7 +64,7 @@ struct ExpandedView: View {
             Group {
                 // Pages stay put during a drag, so the drop zone shows no page buttons.
                 if page != .dropZone {
-                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch)) { send(.selectPage($0)) }
+                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
             .frame(width: max(0, wing - IslandLayout.pageButtonEdgeInset), alignment: .trailing)
@@ -266,8 +268,10 @@ struct PillButtonStyle: ButtonStyle {
 
 struct HomeExpanded: View {
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
+        let spacing = OpenSpacing(openSize)
         HStack(alignment: .center, spacing: 0) {
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: 2) {
@@ -282,12 +286,12 @@ struct HomeExpanded: View {
                         .minimumScaleFactor(0.85)
                 }
             }
-            Spacer(minLength: 12)
-            VStack(alignment: .trailing, spacing: 8) {
+            Spacer(minLength: spacing.gap(12))
+            VStack(alignment: .trailing, spacing: spacing.gap(8)) {
                 Text("Timer")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(LiltStyle.tertiary)
-                HStack(spacing: 6) {
+                HStack(spacing: spacing.gap(6)) {
                     ForEach([5, 10, 25], id: \.self) { minutes in
                         Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
                             .buttonStyle(PillButtonStyle())
@@ -304,10 +308,13 @@ struct GenericExpanded: View {
     let activity: Activity
     let content: GenericContent
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        let spacing = OpenSpacing(openSize)
+        VStack(alignment: .leading, spacing: spacing.gap(12)) {
+            HStack(spacing: spacing.gap(12)) {
                 SharedSlot(activity: activity, role: .symbol, stage: .expanded)
                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
                 VStack(alignment: .leading, spacing: 2) {
@@ -329,7 +336,7 @@ struct GenericExpanded: View {
                     .help("Dismiss")
             }
             if let progress = content.progress {
-                ProgressBar(progress: progress, color: LiltStyle.accent(content.accent))
+                ProgressBar(progress: progress, color: accent ?? LiltStyle.accent(content.accent))
                     .frame(height: 5)
             }
         }
@@ -355,9 +362,10 @@ struct TimerExpanded: View {
     let activity: Activity
     let timer: TimerContent
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: OpenSpacing(openSize).gap(16)) {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
@@ -385,9 +393,10 @@ struct TimerExpanded: View {
 struct BatteryExpanded: View {
     let activity: Activity
     let battery: BatteryContent
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: OpenSpacing(openSize).gap(16)) {
             SharedSlot(activity: activity, role: .symbol, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(Int((battery.level * 100).rounded()))%")
@@ -426,6 +435,7 @@ struct ShelfExpanded: View {
     let dropping: Bool
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
 
     /// Pages count from the newest files backwards. While dropping, one slot holds the target.
@@ -436,7 +446,8 @@ struct ShelfExpanded: View {
         let shown = min(page, lastPage)
         let end = items.count - shown * perPage
         let start = max(0, end - perPage)
-        VStack(alignment: .leading, spacing: 8) {
+        let spacing = OpenSpacing(openSize)
+        VStack(alignment: .leading, spacing: spacing.gap(8)) {
             HStack {
                 Text(dropping ? "Drop to keep it here" : "\(items.count) \(items.count == 1 ? "item" : "items") · drag out to use")
                     .font(.system(size: 12, weight: .medium))
@@ -448,7 +459,7 @@ struct ShelfExpanded: View {
                         .fixedSize()
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: spacing.gap(8)) {
                 if start > 0 {
                     pager("chevron.left", help: "\(start) older") { turn(to: shown + 1) }
                 }

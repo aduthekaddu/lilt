@@ -15,6 +15,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **A shelf for files.** Drag files onto the notch and the island opens as a drop zone; drop them anywhere in it. Dropped files stay on a shelf until you drag them back out, remove them or clear the shelf, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Files that were moved or deleted leave the shelf the next time it opens.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Settings that take effect immediately.** Hover behaviour and delays, haptics, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
+- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and an optional keyboard shortcut to open and close the island (no permission needed).
 
 ## Build and run
 

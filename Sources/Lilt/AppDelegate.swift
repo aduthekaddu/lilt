@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let shelf = ShelfSource()
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
+    private let hotKey = GlobalHotKey()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -34,7 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let placement = IslandPlacement.current()
         self.placement = placement
         let notch = placement?.notch ?? .simulated(menuBarHeight: 24)
-        controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion)
+        controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion,
+                                      openSize: preferences.openSize)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
@@ -74,6 +77,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if preferences.showMenuBarIcon { installStatusItem() }
         wireDragWatcher()
+        hotKey.onPress = { [weak self] in
+            guard let self, !self.controller.model.isSuppressed else { return }
+            self.controller.send(.command(.toggle))
+        }
+        updateHotKey()
+    }
+
+    private func updateHotKey() {
+        hotKey.set(preferences.shortcut)
+        let unavailable = preferences.shortcut != .none && !hotKey.isRegistered
+        if preferences.shortcutUnavailable != unavailable { preferences.shortcutUnavailable = unavailable }
     }
 
     /// Drags of files from other apps: a shake summons the tray, and coming near the notch
@@ -134,11 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
         if !preferences.shakeForTray { tray.hide() }
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
+        controller.updateOpenSize(preferences.openSize)
+        updateHotKey()
     }
 
     @objc private func accessibilityChanged() {
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         updateVisualizerMode()
     }
 

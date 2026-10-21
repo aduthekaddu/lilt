@@ -11,12 +11,10 @@ struct IslandRootView: View {
     var body: some View {
         let geometry = state.geometry
         let shape = IslandShape(geometry)
+        let kind = state.presentation.kind
         ZStack(alignment: .top) {
-            shape
-                .fill(Color.black)
-                .shadow(color: .black.opacity(0.45 * geometry.shadow), radius: 20 * geometry.shadow, x: 0, y: 9 * geometry.shadow)
-                // With Increase Contrast, a faint outline keeps the island legible over dark content.
-                .overlay(shape.stroke(Color.white.opacity(state.highContrast && state.presentation.kind != .dormant ? 0.28 : 0), lineWidth: 1))
+            IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
+                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)
