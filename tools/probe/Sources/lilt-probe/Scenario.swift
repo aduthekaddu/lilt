@@ -16,6 +16,10 @@ struct Step: Codable {
     /// The app (its display name) a press step must reach. `ownerPid` wins when both are set.
     var owner: String?
     var ownerPid: Int32?
+    /// For `dragto`: an accessibility label to aim at, looked up in `labelPid`'s windows when the
+    /// step runs, so a target that only exists mid-drag (a tray summoned by a shake) can be hit.
+    var label: String?
+    var labelPid: Int32?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -38,6 +42,8 @@ final class ScenarioRunner {
     let defaultOwner: Owner?
     /// Set when the guard stopped the scenario before a press.
     private(set) var aborted: String?
+    /// Where the current drag pressed the button, to carry it back if the scenario stops early.
+    private var dragOrigin: CGPoint?
     private var events: [String] = ["t,action,detail"]
 
     init(scenario: Scenario, outDir: URL, defaultOwner: Owner? = nil) {
@@ -65,6 +71,10 @@ final class ScenarioRunner {
                 if step.action == "down" || step.action == "drag" { buttonDown = true }
             case "up":
                 buttonDown = false
+            case "dragto":
+                if !buttonDown { problems.append("step \(i): dragto needs a drag in progress") }
+                if step.label == nil, step.x == nil || step.y == nil { problems.append("step \(i): dragto needs a label or x and y") }
+                if step.label != nil, step.labelPid == nil { problems.append("step \(i): dragto with a label needs labelPid") }
             case "key", "swipe":
                 // Steps that can be refused, or that make no sense mid-press, stay outside a press.
                 if buttonDown { problems.append("step \(i): \(step.action) while the button is down") }
@@ -103,7 +113,12 @@ final class ScenarioRunner {
             if step.action == "end" { break }
         }
         // Validation keeps refusals outside a press, but never leave the button held on any exit.
-        if Input.buttonHeld { Input.mouseUp(at: Input.cursor) }
+        // A drag that stopped early goes back to where it started first, so the file lands back
+        // on its source instead of on whatever happens to be under the pointer.
+        if Input.buttonHeld {
+            if let dragOrigin { Input.glide(to: dragOrigin, duration: 0.4, dragging: true) }
+            Input.mouseUp(at: Input.cursor)
+        }
         await recorder?.stop()
         let text = events.joined(separator: "\n") + "\n"
         try text.write(to: outDir.appendingPathComponent("events.csv"), atomically: true, encoding: .utf8)
@@ -161,10 +176,24 @@ final class ScenarioRunner {
             usleep(30_000)
             try check(first, step)
             Input.mouseDown(at: first)
+            dragOrigin = first
             usleep(60_000)
             let segment = (step.duration ?? 0.6) / Double(max(1, pts.count - 1))
             for p in pts.dropFirst() { Input.glide(to: p, duration: segment, dragging: true) }
             return "path of \(pts.count) points (mouse still down)"
+        case "dragto":
+            let target: CGPoint
+            if let label = step.label, let pid = step.labelPid {
+                let matches = AXFind.elements(pid: pid, matching: label)
+                guard let hit = matches.first(where: { $0.role == "AXButton" }) ?? matches.first else {
+                    throw PressRefused(reason: "no element labelled '\(label)' in pid \(pid)")
+                }
+                target = CGPoint(x: hit.frame.midX, y: hit.frame.midY)
+            } else {
+                target = point(step)
+            }
+            Input.glide(to: target, duration: step.duration ?? 0.4, dragging: true)
+            return "\(target) (mouse still down)"
         case "swipe":
             Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2)
             return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0)"

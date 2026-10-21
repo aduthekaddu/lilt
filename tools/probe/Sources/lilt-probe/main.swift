@@ -15,7 +15,8 @@ func usage() -> Never {
       lilt-probe notify <name> [object]
       lilt-probe rusage --pid <pid> [--pid <pid>] [--seconds 60] [--interval 1] [--label x] [--csv file]
 
-    Scenario steps: move, glide, click, rightclick, down, up, drag, swipe, key, shell, mark, end.
+    Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
+    `dragto` continues a held drag to x, y or to the element with `label` in `labelPid`'s windows.
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the
     accessibility hit test puts it in its owner's window (the step's "owner", else --owner or
     --owner-pid) and Mission Control is closed. Otherwise the scenario stops there and the
