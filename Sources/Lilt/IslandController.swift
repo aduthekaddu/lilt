@@ -185,6 +185,7 @@ final class IslandController {
         } else {
             token = .shift
         }
+        let shapeMoves = breathing != state.isBreathing || target != state.geometry
 
         // Content is laid out at the final size before the silhouette starts moving.
         var noAnimation = Transaction()
@@ -193,6 +194,25 @@ final class IslandController {
             state.contentSize = CGSize(width: max(target.width, state.geometry.width), height: max(target.height, state.geometry.height))
             // The glass goes in before the silhouette moves; its parent's clip follows the spring.
             if presentation.kind == .expanded, state.usesGlass, !state.glassMounted { state.glassMounted = true }
+        }
+        // Play, pause and a moving playhead leave the silhouette where it is. Putting that
+        // assignment in the spring opens one with nowhere to go, and it keeps waking the process
+        // after the pixels have stopped. Words, the open page's play button and page changes still
+        // animate. The shape is left alone, so a spring already in flight keeps its velocity.
+        if !force, !shapeMoves {
+            if presentationChanged {
+                if presentation.needsContentAnimation(from: state.presentation) {
+                    withAnimation(state.animation(token)) {
+                        state.presentation = presentation
+                        state.revision += 1
+                    }
+                } else {
+                    state.presentation = presentation
+                    state.revision += 1
+                }
+            }
+            if state.pages != pages { state.pages = pages }
+            return
         }
         withAnimation(state.animation(token)) {
             state.presentation = presentation

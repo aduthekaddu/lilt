@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import LiltCore
 import UniformTypeIdentifiers
 
 // LiltMediaBridge streams the system's Now Playing state to Lilt as JSON lines on stdout
@@ -73,13 +74,16 @@ private struct Snapshot: Equatable {
     var rate: Double
     var artworkID: String?
 
-    /// Same item and state, with a position that agrees with where the previous one predicted.
+    /// Same item, and a playhead `PlayheadSample` already accounts for.
     func isRoutineUpdate(of previous: Snapshot) -> Bool {
-        guard playing == previous.playing, bundle == previous.bundle, title == previous.title,
-              artist == previous.artist, album == previous.album, duration == previous.duration,
-              rate == previous.rate, artworkID == previous.artworkID else { return false }
-        let predicted = previous.elapsed + (previous.playing ? (timestamp - previous.timestamp) * previous.rate : 0)
-        return abs(predicted - elapsed) < 1.0
+        guard bundle == previous.bundle, title == previous.title, artist == previous.artist,
+              album == previous.album, duration == previous.duration,
+              artworkID == previous.artworkID else { return false }
+        return sample.isRoutineContinuation(of: previous.sample)
+    }
+
+    var sample: PlayheadSample {
+        PlayheadSample(playing: playing, elapsed: elapsed, timestamp: timestamp, rate: rate)
     }
 }
 

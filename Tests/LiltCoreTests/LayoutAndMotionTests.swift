@@ -296,6 +296,80 @@ struct ContentMathTests {
         let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
+
+    @Test func aPausedPlayheadAndTimerDoNotTick() {
+        var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
+        #expect(content.showsMovingPlayhead)
+        content.isPlaying = false
+        #expect(!content.showsMovingPlayhead)
+        #expect(content.position(at: now.addingTimeInterval(30)) == 10)
+
+        let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
+        #expect(running.showsMovingRemaining)
+        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
+        #expect(!paused.showsMovingRemaining)
+        let finished = TimerContent(label: "Tea", duration: 60, endsAt: now, isFinished: true)
+        #expect(!finished.showsMovingRemaining)
+    }
+
+    @Test func routinePlayheadSamplesStayQuiet() {
+        let paused = PlayheadSample(playing: false, elapsed: 10, timestamp: 100, rate: 0)
+        #expect(PlayheadSample(playing: false, elapsed: 10, timestamp: 130, rate: 0).isRoutineContinuation(of: paused))
+        #expect(PlayheadSample(playing: false, elapsed: 15, timestamp: 105, rate: 0).isRoutineContinuation(of: paused))
+        #expect(PlayheadSample(playing: false, elapsed: 40, timestamp: 130, rate: 0).isRoutineContinuation(of: paused))
+        #expect(!PlayheadSample(playing: false, elapsed: 40, timestamp: 100.1, rate: 0).isRoutineContinuation(of: paused))
+        #expect(!PlayheadSample(playing: false, elapsed: -5, timestamp: 115, rate: 0).isRoutineContinuation(of: paused))
+        #expect(!PlayheadSample(playing: false, elapsed: 11, timestamp: 100, rate: 0).isRoutineContinuation(of: paused))
+
+        let playing = PlayheadSample(playing: true, elapsed: 10, timestamp: 100, rate: 1)
+        #expect(PlayheadSample(playing: true, elapsed: 12, timestamp: 102, rate: 1).isRoutineContinuation(of: playing))
+        #expect(!PlayheadSample(playing: true, elapsed: 14, timestamp: 102, rate: 1).isRoutineContinuation(of: playing))
+        #expect(!PlayheadSample(playing: false, elapsed: 12, timestamp: 102, rate: 0).isRoutineContinuation(of: playing))
+        #expect(!PlayheadSample(playing: true, elapsed: 12, timestamp: 102, rate: 1.5).isRoutineContinuation(of: playing))
+    }
+}
+
+@Suite("Shell animation")
+struct ShellAnimationTests {
+    private func track(_ title: String, playing: Bool, elapsed: Double, artwork: String = "cover") -> Activity {
+        Activity(id: "music", source: "nowplaying", priority: playing ? .active : .ambient,
+                 content: .nowPlaying(NowPlayingContent(title: title, artist: "A", album: "L", isPlaying: playing,
+                                                        duration: 200, elapsed: elapsed, elapsedAnchor: now,
+                                                        artworkID: artwork)),
+                 startedAt: now)
+    }
+
+    @Test func playAndPauseAnimateOnlyWhereAControlDrawsThem() {
+        let playing = track("Spring", playing: true, elapsed: 5)
+        let paused = track("Spring", playing: false, elapsed: 5)
+        let compactPlaying = Presentation.compact(primary: playing, secondary: nil)
+        let compactPaused = Presentation.compact(primary: paused, secondary: nil)
+        #expect(!compactPaused.needsContentAnimation(from: compactPlaying))
+        #expect(!Presentation.peek(paused).needsContentAnimation(from: .peek(playing)))
+        let openPlaying = Presentation.expanded(page: .activity("music"), activity: playing)
+        let openPaused = Presentation.expanded(page: .activity("music"), activity: paused)
+        #expect(openPaused.needsContentAnimation(from: openPlaying))
+    }
+
+    @Test func aTitleChangeAnimatesAndAPlayheadDoesNot() {
+        let playing = track("Spring", playing: true, elapsed: 5)
+        let renamed = track("Interrupt", playing: true, elapsed: 0)
+        #expect(Presentation.compact(primary: renamed, secondary: nil)
+            .needsContentAnimation(from: .compact(primary: playing, secondary: nil)))
+        let later = track("Spring", playing: true, elapsed: 9)
+        #expect(!Presentation.compact(primary: later, secondary: nil)
+            .needsContentAnimation(from: .compact(primary: playing, secondary: nil)))
+        let open = Presentation.expanded(page: .activity("music"), activity: playing)
+        let openLater = Presentation.expanded(page: .activity("music"), activity: later)
+        #expect(!openLater.needsContentAnimation(from: open))
+        #expect(Presentation.expanded(page: .home, activity: nil).needsContentAnimation(from: open))
+    }
+
+    @Test func aHudChangeAnimates() {
+        let quiet = Presentation.hud(HUDState(kind: .volume, level: 0.2))
+        let loud = Presentation.hud(HUDState(kind: .volume, level: 0.8))
+        #expect(loud.needsContentAnimation(from: quiet))
+    }
 }
 
 @Suite("Progress rings")

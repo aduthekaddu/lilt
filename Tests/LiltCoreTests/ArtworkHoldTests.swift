@@ -105,6 +105,43 @@ struct CoverTurnTests {
         #expect(CoverTurn.visibleHalfTurn(at: 100) == 1)
     }
 
+    /// The card the view draws. Outgoing until the edge, incoming from the edge onward, and the
+    /// face that was already showing at the instant the change is applied.
+    @Test func eachPhaseOfATurnShowsOneFace() {
+        var turn = CoverTurn(resting: a)
+        #expect(change(&turn, to: b, fading: false, at: now) == .flip)
+        #expect(turn.card(at: turn.flipState(at: now).angle).face == a)
+        #expect(turn.card(at: 0) == CoverTurn.CardFace(face: a, degrees: 0))
+        #expect(turn.card(at: 45) == CoverTurn.CardFace(face: a, degrees: 45))
+        let nearEdge = turn.card(at: 89)
+        #expect(nearEdge.face == a)
+        #expect(abs(nearEdge.degrees - 89) < 1e-9)
+        #expect(turn.card(at: 90) == CoverTurn.CardFace(face: b, degrees: -90))
+        #expect(turn.card(at: 135) == CoverTurn.CardFace(face: b, degrees: -45))
+        #expect(turn.card(at: 180) == CoverTurn.CardFace(face: b, degrees: 0))
+    }
+
+    /// What `CoverArt` draws when the live face has already changed and the turn has not.
+    @Test func aStoredTurnKeepsTheOldFaceUntilTheChangeIsApplied() {
+        let stored = CoverTurn(resting: a)
+        #expect(CoverTurn.resolved(stored, liveFace: b).card(at: 0).face == a)
+        #expect(CoverTurn.resolved(nil, liveFace: b).card(at: 0).face == b)
+    }
+
+    /// Reduce Motion, and a change to the placeholder, fade. The new face starts transparent.
+    @Test func aFadeStartsWithTheOutgoingCoverFullyShown() {
+        var fading = CoverTurn(resting: a)
+        #expect(change(&fading, to: b, fading: true, at: now) == .fade)
+        #expect(fading.fadeFraction(at: fading.fadeValue(at: now)) == 0)
+        #expect(fading.weights(at: now) == [a: 1])
+        #expect(fading.card(at: fading.flipState(at: now).angle).face == a)
+
+        var placeholder = CoverTurn(resting: a)
+        #expect(change(&placeholder, to: .placeholder, fading: false, at: now) == .fade)
+        #expect(placeholder.fadeFraction(at: placeholder.fadeValue(at: now)) == 0)
+        #expect(placeholder.weights(at: now) == [a: 1])
+    }
+
     @Test func consecutiveFlipsAlternateFaces() {
         var turn = CoverTurn(resting: a)
         change(&turn, to: b, fading: false, at: now)

@@ -63,7 +63,9 @@ struct NowPlayingExpanded: View {
     }
 }
 
-/// Position from the model's anchor and rate, ticking once a second only while playing and visible.
+/// Position from the model's anchor and rate. While playing and visible it ticks once a second.
+/// Paused, it draws `position(at:)` for the moment it is shown and schedules nothing, so a paused
+/// player does not keep a clock. A seek changes `content` and the view draws the new position.
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
@@ -73,44 +75,54 @@ struct Scrubber: View {
     @LocalState private var dragFraction: Double?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: content.isPlaying ? 1 : 3600)) { context in
-            let duration = content.duration ?? 0
-            // Without a duration there is nothing to seek within: no scrubbing, no time left.
-            let canSeek = duration > 0
-            let dragging = canSeek ? dragFraction : nil
-            let position = content.position(at: context.date)
-            let fraction = dragging ?? (canSeek ? position / duration : 0)
-            // While dragging, both labels and the bar preview the seek position.
-            let shown = dragging.map { $0 * duration } ?? position
-            HStack(spacing: 8) {
-                Text(Self.format(shown))
-                    .frame(width: 36, alignment: .leading)
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
-                        Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
-                            .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { dragFraction = min(1, max(0, $0.location.x / proxy.size.width)) }
-                        .onEnded { _ in
-                            if let dragFraction, duration > 0 { seek(dragFraction * duration) }
-                            dragFraction = nil
-                        }, including: canSeek ? .all : .none)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
+        Group {
+            if content.showsMovingPlayhead {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    track(at: context.date)
                 }
-                Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
-                    .frame(width: 40, alignment: .trailing)
+            } else {
+                track(at: .now)
             }
-            .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
-            .foregroundStyle(LiltStyle.tertiary)
         }
         // A drag cut short by the duration going away must not come back with it.
         .onChange(of: content.duration) { _, duration in
             if (duration ?? 0) <= 0 { dragFraction = nil }
         }
+    }
+
+    private func track(at date: Date) -> some View {
+        let duration = content.duration ?? 0
+        // Without a duration there is nothing to seek within: no scrubbing, no time left.
+        let canSeek = duration > 0
+        let dragging = canSeek ? dragFraction : nil
+        let position = content.position(at: date)
+        let fraction = dragging ?? (canSeek ? position / duration : 0)
+        // While dragging, both labels and the bar preview the seek position.
+        let shown = dragging.map { $0 * duration } ?? position
+        return HStack(spacing: 8) {
+            Text(Self.format(shown))
+                .frame(width: 36, alignment: .leading)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
+                    Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
+                        .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { dragFraction = min(1, max(0, $0.location.x / proxy.size.width)) }
+                    .onEnded { _ in
+                        if let dragFraction, duration > 0 { seek(dragFraction * duration) }
+                        dragFraction = nil
+                    }, including: canSeek ? .all : .none)
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
+            }
+            Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
+                .frame(width: 40, alignment: .trailing)
+        }
+        .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
+        .foregroundStyle(LiltStyle.tertiary)
     }
 
     static func format(_ seconds: TimeInterval) -> String {

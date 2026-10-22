@@ -98,6 +98,10 @@ public struct NowPlayingContent: Equatable, Sendable {
         return max(0, value)
     }
 
+    /// A visible scrubber schedules a one-second tick only while this is playing.
+    /// Paused, the caller draws `position(at:)` at the moment the view is shown.
+    public var showsMovingPlayhead: Bool { isPlaying }
+
     /// True when a new item started, as opposed to a progress or play-state update.
     public func isDifferentTrack(from other: NowPlayingContent) -> Bool {
         title != other.title || artist != other.artist || album != other.album
@@ -177,6 +181,40 @@ public struct TimerContent: Equatable, Sendable {
     public func progress(at date: Date) -> Double {
         guard duration > 0 else { return 1 }
         return min(1, max(0, 1 - remaining(at: date) / duration))
+    }
+
+    /// A visible ring schedules a one-second tick only while the timer is running.
+    /// Paused or finished, the caller draws `progress(at:)` once.
+    public var showsMovingRemaining: Bool { !isFinished && pausedRemaining == nil }
+}
+
+/// One Now Playing sample, enough to decide whether a later one repeats it.
+public struct PlayheadSample: Equatable, Sendable {
+    public var playing: Bool
+    public var elapsed: TimeInterval
+    public var timestamp: TimeInterval
+    public var rate: Double
+
+    public init(playing: Bool, elapsed: TimeInterval, timestamp: TimeInterval, rate: Double) {
+        self.playing = playing
+        self.elapsed = elapsed
+        self.timestamp = timestamp
+        self.rate = rate
+    }
+
+    /// True when `self` is the same playback as `previous` and its position is the one that
+    /// sample already implied. While paused, elapsed that stays put or walks forward with the
+    /// wall clock is that frozen playhead. A seek moves it by a different amount.
+    public func isRoutineContinuation(of previous: PlayheadSample, tolerance: TimeInterval = 1) -> Bool {
+        guard playing == previous.playing, rate == previous.rate else { return false }
+        let elapsedDelta = elapsed - previous.elapsed
+        let wall = timestamp - previous.timestamp
+        if playing {
+            let predicted = previous.elapsed + wall * previous.rate
+            return abs(predicted - elapsed) < tolerance
+        }
+        if abs(elapsedDelta) < tolerance { return true }
+        return elapsedDelta > 0 && abs(elapsedDelta - wall) < tolerance
     }
 }
 

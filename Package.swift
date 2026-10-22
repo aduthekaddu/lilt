@@ -19,6 +19,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "LiltMediaBridge",
+            dependencies: ["LiltCore"],
             path: "Sources/LiltMediaBridge",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
