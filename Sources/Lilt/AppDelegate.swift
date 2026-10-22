@@ -253,18 +253,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The output devices, with the current one checked; choosing one makes it the default.
+    /// Output devices that can become the default, with the current one checked.
+    /// Choosing one makes it the default.
     private func showOutputMenu() {
-        let current = AudioDevices.defaultOutput()
         let target = OutputMenuTarget { [weak self] id in self?.audioOutput.select(id) }
         let menu = NSMenu()
-        for device in AudioDevices.outputs() {
+        for choice in AudioDevices.outputs() {
+            let device = choice.device
             let item = NSMenuItem(title: device.name, action: #selector(OutputMenuTarget.choose(_:)), keyEquivalent: "")
             item.target = target
             item.tag = Int(device.id)
             item.image = NSImage(systemSymbolName: AudioOutputChange.symbol(transport: device.transport, name: device.name),
                                  accessibilityDescription: nil)
-            item.state = device.id == current ? .on : .off
+            item.state = choice.checked ? .on : .off
             menu.addItem(item)
         }
         window.host.popUp(menu, keeping: target)

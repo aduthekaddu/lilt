@@ -32,8 +32,9 @@ enum AudioDevices {
                                           UInt32(MemoryLayout<AudioObjectID>.size), &value) == noErr
     }
 
-    /// Devices that can play sound and are not hidden, in the order Core Audio lists them.
-    static func outputs() -> [Device] {
+    /// Devices the output menu can offer, in the order Core Audio lists them.
+    /// The current default, when it is among them, is checked.
+    static func outputs() -> [(device: Device, checked: Bool)] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
@@ -41,7 +42,14 @@ enum AudioDevices {
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
-        return ids.filter { hasOutputStreams($0) && !isHidden($0) }.compactMap(device)
+        let seen: [(device: Device, candidate: OutputMenu.Candidate)] = ids.compactMap { id in
+            guard !isHidden(id), let device = device(id) else { return nil }
+            return (device, OutputMenu.Candidate(id: id, canBeDefault: canBeDefaultOutput(id), hasOutputStreams: hasOutputStreams(id)))
+        }
+        let listed = OutputMenu.choosable(seen.map(\.candidate), current: defaultOutput())
+        return listed.compactMap { row in
+            seen.first { $0.candidate.id == row.id }.map { (device: $0.device, checked: row.checked) }
+        }
     }
 
     static func device(_ id: AudioObjectID) -> Device? {
@@ -58,6 +66,18 @@ enum AudioDevices {
 
     private static func isHidden(_ id: AudioObjectID) -> Bool {
         (uint32(id, kAudioDevicePropertyIsHidden) ?? 0) != 0
+    }
+
+    /// Output scope. Nil when the flag cannot be read, so the menu keeps the device.
+    /// Zero means Core Audio will ignore a request to make it the default output.
+    private static func canBeDefaultOutput(_ id: AudioObjectID) -> Bool? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceCanBeDefaultDevice,
+                                                 mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectHasProperty(id, &address),
+              AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value != 0
     }
 
     private static func uint32(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {

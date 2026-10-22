@@ -166,6 +166,7 @@ final class DebugInterface: NSObject {
             "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
+            "heldAfterMenu": model.isHeldAfterMenu,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],

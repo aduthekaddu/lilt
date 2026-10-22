@@ -239,17 +239,60 @@ final class OffscreenIsland {
         return (image, pixels)
     }
 
-    /// Every word of the title has to be among the lines. OCR may split a title across lines,
-    /// and a line cut off by the layout may end in an ellipsis. Matching ignores case.
+    /// The drawn words match the title when they contain it, when an ellipsis hides its tail,
+    /// or when a scrolling line shows a long contiguous piece of it. The scroll clips the line
+    /// and fades both edges, so the piece can start or end anywhere and the first or last glyph
+    /// may be missing or wrong. Each poll is one frame: any piece is enough, and the next frame
+    /// may show a different piece. Matching ignores case.
+    ///
+    /// Twelve characters is longer than any span the fixture titles share, so a piece of the
+    /// previous title cannot satisfy the match for the next one.
     private static func shows(_ word: String, _ lines: [String]) -> Bool {
         let expected = fold(word)
         guard !expected.isEmpty else { return false }
-        let drawn = fold(lines.joined(separator: " "))
+        let folded = lines.map(fold).filter { !$0.isEmpty }
+        let drawn = folded.joined(separator: " ")
         if drawn.contains(expected) { return true }
-        if let prefix = droppingTrailingEllipsis(drawn), prefix.count >= 8, expected.hasPrefix(prefix) {
+        if ellipsisPrefix(drawn, of: expected) { return true }
+        if folded.contains(where: { ellipsisPrefix($0, of: expected) }) { return true }
+        if clippedPiece(drawn, of: expected) { return true }
+        return folded.contains { clippedPiece($0, of: expected) }
+    }
+
+    /// A trailing ellipsis, as Reduce Motion draws it. The text in front of the mark has to be
+    /// a prefix of the title.
+    private static func ellipsisPrefix(_ drawn: String, of expected: String) -> Bool {
+        guard let prefix = droppingTrailingEllipsis(drawn), prefix.count >= 8 else { return false }
+        return expected.hasPrefix(prefix)
+    }
+
+    /// How many characters of the title a clipped line has to show. The open-page titles in
+    /// this test share no span this long.
+    private static let clippedPieceMinimum = 12
+
+    /// A window of the title, as the scrolling line draws it. The recognised line is that
+    /// window, apart from one faded glyph at either edge. The window has to be most of what
+    /// was read, and at least `clippedPieceMinimum` characters.
+    private static func clippedPiece(_ drawn: String, of expected: String) -> Bool {
+        for core in edgeCores(drawn) where core.count >= clippedPieceMinimum && expected.contains(core) {
             return true
         }
         return false
+    }
+
+    /// The line as read, and with a faded glyph dropped at the leading edge, the trailing edge, or both.
+    private static func edgeCores(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        var cores = [text]
+        let withoutFirst = String(text.dropFirst())
+        let withoutLast = String(text.dropLast())
+        if !withoutFirst.isEmpty { cores.append(withoutFirst) }
+        if !withoutLast.isEmpty { cores.append(withoutLast) }
+        if text.count >= 2 {
+            let withoutEdges = String(withoutFirst.dropLast())
+            if !withoutEdges.isEmpty { cores.append(withoutEdges) }
+        }
+        return cores
     }
 
     private static func fold(_ text: String) -> String {
