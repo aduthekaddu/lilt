@@ -2,10 +2,15 @@ import AppKit
 import LiltCore
 import SwiftUI
 
-/// Hosting view that takes the first click: the panel is never key, and the first click on
-/// the island should act rather than just focus the window.
+/// Hosting view that takes the first click. A click on the island acts even when the panel
+/// is not yet key, and an unused key does not beep once the panel is.
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
+    }
 }
 
 /// The panel's content view. It owns the tracking area that turns the pointer into hover
@@ -24,7 +29,28 @@ final class IslandHostView: NSView {
     private var tracksMoves = false
     /// The current tracking area's rectangle, which `reconcilePointer` measures against.
     private var areaRect = NSRect.zero
+    /// Set while the panel hides and shows itself to give up key status. Enter, exit and
+    /// move reports in that gap describe the hide, not the pointer.
+    private var pointerReportsHeld = false
+    private var pointerHoldGeneration: UInt64 = 0
     private static let areaKey = "area"
+
+    /// The view that owns keyboard focus while the panel is key.
+    var focusTarget: NSView { hosting }
+
+    /// Ignores pointer reports until `releasePointerReports` is called with the same generation.
+    func holdPointerReports() -> UInt64 {
+        pointerHoldGeneration &+= 1
+        pointerReportsHeld = true
+        return pointerHoldGeneration
+    }
+
+    /// A newer hold wins. The matching release measures the pointer once, which is not movement.
+    func releasePointerReports(generation: UInt64) {
+        guard generation == pointerHoldGeneration, pointerReportsHeld else { return }
+        pointerReportsHeld = false
+        reconcilePointer()
+    }
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
         self.controller = controller
@@ -112,7 +138,7 @@ final class IslandHostView: NSView {
     /// Tells the tracker and the reducer where the pointer really is, measured against the
     /// current tracking area. Never counts as movement.
     private func reconcilePointer() {
-        guard let window else { return }
+        guard !pointerReportsHeld, let window else { return }
         // Time first, then position: the boundary is never later than the position it describes,
         // so a move made between the two reads is not dropped as stale.
         let time = ProcessInfo.processInfo.systemUptime
@@ -161,7 +187,19 @@ final class IslandHostView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        if let menu = contextMenu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        guard let menu = contextMenu else { return }
+        let panel = window as? IslandPanel
+        panel?.passesKeys = true
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        panel?.passesKeys = false
+    }
+
+    /// A press on the closed island from an accessibility client opens it. Child controls
+    /// keep their own actions, and a press once the island is open does not close it.
+    override func accessibilityPerformPress() -> Bool {
+        guard controller.state.presentation.kind != .expanded else { return false }
+        controller.send(.accessibilityPress)
+        return true
     }
 
     var contextMenu: NSMenu?
@@ -203,19 +241,19 @@ final class IslandHostView: NSView {
     // Events from a replaced tracking area are ignored: AppKit gives no order between them
     // and the new area's, and `reconcilePointer` already accounted for the replacement.
     override func mouseEntered(with event: NSEvent) {
-        guard let id = areaID(of: event) else { return }
+        guard !pointerReportsHeld, let id = areaID(of: event) else { return }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         let point = convert(event.locationInWindow, from: nil)
         deliver(tracker.entered(area: id, x: point.x, y: point.y, at: event.timestamp))
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard let id = areaID(of: event) else { return }
+        guard !pointerReportsHeld, let id = areaID(of: event) else { return }
         deliver(tracker.exited(area: id, at: event.timestamp))
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard tracksMoves else { return }
+        guard !pointerReportsHeld, tracksMoves else { return }
         let point = convert(event.locationInWindow, from: nil)
         // A move outside the current area means an exit went missing.
         guard areaRect.contains(point) else { return reconcilePointer() }
@@ -245,10 +283,13 @@ final class IslandHostView: NSView {
         // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, !menu.items.isEmpty else { return }
+            let panel = window as? IslandPanel
+            panel?.passesKeys = true
             self.controller.send(.menuTracking(true))
             let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
             self.controller.send(.menuTracking(false))
+            panel?.passesKeys = false
             self.reconcilePointer()
         }
     }

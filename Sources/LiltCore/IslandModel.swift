@@ -47,7 +47,17 @@ public enum ExpandedPage: Hashable, Sendable {
 }
 
 public enum ExpansionOrigin: String, Sendable {
-    case hover, click, swipe, command, drag
+    case hover, click, swipe, command, drag, shortcut, accessibility
+
+    /// Whether opening for this reason should take the keyboard, so Escape can close the island.
+    /// A click, the shortcut and an accessibility press are deliberate. Hover, a swipe, a drag
+    /// and a script (`lilt open` or `lilt toggle`, both `.command`) leave typing in the front app.
+    public var takesKeyboardFocus: Bool {
+        switch self {
+        case .click, .shortcut, .accessibility: true
+        case .hover, .swipe, .command, .drag: false
+        }
+    }
 }
 
 public enum Expansion: Equatable, Sendable {
@@ -140,6 +150,11 @@ public enum IslandEvent: Equatable, Sendable {
     case timerFired(TimerToken)
     case suppress(Suppression, Bool)
     case command(IslandCommand)
+    /// The optional keyboard shortcut. Opens and closes like a command, but opening takes the keyboard.
+    case shortcut
+    /// An accessibility client pressed the closed island. Opens it and takes the keyboard.
+    /// A second press does not close it, so a control inside the open island keeps its own action.
+    case accessibilityPress
     case selectPage(ExpandedPage)
     case setBehavior(IslandBehavior)
     /// Files are being dragged over the island.
@@ -158,6 +173,10 @@ public enum IslandEffect: Equatable, Sendable {
     case haptic(HapticKind)
     /// Watch for clicks outside the island; only needed while it is expanded.
     case watchOutsideClicks(Bool)
+    /// Become the key window without activating Lilt, so Escape reaches the island.
+    case claimKeyboardFocus
+    /// Give up key status. The app in front stays active.
+    case releaseKeyboardFocus
 }
 
 /// The whole island state. `reduce` is the only way it changes, and `presentation`
@@ -309,6 +328,16 @@ public struct IslandModel: Equatable, Sendable {
             default: break
             }
 
+        case .shortcut:
+            if isExpanded {
+                collapse(now: now, &effects)
+            } else if !isSuppressed {
+                expand(origin: .shortcut, now: now, &effects)
+            }
+
+        case .accessibilityPress:
+            if !isExpanded, !isSuppressed { expand(origin: .accessibility, now: now, &effects) }
+
         case .selectPage(let page):
             if !isDragging, case .expanded(_, let origin) = expansion, pages.contains(page) {
                 expansion = .expanded(page: page, origin: origin)
@@ -345,6 +374,13 @@ public struct IslandModel: Equatable, Sendable {
 
         holdOrReleaseTransients(&effects)
         if wasExpanded != isExpanded {
+            if isExpanded {
+                if case .expanded(_, let origin) = expansion, origin.takesKeyboardFocus {
+                    effects.append(.claimKeyboardFocus)
+                }
+            } else {
+                effects.append(.releaseKeyboardFocus)
+            }
             effects.append(.watchOutsideClicks(isExpanded))
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
         }

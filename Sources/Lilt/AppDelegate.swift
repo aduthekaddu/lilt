@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireDragWatcher()
         hotKey.onPress = { [weak self] in
             guard let self, !self.controller.model.isSuppressed else { return }
-            self.controller.send(.command(.toggle))
+            self.controller.send(.shortcut)
         }
         updateHotKey()
     }

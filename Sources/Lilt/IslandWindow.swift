@@ -43,7 +43,15 @@ final class IslandWindow {
         panel = IslandPanel(frame: NSRect(origin: .zero, size: size))
         host = IslandHostView(controller: controller, actions: actions, artwork: artwork)
         panel.contentView = host
+        panel.keyContent = host.focusTarget
+        panel.onEscape = { [weak controller] in controller?.send(.escape) }
+        panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }
+        panel.suspendPointerReports = { [weak host] in host?.holdPointerReports() ?? 0 }
+        panel.resumePointerReports = { [weak host] generation in host?.releasePointerReports(generation: generation) }
         controller.onGeometryTarget = { [weak host] geometry in host?.setTarget(geometry) }
+        controller.onKeyboardFocus = { [weak panel] claim in
+            if claim { panel?.claimKey() } else { panel?.yieldKey() }
+        }
     }
 
     func place(_ placement: IslandPlacement, canvas: CGSize) {
