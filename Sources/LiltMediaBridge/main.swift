@@ -74,12 +74,10 @@ private struct Snapshot: Equatable {
     var rate: Double
     var artworkID: String?
 
-    /// Same item, and a playhead `PlayheadSample` already accounts for.
-    func isRoutineUpdate(of previous: Snapshot) -> Bool {
-        guard bundle == previous.bundle, title == previous.title, artist == previous.artist,
-              album == previous.album, duration == previous.duration,
-              artworkID == previous.artworkID else { return false }
-        return sample.isRoutineContinuation(of: previous.sample)
+    /// Same player and the same item. The playhead is decided separately.
+    func sameItem(as other: Snapshot) -> Bool {
+        bundle == other.bundle && title == other.title && artist == other.artist
+            && album == other.album && duration == other.duration && artworkID == other.artworkID
     }
 
     var sample: PlayheadSample {
@@ -92,6 +90,8 @@ private final class Bridge {
     private let queue = DispatchQueue(label: "dev.lilt.media-bridge")
     private var pending: DispatchWorkItem?
     private var last: Snapshot?
+    /// Which playhead samples are worth publishing, including a seek this process sent.
+    private var playhead = PlayheadWatch()
     private var lastWasEmpty = false
     private var sentArtworkID: String?
     private var artworkCache: (source: Data, id: String, encoded: String)?
@@ -184,7 +184,8 @@ private final class Bridge {
             duration: (info[InfoKey.duration] as? Double).flatMap { $0 > 0 ? $0 : nil },
             elapsed: info[InfoKey.elapsedTime] as? Double ?? 0,
             timestamp: timestamp, rate: playing ? max(rateValue, 0) : 0, artworkID: artworkID)
-        if let last, snapshot.isRoutineUpdate(of: last) { return }
+        let sameItem = last.map { snapshot.sameItem(as: $0) } ?? false
+        if playhead.isQuiet(snapshot.sample, sameItem: sameItem) { return }
         let isNewTrack = last.map { $0.title != snapshot.title || $0.artist != snapshot.artist || $0.album != snapshot.album } ?? true
         // MediaRemote publishes the metadata of a new track ~50 ms before its artwork. Hold the
         // update up to 100 ms, checking every 25 ms, so the new track and its cover arrive together.
@@ -238,7 +239,12 @@ private final class Bridge {
         case "next": _ = remote.command(4, nil)
         case "previous": _ = remote.command(5, nil)
         case "seek":
-            if let position = object["position"] as? Double, position.isFinite, position >= 0 { remote.setElapsed?(position) }
+            // Record the seek before it is sent. The answer can arrive on this queue, and a
+            // sample that merely matches the clock must not be dropped as drift.
+            if let position = object["position"] as? Double, position.isFinite, position >= 0 {
+                queue.async { [self] in self.playhead.sentSeek(to: position) }
+                remote.setElapsed?(position)
+            }
         case "refresh": scheduleRefresh()
         default: break
         }

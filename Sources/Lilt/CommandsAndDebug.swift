@@ -165,6 +165,8 @@ final class DebugInterface: NSObject {
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
+            // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
+            "glassMounted": state.glassMounted,
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
             // Where each shared element is drawn, in the panel's points with a top-left origin.

@@ -201,20 +201,71 @@ public struct PlayheadSample: Equatable, Sendable {
         self.timestamp = timestamp
         self.rate = rate
     }
+}
 
-    /// True when `self` is the same playback as `previous` and its position is the one that
-    /// sample already implied. While paused, elapsed that stays put or walks forward with the
-    /// wall clock is that frozen playhead. A seek moves it by a different amount.
-    public func isRoutineContinuation(of previous: PlayheadSample, tolerance: TimeInterval = 1) -> Bool {
-        guard playing == previous.playing, rate == previous.rate else { return false }
-        let elapsedDelta = elapsed - previous.elapsed
-        let wall = timestamp - previous.timestamp
-        if playing {
-            let predicted = previous.elapsed + wall * previous.rate
-            return abs(predicted - elapsed) < tolerance
+/// Decides which Now Playing samples repeat a playhead the island already shows.
+/// Paused elapsed that stays put is quiet. A forward jump that matches the wall clock
+/// is published once, because that is what a seek looks like, and quiet after that,
+/// once a second sample has walked the same way. A seek this process sent is never quiet.
+public struct PlayheadWatch: Equatable, Sendable {
+    public private(set) var baseline: PlayheadSample?
+    /// Paused samples in a row, ending at `baseline`, that walked forward with the wall clock.
+    public private(set) var clockWalks = 0
+    /// Elapsed time of a seek this process sent, until a sample lands on it.
+    public private(set) var awaitingSeek: TimeInterval?
+
+    public init() {}
+
+    /// Remember a seek this process is about to send. A later sample within `tolerance`
+    /// of `position` is published even when it looks like the clock walking on.
+    public mutating func sentSeek(to position: TimeInterval) {
+        guard position.isFinite, position >= 0 else { return }
+        awaitingSeek = position
+    }
+
+    /// True when `sample` is the same item's playhead and nothing new happened.
+    /// `sameItem` is false when the player, title, artist, album, duration or artwork changed.
+    /// The baseline moves to a sample that is kept, including a quiet walk, so the next
+    /// sample is one step on. A quiet sample while playing leaves the baseline where it
+    /// was: the prediction stays anchored on the last published position.
+    public mutating func isQuiet(_ sample: PlayheadSample, sameItem: Bool, tolerance: TimeInterval = 1) -> Bool {
+        guard sameItem, let previous = baseline else {
+            baseline = sample
+            clockWalks = 0
+            if let awaitingSeek, abs(sample.elapsed - awaitingSeek) < tolerance { self.awaitingSeek = nil }
+            return false
         }
-        if abs(elapsedDelta) < tolerance { return true }
-        return elapsedDelta > 0 && abs(elapsedDelta - wall) < tolerance
+        if let awaitingSeek, abs(sample.elapsed - awaitingSeek) < tolerance {
+            baseline = sample
+            clockWalks = 0
+            self.awaitingSeek = nil
+            return false
+        }
+        guard sample.playing == previous.playing, sample.rate == previous.rate else {
+            baseline = sample
+            clockWalks = 0
+            return false
+        }
+        let elapsedDelta = sample.elapsed - previous.elapsed
+        let wall = sample.timestamp - previous.timestamp
+        if sample.playing {
+            let predicted = previous.elapsed + wall * previous.rate
+            let quiet = abs(predicted - sample.elapsed) < tolerance
+            if !quiet { baseline = sample }
+            return quiet
+        }
+        if abs(elapsedDelta) < tolerance {
+            clockWalks = 0
+            return true
+        }
+        if elapsedDelta > 0, abs(elapsedDelta - wall) < tolerance {
+            clockWalks += 1
+            baseline = sample
+            return clockWalks >= 2
+        }
+        baseline = sample
+        clockWalks = 0
+        return false
     }
 }
 

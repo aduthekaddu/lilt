@@ -66,28 +66,49 @@ struct NowPlayingExpanded: View {
 /// Position from the model's anchor and rate. While playing and visible it ticks once a second.
 /// Paused, it draws `position(at:)` for the moment it is shown and schedules nothing, so a paused
 /// player does not keep a clock. A seek changes `content` and the view draws the new position.
+/// The bar and its drag stay one view across play and pause. The clock is mounted beside it,
+/// only while playing, so a play or pause does not replace the gesture and leave the preview up.
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
     /// With a fixed accent the fill always takes the tint; matching the artwork, only while dragging.
     var tintsProgress = false
     let seek: (TimeInterval) -> Void
+    /// The finger's place in the bar. Cleared when the drag ends, when play or pause cancels
+    /// it without an end, and when the duration goes away.
     @LocalState private var dragFraction: Double?
+    /// A drag is in progress. Play and pause clear the preview and leave this, so the release
+    /// still seeks. The duration disappearing clears both.
+    @LocalState private var dragOpen = false
+    /// The playhead's clock. The timeline writes it only while playing.
+    @LocalState private var tick = Date()
 
     var body: some View {
-        Group {
-            if content.showsMovingPlayhead {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    track(at: context.date)
+        track(at: content.showsMovingPlayhead ? tick : Date())
+            .background {
+                if content.showsMovingPlayhead {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Color.clear
+                            .onAppear { tick = context.date }
+                            .onChange(of: context.date) { _, date in tick = date }
+                    }
                 }
-            } else {
-                track(at: .now)
             }
-        }
-        // A drag cut short by the duration going away must not come back with it.
-        .onChange(of: content.duration) { _, duration in
-            if (duration ?? 0) <= 0 { dragFraction = nil }
-        }
+            // A drag cut short by the duration going away must not come back with it.
+            .onChange(of: content.duration) { _, duration in
+                if (duration ?? 0) <= 0 {
+                    dragFraction = nil
+                    dragOpen = false
+                }
+            }
+            .onChange(of: content.isPlaying) { _, playing in
+                // The preview lives here and the gesture used to live in a clock view that play
+                // and pause replaced, so the drag could end with no `onEnded` and the preview
+                // stayed. The bar stays one view. Clearing the preview still covers a cancel.
+                // `dragOpen` stays, so a release that does arrive seeks from where the finger is.
+                dragFraction = nil
+                if playing { tick = Date() }
+            }
     }
 
     private func track(at date: Date) -> some View {
@@ -111,10 +132,17 @@ struct Scrubber: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { dragFraction = min(1, max(0, $0.location.x / proxy.size.width)) }
-                    .onEnded { _ in
-                        if let dragFraction, duration > 0 { seek(dragFraction * duration) }
+                    .onChanged {
+                        dragOpen = true
+                        dragFraction = min(1, max(0, $0.location.x / proxy.size.width))
+                    }
+                    .onEnded { value in
+                        let open = dragOpen
+                        dragOpen = false
                         dragFraction = nil
+                        let width = proxy.size.width
+                        guard open, duration > 0, width > 0 else { return }
+                        seek(min(1, max(0, value.location.x / width)) * duration)
                     }, including: canSeek ? .all : .none)
                 .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
             }
