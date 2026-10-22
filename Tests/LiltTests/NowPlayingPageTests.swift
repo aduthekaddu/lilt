@@ -4,15 +4,22 @@ import Testing
 import LiltCore
 
 /// The Now Playing page against the track the player reports, through the real source, controller
-/// and artwork, with the timing the test player and the lifecycle driver use. The views are
-/// `EagerRenderer`s: they render inside every notification, which SwiftUI does only sometimes (see
-/// `StoreThenNotifyRegistrar`), so a page that could be left on an old track here always is.
+/// and artwork. The views are `EagerRenderer`s: they re-read inside every notification, which
+/// SwiftUI does only sometimes (see `StoreThenNotifyRegistrar`), so a page that could be left on
+/// an old track here always is. They prove that contract. They are not SwiftUI.
+/// `NowPlayingRenderedPageTests` hosts the real views.
+///
+/// `Island.wait` moves the source's presence deadline only. The controller reduces events at
+/// `Date()` and its peek, settle and click timers are real dispatch timers. Artwork hold expiry
+/// uses wall time. These tests do not advance those clocks. A delay below is a gap on the
+/// source's clock, in the order the lifecycle driver uses.
 @MainActor
 @Suite("Now Playing page follows the track")
 struct NowPlayingPageTests {
     /// The run that failed on screen: the player starts and the first track peeks; the island opens
-    /// (during the peek, or after it ended) on the Now Playing page; Forward: nothing for 0.5 s, then
-    /// the next track. Then Forward again.
+    /// on the Now Playing page; Forward reports nothing for 0.5 s on the source clock, then the
+    /// next track. `openDuringThePeek` false swipes the peek away in the model first. `wait` does
+    /// not run the controller's peek timer.
     @Test(arguments: everyMotion, [true, false])
     func nextThroughTheMetadataGap(motion: MotionSystem, openDuringThePeek: Bool) {
         let island = Island(motion: motion)
@@ -165,11 +172,13 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track?.position(at: island.now) == 120)
     }
 
-    /// lifecycle-driver.py's steps: two lifecycles of the test player in one island, with a script's
-    /// activity, page changes and a close between them. On screen the first Next of the second
-    /// lifecycle was among those that stayed on the old track.
+    /// The lifecycle driver's steps, twice: a track, the Now Playing page, two Nexts, a script
+    /// activity, Home, close, the player quits. `openAfter` is how far `Island.wait` moves the
+    /// source clock. It does not run the controller's peek timer. The swipe, when `openAfter`
+    /// is past the peek duration, dismisses the peek in the model directly. On screen the first
+    /// Next of the second lifecycle was one of the skips that stayed on the old track.
     @Test(arguments: everyMotion, [3.0, 6.0])
-    func theLifecycleDriversSequence(motion: MotionSystem, openAfter: TimeInterval) {
+    func theLifecycleDriversSteps(motion: MotionSystem, openAfter: TimeInterval) {
         let island = Island(motion: motion)
         let audit = Activity(id: "ext:cli/audit-lifecycle", source: "external", priority: .active,
                              content: .generic(GenericContent(title: "Audit lifecycle", symbol: "sparkles")), startedAt: island.now)
@@ -207,7 +216,8 @@ struct NowPlayingPageTests {
     /// model presents, its track is the one last reported, and its cover is that track's. Reports
     /// mix tracks, the same title by another artist, a track without artwork or duration, pauses,
     /// seeks, gaps that end or outlast their grace, and players that change; events open, close,
-    /// change pages, dismiss peeks and add and end another activity.
+    /// change pages, dismiss peeks and add and end another activity. A pause moves the source's
+    /// presence clock only. It does not fire the controller's timers or expire artwork.
     @Test(arguments: [1, 7, 42, 1234, 99_991, 271_828] as [UInt64])
     func afterAnySequenceThePageShowsTheLastReport(seed: UInt64) {
         var random = SplitMix64(seed: seed)

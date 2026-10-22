@@ -12,6 +12,38 @@ private final class Sample {
     var other = 0
 }
 
+/// The macro's own registrar, so a test can see what this compiler does with an equal value.
+@MainActor @Observable
+private final class Plain {
+    var number = 0
+}
+
+private struct StoredThenThrew: Error {}
+
+/// Calls the registrar directly, so a mutation can store and then throw. The macro's setter never throws.
+@MainActor
+private final class ThrowBox: Observable {
+    private let registrar = StoreThenNotifyRegistrar()
+    private var stored = 0
+
+    var number: Int {
+        get {
+            registrar.access(self, keyPath: \.number)
+            return stored
+        }
+        set {
+            registrar.withMutation(of: self, keyPath: \.number) { stored = newValue }
+        }
+    }
+
+    func storeThenThrow(_ value: Int) throws {
+        try registrar.withMutation(of: self, keyPath: \.number) {
+            stored = value
+            throw StoredThenThrew()
+        }
+    }
+}
+
 /// Stands in for a SwiftUI view: reads, subscribes to what it read, and when told of a change
 /// reads again at once, inside the notification, as SwiftUI does when it renders there.
 @MainActor
@@ -90,16 +122,37 @@ struct StoreThenNotifyRegistrarTests {
         #expect(both.value == (1, 10))
     }
 
-    /// The macro's rule that an equal value is not a change still holds.
-    @Test func anEqualValueIsNotAChange() {
+    /// Equal values notify only when this compiler's `@Observable` setter notifies.
+    /// Swift 6.0's setter has no equality guard, so it notifies. Later Swift 6 setters skip an
+    /// equal `Equatable` value before they call the registrar. The README allows Swift 6, so
+    /// this follows a plain observable compiled with the same compiler.
+    @Test func anEqualValueFollowsTheCompiler() {
+        let plain = Plain()
+        plain.number = 5
+        let plainReader = Reader { plain.number }
+        let plainBefore = plainReader.reads
+        plain.number = 5
+        let usual = plainReader.reads - plainBefore
+
         let sample = Sample()
         sample.number = 5
         let reader = Reader { sample.number }
         let before = reader.reads
         sample.number = 5
-        #expect(reader.reads == before)
+        #expect(reader.reads - before == usual)
         sample.number = 6
-        #expect(reader.reads == before + 1)
+        #expect(reader.reads - before == usual + 1)
+    }
+
+    /// A mutation that stores the new value and then throws must still tell observers.
+    @Test func aThrowAfterTheStoreStillNotifies() {
+        let box = ThrowBox()
+        let reader = Reader { box.number }
+        #expect(throws: StoredThenThrew.self) {
+            try box.storeThenThrow(4)
+        }
+        #expect(reader.value == 4)
+        #expect(reader.reads == 2)
     }
 
     @Test func readersOfOtherPropertiesAreNotTold() {

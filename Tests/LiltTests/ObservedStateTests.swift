@@ -7,9 +7,19 @@ import LiltCore
 /// is told of a change, the new value is already stored. SwiftUI may render views while it is being
 /// told, and a view rendered then must draw the new value, or it keeps the old one until the next
 /// change (the stale Now Playing page).
+///
+/// `declaredRegistrarStoresOnIslandState` is the loud check. The `@Observable` macro applies
+/// `StoreThenNotifyRegistrar` because the property is named `_$observationRegistrar`. That is
+/// observed compiler behaviour, not a documented extension point.
 @MainActor
 @Suite("Island state reaches its views")
 struct ObservedStateTests {
+    private static let registrarMissing = Comment(rawValue: [
+        "IslandViewState told a reader before the new value was stored.",
+        "StoreThenNotifyRegistrar is installed by declaring _$observationRegistrar, which the @Observable macro uses in current Swift 6 compilers.",
+        "That is observed compiler behaviour, not a documented extension point.",
+        "A toolchain that stops calling the declared registrar puts this object back on notify-before-store, and the open Now Playing page can keep the previous track.",
+    ].joined(separator: " "))
     private static let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
 
     /// Assigns `value` to one property and checks that a view rendered while being told sees it.
@@ -21,6 +31,19 @@ struct ObservedStateTests {
         state[keyPath: keyPath] = value
         #expect(view.shown == value, sourceLocation: sourceLocation)
         #expect(view.renders == 2, sourceLocation: sourceLocation)
+    }
+
+    /// Assignment and in-place change, through the real `IslandViewState`. Fails if the macro
+    /// no longer calls the declared registrar and the standard one still notifies first.
+    @Test func declaredRegistrarStoresOnIslandState() {
+        let state = IslandViewState(notch: Self.notch)
+        let shown = EagerRenderer { state.presentation }
+        let next = Presentation.expanded(page: .home, activity: nil)
+        state.presentation = next
+        #expect(shown.shown == next, Self.registrarMissing)
+        let revision = EagerRenderer { state.revision }
+        state.revision += 1
+        #expect(revision.shown == 1, Self.registrarMissing)
     }
 
     @Test func everyPropertyTheViewsReadIsStoredBeforeTheyAreTold() {

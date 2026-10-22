@@ -11,9 +11,12 @@ import Observation
 /// property changes again. That is how the open Now Playing page stayed on the previous track, clock
 /// and all, while its cover turned to the next one.
 ///
-/// An `@Observable` class that declares one of these as its `_$observationRegistrar` gets it in
-/// place of the macro's own, for assignments and in-place changes alike: every observer, and every
-/// view rendered while one is being told, reads the stored value.
+/// An `@Observable` type that declares one of these as `_$observationRegistrar` gets it in
+/// place of the registrar the macro would generate, for assignments and in-place changes.
+/// Current Swift 6 compilers do that when the property has this name. That is observed
+/// macro behaviour, not a documented extension point. The island declares it on the two
+/// objects its views read while a notification is delivered. Other observables keep the
+/// registrar the macro generates.
 public struct StoreThenNotifyRegistrar: Sendable {
     private let registrar = ObservationRegistrar()
 
@@ -31,13 +34,14 @@ public struct StoreThenNotifyRegistrar: Sendable {
         notify(subject, keyPath)
     }
 
-    /// Stores the change, then tells observers.
+    /// Runs the mutation, then tells observers. A throw after the value is stored still
+    /// reaches them. A throw before any write reaches them too, and they read the value
+    /// that was already there.
     public func withMutation<Subject: Observable, Member, Result>(
         of subject: Subject, keyPath: KeyPath<Subject, Member>, _ mutation: () throws -> Result
     ) rethrows -> Result {
-        let result = try mutation()
-        notify(subject, keyPath)
-        return result
+        defer { notify(subject, keyPath) }
+        return try mutation()
     }
 
     private func notify<Subject: Observable, Member>(_ subject: Subject, _ keyPath: KeyPath<Subject, Member>) {

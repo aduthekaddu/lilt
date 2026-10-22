@@ -10,6 +10,7 @@ import LiltCore
 /// that changed just before, whose `onChange` starts an animation. Which views it renders then
 /// depends on the order observers are called in, which differs from process to process; this
 /// double always renders, so a view that would read a stale value here always does.
+/// This is not SwiftUI. `NowPlayingRenderedPageTests` hosts the real views.
 @MainActor
 final class EagerRenderer<Shown> {
     private let read: @MainActor () -> Shown
@@ -145,9 +146,10 @@ extension MotionSystem: CustomTestStringConvertible {
     public var testDescription: String { preset.name + (reduceMotion ? " + Reduce Motion" : "") }
 }
 
-/// The island with its real controller, Now Playing source and artwork, fed what the bridge writes
-/// on a clock the test moves. The page and the cover are drawn by `EagerRenderer`s reading what
-/// `IslandContentView` and `CoverArt` read.
+/// The island with its real controller, Now Playing source and artwork, fed the lines the bridge
+/// writes. `wait` moves `now` and fires the source's presence deadline if one is set. It does not
+/// run the controller's dispatch timers, and it does not expire artwork. Those use the wall clock.
+/// The page and the cover here are `EagerRenderer`s. They are not SwiftUI views.
 @MainActor
 final class Island {
     let artwork: ArtworkProvider
@@ -182,7 +184,8 @@ final class Island {
 
     func wait(_ seconds: TimeInterval) {
         now = now.addingTimeInterval(seconds)
-        // The presence deadline is the only one a running helper sets; the session ignores an early firing.
+        // Presence only. The source ignores a firing that is early or not scheduled.
+        // Controller timers and artwork expiry are not on this clock. They use the wall clock.
         source.timerFired(.presence, at: now)
     }
 

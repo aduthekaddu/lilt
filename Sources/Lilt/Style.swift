@@ -72,7 +72,8 @@ extension EnvironmentValues {
 /// decides which cover is on screen while a new track's artwork loads (`ArtworkHold`).
 @MainActor @Observable
 final class ArtworkProvider {
-    /// Observers hear of a change only once it is stored, as with `IslandViewState`.
+    /// Same workaround as `IslandViewState`. The macro's use of `_$observationRegistrar` is
+    /// observed compiler behaviour, not a documented extension point.
     @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     private(set) var images: [String: NSImage] = [:]
     private(set) var tints: [String: Color] = [:]
