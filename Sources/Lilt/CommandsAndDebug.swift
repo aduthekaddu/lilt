@@ -164,6 +164,7 @@ final class DebugInterface: NSObject {
             "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
+            "heldAfterMenu": model.isHeldAfterMenu,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
             "glassMounted": state.glassMounted,

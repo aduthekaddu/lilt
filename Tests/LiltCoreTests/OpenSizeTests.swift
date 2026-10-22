@@ -14,7 +14,8 @@ struct OpenSizeTests {
 
     @Test func standardKeepsTodaysSizes() {
         let expected: [(ActivityContent.Template?, Double, Double)] = [
-            (.nowPlaying, 430, 182), (.shelf, 430, 154), (.timer, 390, 136),
+            // The shelf is 12 pt taller than it was so a tile can show two lines of the file's name.
+            (.nowPlaying, 430, 182), (.shelf, 430, 166), (.timer, 390, 136),
             (.battery, 370, 124), (.generic, 390, 132), (nil, 390, 144),
         ]
         for (template, width, height) in expected {
