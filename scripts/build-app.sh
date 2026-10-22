@@ -4,8 +4,8 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 config=${1:-release}
-version=${LILT_VERSION:-0.1.0}
-build_number=${LILT_BUILD:-$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)}
+version=${LILT_VERSION:-1.0.0}
+build_number=${LILT_BUILD:-1}
 
 cd "$root"
 swift build -c "$config" --product Lilt

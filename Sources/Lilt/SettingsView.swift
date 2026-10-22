@@ -5,44 +5,152 @@ import SwiftUI
 
 /// The settings window. Every control writes straight to `Preferences`, which applies changes
 /// to the running island at once.
+///
+/// The window is as tall as the tab on screen. The height is measured off the window, because a
+/// reader inside the window only ever reports the window's own height and the tall tabs stayed
+/// clipped. The window then follows, keeping its top edge, like a classic preferences window
+/// (animated, except with Reduce Motion). A tab taller than the screen scrolls.
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
     private var hosting: NSHostingController<SettingsView>?
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
+    private let selection = SettingsSelection()
+    /// The content height the window is at, or animating to.
+    private var targetHeight: CGFloat?
+    /// Cached natural heights, dropped when the pages change shape.
+    private var heights: [SettingsTab: CGFloat] = [:]
+    private var heightKey = ""
+    private var didCenter = false
 
     init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
         self.preferences = preferences
         self.hudReplacement = hudReplacement
     }
 
+    private static let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+
     func show() {
         // A permission granted since the window last opened takes effect now.
         hudReplacement.refresh()
-        // Measured on every show, so a change of text size since the last one is picked up.
+        // Measured on every show, so a change of text size or screen since the last one is picked up.
         let width = SettingsWidth.measured()
-        if let window, let hosting {
-            if hosting.rootView.width != width {
-                hosting.rootView = SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width)
-                window.setContentSize(NSSize(width: width, height: SettingsView.height))
-            }
-        } else {
-            let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width))
+        if window == nil {
+            // The first tab's height, before the view exists, so the window never opens at a guess.
+            remember(signature: currentSignature(), width: width)
+            let hosting = NSHostingController(rootView: view(width: width))
+            // The window follows the measured tab, not SwiftUI's own sizing.
+            hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
             window.title = "Lilt Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.styleMask = Self.styleMask
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: width, height: SettingsView.height))
-            window.center()
             self.window = window
             self.hosting = hosting
+        } else if let hosting, hosting.rootView.width != width {
+            hosting.rootView = view(width: width)
         }
+        refit(signature: currentSignature(), width: width, animate: false)
+        if !didCenter {
+            window?.center()
+            didCenter = true
+        }
+        present()
+    }
+
+    var windowNumber: Int? { window?.windowNumber }
+
+    private func currentSignature() -> String {
+        SettingsView.layoutSignature(preferences: preferences, hud: hudReplacement, generation: selection.layoutGeneration)
+    }
+
+    private func view(width: CGFloat) -> SettingsView {
+        SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width,
+                     selection: selection) { [weak self] signature, animate in
+            self?.refit(signature: signature, width: width, animate: animate)
+        }
+    }
+
+    private func present() {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
-    var windowNumber: Int? { window?.windowNumber }
+    /// The tallest the content can be on the window's screen, below the title bar.
+    private func maximumContentHeight() -> CGFloat {
+        let screen = window?.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame.height ?? 800
+        let probe = NSRect(x: 0, y: 0, width: 100, height: 100)
+        let titleBar = NSWindow.frameRect(forContentRect: probe, styleMask: Self.styleMask).height - probe.height
+        return max(240, (visible - titleBar).rounded(.down))
+    }
+
+    /// The tab's natural height, and the most of it this screen can show.
+    private func remember(signature: String, width: CGFloat) {
+        let key = "\(width)|\(signature)"
+        if key != heightKey {
+            heights.removeAll()
+            heightKey = key
+        }
+        let tab = selection.tab
+        if heights[tab] == nil {
+            heights[tab] = SettingsMeasure.height(preferences: preferences, hudReplacement: hudReplacement, tab: tab, width: width)
+        }
+        selection.screenLimit = maximumContentHeight()
+        selection.contentHeight = heights[tab] ?? SettingsView.initialHeight
+    }
+
+    /// Sizes the window to the tab on screen. A grouped form's first layout runs a little tall;
+    /// `SettingsMeasure` lays it out twice and keeps the settled height.
+    private func refit(signature: String, width: CGFloat, animate: Bool) {
+        remember(signature: signature, width: width)
+        guard let window else { return }
+        let height = min(selection.contentHeight, selection.screenLimit).rounded(.up)
+        let current = targetHeight ?? window.contentLayoutRect.height
+        guard abs(current - height) >= 0.5 else { return }
+        targetHeight = height
+        var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: height))
+        // The top edge stays put, as in a classic preferences window, unless that would leave the screen.
+        // A window that has not been placed yet keeps the origin `center()` will set.
+        if didCenter {
+            frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+            if let visible = window.screen?.visibleFrame, frame.minY < visible.minY { frame.origin.y = visible.minY }
+        }
+        let motion = animate && window.isVisible && !preferences.motion.reduceMotion
+        if motion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = window.animationResizeTime(frame)
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(frame, display: true)
+            }
+        } else {
+            window.setFrame(frame, display: true)
+        }
+    }
+}
+
+/// The natural height of one settings tab, measured on a view that is not in the window.
+/// Inside the window, SwiftUI reports the window's height back, and the tall tabs stay clipped.
+@MainActor
+private enum SettingsMeasure {
+    static func height(preferences: Preferences, hudReplacement: SystemHUDReplacement, tab: SettingsTab, width: CGFloat) -> CGFloat {
+        let selection = SettingsSelection()
+        selection.tab = tab
+        let root = SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection, scrolls: false)
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 2)
+        host.layoutSubtreeIfNeeded()
+        let first = host.fittingSize.height
+        guard first > 1 else { return SettingsView.initialHeight }
+        // The first pass of a grouped form is a little tall. Laying it out at that height settles it.
+        host.frame.size.height = first
+        host.layoutSubtreeIfNeeded()
+        let settled = host.fittingSize.height
+        return max(settled, 1).rounded(.up)
+    }
 }
 
 /// How wide the settings window is: wide enough for the tab row with every title in full, and
@@ -101,28 +209,100 @@ struct SettingsView: View {
     let hudReplacement: SystemHUDReplacement
     /// From `SettingsWidth.measured()`.
     let width: CGFloat
+    /// Which tab is on screen, and how tall that tab's content is.
+    @Bindable var selection: SettingsSelection
+    /// Asks the window to match the tab on screen. `animate` is ignored while Reduce Motion is on.
+    let refit: (String, Bool) -> Void
 
-    var body: some View {
-        TabView {
-            IslandSettings(preferences: preferences)
-                .tabItem { SettingsTab.island.label }
-            MotionSettings(preferences: preferences)
-                .tabItem { SettingsTab.motion.label }
-            AppearanceSettings(preferences: preferences)
-                .tabItem { SettingsTab.appearance.label }
-            MediaSettings(preferences: preferences)
-                .tabItem { SettingsTab.nowPlaying.label }
-            ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
-                .tabItem { SettingsTab.activities.label }
-            GeneralSettings(preferences: preferences)
-                .tabItem { SettingsTab.general.label }
-            AutomationSettings()
-                .tabItem { SettingsTab.automation.label }
-        }
-        .frame(width: width, height: Self.height)
+    /// A tab taller than its screen fills the window and scrolls.
+    private var scrolls: Bool { selection.contentHeight > selection.screenLimit + 0.5 }
+
+    private var signature: String {
+        Self.layoutSignature(preferences: preferences, hud: hudReplacement, generation: selection.layoutGeneration)
     }
 
-    static let height: CGFloat = 470
+    /// What makes a tab taller or shorter: a revealed row, a note, an error, the HUD's state.
+    static func layoutSignature(preferences: Preferences, hud: SystemHUDReplacement, generation: Int) -> String {
+        [
+            preferences.replaceSystemHUD ? "hud" : "",
+            hud.status.rawValue,
+            preferences.upcomingEvents ? "events" : "",
+            preferences.calendarNote ?? "",
+            preferences.shortcutUnavailable ? "shortcut" : "",
+            "\(generation)",
+        ].joined(separator: "\n")
+    }
+
+    var body: some View {
+        SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection, scrolls: scrolls)
+            .frame(width: width, height: min(selection.contentHeight, selection.screenLimit), alignment: .top)
+            // Pinned to the top while the window grows or shrinks around it.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .onAppear { refit(signature, false) }
+            .onChange(of: selection.tab) { _, _ in refit(signature, true) }
+            .onChange(of: signature) { _, new in refit(new, true) }
+    }
+
+    /// Used only when a tab has not been measured yet.
+    static let initialHeight: CGFloat = 470
+}
+
+/// The seven tabs. `scrolls` fills the window so a tab taller than the screen can scroll;
+/// otherwise each page is its natural height, which is what the window is measured from.
+private struct SettingsTabs: View {
+    @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
+    @Bindable var selection: SettingsSelection
+    let scrolls: Bool
+
+    var body: some View {
+        TabView(selection: $selection.tab) {
+            IslandSettings(preferences: preferences)
+                .modifier(SettingsPage(tab: .island, scrolls: scrolls))
+            MotionSettings(preferences: preferences)
+                .modifier(SettingsPage(tab: .motion, scrolls: scrolls))
+            AppearanceSettings(preferences: preferences)
+                .modifier(SettingsPage(tab: .appearance, scrolls: scrolls))
+            MediaSettings(preferences: preferences)
+                .modifier(SettingsPage(tab: .nowPlaying, scrolls: scrolls))
+            ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
+                .modifier(SettingsPage(tab: .activities, scrolls: scrolls))
+            GeneralSettings(preferences: preferences, selection: selection)
+                .modifier(SettingsPage(tab: .general, scrolls: scrolls))
+            AutomationSettings()
+                .modifier(SettingsPage(tab: .automation, scrolls: scrolls))
+        }
+    }
+}
+
+/// The tab on screen, and the height of its content. The window controller and the view share one.
+@MainActor @Observable
+final class SettingsSelection {
+    fileprivate var tab = SettingsTab.island
+    /// The tab's natural height, before the screen's limit.
+    var contentHeight: CGFloat = SettingsView.initialHeight
+    /// The most of that height the window's screen can show.
+    var screenLimit: CGFloat = 10_000
+    /// Bumped when a row appears or disappears inside a page the signature cannot see.
+    var layoutGeneration = 0
+}
+
+/// One tab's page: at its natural height, or filling the window when the tab scrolls.
+private struct SettingsPage: ViewModifier {
+    let tab: SettingsTab
+    let scrolls: Bool
+
+    func body(content: Content) -> some View {
+        Group {
+            if scrolls {
+                content.frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                content.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tabItem { tab.label }
+        .tag(tab)
+    }
 }
 
 /// The settings tabs, in order. Their titles also decide the window's width (`SettingsWidth`).
@@ -528,6 +708,7 @@ private struct ActivitySettings: View {
 
 private struct GeneralSettings: View {
     @Bindable var preferences: Preferences
+    var selection: SettingsSelection
     @LocalState private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @LocalState private var loginError: String?
 
@@ -564,11 +745,24 @@ private struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
-                Text("A little motion. A lot of magic. Open source.").foregroundStyle(.secondary)
+                LabeledContent("Version", value: AppVersion.display(short: Self.info("CFBundleShortVersionString"),
+                                                                    build: Self.info("CFBundleVersion")))
+                LabeledContent("License", value: AppVersion.license)
+                LabeledContent("Project") {
+                    // Opens in the browser; Lilt itself never goes online.
+                    Link(AppVersion.projectURL.host().map { $0 + AppVersion.projectURL.path() } ?? AppVersion.projectURL.absoluteString,
+                         destination: AppVersion.projectURL)
+                }
+                Text("A little motion. A lot of magic.").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+        // The login error is a row the window has to grow for. The signature cannot see this state.
+        .onChange(of: loginError) { _, _ in selection.layoutGeneration &+= 1 }
+    }
+
+    private static func info(_ key: String) -> String? {
+        Bundle.main.object(forInfoDictionaryKey: key) as? String
     }
 }
 
@@ -581,31 +775,91 @@ private struct AutomationSettings: View {
                 Text("Any script can put a live activity in the island with the bundled `lilt` command. Nothing is loaded into Lilt; requests are validated and rate-limited.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                CommandRow(command: "lilt activity start build --title \"Building\" --symbol hammer.fill --progress 0.4")
-                CommandRow(command: "lilt activity end build")
-                CommandRow(command: "lilt timer 25m Focus")
+                ForEach(ShellLine.examples, id: \.text) { CommandRow(line: $0) }
             }
-            Section("Install the command") {
-                CommandRow(command: "ln -s \"\(cliPath)\" /usr/local/bin/lilt")
+            Section {
+                CommandRow(line: ShellLine.install(cliPath: cliPath))
+            } header: {
+                Text("Install the command")
+            } footer: {
+                Text("Paste it into Terminal; it asks for your password. The link points to Lilt where it is now, so move Lilt to Applications first.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
     }
 }
 
+/// A command and its copy button. The command wraps only between its parts (`ShellLine`), so an
+/// option is never split from its value; a part too long for a line (a path) wraps within itself.
+/// The button copies exactly the command shown.
 private struct CommandRow: View {
-    let command: String
+    let line: ShellLine
+
+    private static let font = Font.system(size: 11.5, design: .monospaced)
+    /// The width of a space in that font, between parts on a line.
+    private static let space = (" " as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)]).width
 
     var body: some View {
-        HStack {
-            Text(command).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled).lineLimit(2)
-            Spacer()
+        HStack(alignment: .center) {
+            CommandFlow(spacing: Self.space) {
+                ForEach(Array(line.parts.enumerated()), id: \.offset) { _, part in
+                    Text(part).font(Self.font)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(line.text))
             Button {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
+                NSPasteboard.general.setString(line.text, forType: .string)
             } label: { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless)
                 .help("Copy")
+                .accessibilityLabel(Text("Copy"))
         }
+    }
+}
+
+/// Lays parts out left to right, starting a new line only between parts. A part wider than a whole
+/// line gets the line to itself and wraps within it.
+private struct CommandFlow: Layout {
+    let spacing: CGFloat
+    var lineSpacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let placed = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = placed.map { $0.frame.maxX }.max() ?? 0
+        let height = placed.map { $0.frame.maxY }.max() ?? 0
+        return CGSize(width: proposal.width.map { $0.isFinite ? $0 : width } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, frame) in arrange(width: bounds.width, subviews: subviews).map({ ($0.index, $0.frame) }) {
+            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                                  proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [(index: Int, frame: CGRect)] {
+        var placed: [(index: Int, frame: CGRect)] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > width { size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            var origin = x == 0 ? 0 : x + spacing
+            if origin > 0, origin + size.width > width {
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+                origin = 0
+            }
+            placed.append((index, CGRect(x: origin, y: y, width: size.width, height: size.height)))
+            x = origin + size.width
+            lineHeight = max(lineHeight, size.height)
+        }
+        return placed
     }
 }

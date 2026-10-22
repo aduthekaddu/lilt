@@ -104,7 +104,8 @@ public struct IslandLayout: Equatable, Sendable {
     private static func standardExpandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
         switch template {
         case .nowPlaying: (430, notch.height + 150)
-        case .shelf: (430, notch.height + 122)
+        // Tiles hold a thumbnail and up to two lines of the file's name.
+        case .shelf: (430, notch.height + 134)
         case .timer: (390, notch.height + 104)
         case .battery: (370, notch.height + 92)
         case .generic: (390, notch.height + 100)
@@ -182,6 +183,16 @@ public struct IslandLayout: Equatable, Sendable {
         let count = Double(split.direct + (split.overflow ? 1 : 0))
         let maxX = pageWidth - pageButtonEdgeInset
         return (maxX - count * pageButtonWidth)...maxX
+    }
+
+    /// How wide the open island's header label may be, starting `inset` from the page's left edge.
+    /// It runs up to the page buttons, keeping their clearance, and truncates only past that.
+    /// A short title still ends in the wing; a longer one uses the free width in front of the buttons.
+    public static func headerLabelWidth(pageWidth: Double, pageCount: Int, notch: NotchMetrics,
+                                        openSize: OpenSize = .standard, inset: Double) -> Double {
+        let end = pageButtonRow(pageWidth: pageWidth, pageCount: pageCount, notch: notch, openSize: openSize).lowerBound
+            - pageButtonNotchClearance
+        return max(0, end - inset)
     }
 
     /// At rest the island sits exactly under the hardware notch, which hides it; on displays

@@ -434,6 +434,11 @@ struct EventStormTests {
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
             if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
+            // Held open after a menu: only while open, with the pointer away and nothing closing it.
+            if model.isHeldAfterMenu {
+                #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)
+                #expect(model.timers[.collapse] == nil)
+            }
             if model.isDragging {
                 #expect(model.expansion.page == .dropZone)
                 #expect(model.timers[.collapse] == nil)

@@ -1,4 +1,5 @@
 import LiltCore
+import QuickLookThumbnailing
 import SwiftUI
 
 /// The open island: a header row beside the notch, then the page body below it. The header
@@ -54,106 +55,57 @@ struct ExpandedView: View {
         }
     }
 
+    /// Shrink a hair before truncating, so a title a point or two over the room still shows whole.
+    private static let headerMinimumScale: CGFloat = 0.9
+
     private func header(width: Double) -> some View {
         let wing = (width - notch.width) / 2
-        let titleWidth = max(0, wing - 22)
+        // The label starts where the page body does.
+        let inset = Double(OpenSpacing(openSize).horizontal)
+        // The page is named as its page button names it (`PageLabel`), on every page.
+        let label = PageLabel(page: page, activity: activity)
+        // Pages stay put during a drag, so the drop zone shows no page buttons.
+        let buttonCount = page == .dropZone ? 0 : pages.count
+        let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
+                                                       openSize: openSize, inset: inset)
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
-        return HStack(spacing: 0) {
+        return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
-            // nothing else moves.
+            // nothing else moves. The HUD keeps to the wing beside the notch.
             ZStack(alignment: .leading) {
                 if let hud {
-                    HeaderHUD(hud: hud, width: titleWidth)
+                    HeaderHUD(hud: hud, width: max(0, wing - inset))
                         .id("hud.\(hud.kind)")
                         .transition(fade)
                 } else {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
-                    InPlaceSwap(key: headerSymbol + "\n" + headerTitle, alignment: .leading) {
+                    InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
                         HStack(spacing: 5) {
-                            Image(systemName: headerSymbol).font(.system(size: 10, weight: .semibold))
-                            Text(headerTitle).font(.system(size: 11, weight: .semibold))
+                            Image(systemName: label.symbol).font(.system(size: 10, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text(label.title).font(.system(size: 11, weight: .semibold))
+                                .allowsTightening(true)
+                                .minimumScaleFactor(Self.headerMinimumScale)
                         }
                     }
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
+                    .frame(width: labelWidth, alignment: .leading)
                     .transition(fade)
                 }
             }
-            .frame(width: titleWidth, alignment: .leading)
-            .padding(.leading, 22)
-            Spacer(minLength: notch.width)
+            .padding(.leading, inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Group {
-                // Pages stay put during a drag, so the drop zone shows no page buttons.
                 if page != .dropZone {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
             .frame(width: max(0, wing - IslandLayout.pageButtonEdgeInset), alignment: .trailing)
             .padding(.trailing, IslandLayout.pageButtonEdgeInset)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .frame(height: notch.height)
-    }
-
-    private var headerTitle: String {
-        if page == .dropZone { return "Shelf" }
-        guard let activity else { return "Lilt" }
-        switch activity.content {
-        case .shelf: return "Shelf"
-        case .nowPlaying: return "Now Playing"
-        case .timer(let t): return t.label
-        case .battery: return "Battery"
-        case .generic(let g): return g.subtitle == nil ? "Activity" : g.title
-        }
-    }
-
-    private var headerSymbol: String {
-        if page == .dropZone { return "tray.and.arrow.down.fill" }
-        guard let activity else { return "sparkles" }
-        switch activity.content {
-        case .shelf: return "tray.full.fill"
-        case .nowPlaying: return "waveform"
-        case .timer: return "timer"
-        case .battery(let b): return b.isCharging ? "bolt.fill" : "battery.75percent"
-        case .generic(let g): return g.symbol
-        }
-    }
-}
-
-/// A page as its header button shows it: a symbol, and a title for the tooltip and VoiceOver.
-struct PageLabel: Equatable {
-    let page: ExpandedPage
-    let title: String
-    let symbol: String
-
-    init(page: ExpandedPage, activity: Activity?) {
-        self.page = page
-        switch activity?.content {
-        case nil:
-            title = "Home"
-            symbol = "house.fill"
-        case .nowPlaying:
-            title = "Now Playing"
-            symbol = "music.note"
-        case .timer(let timer):
-            title = timer.label.isEmpty ? "Timer" : timer.label
-            symbol = "timer"
-        case .battery(let battery):
-            title = "Battery"
-            symbol = battery.isCharging ? "bolt.fill" : "battery.75percent"
-        case .generic(let generic):
-            title = generic.title
-            symbol = generic.symbol
-        case .shelf:
-            title = "Shelf"
-            symbol = "tray.full.fill"
-        }
-    }
-
-    static func labels(for model: IslandModel) -> [PageLabel] {
-        model.pages.map { page in
-            if case .activity(let id) = page { return PageLabel(page: page, activity: model.activities[id]) }
-            return PageLabel(page: page, activity: nil)
-        }
+        .frame(width: width, height: notch.height)
     }
 }
 
@@ -565,7 +517,7 @@ struct ShelfExpanded: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                         .foregroundStyle(LiltStyle.tertiary)
-                        .frame(width: 64, height: 64)
+                        .frame(width: ShelfItemView.tileSize.width, height: ShelfItemView.tileSize.height)
                         .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(LiltStyle.secondary))
                 }
                 Spacer(minLength: 0)
@@ -593,7 +545,7 @@ struct ShelfExpanded: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiltStyle.secondary)
-                .frame(width: 26, height: 64)
+                .frame(width: 26, height: ShelfItemView.tileSize.height)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
                 .contentShape(Rectangle())
         }
@@ -621,21 +573,130 @@ final class FileIconCache {
     }
 }
 
+/// QuickLook thumbnails for shelf tiles. One is asked for only while its tile is on screen, made
+/// by QuickLook off the main thread at the tile's size in pixels, and kept in a small cache
+/// (`ThumbnailCache`); a tile that goes away cancels its request. Nothing runs at rest.
+@MainActor
+final class ShelfThumbnails {
+    static let shared = ShelfThumbnails()
+    private var cache = ThumbnailCache<NSImage>()
+
+    /// The last thumbnail made for this file at this size, whatever its date.
+    func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }
+
+    /// A thumbnail of the file as it is now, or nil when it has none (the tile keeps its icon).
+    func thumbnail(for key: ThumbnailKey, side: CGFloat, scale: CGFloat) async -> NSImage? {
+        let path = key.path
+        // Read off the main thread, like the shelf's other file checks.
+        let modified = await Task.detached(priority: .utility) {
+            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        }.value
+        if let image = cache.image(for: key, modified: modified) { return image }
+        guard !Task.isCancelled else { return nil }
+        guard let picture = await Self.generate(path: path, side: side, scale: scale) else {
+            // No thumbnail. Drop a stale one, but not when this tile merely went away: another
+            // tile of the same file may have just stored its picture.
+            if !Task.isCancelled { cache.remove(key) }
+            return nil
+        }
+        let image = NSImage(cgImage: picture, size: NSSize(width: CGFloat(picture.width) / scale, height: CGFloat(picture.height) / scale))
+        cache.store(image, for: key, modified: modified, bytes: ThumbnailLimits.bytes(width: picture.width, height: picture.height))
+        return image
+    }
+
+    /// Asks QuickLook for a thumbnail proper (never an icon), cancelling the request with the task.
+    private nonisolated static func generate(path: String, side: CGFloat, scale: CGFloat) async -> CGImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: side, height: side),
+                                                   scale: scale, representationTypes: .thumbnail)
+        let once = ResumeOnce()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                // Called once whatever happens: with a thumbnail, an error, or after a cancel.
+                // A second call (cancel racing the reply) must not resume the continuation twice.
+                QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+                    once.resume(continuation, returning: representation?.cgImage)
+                }
+            }
+        } onCancel: {
+            QLThumbnailGenerator.shared.cancel(request)
+        }
+    }
+}
+
+/// Resumes a continuation at most once. QuickLook can answer and a cancel can answer too.
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func resume(_ continuation: CheckedContinuation<CGImage?, Never>, returning image: CGImage?) {
+        lock.lock()
+        let first = !done
+        done = true
+        lock.unlock()
+        if first { continuation.resume(returning: image) }
+    }
+}
+
+/// The file's name under a tile: one line when it fits, otherwise two, with an ellipsis only
+/// in the middle of the second line.
+private struct ShelfNameCaption: View {
+    let name: String
+
+    private static let font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+    /// A point inside the frame, so SwiftUI's own rounding cannot clip the line we measured.
+    private static let width = ShelfItemView.tileSize.width - 6
+
+    private var lines: [String] {
+        ShelfName.lines(name) { text in
+            (text as NSString).size(withAttributes: [.font: Self.font]).width <= Self.width - 1
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .font(.system(size: 9.5, weight: .medium))
+        .foregroundStyle(LiltStyle.secondary)
+        .multilineTextAlignment(.center)
+        .frame(width: Self.width)
+    }
+}
+
+/// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
+/// lines. VoiceOver reads the name and kind; the path is only the tooltip.
 struct ShelfItemView: View {
     let item: ShelfItem
     @Environment(\.islandActions) private var actions
+    @Environment(\.displayScale) private var displayScale
     @LocalState private var hovering = false
     @LocalState private var icon: NSImage?
+    @LocalState private var thumbnail: NSImage?
+
+    static let tileSize = CGSize(width: 64, height: 76)
+    static let imageSide: CGFloat = 38
 
     init(item: ShelfItem) {
         self.item = item
         _icon = LocalState(initialValue: FileIconCache.shared.cached(item.path))
     }
 
+    private var wantsThumbnail: Bool { ShelfFile.wantsThumbnail(name: item.name, isDirectory: item.isDirectory) }
+    private var thumbnailKey: ThumbnailKey { ThumbnailKey(path: item.path, side: Self.imageSide, scale: displayScale) }
+
     var body: some View {
+        // A thumbnail made before shows at once (turning shelf pages, reopening) while a current one is checked for.
+        let picture = wantsThumbnail ? thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey) : nil
         VStack(spacing: 3) {
             Group {
-                if let icon {
+                if let picture {
+                    Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                } else if let icon {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
                     Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
@@ -645,15 +706,11 @@ struct ShelfItemView: View {
                         .padding(6)
                 }
             }
-            .frame(width: 36, height: 36)
-            Text(item.name)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(LiltStyle.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(width: 58)
+            .frame(width: Self.imageSide, height: Self.imageSide)
+            ShelfNameCaption(name: item.name)
         }
-        .frame(width: 64, height: 64)
+        .padding(.top, 5)
+        .frame(width: Self.tileSize.width, height: Self.tileSize.height, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
         .overlay(alignment: .topTrailing) {
             if hovering {
@@ -667,14 +724,22 @@ struct ShelfItemView: View {
         }
         .onHover { hovering = $0 }
         .task(id: item.path) { icon = await FileIconCache.shared.icon(for: item.path) }
+        .task(id: thumbnailKey) {
+            guard wantsThumbnail else { return }
+            let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: Self.imageSide, scale: displayScale)
+            if !Task.isCancelled { thumbnail = made }
+        }
         .onDrag {
             if let provider = NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) { return provider }
             // The file moved or was deleted since it was shelved.
             actions?.revalidateShelf()
             return NSItemProvider()
         }
+        // One element named by the file's name and kind. Its children (and their tooltips) are not
+        // read, so the path is never spoken as the label; removing works without the hover button.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ShelfFile.spokenLabel(name: item.name, isDirectory: item.isDirectory)))
+        .accessibilityAction(named: Text("Remove from the shelf")) { actions?.removeShelfItem(item.path) }
         .help(item.path)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(item.name))
     }
 }

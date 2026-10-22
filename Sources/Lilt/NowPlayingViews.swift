@@ -1,3 +1,4 @@
+import AppKit
 import LiltCore
 import SwiftUI
 
@@ -20,20 +21,19 @@ struct NowPlayingExpanded: View {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
+                // A line that does not fit scrolls; where the words come from is unchanged.
                 VStack(alignment: .leading, spacing: 2) {
                     InPlaceSwap(key: content.title) {
-                        Text(content.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(LiltStyle.primary)
+                        GentleLine(text: content.title, font: .system(size: 15, weight: .semibold),
+                                   uiFont: .systemFont(ofSize: 15, weight: .semibold), color: LiltStyle.primary)
                     }
                     .morphTitle(activity)
                     InPlaceSwap(key: byline) {
-                        Text(byline)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(LiltStyle.secondary)
+                        GentleLine(text: byline, font: .system(size: 12.5, weight: .medium),
+                                   uiFont: .systemFont(ofSize: 12.5, weight: .medium), color: LiltStyle.secondary)
                     }
                 }
-                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 8)
                 SharedSlot(activity: activity, role: .bars, stage: .expanded)
             }
@@ -61,6 +61,83 @@ struct NowPlayingExpanded: View {
             }
         }
     }
+}
+
+/// One line of the open Now Playing page. When the words do not fit, they rest, ease to the end,
+/// rest, and ease back (`LineScroll`), and repeat while this line is on screen. Reduce Motion
+/// keeps the ellipsis. A line that fits, and the compact and peek titles, are unchanged.
+private struct GentleLine: View {
+    let text: String
+    let font: Font
+    let uiFont: NSFont
+    let color: Color
+    @Environment(\.islandMotion) private var motion
+    @LocalState private var width: CGFloat = 0
+    @LocalState private var shift: CGFloat = 0
+
+    private var reduce: Bool { motion?.reduceMotion == true }
+
+    private var overflow: CGFloat {
+        guard width > 1 else { return 0 }
+        let natural = (text as NSString).size(withAttributes: [.font: uiFont]).width
+        return max(0, natural - width)
+    }
+
+    private var scrolls: Bool { !reduce && LineScroll(overflow: Double(overflow)).moves }
+
+    var body: some View {
+        Text(text)
+            .font(font)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .opacity(scrolls ? 0 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if scrolls {
+                    Text(text)
+                        .font(font)
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .offset(x: -shift)
+                        .accessibilityHidden(true)
+                }
+            }
+            .clipped()
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { width = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, new in width = new }
+                        .onChange(of: text) { _, _ in width = proxy.size.width }
+                }
+            }
+            .accessibilityLabel(Text(text))
+            .task(id: ScrollIdentity(text: text, width: Int(width.rounded()), reduce: reduce)) {
+                var reset = Transaction()
+                reset.disablesAnimations = true
+                withTransaction(reset) { shift = 0 }
+                let extra = overflow
+                let scroll = LineScroll(overflow: Double(extra))
+                guard scroll.moves, !reduce else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(LineScroll.rest)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: scroll.travel)) { shift = extra }
+                    do { try await Task.sleep(for: .seconds(scroll.travel + LineScroll.rest)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: scroll.travel)) { shift = 0 }
+                    do { try await Task.sleep(for: .seconds(scroll.travel)) } catch { return }
+                }
+            }
+    }
+}
+
+private struct ScrollIdentity: Hashable {
+    var text: String
+    var width: Int
+    var reduce: Bool
 }
 
 /// Position from the model's anchor and rate, ticking once a second only while playing and visible.

@@ -248,8 +248,11 @@ final class IslandHostView: NSView {
             self.controller.send(.menuTracking(true))
             let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
-            self.controller.send(.menuTracking(false))
+            // Where the pointer is first, then that the menu closed: the reducer keeps the island
+            // open after a menu closed away from it, and needs the pointer's real position to tell.
+            // A choice has already been sent by now (`PageMenuTarget`), so the island shows it.
             self.reconcilePointer()
+            self.controller.send(.menuTracking(false))
         }
     }
 
