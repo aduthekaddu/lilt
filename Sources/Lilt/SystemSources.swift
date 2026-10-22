@@ -221,6 +221,8 @@ final class VolumeSource: ActivitySource {
     }
 
     func start(_ host: ActivityHost) {
+        // Before this listener. A listener added first would pin notifications to the main run loop.
+        AudioDevices.useHardwareNotificationThread()
         self.host = host
         guard !isRunning else { return }
         isRunning = true
@@ -803,14 +805,23 @@ final class DriveSource: ActivitySource, ActionHandling {
     }
 }
 
-/// Peeks when the default output device changes: AirPods connecting, a display taking over,
-/// a choice in Control Center. A Core Audio property listener calls back on change only.
+/// Peeks when the default output route changes: AirPods connecting, a display taking over,
+/// a choice in Control Center, headphones on the built-in jack. Listeners call back on change only.
 @MainActor
 final class AudioOutputSource: ActivitySource {
     private var host: ActivityHost?
     private let queue = DispatchQueue(label: "dev.lilt.audio-output")
     private var listener: AudioObjectPropertyListenerBlock?
-    private var current: AudioObjectID?
+    /// Name and data-source listener on the current output device. The same device id can rename
+    /// itself, from speakers to headphones, without a new default device.
+    private var deviceListener: AudioObjectPropertyListenerBlock?
+    private var watchedDevice: AudioObjectID?
+    /// The last route we observed. Nil until the first reading, which is the launch route and does not peek.
+    private var route: AudioRoute?
+    /// A device the output menu just wrote. The matching notification does not peek. Cleared when
+    /// that device is observed, when a different route arrives, or on the next turn if the write never landed.
+    private var pendingChoice: AudioObjectID?
+    private var retryQueued = false
     private let peekDuration: TimeInterval
     /// False once stopped, so a change already queued on the main thread does not peek.
     private var isRunning = false
@@ -822,40 +833,142 @@ final class AudioOutputSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         guard !isRunning else { return }
+        AudioDevices.useHardwareNotificationThread()
+        // Seed before listening, so the device already current at launch does not peek.
+        rememberCurrentDevice()
         isRunning = true
-        current = AudioDevices.defaultOutput()
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.defaultChanged() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(allowRetry: true) } }
         }
-        var address = AudioDevices.defaultOutputAddress
-        guard AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener) == noErr else { return }
         self.listener = listener
+        var address = AudioDevices.defaultOutputAddress
+        guard AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener) == noErr else {
+            isRunning = false
+            self.listener = nil
+            unwatch()
+            route = nil
+            return
+        }
     }
 
     func stop() {
         isRunning = false
+        pendingChoice = nil
+        retryQueued = false
         if let listener {
             var address = AudioDevices.defaultOutputAddress
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
         }
         listener = nil
+        unwatch()
+        route = nil
         host?.end(AudioOutputChange.activityID)
     }
 
-    /// The picker in the open island: the user already sees the choice, so it does not peek.
+    /// The picker in the open island. The menu already shows the choice, so the resulting change does not peek.
     func select(_ id: AudioObjectID) {
-        if AudioDevices.setDefaultOutput(id) { current = id }
+        guard isRunning, id != 0 else { return }
+        pendingChoice = id
+        guard AudioDevices.setDefaultOutput(id) else {
+            pendingChoice = nil
+            return
+        }
+        publish(allowRetry: false)
+        let chosen = id
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                // The write never became the default. A later switch to this device should still peek.
+                guard let self, self.pendingChoice == chosen, AudioDevices.defaultOutput() != chosen else { return }
+                self.pendingChoice = nil
+            }
+        }
     }
 
-    private func defaultChanged() {
-        // Core Audio may report one change more than once.
-        guard isRunning, let id = AudioDevices.defaultOutput(), id != current else { return }
-        current = id
-        guard let device = AudioDevices.device(id) else { return }
-        let now = Date()
-        // Like battery moments, it leaves just before its peek would end.
-        host?.upsert(Activity(id: AudioOutputChange.activityID, source: "audio", priority: .ambient,
-                              content: .generic(AudioOutputChange.content(deviceName: device.name, transport: device.transport)),
-                              startedAt: now, expiresAt: now.addingTimeInterval(max(1, peekDuration - 0.05))), alert: true)
+    private func rememberCurrentDevice() {
+        guard let id = AudioDevices.defaultOutput(), let device = AudioDevices.device(id) else {
+            route = nil
+            rewatch(nil)
+            return
+        }
+        route = device.route
+        rewatch(id)
+    }
+
+    /// Read the default output and peek when `AudioOutputChange.decision` says to.
+    /// One change can be reported before the new device is readable, so a miss may look once more.
+    private func publish(allowRetry: Bool) {
+        guard isRunning else { return }
+        guard let id = AudioDevices.defaultOutput(), let device = AudioDevices.device(id) else {
+            if allowRetry { scheduleRetry() }
+            return
+        }
+        let current = device.route
+        let ownChoice = pendingChoice == id
+        if ownChoice || (pendingChoice != nil && route != current) {
+            pendingChoice = nil
+        }
+        let previous = route
+        route = current
+        rewatch(id)
+        if let content = AudioOutputChange.decision(previous: previous, current: current, fromPicker: ownChoice) {
+            let now = Date()
+            // Like battery moments, it leaves just before its peek would end.
+            host?.upsert(Activity(id: AudioOutputChange.activityID, source: "audio", priority: .ambient,
+                                  content: .generic(content),
+                                  startedAt: now, expiresAt: now.addingTimeInterval(max(1, peekDuration - 0.05))), alert: true)
+            return
+        }
+        // A notification that still reads as the route we already have may have arrived early.
+        if allowRetry, !ownChoice, previous == current { scheduleRetry() }
+    }
+
+    private func scheduleRetry() {
+        guard !retryQueued else { return }
+        retryQueued = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.retryQueued = false
+                self.publish(allowRetry: false)
+            }
+        }
+    }
+
+    private func rewatch(_ id: AudioObjectID?) {
+        if watchedDevice == id { return }
+        unwatch()
+        guard let id, id != 0 else { return }
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(allowRetry: true) } }
+        }
+        deviceListener = block
+        var dataSource = Self.dataSourceAddress
+        var name = Self.nameAddress
+        AudioObjectAddPropertyListenerBlock(id, &dataSource, queue, block)
+        AudioObjectAddPropertyListenerBlock(id, &name, queue, block)
+        watchedDevice = id
+    }
+
+    private func unwatch() {
+        if let watchedDevice, let deviceListener {
+            var dataSource = Self.dataSourceAddress
+            var name = Self.nameAddress
+            AudioObjectRemovePropertyListenerBlock(watchedDevice, &dataSource, queue, deviceListener)
+            AudioObjectRemovePropertyListenerBlock(watchedDevice, &name, queue, deviceListener)
+        }
+        watchedDevice = nil
+        deviceListener = nil
+    }
+
+    private static var dataSourceAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource,
+                                   mScope: kAudioDevicePropertyScopeOutput,
+                                   mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static var nameAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName,
+                                   mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
     }
 }

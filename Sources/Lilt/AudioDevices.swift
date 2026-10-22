@@ -8,6 +8,28 @@ enum AudioDevices {
         let id: AudioObjectID
         let name: String
         let transport: AudioTransport
+
+        var route: AudioRoute { AudioRoute(name: name, transport: transport) }
+    }
+
+    /// Set once the HAL has been asked to notify on its own thread. A failed request can be tried again.
+    private static var notificationThreadRequested = false
+
+    /// Ask Core Audio to deliver notifications on its own thread.
+    ///
+    /// Left alone, the HAL posts them to the main run loop in a mode AppKit never runs, so a
+    /// default-output change from another process never reaches a listener. Call this before
+    /// adding any listener on the system object. The property is per process. It does not change
+    /// the default device, the volume, or the device list.
+    static func useHardwareNotificationThread() {
+        guard !notificationThreadRequested else { return }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyRunLoop,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var runLoop: Unmanaged<CFRunLoop>?
+        let status = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+                                                UInt32(MemoryLayout<Unmanaged<CFRunLoop>?>.size), &runLoop)
+        if status == noErr { notificationThreadRequested = true }
     }
 
     static var defaultOutputAddress: AudioObjectPropertyAddress {

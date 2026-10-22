@@ -24,9 +24,33 @@ public enum AudioTransport: Equatable, Sendable {
     }
 }
 
-/// The peek shown when the default output device changes.
+/// The default output as Lilt compares it: the name Core Audio reports, and how the device connects.
+/// Two readings with the same name and transport are the same route, even when the device id changed.
+public struct AudioRoute: Equatable, Sendable {
+    public var name: String
+    public var transport: AudioTransport
+
+    public init(name: String, transport: AudioTransport) {
+        self.name = name
+        self.transport = transport
+    }
+}
+
+/// What to show when the default output route changes.
 public enum AudioOutputChange {
     public static let activityID: ActivityID = "audio.output"
+
+    /// The peek for a change from `previous` to `current`, if this change should show.
+    ///
+    /// Nothing is shown for the route already in use when listening starts (`previous` is nil),
+    /// for a repeat of the same route, or for a choice made in Lilt's own output menu
+    /// (`fromPicker`), which is already on screen. Every other change is shown, including a
+    /// virtual device and the return to the built-in speakers. A jack that keeps one device and
+    /// only changes its name, from speakers to headphones, is a new route.
+    public static func decision(previous: AudioRoute?, current: AudioRoute, fromPicker: Bool) -> GenericContent? {
+        guard let previous, !fromPicker, previous != current, !current.name.isEmpty else { return nil }
+        return content(deviceName: current.name, transport: current.transport)
+    }
 
     /// A symbol for the device: AirPods by model, headphones, a display, AirPlay, or a speaker.
     public static func symbol(transport: AudioTransport, name: String) -> String {

@@ -253,10 +253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The output devices, with the current one checked; choosing one makes it the default.
+    /// The output devices, with the current one checked. Choosing one makes it the default
+    /// after the menu closes, so the write is not inside menu tracking.
     private func showOutputMenu() {
         let current = AudioDevices.defaultOutput()
-        let target = OutputMenuTarget { [weak self] id in self?.audioOutput.select(id) }
+        let target = OutputMenuTarget()
         let menu = NSMenu()
         for device in AudioDevices.outputs() {
             let item = NSMenuItem(title: device.name, action: #selector(OutputMenuTarget.choose(_:)), keyEquivalent: "")
@@ -267,7 +268,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = device.id == current ? .on : .off
             menu.addItem(item)
         }
-        window.host.popUp(menu, keeping: target)
+        window.host.popUp(menu, keeping: target) { [weak self] in
+            guard let chosen = target.chosen, chosen != AudioDevices.defaultOutput() else { return }
+            self?.audioOutput.select(chosen)
+        }
     }
 
     private func applyPreferences() {
@@ -376,14 +380,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// Receives the output menu's choice; menu items need an Objective-C target.
+/// The choice is applied after the menu closes, not from this action.
 private final class OutputMenuTarget: NSObject {
-    let onChoose: (AudioObjectID) -> Void
-
-    init(onChoose: @escaping (AudioObjectID) -> Void) {
-        self.onChoose = onChoose
-    }
+    private(set) var chosen: AudioObjectID?
 
     @objc func choose(_ sender: NSMenuItem) {
-        onChoose(AudioObjectID(sender.tag))
+        let tag = sender.tag
+        guard tag > 0 else { return }
+        chosen = AudioObjectID(tag)
     }
 }
