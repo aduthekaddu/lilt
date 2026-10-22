@@ -31,6 +31,10 @@ final class IslandViewState {
     var revision = 0
     /// Whether the morph layer reports where it draws shared elements (debug interface only).
     var reportsMorphFrames = false
+    /// The sideways page gesture the host is driving. Idle until a gesture starts.
+    var pageSwipe = PageSwipeReading()
+    /// Activities by id, so a neighbouring page can be built during a swipe. Updated on every render.
+    var activitiesByID: [ActivityID: Activity] = [:]
     /// The last frames the morph layer reported. Not observed: writing it never re-renders.
     @ObservationIgnored var morphFrames: [MorphFrame] = []
     /// Which anchor each shared element follows. The content view updates it as it renders each
@@ -71,6 +75,10 @@ final class IslandController {
     var onEvent: ((IslandEvent) -> Void)?
     /// Called after every event with the new model.
     var onModelChange: ((IslandModel) -> Void)?
+    /// Called when the open page changes, before the view animates. The previous page is nil when
+    /// the island opens; the new page is nil when it closes.
+    var onExpandedPage: ((ExpandedPage?, ExpandedPage?) -> Void)?
+    private var expandedPage: ExpandedPage?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -159,6 +167,17 @@ final class IslandController {
     // MARK: - Rendering
 
     private func render(force: Bool = false) {
+        var catalog: [ActivityID: Activity] = [:]
+        catalog.reserveCapacity(model.activities.count)
+        for activity in model.activities.ranked { catalog[activity.id] = activity }
+        if state.activitiesByID != catalog { state.activitiesByID = catalog }
+        let pageNow = model.isExpanded ? model.expansion.page : nil
+        if pageNow != expandedPage {
+            let previous = expandedPage
+            expandedPage = pageNow
+            onExpandedPage?(previous, pageNow)
+        }
+
         let presentation = model.presentation
         let breathing = model.isBreathing
         let target = layout.geometry(for: presentation, breathing: breathing)

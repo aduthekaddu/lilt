@@ -48,6 +48,43 @@ struct ScenarioValidationTests {
         #expect(try problems(fits).isEmpty)
     }
 
+    @Test func anOpenSwipeNeedsAnEndAndMomentumFollowsTheLift() throws {
+        let open = #"{"name":"s","steps":[{"at":0,"action":"swipe","dx":-40,"dy":0,"lift":false},{"at":1,"action":"end"}]}"#
+        #expect(try problems(open).isEmpty)
+        let again = #"{"name":"s","steps":[{"at":0,"action":"swipe","lift":false},{"at":0.2,"action":"swipe"},{"at":1,"action":"end"}]}"#
+        #expect(try problems(again).first?.contains("still open") == true)
+        let early = #"{"name":"s","steps":[{"at":0,"action":"swipeend"},{"at":1,"action":"end"}]}"#
+        #expect(try problems(early).first?.contains("no open swipe") == true)
+        let both = #"{"name":"s","steps":[{"at":0,"action":"swipe","lift":false,"momentum":3},{"at":1,"action":"end"}]}"#
+        #expect(try problems(both).first?.contains("ended phase") == true)
+        let many = #"{"name":"s","steps":[{"at":0,"action":"swipe","momentum":61},{"at":1,"action":"end"}]}"#
+        #expect(try problems(many).first?.contains("0 to 60") == true)
+        let held = #"{"name":"s","steps":[{"at":0,"action":"swipe","lift":false},{"at":0.4,"action":"swipeend","momentum":4},{"at":1,"action":"end"}]}"#
+        #expect(try problems(held).isEmpty)
+        let plain = #"{"name":"s","steps":[{"at":0,"action":"swipe","dx":10,"dy":-4},{"at":1,"action":"end"}]}"#
+        #expect(try problems(plain).isEmpty)
+    }
+
+    @Test func scrollPlansKeepTodayAndAddTheLift() {
+        let full = ScrollPlan.gesture(dx: 100, dy: -50, steps: 12, lift: true)
+        #expect(full.pulses.count == 13)
+        #expect(full.pulses.first?.phase == 1)
+        #expect(full.pulses.last?.phase == 4)
+        #expect(full.pulses.last?.deltaX == 0)
+        #expect(full.pulses.dropLast().map(\.deltaX).reduce(0, +) == 100)
+        #expect(full.pulses.dropLast().map(\.deltaY).reduce(0, +) == -50)
+        let resting = ScrollPlan.gesture(dx: 100, dy: -50, steps: 12, lift: false)
+        #expect(resting.pulses.count == 12)
+        #expect(!resting.pulses.contains { $0.phase == 4 })
+        #expect(resting.pulses.map(\.deltaX).reduce(0, +) == 100)
+        let decay = ScrollPlan.momentum(count: 3, baseX: 10, baseY: 0)
+        #expect(decay.map(\.momentum) == [1, 2, 3])
+        #expect(decay.map(\.phase) == [0, 0, 0])
+        #expect(decay.map(\.deltaX) == [10, 6, 4])
+        #expect(ScrollPlan.momentum(count: 1, baseX: 8, baseY: -4).map(\.momentum) == [1])
+        #expect(ScrollPlan.momentum(count: 0, baseX: 8, baseY: 0).isEmpty)
+    }
+
     @Test func theFeaturesScenarioDeclaresTheCLI() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../research/scenarios/features.json").standardized

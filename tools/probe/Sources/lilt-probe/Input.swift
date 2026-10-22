@@ -146,23 +146,49 @@ enum Input {
         mouseUp(at: point)
     }
 
+    /// The last changed delta of a swipe that has not lifted (`lift: false`), so `swipeEnd` can
+    /// decay its momentum from the same movement.
+    private static var restingDeltaX: Int32 = 0
+    private static var restingDeltaY: Int32 = 0
+
     /// Continuous (trackpad-like) scroll with gesture phases, which is what swipe handlers listen for.
     /// The `steps` changes add up to exactly `dx` and `dy`: each takes its share of the running
     /// total, so no remainder is lost and a delta smaller than `steps` still scrolls.
-    static func swipe(dx: Int32, dy: Int32, steps: Int, duration: Double) {
+    /// `lift: false` stops before the ended phase. `momentum` posts that many decaying events
+    /// after the lift.
+    static func swipe(dx: Int32, dy: Int32, steps: Int, duration: Double, lift: Bool = true, momentum: Int = 0) {
         let steps = max(1, steps)
+        let plan = ScrollPlan.gesture(dx: dx, dy: dy, steps: steps, lift: lift)
         let begin = Clock.now()
-        for step in 0...steps {
-            let phase: Int64 = step == 0 ? 1 : (step == steps ? 4 : 2) // began, changed, ended
-            let deltaX = step == steps ? 0 : share(of: dx, step: step, steps: steps)
-            let deltaY = step == steps ? 0 : share(of: dy, step: step, steps: steps)
-            if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: deltaY, wheel2: deltaX, wheel3: 0) {
-                event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-                post(event)
-            }
-            Clock.sleep(until: begin + duration * Double(step + 1) / Double(steps + 1))
+        for (index, pulse) in plan.pulses.enumerated() {
+            post(pulse)
+            Clock.sleep(until: begin + duration * Double(index + 1) / Double(steps + 1))
         }
+        if !lift, let last = plan.pulses.last {
+            restingDeltaX = last.deltaX
+            restingDeltaY = last.deltaY
+            return
+        }
+        let baseX = share(of: dx, step: steps - 1, steps: steps)
+        let baseY = share(of: dy, step: steps - 1, steps: steps)
+        for pulse in ScrollPlan.momentum(count: momentum, baseX: baseX, baseY: baseY) { post(pulse) }
+    }
+
+    /// Posts the ended phase of a swipe left open with `lift: false`, then any momentum.
+    static func swipeEnd(momentum: Int = 0) {
+        post(ScrollPulse(deltaX: 0, deltaY: 0, phase: 4, momentum: 0))
+        for pulse in ScrollPlan.momentum(count: momentum, baseX: restingDeltaX, baseY: restingDeltaY) { post(pulse) }
+        restingDeltaX = 0
+        restingDeltaY = 0
+    }
+
+    private static func post(_ pulse: ScrollPulse) {
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                  wheel1: pulse.deltaY, wheel2: pulse.deltaX, wheel3: 0) else { return }
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: pulse.continuous)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: pulse.phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: pulse.momentum)
+        post(event)
     }
 
     /// Step `step`'s part of `total` split over `steps`: the difference of two rounded running
@@ -186,6 +212,48 @@ enum Input {
                                            timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: data1, data2: -1)
             post(event?.cgEvent)
             usleep(20_000)
+        }
+    }
+}
+
+/// One posted scroll. `phase` is the CG scroll phase (1 began, 2 changed, 4 ended, 0 during
+/// momentum). `momentum` is the CG momentum phase (0 none, 1 begin, 2 continue, 3 end).
+struct ScrollPulse: Equatable {
+    var deltaX: Int32
+    var deltaY: Int32
+    var phase: Int64
+    var momentum: Int64
+    var continuous: Int64 = 1
+}
+
+/// The scroll events a swipe step posts, without posting them. Tests check this; `Input` posts it.
+struct ScrollPlan: Equatable {
+    var pulses: [ScrollPulse]
+
+    /// Began, the changes, and the ended phase unless `lift` is false. Deltas of the moving
+    /// pulses sum to `dx` and `dy`. Momentum is not included; it follows the lift.
+    static func gesture(dx: Int32, dy: Int32, steps: Int, lift: Bool) -> ScrollPlan {
+        let steps = max(1, steps)
+        let last = lift ? steps : steps - 1
+        let pulses = (0...last).map { step in
+            let phase: Int64 = step == 0 ? 1 : (step == steps ? 4 : 2)
+            let deltaX = step == steps ? 0 : Input.share(of: dx, step: step, steps: steps)
+            let deltaY = step == steps ? 0 : Input.share(of: dy, step: step, steps: steps)
+            return ScrollPulse(deltaX: deltaX, deltaY: deltaY, phase: phase, momentum: 0)
+        }
+        return ScrollPlan(pulses: pulses)
+    }
+
+    /// `count` momentum events whose deltas decay by 0.6 from `base`. One event is a begin;
+    /// more than one begins, continues, and ends.
+    static func momentum(count: Int, baseX: Int32, baseY: Int32) -> [ScrollPulse] {
+        guard count > 0 else { return [] }
+        return (0..<count).map { index in
+            let factor = pow(0.6, Double(index))
+            let phase: Int64 = index == 0 ? 1 : (index == count - 1 ? 3 : 2)
+            return ScrollPulse(deltaX: Int32((Double(baseX) * factor).rounded()),
+                               deltaY: Int32((Double(baseY) * factor).rounded()),
+                               phase: 0, momentum: phase)
         }
     }
 }

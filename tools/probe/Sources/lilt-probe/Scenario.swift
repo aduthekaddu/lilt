@@ -24,6 +24,11 @@ struct Step: Codable {
     var labelPid: Int32?
     /// For notify steps: the one process the notification is for.
     var pid: Int32?
+    /// For `swipe`: false stops before the fingers lift, so a later `swipeend` can end it.
+    /// Omitted and true post the ended phase, as before.
+    var lift: Bool?
+    /// For `swipe` or `swipeend`: how many momentum events to post after the fingers lift.
+    var momentum: Int?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -86,7 +91,9 @@ final class ScenarioRunner {
     /// malformed drag path, a duration that is not above 0 and at most 30 s, an unknown key name,
     /// a notify pid that is not positive, a press while the button is already down, an `up` with
     /// no button down, a drop without an owner pid, or a button still down at the end. Checked
-    /// before any input, so a refused step never leaves the button held.
+    /// before any input, so a refused step never leaves the button held. A swipe may still be
+    /// open at the end (`lift` false); a `swipeend` needs one, and momentum is only legal once
+    /// the fingers have lifted.
     static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil,
                          environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var problems: [String] = []
@@ -94,6 +101,7 @@ final class ScenarioRunner {
         problems += requirementProblems(in: scenario, environment: environment)
         var buttonDown = false
         var dragging = false
+        var swipeOpen = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
             if !step.at.isFinite || step.at < 0 || step.at > maxStepTime {
                 problems.append("step \(i): at must be from 0 to \(Int(maxStepTime)) s, not \(step.at)")
@@ -131,6 +139,21 @@ final class ScenarioRunner {
                 if step.action == "key", mediaKeys[step.key ?? ""] == nil {
                     problems.append("step \(i): unknown key \"\(step.key ?? "")\"; known: \(mediaKeys.keys.sorted().joined(separator: ", "))")
                 }
+                if step.action == "swipe" {
+                    if swipeOpen { problems.append("step \(i): swipe while a swipe is still open; end it with swipeend") }
+                    problems += momentumProblems(step.momentum, index: i)
+                    if step.lift == false {
+                        if let momentum = step.momentum, momentum > 0 {
+                            problems.append("step \(i): momentum follows the ended phase; lift false leaves the fingers down")
+                        }
+                        swipeOpen = true
+                    }
+                }
+            case "swipeend":
+                if buttonDown { problems.append("step \(i): swipeend while the button is down") }
+                if !swipeOpen { problems.append("step \(i): swipeend with no open swipe") }
+                problems += momentumProblems(step.momentum, index: i)
+                swipeOpen = false
             case "notify":
                 if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
             case "shell":
@@ -146,6 +169,13 @@ final class ScenarioRunner {
         }
         if buttonDown { problems.append("the scenario ends with the button down") }
         return problems
+    }
+
+    /// `momentum` is optional. When present it has to be a small count: it is events posted
+    /// after the fingers lift, and a scenario that asks for hundreds would sit posting them.
+    static func momentumProblems(_ momentum: Int?, index: Int) -> [String] {
+        guard let momentum, !(0...60).contains(momentum) else { return [] }
+        return ["step \(index): momentum must be from 0 to 60, not \(momentum)"]
     }
 
     /// The longest a shell step may run before it is stopped and the scenario fails.
@@ -388,8 +418,12 @@ final class ScenarioRunner {
             Input.glide(to: target, duration: step.duration ?? 0.4, dragging: true)
             return "\(target) (mouse still down)"
         case "swipe":
-            Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2)
-            return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0)"
+            Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2,
+                        lift: step.lift ?? true, momentum: step.momentum ?? 0)
+            return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0) lift=\(step.lift ?? true) momentum=\(step.momentum ?? 0)"
+        case "swipeend":
+            Input.swipeEnd(momentum: step.momentum ?? 0)
+            return "momentum=\(step.momentum ?? 0)"
         case "key":
             // Key names were validated before the scenario started.
             guard let name = step.key, let key = Self.mediaKeys[name] else { return "unknown key \(step.key ?? "")" }

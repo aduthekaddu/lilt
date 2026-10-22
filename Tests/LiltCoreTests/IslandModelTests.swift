@@ -323,6 +323,39 @@ struct ActivityFlowTests {
         #expect(h.model.expansion == .expanded(page: .activity("b"), origin: .command))
     }
 
+    @Test func aPageSwipeHoldsTheIslandOpen() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pageSwipeHold(true))
+        h.send(.pointerExited)
+        #expect(h.pending[.collapse] == nil)
+        #expect(h.model.isExpanded)
+        #expect(h.model.isPageSwipeHeld)
+        h.send(.pageSwipeHold(false))
+        #expect(!h.model.isPageSwipeHeld)
+        #expect(h.pending[.collapse] != nil)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aCollapseScheduledBeforeThePageSwipeCannotFireDuringIt() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.pointerExited)
+        let stale = h.pending[.collapse]!
+        h.send(.pageSwipeHold(true))
+        #expect(h.pending[.collapse] == nil)
+        h.send(.timerFired(stale))
+        #expect(h.model.isExpanded)
+    }
+
+    @Test func sidewaysPagingIsOnByDefault() {
+        #expect(IslandBehavior().swipeBetweenPages)
+        #expect(!IslandBehavior(swipeBetweenPages: false).swipeBetweenPages)
+    }
+
     @Test func swipesCanBeTurnedOff() {
         var h = Harness()
         h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
@@ -380,7 +413,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 24 {
+            switch rng.next() % 25 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -402,8 +435,10 @@ struct EventStormTests {
             case 14: event = .selectPage(.home)
             case 15: event = .pointerRested
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
-            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
+            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0,
+                                                          swipeBetweenPages: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
+            case 19: event = .pageSwipeHold(rng.next() % 2 == 0)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -434,6 +469,7 @@ struct EventStormTests {
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
             if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
+            if model.isPageSwipeHeld { #expect(model.timers[.collapse] == nil) }
             if model.isDragging {
                 #expect(model.expansion.page == .dropZone)
                 #expect(model.timers[.collapse] == nil)

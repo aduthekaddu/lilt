@@ -48,6 +48,10 @@ private struct ReportsMorphFramesKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct SharedInlineKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// The root view's namespace for shared elements. Without it, slots draw their elements in place.
     var morphNamespace: Namespace.ID? {
@@ -66,6 +70,13 @@ extension EnvironmentValues {
     var reportsMorphFrames: Bool {
         get { self[ReportsMorphFramesKey.self] }
         set { self[ReportsMorphFramesKey.self] = newValue }
+    }
+
+    /// Slots draw their elements in place. Set while two pages slide, so each page's artwork is
+    /// on that page instead of following one morph-layer subject.
+    var sharedInline: Bool {
+        get { self[SharedInlineKey.self] }
+        set { self[SharedInlineKey.self] = newValue }
     }
 }
 
@@ -116,9 +127,10 @@ struct SharedSlot: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.reportsMorphFrames) private var reportsFrames
     @Environment(\.morphSources) private var sources
+    @Environment(\.sharedInline) private var sharedInline
 
     var body: some View {
-        if let namespace, motion?.reduceMotion != true {
+        if let namespace, motion?.reduceMotion != true, !sharedInline {
             let id = MorphID(activity: activity.id, role: role)
             let anchor = MorphAnchor(id, stage: stage)
             // Exactly one slot per element is the source: the rendered presentation's, or while an
@@ -165,12 +177,16 @@ struct MorphLayer: View {
     let motion: MotionSystem
     /// The presentation being laid out changed the open island's page (`Presentation.swapsPage`).
     let swapsPage: Bool
+    /// Slots are drawing the elements, so this layer stays empty.
+    var inline = false
+    /// Insert and remove without a fade, for the frame the strip takes the elements over.
+    var quiet = false
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.reportsMorphFrames) private var reportsFrames
 
     var body: some View {
         ZStack {
-            if let namespace, !motion.reduceMotion, let subject = presentation.morphSubject {
+            if let namespace, !motion.reduceMotion, !inline, let subject = presentation.morphSubject {
                 ForEach(presentation.morphElements(anchors: anchors), id: \.self) { id in
                     SharedElement(activity: subject.activity, role: id.role, stage: subject.stage)
                         .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
@@ -178,7 +194,7 @@ struct MorphLayer: View {
                         .accessibilityHidden(subject.stage != .expanded)
                         // Without a counterpart (to or from a HUD, another activity or another page)
                         // it fades like the rest; on a page change, like the page body.
-                        .transition(.morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
+                        .transition(quiet ? .identity : .morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
                 }
             }
         }

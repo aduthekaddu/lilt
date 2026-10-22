@@ -82,6 +82,7 @@ final class DebugInterface: NSObject {
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
+        case .pageSwipeHold(let held): name = held ? "pageSwipeHeld" : "pageSwipeReleased"
         case .clicked: name = "clicked"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -164,6 +165,12 @@ final class DebugInterface: NSObject {
             "pendingWorkItems": controller.pendingWork + (window?.host.pendingWorkCount ?? 0),
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
+            "pageSwipe": [
+                "active": state.pageSwipe.active,
+                "axis": state.pageSwipe.axis.rawValue,
+                "offset": state.pageSwipe.offset,
+                "committed": state.pageSwipe.committed,
+            ],
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],

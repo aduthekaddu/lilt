@@ -8,7 +8,7 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures
+        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
@@ -25,6 +25,7 @@ final class Preferences {
     var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
     var haptics: Bool { didSet { save(.haptics, haptics) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
+    var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
@@ -71,6 +72,7 @@ final class Preferences {
             Key.collapseDelay.rawValue: 0.3,
             Key.haptics.rawValue: true,
             Key.swipeGestures.rawValue: true,
+            Key.swipeBetweenPages.rawValue: true,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -103,6 +105,7 @@ final class Preferences {
         collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
         haptics = defaults.bool(forKey: Key.haptics.rawValue)
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
+        swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -151,7 +154,8 @@ final class Preferences {
         let range = IslandBehavior.hoverDelayRange
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
-                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures)
+                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
+                              swipeBetweenPages: swipeBetweenPages)
     }
 
     var dragOptions: DragWatcher.Options {

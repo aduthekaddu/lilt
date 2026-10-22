@@ -175,6 +175,7 @@ private struct IslandSettings: View {
                     Text(String(format: "%.2f s", preferences.collapseDelay)).monospacedDigit().frame(width: 52, alignment: .trailing)
                 }
                 Toggle("Swipe down with two fingers to open, up to dismiss", isOn: $preferences.swipeGestures)
+                Toggle("Swipe sideways to change pages", isOn: $preferences.swipeBetweenPages)
                 Toggle("Haptic feedback when it opens", isOn: $preferences.haptics)
             }
             Section {

@@ -19,7 +19,10 @@ func usage() -> Never {
         (--seconds above 0 and at most 3600, --interval 0.05 to 60, else exit 2; exits 1 when a
         pid's readings do not cover the window, the pid exited, or the CSV could not be written)
 
-    Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, key, shell, mark, end.
+    Scenario steps: move, glide, click, rightclick, down, up, drag, dragto, swipe, swipeend, key, shell, mark, end.
+    A swipe posts a continuous scroll (began, changed, ended). "lift": false stops before the
+    ended phase, and a later swipeend posts it. "momentum" posts that many decaying momentum
+    events after the lift. Omitted, a swipe lifts and posts none.
     `dragto` continues a held drag to x, y or to the one element with `label` in `labelPid`'s
     windows (an AXButton if any match; two or more equal matches stop the scenario).
     A press (click, rightclick, down, drag) goes ahead only when, at that moment, the

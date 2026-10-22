@@ -60,15 +60,18 @@ struct IslandContentView: View {
             }
             if case .expanded(let page, let activity) = presentation {
                 // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, hud: state.openHUD, notch: notch, send: send)
+                ExpandedView(page: page, activity: activity, hud: state.openHUD, notch: notch, send: send,
+                             slide: state.pageSwipe, catalog: state.activitiesByID)
                     .id("expanded")
                     .transition(.islandFade(motion))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.morphSources, sources)
+        .environment(\.sharedInline, state.pageSwipe.drawsInline)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
-            MorphLayer(presentation: presentation, anchors: anchors, motion: motion, swapsPage: swapsPage)
+            MorphLayer(presentation: presentation, anchors: anchors, motion: motion, swapsPage: swapsPage,
+                       inline: state.pageSwipe.drawsInline, quiet: state.pageSwipe.morphQuiet)
                 .allowsHitTesting(false)
         }
     }

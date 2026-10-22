@@ -14,12 +14,14 @@ public struct IslandBehavior: Equatable, Sendable {
     public var hudsInFullscreen: Bool
     /// Two-finger vertical swipes open and dismiss.
     public var swipeGestures: Bool
+    /// A sideways two-finger swipe on the open island changes one page.
+    public var swipeBetweenPages: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
-                hudsInFullscreen: Bool = true, swipeGestures: Bool = true) {
+                hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -28,6 +30,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.haptics = haptics
         self.hudsInFullscreen = hudsInFullscreen
         self.swipeGestures = swipeGestures
+        self.swipeBetweenPages = swipeBetweenPages
     }
 }
 
@@ -107,8 +110,8 @@ public struct TimerToken: Hashable, Sendable {
     public let serial: UInt64
 }
 
-/// Horizontal swipes are recognised so a sideways gesture never fires a vertical one, but the
-/// reducer ignores them.
+/// The closed island recognises a sideways gesture only so it does not also fire a vertical one.
+/// The reducer ignores `.left` and `.right`; the open island changes pages through `PageSwipe`.
 public enum SwipeDirection: String, Sendable {
     case up, down, left, right
 }
@@ -129,6 +132,9 @@ public enum IslandEvent: Equatable, Sendable {
     /// A menu opened from the island started (true) or finished (false) tracking. The island
     /// stays open meanwhile, since reaching a menu row can take the pointer off it.
     case menuTracking(Bool)
+    /// A sideways page swipe is in contact or still settling (true), or has finished (false).
+    /// The island stays open meanwhile: the pointer can leave while two fingers are down.
+    case pageSwipeHold(Bool)
     /// A primary click on the island's own surface (not on a control inside it).
     case clicked
     case clickedOutside
@@ -178,6 +184,8 @@ public struct IslandModel: Equatable, Sendable {
     /// until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
     public private(set) var isMenuOpen = false
+    /// True while a sideways page swipe is in contact or settling, so leaving cannot close the island.
+    public private(set) var isPageSwipeHeld = false
     private var nextSerial: UInt64 = 1
 
     public static let maximumActivities = 64
@@ -221,7 +229,7 @@ public struct IslandModel: Equatable, Sendable {
             guard pointer != .outside else { return [] }
             pointer = .outside
             // A drop zone stays open until the drag itself ends, and the island until its menu closes.
-            if isExpanded, !isDragging, !isMenuOpen {
+            if isExpanded, !isDragging, !isMenuOpen, !isPageSwipeHeld {
                 schedule(.collapse, after: behavior.collapseDelay, &effects)
             }
 
@@ -229,7 +237,15 @@ public struct IslandModel: Equatable, Sendable {
             isMenuOpen = open
             if open {
                 cancel(.collapse, &effects)
-            } else if isExpanded, pointer == .outside, !isDragging {
+            } else if isExpanded, pointer == .outside, !isDragging, !isPageSwipeHeld {
+                schedule(.collapse, after: behavior.collapseDelay, &effects)
+            }
+
+        case .pageSwipeHold(let held):
+            isPageSwipeHeld = held
+            if held {
+                cancel(.collapse, &effects)
+            } else if isExpanded, pointer == .outside, !isDragging, !isMenuOpen {
                 schedule(.collapse, after: behavior.collapseDelay, &effects)
             }
 
@@ -282,7 +298,7 @@ public struct IslandModel: Equatable, Sendable {
             timers[token.slot] = nil
             switch token.slot {
             case .collapse:
-                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen { collapse(now: now, &effects) }
+                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen, !isPageSwipeHeld { collapse(now: now, &effects) }
             case .hud:
                 hud = nil
             case .peek:
@@ -328,7 +344,7 @@ public struct IslandModel: Equatable, Sendable {
             isDragging = false
             if case .expanded(.dropZone, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
-                if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.collapseDelay, &effects) }
+                if pointer == .outside, !isMenuOpen, !isPageSwipeHeld { schedule(.collapse, after: behavior.collapseDelay, &effects) }
             }
 
         case .dropped:
@@ -336,7 +352,7 @@ public struct IslandModel: Equatable, Sendable {
             if case .expanded(_, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
-                if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.peekDuration, &effects) }
+                if pointer == .outside, !isMenuOpen, !isPageSwipeHeld { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
 
         case .setBehavior(let newBehavior):
@@ -426,7 +442,6 @@ public struct IslandModel: Equatable, Sendable {
                 clearPeek(&effects)
             }
         case .left, .right:
-            // Pages change with the header's page buttons; sideways swipes felt accidental.
             break
         }
     }

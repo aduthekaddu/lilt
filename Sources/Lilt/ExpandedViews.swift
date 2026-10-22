@@ -2,8 +2,9 @@ import LiltCore
 import SwiftUI
 
 /// The open island: a header row beside the notch, then the page body below it. The header
-/// stays in place across page changes so its selection can slide; only the body fades, and the
-/// elements a page shares with the wings travel in `MorphLayer` (see Morph.swift).
+/// stays in place across page changes so its selection can slide. A button fades the body; a
+/// sideways swipe slides it with the next page. Shared elements travel in `MorphLayer`
+/// (see Morph.swift), and ride in their own pages while that swipe is moving.
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
@@ -11,6 +12,8 @@ struct ExpandedView: View {
     var hud: HUDState?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
+    var slide = PageSwipeReading()
+    var catalog: [ActivityID: Activity] = [:]
     @Environment(\.islandPages) private var pages
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
@@ -21,12 +24,9 @@ struct ExpandedView: View {
         VStack(spacing: 0) {
             header(width: size.width)
             ZStack(alignment: .top) {
-                // The old page leaves quickly and the new one starts fading in while the old is
-                // mostly gone, so at most a faint trace of the old page shows under the new one
-                // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
-                pageBody
-                    .id(page)
-                    .transition(.pageSwap(motion ?? MotionSystem()))
+                // A button change cross-fades the body. A sideways swipe slides this page and the
+                // one beside it instead, and builds nothing past that pair.
+                PageSlideBody(page: page, slide: slide, catalog: catalog, labels: pages)
             }
             .padding(.horizontal, spacing.horizontal)
             .padding(.top, spacing.top)
@@ -34,24 +34,6 @@ struct ExpandedView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
-    }
-
-    private var pageBody: some View {
-        Group {
-            if page == .dropZone {
-                ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
-            } else if let activity {
-                switch activity.content {
-                case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
-                case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
-                case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
-                case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
-                }
-            } else {
-                HomeExpanded()
-            }
-        }
     }
 
     private func header(width: Double) -> some View {

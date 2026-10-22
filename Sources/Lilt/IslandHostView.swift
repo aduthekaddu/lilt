@@ -17,7 +17,7 @@ final class IslandHostView: NSView {
     private var trackingArea: NSTrackingArea?
     private var target: IslandGeometry
     private var scrollMonitor: Any?
-    private var swipe = SwipeAccumulator()
+    private let paging: PageSwipeDriver
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
     /// Whether the tracking area currently asks for mouse-moved events.
@@ -28,11 +28,13 @@ final class IslandHostView: NSView {
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
         self.controller = controller
+        paging = PageSwipeDriver(controller: controller)
         target = controller.state.geometry
         hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork) { [weak controller] event in
             controller?.send(event)
         })
         super.init(frame: .zero)
+        paging.attach(self)
         // Layer-back the whole content view so updates travel as Core Animation commits
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true
@@ -46,12 +48,13 @@ final class IslandHostView: NSView {
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
+        controller.onExpandedPage = { [weak paging] _, page in paging?.pageChanged(to: page) }
         // Scroll events only reach this app while the pointer is over the island's pixels,
         // so a local monitor is free the rest of the time.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
-            return event
+            let point = self.convert(event.locationInWindow, from: nil)
+            return self.paging.handle(event, pointerInside: self.islandRect.contains(point))
         }
     }
 
@@ -59,6 +62,7 @@ final class IslandHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        paging.stop()
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
     }
 
@@ -107,7 +111,7 @@ final class IslandHostView: NSView {
     }
 
     /// Pending work this view holds, for the debug interface's leak checks.
-    var pendingWorkCount: Int { restCheck == nil ? 0 : 1 }
+    var pendingWorkCount: Int { (restCheck == nil ? 0 : 1) + paging.pendingWork }
 
     /// Tells the tracker and the reducer where the pointer really is, measured against the
     /// current tracking area. Never counts as movement.
@@ -336,5 +340,12 @@ struct SwipeAccumulator {
             fired = true
         }
         return nil
+    }
+
+    /// Clears a gesture the paging driver has finished with, so the next one starts clean.
+    mutating func reset() {
+        dx = 0
+        dy = 0
+        fired = false
     }
 }
