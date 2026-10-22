@@ -756,18 +756,10 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Open Lilt at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in
-                        let before = selection.loginError
-                        do {
-                            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                            selection.loginError = nil
-                        } catch {
-                            selection.loginError = error.localizedDescription
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                        if selection.loginError != before { selection.layoutGeneration &+= 1 }
-                    }
+                // The binding setter is the user's move, and the only call into the login-item
+                // service. `userSetLaunchAtLogin` then writes `launchAtLogin` to match the real
+                // status. That write does not enter this setter, so the error stays up.
+                Toggle("Open Lilt at login", isOn: Binding(get: { launchAtLogin }, set: userSetLaunchAtLogin))
                 if let loginError = selection.loginError {
                     Text(loginError).font(.caption).foregroundStyle(.secondary)
                 }
@@ -800,6 +792,18 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// Registers or unregisters for one user move of the switch, then stores the result.
+    private func userSetLaunchAtLogin(_ wantsEnabled: Bool) {
+        let before = selection.loginError
+        var toggle = LaunchAtLogin(enabled: launchAtLogin, error: before)
+        toggle.userSet(wantsEnabled, register: { try SMAppService.mainApp.register() },
+                       unregister: { try SMAppService.mainApp.unregister() },
+                       statusEnabled: { SMAppService.mainApp.status == .enabled })
+        launchAtLogin = toggle.enabled
+        selection.loginError = toggle.error
+        if selection.loginError != before { selection.layoutGeneration &+= 1 }
     }
 
     private static func info(_ key: String) -> String? {

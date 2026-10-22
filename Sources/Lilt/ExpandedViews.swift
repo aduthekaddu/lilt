@@ -584,13 +584,15 @@ final class FileIconCache {
 /// QuickLook thumbnails for shelf tiles. One is asked for only while its tile is on screen, made
 /// by QuickLook off the main thread at the tile's size in pixels, and kept in a small cache
 /// (`ThumbnailCache`). A tile that goes away cancels its request. The file's date is read on a
-/// Dispatch queue, at most `ShelfLedger.maximumChecksInFlight` at once, so a slow path cannot
-/// pile up on the cooperative pool or outlive the shelf as an unbounded queue. Nothing runs at rest.
+/// Dispatch queue, through the thumbnails' own gate, at most `ShelfLedger.maximumChecksInFlight`
+/// at once, so a slow path cannot pile up on the cooperative pool or outlive the shelf as an
+/// unbounded queue. Nothing runs at rest.
 @MainActor
 final class ShelfThumbnails {
     static let shared = ShelfThumbnails()
     private var cache = ThumbnailCache<NSImage>()
-    /// Shared with the shelf's own file checks: a handful of stuck reads, never one per tile.
+    /// The thumbnails' own gate. It allows 4 at once, the same limit as the shelf's file checks:
+    /// a handful of stuck reads, never one per tile.
     private static let gate = AdmissionGate(limit: ShelfLedger.maximumChecksInFlight)
 
     /// The last thumbnail made for this file at this size, whatever its date.
