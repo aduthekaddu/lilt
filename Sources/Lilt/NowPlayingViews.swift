@@ -1,3 +1,4 @@
+import AppKit
 import LiltCore
 import SwiftUI
 
@@ -20,20 +21,19 @@ struct NowPlayingExpanded: View {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
+                // A line that does not fit scrolls; where the words come from is unchanged.
                 VStack(alignment: .leading, spacing: 2) {
                     InPlaceSwap(key: content.title) {
-                        Text(content.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(LiltStyle.primary)
+                        GentleLine(text: content.title, font: .system(size: 15, weight: .semibold),
+                                   uiFont: .systemFont(ofSize: 15, weight: .semibold), color: LiltStyle.primary)
                     }
                     .morphTitle(activity)
                     InPlaceSwap(key: byline) {
-                        Text(byline)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(LiltStyle.secondary)
+                        GentleLine(text: byline, font: .system(size: 12.5, weight: .medium),
+                                   uiFont: .systemFont(ofSize: 12.5, weight: .medium), color: LiltStyle.secondary)
                     }
                 }
-                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 8)
                 SharedSlot(activity: activity, role: .bars, stage: .expanded)
             }
@@ -59,6 +59,124 @@ struct NowPlayingExpanded: View {
                     .help("Output")
                     .accessibilityLabel(Text("Audio output"))
             }
+        }
+    }
+}
+
+/// One line of the open Now Playing page. When the words do not fit, they rest, ease to the end,
+/// rest, and ease back (`LineScroll`), and repeat while this line is on screen. Reduce Motion
+/// keeps the ellipsis. A line that fits, and the compact and peek titles, are unchanged.
+/// While the line scrolls, both edges fade over a few points so a letter is not cut in half.
+/// The full words stay available to VoiceOver whether or not the line is moving.
+private struct GentleLine: View {
+    let text: String
+    let font: Font
+    let uiFont: NSFont
+    let color: Color
+    @Environment(\.islandMotion) private var motion
+    @LocalState private var width: CGFloat = 0
+    @LocalState private var shift: CGFloat = 0
+
+    /// Soft edge while a line overflows. A line that fits is not masked.
+    private static let edgeFade: CGFloat = 8
+
+    private var reduce: Bool { motion?.reduceMotion == true }
+
+    private var overflow: CGFloat {
+        guard width > 1 else { return 0 }
+        let natural = (text as NSString).size(withAttributes: [.font: uiFont]).width
+        return max(0, natural - width)
+    }
+
+    private var scrolls: Bool { !reduce && LineScroll(overflow: Double(overflow)).moves }
+
+    var body: some View {
+        // The moving copy is hidden from VoiceOver. Opacity zero would drop the words from the
+        // accessibility tree, so the label lives on this container and is always the full line.
+        ZStack(alignment: .leading) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .opacity(scrolls ? 0 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    if scrolls {
+                        Text(text)
+                            .font(font)
+                            .foregroundStyle(color)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .offset(x: -shift)
+                    }
+                }
+                .clipped()
+                .modifier(ScrollEdgeFade(amount: scrolls ? Self.edgeFade : 0, width: width))
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { width = proxy.size.width }
+                            .onChange(of: proxy.size.width) { _, new in width = new }
+                            .onChange(of: text) { _, _ in width = proxy.size.width }
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityHidden(false)
+        .accessibilityLabel(Text(text))
+        .accessibilityAddTraits(.isStaticText)
+        .task(id: ScrollIdentity(text: text, width: Int(width.rounded()), reduce: reduce)) {
+                var reset = Transaction()
+                reset.disablesAnimations = true
+                withTransaction(reset) { shift = 0 }
+                let extra = overflow
+                let scroll = LineScroll(overflow: Double(extra))
+                guard scroll.moves, !reduce else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(LineScroll.rest)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: scroll.travel)) { shift = extra }
+                    do { try await Task.sleep(for: .seconds(scroll.travel + LineScroll.rest)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: scroll.travel)) { shift = 0 }
+                    do { try await Task.sleep(for: .seconds(scroll.travel)) } catch { return }
+                }
+            }
+    }
+}
+
+private struct ScrollIdentity: Hashable {
+    var text: String
+    var width: Int
+    var reduce: Bool
+}
+
+/// Fades a scrolling line at both ends of its frame. `amount` of zero leaves the line alone,
+/// which is a line that fits or Reduce Motion's ellipsis.
+private struct ScrollEdgeFade: ViewModifier {
+    var amount: CGFloat
+    var width: CGFloat
+
+    func body(content: Content) -> some View {
+        if amount > 0, width > 1 {
+            let reach = min(amount, width / 2)
+            let fraction = reach / width
+            content.mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0), location: 0),
+                        .init(color: .black, location: fraction),
+                        .init(color: .black, location: 1 - fraction),
+                        .init(color: .black.opacity(0), location: 1),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        } else {
+            content
         }
     }
 }

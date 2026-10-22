@@ -127,7 +127,9 @@ public enum IslandEvent: Equatable, Sendable {
     /// The pointer moved onto the island and came to rest on it (`HoverIntent`).
     case pointerRested
     /// A menu opened from the island started (true) or finished (false) tracking. The island
-    /// stays open meanwhile, since reaching a menu row can take the pointer off it.
+    /// stays open meanwhile, since reaching a menu row can take the pointer off it, and after it
+    /// closes until the pointer comes back and leaves again (`IslandModel.isHeldAfterMenu`). The
+    /// host reports where the pointer is (a reconcile) before it sends `false`.
     case menuTracking(Bool)
     /// A primary click on the island's own surface (not on a control inside it).
     case clicked
@@ -178,6 +180,11 @@ public struct IslandModel: Equatable, Sendable {
     /// until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
     public private(set) var isMenuOpen = false
+    /// True after a menu opened from the island closed with the pointer away from it (reaching a
+    /// menu row can take the pointer off the island). The island then stays open, on whatever page
+    /// the menu chose, until the pointer comes back and leaves again, or a normal close (a click
+    /// outside, Escape, a swipe, a command).
+    public private(set) var isHeldAfterMenu = false
     private var nextSerial: UInt64 = 1
 
     public static let maximumActivities = 64
@@ -215,23 +222,26 @@ public struct IslandModel: Equatable, Sendable {
             guard pointer != .inside else { return [] }
             pointer = .inside
             restCanOpen = true
+            // The pointer is back, so its next exit is a real one again.
+            isHeldAfterMenu = false
             cancel(.collapse, &effects)
 
         case .pointerExited:
             guard pointer != .outside else { return [] }
             pointer = .outside
-            // A drop zone stays open until the drag itself ends, and the island until its menu closes.
-            if isExpanded, !isDragging, !isMenuOpen {
+            // A drop zone stays open until the drag itself ends, and the island until its menu
+            // closes and the pointer has come back since.
+            if isExpanded, !isDragging, !isMenuOpen, !isHeldAfterMenu {
                 schedule(.collapse, after: behavior.collapseDelay, &effects)
             }
 
         case .menuTracking(let open):
+            // The host reports where the pointer is before it reports a menu closed, so `pointer`
+            // is current here. A menu closed away from the island leaves it open: the pointer only
+            // left to reach the menu, so that is not the user moving away.
             isMenuOpen = open
-            if open {
-                cancel(.collapse, &effects)
-            } else if isExpanded, pointer == .outside, !isDragging {
-                schedule(.collapse, after: behavior.collapseDelay, &effects)
-            }
+            isHeldAfterMenu = !open && isExpanded && pointer == .outside && !isDragging
+            if open || isHeldAfterMenu { cancel(.collapse, &effects) }
 
         case .pointerRested:
             // A peek or HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
@@ -282,7 +292,10 @@ public struct IslandModel: Equatable, Sendable {
             timers[token.slot] = nil
             switch token.slot {
             case .collapse:
-                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen { collapse(now: now, &effects) }
+                // Held open after a menu: the exit that reached the menu is not a reason to close.
+                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen, !isHeldAfterMenu {
+                    collapse(now: now, &effects)
+                }
             case .hud:
                 hud = nil
             case .peek:
@@ -317,6 +330,8 @@ public struct IslandModel: Equatable, Sendable {
         case .dragEntered:
             guard !isSuppressed else { break }
             isDragging = true
+            // A drag over the island brings the pointer back to it.
+            isHeldAfterMenu = false
             cancel(.collapse, &effects)
             clearPeek(&effects)
             let origin: ExpansionOrigin
@@ -333,6 +348,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .dropped:
             isDragging = false
+            isHeldAfterMenu = false
             if case .expanded(_, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
@@ -398,6 +414,7 @@ public struct IslandModel: Equatable, Sendable {
             page = .home
         }
         clearPeek(&effects)
+        isHeldAfterMenu = false
         expansion = .expanded(page: page, origin: origin)
     }
 
@@ -408,6 +425,7 @@ public struct IslandModel: Equatable, Sendable {
         }
         if pointer == .inside { restCanOpen = false }
         isDragging = false
+        isHeldAfterMenu = false
         expansion = .collapsed
     }
 
