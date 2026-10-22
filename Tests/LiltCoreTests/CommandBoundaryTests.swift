@@ -164,8 +164,8 @@ struct BoundedProcessTests {
 
 @Suite("lilt command boundary")
 struct CommandBoundaryTests {
-    /// Larger than any process id macOS hands out, so a Lilt running on this Mac ignores every
-    /// command these tests send, whatever happens to them.
+    /// Larger than any process id macOS hands out. It is not a Lilt, so a command addressed to
+    /// it is refused before anything is sent.
     private static let unusedProcessID = "2147483646"
     private static let deadline: TimeInterval = 10
 
@@ -186,14 +186,92 @@ struct CommandBoundaryTests {
         }
     }
 
-    /// Runs `lilt` with `arguments`, with `LILT_PID` removed from the environment.
-    private static func run(_ arguments: [String]) throws -> BoundedProcess.Output {
+    /// Runs `lilt` with `arguments`. `pid` is passed as `--pid` when set. `environmentPID` is
+    /// `LILT_PID` when set, and the variable is removed otherwise.
+    private static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil) throws -> BoundedProcess.Output {
         guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
             throw CommandMissing(path: commandURL.path)
         }
         var environment = ProcessInfo.processInfo.environment
-        environment[CommandAddress.environmentVariable] = nil
-        return try BoundedProcess.run(commandURL, ["--pid", unusedProcessID] + arguments, environment: environment, timeout: deadline)
+        environment[CommandAddress.environmentVariable] = environmentPID
+        var commandArguments = arguments
+        if let pid { commandArguments = ["--pid", pid] + arguments }
+        return try BoundedProcess.run(commandURL, commandArguments, environment: environment, timeout: deadline)
+    }
+
+    private static let sending: [[String]] = [
+        ["activity", "start", "build", "--title", "Building"],
+        ["activity", "update", "build", "--title", "Building"],
+        ["activity", "end", "build"],
+        ["timer", "5m", "Tea"],
+        ["open"],
+        ["expand"],
+        ["close"],
+        ["collapse"],
+        ["toggle"],
+        ["settings"],
+        ["state"],
+    ]
+
+    private static func absentLine(_ pid: String) -> String {
+        "lilt: Lilt is not running at pid \(pid). Open Lilt, then try again.\n"
+    }
+
+    @Test(arguments: sending)
+    func aCommandAddressedToSomethingOtherThanLiltExitsWithOne(arguments: [String]) throws {
+        let output = try Self.run(arguments)
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText == Self.absentLine(Self.unusedProcessID))
+    }
+
+    @Test func anEnvironmentPidThatIsNotALiltExitsWithOne() throws {
+        let output = try Self.run(["open"], pid: nil, environmentPID: Self.unusedProcessID)
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText == Self.absentLine(Self.unusedProcessID))
+    }
+
+    @Test func aLiveProcessThatIsNotLiltExitsWithOne() throws {
+        let pid = String(ProcessInfo.processInfo.processIdentifier)
+        let output = try Self.run(["close"], pid: pid)
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText == Self.absentLine(pid))
+    }
+
+    @Test func aWrongCommandStillExitsWithTwoWhenNothingIsListening() throws {
+        let missingTitle = try Self.run(["activity", "start", "build"])
+        #expect(missingTitle.status == 2)
+        #expect(missingTitle.errorText.contains("title"))
+        #expect(!missingTitle.errorText.contains("not running"))
+
+        let unknown = try Self.run(["dance"])
+        #expect(unknown.status == 2)
+        #expect(unknown.errorText.hasPrefix("lilt: unknown command 'dance'\n"))
+
+        let option = try Self.run(["open", "--title", "x"])
+        #expect(option.status == 2)
+        #expect(option.errorText.contains("unknown option --title"))
+        #expect(!option.errorText.contains("not running"))
+    }
+
+    @Test func aMalformedProcessVariableIsStillAUsageError() throws {
+        let output = try Self.run(["open"], pid: nil, environmentPID: "nope")
+        #expect(output.status == 2)
+        #expect(output.errorText == "lilt: \(CommandAddress.environmentVariable) is not a process id\n")
+    }
+
+    @Test(arguments: ["--help", "-h", "help"])
+    func helpExitsZero(arguments: String) throws {
+        let output = try Self.run([arguments], pid: nil, environmentPID: "nope")
+        #expect(output.status == 0)
+        #expect(output.standardError.isEmpty)
+        let text = String(decoding: output.standardOutput, as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
+        #expect(text.contains("The command exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell."))
+        #expect(text.contains("Exit 0 does not confirm that Lilt showed the request."))
+        #expect(text.contains("lilt state still waits for an answer and fails if none comes."))
+        #expect(text.contains("Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends."))
     }
 
     @Test(arguments: ["start", "update"])
