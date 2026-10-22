@@ -2,14 +2,14 @@ import Foundation
 
 /// One `lilt` invocation after its arguments have been parsed, up to the point of sending.
 ///
-/// Building the notification and deciding whether a Lilt will hear it live here. The command
-/// supplies `send`, which posts the distributed notification the way it always has. Tests
-/// supply a `send` that records and a `running` set of their own, so "nothing was sent" is
+/// Building the notification, and deciding whether a running Lilt was found, live here. The
+/// command supplies `send`, which posts the distributed notification the way it always has.
+/// Tests supply a `send` that records and a lookup of their own, so "nothing was sent" is
 /// a list they can check. A wrong command is refused before that decision, with `usageStatus`.
 public enum LiltCommand {
     /// The status a wrong command has always used.
     public static let usageStatus: Int32 = 2
-    /// Nothing is listening. Different from `usageStatus`, so a script can tell the two apart.
+    /// The lookup worked and found no Lilt. Different from `usageStatus`, so a script can tell the two apart.
     public static let notRunningStatus: Int32 = 1
 
     /// The notification to post. `userInfo` does not carry a pid. The command adds that, when
@@ -41,13 +41,14 @@ public enum LiltCommand {
         public var description: String { message }
     }
 
-    /// Validates the command, then that `running` contains a Lilt that will hear it, and only
-    /// then calls `send` once. `running` is asked after validation, so a wrong command never
+    /// Validates the command, then asks `lookup`, and calls `send` once when a running Lilt was
+    /// found or the lookup could not tell. Only a lookup that worked and found no Lilt is refused,
+    /// with `notRunningStatus`. `lookup` is asked after validation, so a wrong command never
     /// depends on which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
-    public static func run(positional: [String], options: [String: String], target: Int32?, running: () -> Set<Int32>,
+    public static func run(positional: [String], options: [String: String], target: Int32?, lookup: () -> LiltLookup,
                            now: Date, usage: String, send: (Delivery) -> Void) throws(Refusal) {
         let delivery = try delivery(for: positional, options: options, now: now, usage: usage)
-        let audience = LiltAudience.resolve(target: target, running: running())
+        let audience = LiltAudience.resolve(target: target, lookup: lookup())
         if let message = audience.refusal {
             throw Refusal(message: message, status: notRunningStatus)
         }

@@ -165,7 +165,7 @@ struct BoundedProcessTests {
 @Suite("lilt command boundary")
 struct CommandBoundaryTests {
     /// Larger than any process id macOS hands out. It is not a Lilt, so a command addressed to
-    /// it is refused before anything is sent. A Lilt running on this Mac never hears it.
+    /// it is refused before anything is sent.
     private static let unusedProcessID = "2147483646"
     private static let deadline: TimeInterval = 10
 
@@ -268,7 +268,7 @@ struct CommandBoundaryTests {
         #expect(output.status == 0)
         #expect(output.standardError.isEmpty)
         let text = String(decoding: output.standardOutput, as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
-        #expect(text.contains("The command exits 0 after it sends the request to a running Lilt."))
+        #expect(text.contains("The command exits 0 when a running Lilt was found and the request was sent."))
         #expect(text.contains("Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends."))
     }
 

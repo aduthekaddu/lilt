@@ -18,9 +18,9 @@ usage:
 Global option, anywhere in the arguments:
   --pid <pid>    address the command to the Lilt with this process id; other running
                  instances ignore it. Without it, LILT_PID is used if set; otherwise
-                 every running Lilt hears the command.
+                 every running Lilt is addressed.
 
-The command exits 0 after it sends the request to a running Lilt.
+The command exits 0 when a running Lilt was found and the request was sent.
 Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
 
 Examples:
@@ -98,11 +98,11 @@ if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.
 }
 guard !args.isEmpty else { print(usage); exit(0) }
 
-// A wrong command is refused inside `LiltCommand` before it asks whether a Lilt is listening.
+// A wrong command is refused inside `LiltCommand` before it looks for a running Lilt.
 // `post` is unchanged: it still attaches `--pid`.
 do {
     try LiltCommand.run(positional: args, options: opts, target: target,
-                        running: { LiltProcesses.running(matching: target) }, now: Date(), usage: usage) { deliver($0) }
+                        lookup: { LiltProcesses.lookup(matching: target) }, now: Date(), usage: usage) { deliver($0) }
 } catch let refusal {
     fail(refusal.message, status: refusal.status)
 }

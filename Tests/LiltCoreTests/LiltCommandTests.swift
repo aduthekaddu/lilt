@@ -4,8 +4,8 @@ import Testing
 
 private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-/// What `lilt` sends, and what it refuses, without a Lilt process. `running` is the seam:
-/// the ids passed in are the Lilts the command can see.
+/// What `lilt` sends, and what it refuses, without a Lilt process. `lookup` is the seam:
+/// the result passed in is what the command's process lookup established.
 @Suite("lilt command receiver")
 struct LiltCommandTests {
     private struct Outcome {
@@ -13,11 +13,11 @@ struct LiltCommandTests {
         var refusal: LiltCommand.Refusal?
     }
 
-    private static func run(_ arguments: [String], target: Int32? = nil, running: Set<Int32> = []) -> Outcome {
+    private static func run(_ arguments: [String], target: Int32? = nil, lookup: LiltLookup = .known([])) -> Outcome {
         let parsed = try! CommandLineOptions.parse(arguments)
         var outcome = Outcome()
         do {
-            try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: target, running: { running },
+            try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: target, lookup: { lookup },
                                now: now, usage: "USAGE") { outcome.sent.append($0) }
         } catch {
             outcome.refusal = error
@@ -65,14 +65,17 @@ struct LiltCommandTests {
     }
 
     @Test func theAudienceNamesThePidItWasAskedAbout() {
-        #expect(LiltAudience.resolve(target: nil, running: []) == .absent(pid: nil))
-        #expect(LiltAudience.resolve(target: nil, running: [4, 9]) == .running([4, 9]))
-        #expect(LiltAudience.resolve(target: 4, running: [4, 9]) == .running([4]))
-        #expect(LiltAudience.resolve(target: 3, running: [4, 9]) == .absent(pid: 3))
-        #expect(LiltAudience.resolve(target: 3, running: []) == .absent(pid: 3))
+        #expect(LiltAudience.resolve(target: nil, lookup: .known([])) == .absent(pid: nil))
+        #expect(LiltAudience.resolve(target: nil, lookup: .known([4, 9])) == .running([4, 9]))
+        #expect(LiltAudience.resolve(target: 4, lookup: .known([4, 9])) == .running([4]))
+        #expect(LiltAudience.resolve(target: 3, lookup: .known([4, 9])) == .absent(pid: 3))
+        #expect(LiltAudience.resolve(target: 3, lookup: .known([])) == .absent(pid: 3))
+        #expect(LiltAudience.resolve(target: nil, lookup: .unknown) == .unknown)
+        #expect(LiltAudience.resolve(target: 3, lookup: .unknown) == .unknown)
         #expect(LiltAudience.absent(pid: nil).refusal == Self.absent)
         #expect(LiltAudience.absent(pid: 4242).refusal == Self.absent(pid: 4242))
         #expect(LiltAudience.running([4]).refusal == nil)
+        #expect(LiltAudience.unknown.refusal == nil)
     }
 
     // MARK: Nothing is listening
@@ -86,25 +89,38 @@ struct LiltCommandTests {
 
     @Test(arguments: scripts)
     func aNamedPidThatIsNotALiltRefusesEverySendingCommand(script: Script) {
-        let outcome = Self.run(script.arguments, target: 4242, running: [7])
+        let outcome = Self.run(script.arguments, target: 4242, lookup: .known([7]))
         #expect(outcome.sent.isEmpty)
         #expect(outcome.refusal == LiltCommand.Refusal(message: Self.absent(pid: 4242), status: LiltCommand.notRunningStatus))
     }
 
     @Test(arguments: scripts)
     func aMissingNamedPidRefusesTheSameWay(script: Script) {
-        let outcome = Self.run(script.arguments, target: 2147483646, running: [])
+        let outcome = Self.run(script.arguments, target: 2147483646, lookup: .known([]))
         #expect(outcome.sent.isEmpty)
         #expect(outcome.refusal?.message == Self.absent(pid: 2147483646))
         #expect(outcome.refusal?.status == 1)
+    }
+
+    /// A failed lookup is not proof that Lilt is absent, so the request goes out and nothing is refused.
+    @Test(arguments: scripts)
+    func anUnknownLookupSendsEveryCommand(script: Script) throws {
+        let found = Self.run(script.arguments, lookup: .known([8]))
+        let unknown = Self.run(script.arguments, lookup: .unknown)
+        let named = Self.run(script.arguments, target: 4242, lookup: .unknown)
+        let delivery = try #require(found.sent.first)
+        #expect(unknown.refusal == nil)
+        #expect(unknown.sent == [delivery])
+        #expect(named.refusal == nil)
+        #expect(named.sent == [delivery])
     }
 
     // MARK: A Lilt is listening
 
     @Test(arguments: scripts)
     func aRunningLiltIsSentTheSameRequest(script: Script) throws {
-        let broadcast = Self.run(script.arguments, running: [8, 9])
-        let addressed = Self.run(script.arguments, target: 8, running: [8, 9])
+        let broadcast = Self.run(script.arguments, lookup: .known([8, 9]))
+        let addressed = Self.run(script.arguments, target: 8, lookup: .known([8, 9]))
         let delivery = try #require(broadcast.sent.first)
         #expect(broadcast.refusal == nil)
         #expect(broadcast.sent.count == 1)
@@ -143,12 +159,39 @@ struct LiltCommandTests {
         ["nope"],
     ])
     func aWrongCommandIsAUsageErrorEvenWhenNoLiltIsRunning(arguments: [String]) {
-        for (target, running) in [(nil, Set<Int32>()), (Int32(99), Set([Int32(7)])), (nil, Set([Int32(1)]))] {
-            let outcome = Self.run(arguments, target: target, running: running)
+        let situations: [(Int32?, LiltLookup)] = [
+            (nil, .known([])),
+            (99, .known([7])),
+            (nil, .known([1])),
+            (nil, .unknown),
+            (99, .unknown),
+        ]
+        for (target, lookup) in situations {
+            let outcome = Self.run(arguments, target: target, lookup: lookup)
             #expect(outcome.sent.isEmpty, "\(arguments) target \(String(describing: target))")
             #expect(outcome.refusal?.status == 2, "\(arguments)")
             #expect(outcome.refusal?.message.contains("not running") == false, "\(arguments) \(outcome.refusal?.message ?? "")")
         }
+    }
+
+    @Test func aWrongCommandDoesNotAskTheLookup() {
+        var asked = false
+        let outcome = Self.runAsking(["nope"]) { asked = true; return .unknown }
+        #expect(asked == false)
+        #expect(outcome.sent.isEmpty)
+        #expect(outcome.refusal?.status == 2)
+    }
+
+    private static func runAsking(_ arguments: [String], lookup: @escaping () -> LiltLookup) -> Outcome {
+        let parsed = try! CommandLineOptions.parse(arguments)
+        var outcome = Outcome()
+        do {
+            try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: nil, lookup: lookup,
+                               now: now, usage: "USAGE") { outcome.sent.append($0) }
+        } catch {
+            outcome.refusal = error
+        }
+        return outcome
     }
 
     @Test func anOversizedActivityIsStillAUsageErrorWhenNothingIsListening() {
@@ -186,10 +229,95 @@ struct LiltProcessTests {
         #expect(!LiltProcesses.isLilt(1))
         #expect(!LiltProcesses.isLilt(0))
         #expect(!LiltProcesses.isLilt(Int32.max))
-        #expect(LiltProcesses.allIDs().contains(pid))
-        #expect(LiltProcesses.running(matching: pid).isEmpty)
-        #expect(LiltProcesses.running(matching: 1).isEmpty)
-        #expect(!LiltProcesses.running(matching: nil).contains(pid))
-        #expect(LiltAudience.resolve(target: pid, running: LiltProcesses.running(matching: pid)) == .absent(pid: pid))
+        let ids = try #require(LiltProcesses.allIDs())
+        #expect(ids.contains(pid))
+        #expect(LiltProcesses.lookup(matching: pid) == .known([]))
+        #expect(LiltProcesses.lookup(matching: 1) == .known([]))
+        #expect(LiltProcesses.lookup(matching: 2147483646) == .known([]))
+        guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
+            Issue.record("listing processes on this machine could not tell")
+            return
+        }
+        #expect(!running.contains(pid))
+        #expect(LiltAudience.resolve(target: pid, lookup: LiltProcesses.lookup(matching: pid)) == .absent(pid: pid))
+    }
+
+    @Test func onlyAMissingProcessIsConfirmedGone() {
+        #expect(LiltProcesses.readFailure(ESRCH) == .gone)
+        #expect(LiltProcesses.readFailure(EPERM) == .unread)
+        #expect(LiltProcesses.readFailure(EACCES) == .unread)
+        #expect(LiltProcesses.readFailure(0) == .unread)
+        #expect(LiltProcesses.readExecutable(2147483646) == .gone)
+        #expect(LiltProcesses.readExecutable(0) == .gone)
+    }
+
+    @Test func aFailedLookupIsNotAnEmptyAudience() {
+        let lilt = "/Applications/Lilt.app/Contents/MacOS/Lilt"
+        let other = "/bin/sleep"
+        let exec: (Int32) -> LiltProcesses.ExecutableRead = { pid in
+            switch pid {
+            case 4: return .path(lilt)
+            case 5: return .unread
+            case 6: return .path(other)
+            default: return .gone
+            }
+        }
+        #expect(LiltProcesses.lookup(target: nil, list: .unavailable, executable: { _ in .unread }) == .unknown)
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([5, 6]), executable: exec) == .unknown)
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([6]), executable: exec) == .known([]))
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([]), executable: { _ in .unread }) == .known([]))
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([4, 5]), executable: exec) == .known([4]))
+        #expect(LiltProcesses.lookup(target: 4, list: .unavailable, executable: exec) == .known([4]))
+        #expect(LiltProcesses.lookup(target: 5, list: .ids([4]), executable: exec) == .unknown)
+        #expect(LiltProcesses.lookup(target: 6, list: .unavailable, executable: exec) == .known([]))
+        #expect(LiltProcesses.lookup(target: 7, list: .unavailable, executable: exec) == .known([]))
+
+        var asked: [Int32] = []
+        let ignored = LiltProcesses.lookup(target: nil, list: .unavailable) { pid in
+            asked.append(pid)
+            return .unread
+        }
+        #expect(ignored == .unknown)
+        #expect(asked.isEmpty)
+    }
+
+    /// Copies a harmless executable to a temporary name `Lilt`, runs it, and stops it.
+    /// The positive path has to see a real process, not only a set handed to the decision.
+    @Test func aLiveExecutableNamedLiltIsFoundAndThenStopped() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-named-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent(LiltProcesses.executableName)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["30"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer {
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
+            }
+        }
+
+        let pid = process.processIdentifier
+        let path = try #require(LiltProcesses.executablePath(pid))
+        #expect(LiltProcesses.isLilt(executablePath: path))
+        #expect(LiltProcesses.isLilt(pid))
+        #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
+        guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
+            Issue.record("listing processes could not tell while a Lilt-named executable was running")
+            return
+        }
+        #expect(running.contains(pid))
+
+        process.terminate()
+        process.waitUntilExit()
+        #expect(LiltProcesses.lookup(matching: pid) == .known([]))
+        #expect(!LiltProcesses.isLilt(pid))
     }
 }
