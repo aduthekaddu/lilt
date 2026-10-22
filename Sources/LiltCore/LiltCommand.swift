@@ -1,0 +1,105 @@
+import Foundation
+
+/// One `lilt` invocation after its arguments have been parsed, up to the point of sending.
+///
+/// Building the notification and deciding whether a Lilt will hear it live here. The command
+/// supplies `send`, which posts the distributed notification the way it always has. Tests
+/// supply a `send` that records and a `running` set of their own, so "nothing was sent" is
+/// a list they can check. A wrong command is refused before that decision, with `usageStatus`.
+public enum LiltCommand {
+    /// The status a wrong command has always used.
+    public static let usageStatus: Int32 = 2
+    /// Nothing is listening. Different from `usageStatus`, so a script can tell the two apart.
+    public static let notRunningStatus: Int32 = 1
+
+    /// The notification to post. `userInfo` does not carry a pid. The command adds that, when
+    /// one was named, in the same place it always has.
+    public struct Delivery: Equatable, Sendable {
+        public var name: String
+        public var object: String?
+        public var userInfo: [String: String]
+        /// `lilt state` posts, then waits for the debug file. Nothing else does.
+        public var waitsForDebugState: Bool
+
+        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], waitsForDebugState: Bool = false) {
+            self.name = name
+            self.object = object
+            self.userInfo = userInfo
+            self.waitsForDebugState = waitsForDebugState
+        }
+    }
+
+    public struct Refusal: Error, Equatable, Sendable, CustomStringConvertible {
+        public var message: String
+        public var status: Int32
+
+        public init(message: String, status: Int32) {
+            self.message = message
+            self.status = status
+        }
+
+        public var description: String { message }
+    }
+
+    /// Validates the command, then that `running` contains a Lilt that will hear it, and only
+    /// then calls `send` once. `running` is asked after validation, so a wrong command never
+    /// depends on which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
+    public static func run(positional: [String], options: [String: String], target: Int32?, running: () -> Set<Int32>,
+                           now: Date, usage: String, send: (Delivery) -> Void) throws(Refusal) {
+        let delivery = try delivery(for: positional, options: options, now: now, usage: usage)
+        let audience = LiltAudience.resolve(target: target, running: running())
+        if let message = audience.refusal {
+            throw Refusal(message: message, status: notRunningStatus)
+        }
+        send(delivery)
+    }
+
+    private static func delivery(for positional: [String], options: [String: String], now: Date,
+                                usage: String) throws(Refusal) -> Delivery {
+        guard let command = positional.first else {
+            throw Refusal(message: usage, status: usageStatus)
+        }
+        switch command {
+        case "activity":
+            guard positional.count >= 3 else {
+                throw Refusal(message: "activity needs an action and an id\n\n\(usage)", status: usageStatus)
+            }
+            guard positional.count == 3 else {
+                throw Refusal(message: "unexpected argument '\(positional[3])'", status: usageStatus)
+            }
+            var payload: String?
+            do {
+                try ActivityCommand.run(action: positional[1], id: positional[2], options: options, now: now) { payload = $0 }
+            } catch {
+                throw Refusal(message: String(describing: error), status: usageStatus)
+            }
+            guard let payload else {
+                throw Refusal(message: "activity was not encoded", status: usageStatus)
+            }
+            return Delivery(name: ExternalActivityRequest.notificationName,
+                            userInfo: [ExternalActivityRequest.payloadKey: payload])
+
+        case "timer":
+            guard positional.count >= 2, let seconds = CommandDuration.parse(positional[1]), seconds.isFinite, seconds >= 1,
+                  seconds <= 86_400 else {
+                throw Refusal(message: "timer needs a duration from 1s to 24h, such as 5m", status: usageStatus)
+            }
+            let label = positional.count > 2 ? positional[2...].joined(separator: " ") : "Timer"
+            return Delivery(name: "dev.lilt.command", object: "timer:\(Int(seconds.rounded())):\(label)")
+
+        case "open", "expand":
+            return Delivery(name: "dev.lilt.command", object: "expand")
+        case "close", "collapse":
+            return Delivery(name: "dev.lilt.command", object: "collapse")
+        case "toggle":
+            return Delivery(name: "dev.lilt.command", object: "toggle")
+        case "settings":
+            return Delivery(name: "dev.lilt.command", object: "settings")
+        case "state":
+            return Delivery(name: "dev.lilt.debug", object: "state", waitsForDebugState: true)
+
+        default:
+            throw Refusal(message: "unknown command '\(command)'\n\n\(usage)", status: usageStatus)
+        }
+    }
+}

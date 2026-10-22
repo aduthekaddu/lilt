@@ -45,6 +45,8 @@ lilt open | close | toggle | settings
 
 It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
+The command exits 0 after it sends the request to a running Lilt. Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
+
 ## Measured against Alcove and Droppy
 
 All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display) with the same tools (`tools/`) and scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).
