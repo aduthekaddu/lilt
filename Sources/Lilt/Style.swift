@@ -72,6 +72,8 @@ extension EnvironmentValues {
 /// decides which cover is on screen while a new track's artwork loads (`ArtworkHold`).
 @MainActor @Observable
 final class ArtworkProvider {
+    /// Observers hear of a change only once it is stored, as with `IslandViewState`.
+    @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     private(set) var images: [String: NSImage] = [:]
     private(set) var tints: [String: Color] = [:]
     /// The cover the island draws: the current track's, or the previous one while it loads.

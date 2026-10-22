@@ -37,5 +37,16 @@ let package = Package(
             // build deterministic; the flag is a search path, so it is inert elsewhere.
             swiftSettings: [.unsafeFlags(["-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"])]
         ),
+        // The app's own types: how its observable state reaches the views, and the Now Playing
+        // source feeding the island. Same plugin path as above.
+        .testTarget(
+            name: "LiltTests",
+            dependencies: ["Lilt", "LiltCore"],
+            path: "Tests/LiltTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .unsafeFlags(["-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"]),
+            ]
+        ),
     ]
 )

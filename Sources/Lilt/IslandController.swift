@@ -8,6 +8,9 @@ import SwiftUI
 /// its final size and revealed by the animated clip instead of being re-laid out every frame.
 @MainActor @Observable
 final class IslandViewState {
+    /// Observers hear of a change only once it is stored: SwiftUI can render views while an
+    /// observer is being told, and a view rendered then must see the new value (`StoreThenNotifyRegistrar`).
+    @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     var presentation: Presentation = .dormant
     var geometry: IslandGeometry
     var contentSize: CGSize
