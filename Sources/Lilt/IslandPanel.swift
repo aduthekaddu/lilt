@@ -1,12 +1,38 @@
 import AppKit
+import LiltCore
 
-/// The borderless window that hosts one island. It never resizes and never takes focus.
+/// The borderless window that hosts one island. It never resizes, and it becomes key only
+/// when a deliberate open asks it to. Becoming key does not activate Lilt. The app in front
+/// stays active, the way Spotlight and Control Center do.
 ///
 /// Mouse handling is left to the window server's per-pixel hit testing: clear pixels pass
 /// clicks to whatever is underneath (menu bar items included), and the island's own opaque
 /// pixels receive them. `ignoresMouseEvents` is deliberately never set, because setting it
 /// to either value turns that per-pixel behaviour off.
 final class IslandPanel: NSPanel {
+    /// True only while this panel has asked to be key. AppKit must not pick it on its own,
+    /// or closing Settings could hand it the keyboard after a hover open.
+    private var wantsKey = false
+    private var keyMonitor: Any?
+    /// The view that should be first responder while the panel is key, so Tab can move among controls.
+    var keyContent: NSView?
+    /// Plain Escape while this panel is key.
+    var onEscape: (() -> Void)?
+    /// A left click claims the keyboard when this is true (the island is already open).
+    var clickClaimsKey: (() -> Bool)?
+    /// Called around the hide-and-show that gives up key status, so a false pointer exit is ignored.
+    /// Returns a generation the later resume must match.
+    var suspendPointerReports: (() -> UInt64)?
+    var resumePointerReports: ((UInt64) -> Void)?
+    /// While a menu is tracking, keys pass through so the menu can use them.
+    var passesKeys = false
+    /// Escape is handled on the next turn, so hiding the panel never runs inside the key event.
+    private var closeQueued = false
+
+    /// How long pointer reports stay held after giving up key status. Long enough for the
+    /// events `orderOut` queues, short enough that a real leave is seen by the next rest.
+    private static let pointerSettleDelay: TimeInterval = 0.1
+
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -24,6 +50,134 @@ final class IslandPanel: NSPanel {
         isExcludedFromWindowsMenu = true
     }
 
-    override var canBecomeKey: Bool { false }
+    deinit {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    }
+
+    override var canBecomeKey: Bool { wantsKey }
     override var canBecomeMain: Bool { false }
+
+    /// Makes this panel the key window without activating Lilt. If that fails, the panel
+    /// does not stay eligible, so nothing later promotes it.
+    func claimKey() {
+        wantsKey = true
+        guard !isKeyWindow else {
+            installKeyMonitor()
+            return
+        }
+        makeKey()
+        if let keyContent { makeFirstResponder(keyContent) }
+        guard isKeyWindow else {
+            wantsKey = false
+            removeKeyMonitor()
+            return
+        }
+        installKeyMonitor()
+    }
+
+    /// Gives the keyboard back to the window that had it. The panel stays on screen.
+    /// AppKit has no way to resign while a window stays visible, so this hides and shows
+    /// it in one turn. A no-op when the panel is not key, so a hover close does not hide it.
+    func yieldKey() {
+        wantsKey = false
+        removeKeyMonitor()
+        guard isKeyWindow else { return }
+        let generation = suspendPointerReports?() ?? 0
+        orderOut(nil)
+        orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pointerSettleDelay) { [weak self] in
+            self?.resumePointerReports?(generation)
+        }
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        if wantsKey { installKeyMonitor() }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        // Another window took focus, or `yieldKey` ordered us out. Do not hide again.
+        wantsKey = false
+        removeKeyMonitor()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        // Claim before the click is delivered, so a button or a drag starts on a key window.
+        // A click that closes the island yields inside `super`, and the second check sees that.
+        if event.type == .leftMouseDown, clickClaimsKey?() == true { claimKey() }
+        super.sendEvent(event)
+        if event.type == .leftMouseDown, clickClaimsKey?() == true { claimKey() }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isKeyWindow, !passesKeys, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
+        let chord = Self.chord(from: event)
+        if chord.event == .escape {
+            closeFromKeyboard()
+            return true
+        }
+        if chord.forwardsToControls { return super.performKeyEquivalent(with: event) }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard isKeyWindow, !passesKeys else {
+            super.keyDown(with: event)
+            return
+        }
+        let chord = Self.chord(from: event)
+        if chord.event == .escape {
+            closeFromKeyboard()
+            return
+        }
+        guard chord.forwardsToControls else { return }
+        super.keyDown(with: event)
+    }
+
+    /// One close per turn. Repeats of a held Escape collapse once.
+    private func closeFromKeyboard() {
+        guard !closeQueued else { return }
+        closeQueued = true
+        DispatchQueue.main.async { [weak self] in
+            self?.closeQueued = false
+            self?.onEscape?()
+        }
+    }
+
+    override func noResponder(for eventSelector: Selector) {
+        // An unused key does nothing. The default beeps.
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
+    }
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isKeyWindow, !self.passesKeys else { return event }
+            guard event.window === self || event.window == nil else { return event }
+            let chord = Self.chord(from: event)
+            if chord.event == .escape {
+                self.closeFromKeyboard()
+                return nil
+            }
+            return chord.forwardsToControls ? event : nil
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private static func chord(from event: NSEvent) -> IslandKeyChord {
+        let flags = event.modifierFlags
+        return IslandKeyChord(code: event.keyCode,
+                              shift: flags.contains(.shift),
+                              control: flags.contains(.control),
+                              option: flags.contains(.option),
+                              command: flags.contains(.command))
+    }
 }

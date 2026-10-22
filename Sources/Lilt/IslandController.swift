@@ -33,6 +33,8 @@ final class IslandViewState {
     var notch: NotchMetrics
     var motion = MotionSystem()
     /// Bumped on every presentation change; views use it to key content transitions.
+    /// A geometry settle does not watch this. A play or pause during a close must not
+    /// cancel the callback that takes the glass back down.
     var revision = 0
     /// Whether the morph layer reports where it draws shared elements (debug interface only).
     var reportsMorphFrames = false
@@ -76,6 +78,8 @@ final class IslandController {
     var onEvent: ((IslandEvent) -> Void)?
     /// Called after every event with the new model.
     var onModelChange: ((IslandModel) -> Void)?
+    /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
+    var onKeyboardFocus: ((Bool) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -155,6 +159,9 @@ final class IslandController {
 
     /// Render-settling callbacks scheduled and not yet run.
     private var pendingSettles = 0
+    /// Bumped only when the silhouette springs. The settle callback captured with a value
+    /// still runs after a content update, and a later spring replaces it.
+    private var shapeGeneration: UInt64 = 0
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -185,7 +192,29 @@ final class IslandController {
         } else {
             token = .shift
         }
+        let shapeMoves = breathing != state.isBreathing || target != state.geometry
 
+        // Play, pause and a moving playhead leave the silhouette where it is. Putting that
+        // assignment in the spring opens one with nowhere to go, and it keeps waking the process
+        // after the pixels have stopped. Words, the open page's play button and page changes still
+        // animate. The shape is left alone, so a spring already in flight keeps its velocity.
+        // Nothing here schedules a settle, bumps `shapeGeneration`, or shrinks the content frame,
+        // so a close that is still shrinking the glass runs to the end.
+        if !force, !shapeMoves {
+            if presentationChanged {
+                if presentation.needsContentAnimation(from: state.presentation) {
+                    withAnimation(state.animation(token)) {
+                        state.presentation = presentation
+                        state.revision += 1
+                    }
+                } else {
+                    state.presentation = presentation
+                    state.revision += 1
+                }
+            }
+            if state.pages != pages { state.pages = pages }
+            return
+        }
         // Content is laid out at the final size before the silhouette starts moving.
         var noAnimation = Transaction()
         noAnimation.disablesAnimations = true
@@ -202,13 +231,16 @@ final class IslandController {
         }
         if state.pages != pages { state.pages = pages }
         // Once the shape has settled, shrink the content frame to the shape again.
+        // The generation is the shape spring's, not `revision`: a play or pause while this
+        // close is in flight writes a new presentation and must not retire this callback.
         let settle = state.motion.spring(token).settlingTime()
-        let revision = state.revision
+        shapeGeneration &+= 1
+        let generation = shapeGeneration
         pendingSettles += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [weak self] in
             guard let self else { return }
             self.pendingSettles -= 1
-            guard self.state.revision == revision else { return }
+            guard self.shapeGeneration == generation else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) {
@@ -247,6 +279,10 @@ final class IslandController {
                 NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
+            case .claimKeyboardFocus:
+                onKeyboardFocus?(true)
+            case .releaseKeyboardFocus:
+                onKeyboardFocus?(false)
             }
         }
     }

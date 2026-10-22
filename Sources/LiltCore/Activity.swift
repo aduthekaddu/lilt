@@ -98,6 +98,10 @@ public struct NowPlayingContent: Equatable, Sendable {
         return max(0, value)
     }
 
+    /// A visible scrubber schedules a one-second tick only while this is playing.
+    /// Paused, the caller draws `position(at:)` at the moment the view is shown.
+    public var showsMovingPlayhead: Bool { isPlaying }
+
     /// True when a new item started, as opposed to a progress or play-state update.
     public func isDifferentTrack(from other: NowPlayingContent) -> Bool {
         title != other.title || artist != other.artist || album != other.album
@@ -177,6 +181,91 @@ public struct TimerContent: Equatable, Sendable {
     public func progress(at date: Date) -> Double {
         guard duration > 0 else { return 1 }
         return min(1, max(0, 1 - remaining(at: date) / duration))
+    }
+
+    /// A visible ring schedules a one-second tick only while the timer is running.
+    /// Paused or finished, the caller draws `progress(at:)` once.
+    public var showsMovingRemaining: Bool { !isFinished && pausedRemaining == nil }
+}
+
+/// One Now Playing sample, enough to decide whether a later one repeats it.
+public struct PlayheadSample: Equatable, Sendable {
+    public var playing: Bool
+    public var elapsed: TimeInterval
+    public var timestamp: TimeInterval
+    public var rate: Double
+
+    public init(playing: Bool, elapsed: TimeInterval, timestamp: TimeInterval, rate: Double) {
+        self.playing = playing
+        self.elapsed = elapsed
+        self.timestamp = timestamp
+        self.rate = rate
+    }
+}
+
+/// Decides which Now Playing samples repeat a playhead the island already shows.
+/// Paused elapsed that stays put is quiet. A forward jump that matches the wall clock
+/// is published once, because that is what a seek looks like, and quiet after that,
+/// once a second sample has walked the same way. A seek this process sent is never quiet.
+public struct PlayheadWatch: Equatable, Sendable {
+    public private(set) var baseline: PlayheadSample?
+    /// Paused samples in a row, ending at `baseline`, that walked forward with the wall clock.
+    public private(set) var clockWalks = 0
+    /// Elapsed time of a seek this process sent, until a sample lands on it.
+    public private(set) var awaitingSeek: TimeInterval?
+
+    public init() {}
+
+    /// Remember a seek this process is about to send. A later sample within `tolerance`
+    /// of `position` is published even when it looks like the clock walking on.
+    public mutating func sentSeek(to position: TimeInterval) {
+        guard position.isFinite, position >= 0 else { return }
+        awaitingSeek = position
+    }
+
+    /// True when `sample` is the same item's playhead and nothing new happened.
+    /// `sameItem` is false when the player, title, artist, album, duration or artwork changed.
+    /// The baseline moves to a sample that is kept, including a quiet walk, so the next
+    /// sample is one step on. A quiet sample while playing leaves the baseline where it
+    /// was: the prediction stays anchored on the last published position.
+    public mutating func isQuiet(_ sample: PlayheadSample, sameItem: Bool, tolerance: TimeInterval = 1) -> Bool {
+        guard sameItem, let previous = baseline else {
+            baseline = sample
+            clockWalks = 0
+            if let awaitingSeek, abs(sample.elapsed - awaitingSeek) < tolerance { self.awaitingSeek = nil }
+            return false
+        }
+        if let awaitingSeek, abs(sample.elapsed - awaitingSeek) < tolerance {
+            baseline = sample
+            clockWalks = 0
+            self.awaitingSeek = nil
+            return false
+        }
+        guard sample.playing == previous.playing, sample.rate == previous.rate else {
+            baseline = sample
+            clockWalks = 0
+            return false
+        }
+        let elapsedDelta = sample.elapsed - previous.elapsed
+        let wall = sample.timestamp - previous.timestamp
+        if sample.playing {
+            let predicted = previous.elapsed + wall * previous.rate
+            let quiet = abs(predicted - sample.elapsed) < tolerance
+            if !quiet { baseline = sample }
+            return quiet
+        }
+        if abs(elapsedDelta) < tolerance {
+            clockWalks = 0
+            return true
+        }
+        if elapsedDelta > 0, abs(elapsedDelta - wall) < tolerance {
+            clockWalks += 1
+            baseline = sample
+            return clockWalks >= 2
+        }
+        baseline = sample
+        clockWalks = 0
+        return false
     }
 }
 

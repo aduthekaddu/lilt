@@ -92,6 +92,8 @@ final class DebugInterface: NSObject {
         case .timerFired: name = "timerFired"
         case .suppress: name = "suppress"
         case .command: name = "command"
+        case .shortcut: name = "shortcut"
+        case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
@@ -166,6 +168,8 @@ final class DebugInterface: NSObject {
             "menuOpen": model.isMenuOpen,
             "heldAfterMenu": model.isHeldAfterMenu,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
+            // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
+            "glassMounted": state.glassMounted,
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
             "motion": ["preset": state.motion.preset.name, "reduceMotion": state.motion.reduceMotion],
             // Where each shared element is drawn, in the panel's points with a top-left origin.

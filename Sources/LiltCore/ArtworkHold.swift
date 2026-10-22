@@ -170,6 +170,27 @@ public struct CoverTurn: Equatable, Sendable {
         Int((angle / 180).rounded(.toNearestOrAwayFromZero))
     }
 
+    /// The face drawn on the card at `angle`, and its rotation about the vertical axis.
+    /// Below edge-on this is the outgoing face, turning from flat toward the edge. At edge-on
+    /// and after, it is the incoming face, which meets the edge as the same line of pixels and
+    /// then turns in to flat. A stored turn uses this so the view cannot pick a different face.
+    public struct CardFace: Equatable, Sendable {
+        public var face: Face
+        public var degrees: Double
+    }
+
+    public func card(at angle: Double) -> CardFace {
+        let (from, to, progress) = faces(at: angle)
+        let turnedIn = progress >= 0.5
+        return CardFace(face: turnedIn ? to : from, degrees: (turnedIn ? progress - 1 : progress) * 180)
+    }
+
+    /// The turn to draw. A turn already on screen wins over the live face, so a new cover cannot
+    /// paint flat before `change(to:)` has started the turn or the fade.
+    public static func resolved(_ stored: CoverTurn?, liveFace: Face) -> CoverTurn {
+        stored ?? CoverTurn(resting: liveFace)
+    }
+
     /// The faces turning away and turning in at `angle`, and how far between them (0 to 1).
     public func faces(at angle: Double) -> (from: Face, to: Face, progress: Double) {
         let rest = (angle / 180).rounded(.down)

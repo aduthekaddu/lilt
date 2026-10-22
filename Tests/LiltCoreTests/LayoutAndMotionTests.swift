@@ -296,6 +296,146 @@ struct ContentMathTests {
         let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
+
+    @Test func aPausedPlayheadAndTimerDoNotTick() {
+        var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
+        #expect(content.showsMovingPlayhead)
+        content.isPlaying = false
+        #expect(!content.showsMovingPlayhead)
+        #expect(content.position(at: now.addingTimeInterval(30)) == 10)
+
+        let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
+        #expect(running.showsMovingRemaining)
+        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
+        #expect(!paused.showsMovingRemaining)
+        let finished = TimerContent(label: "Tea", duration: 60, endsAt: now, isFinished: true)
+        #expect(!finished.showsMovingRemaining)
+    }
+
+    /// `isQuiet` changes the watch, so the call stays outside `#expect`.
+    private func quiet(_ watch: inout PlayheadWatch, _ sample: PlayheadSample, sameItem: Bool = true) -> Bool {
+        watch.isQuiet(sample, sameItem: sameItem)
+    }
+
+    @Test func routinePlayheadSamplesStayQuiet() {
+        let pause = PlayheadSample(playing: false, elapsed: 10, timestamp: 100, rate: 0)
+
+        var still = PlayheadWatch()
+        #expect(!quiet(&still, pause))
+        #expect(quiet(&still, PlayheadSample(playing: false, elapsed: 10, timestamp: 130, rate: 0)))
+
+        // Pause at 10, and five seconds later the playhead is at 15. That one jump is published.
+        // Elapsed that then stays put is quiet.
+        var sought = PlayheadWatch()
+        #expect(!quiet(&sought, pause))
+        #expect(!quiet(&sought, PlayheadSample(playing: false, elapsed: 15, timestamp: 105, rate: 0)))
+        #expect(quiet(&sought, PlayheadSample(playing: false, elapsed: 15, timestamp: 110, rate: 0)))
+
+        var drift = PlayheadWatch()
+        #expect(!quiet(&drift, pause))
+        #expect(!quiet(&drift, PlayheadSample(playing: false, elapsed: 15, timestamp: 105, rate: 0)))
+        #expect(quiet(&drift, PlayheadSample(playing: false, elapsed: 20, timestamp: 110, rate: 0)))
+        #expect(quiet(&drift, PlayheadSample(playing: false, elapsed: 40, timestamp: 130, rate: 0)))
+
+        var jump = PlayheadWatch()
+        #expect(!quiet(&jump, pause))
+        #expect(!quiet(&jump, PlayheadSample(playing: false, elapsed: 40, timestamp: 100.1, rate: 0)))
+        #expect(!quiet(&jump, PlayheadSample(playing: false, elapsed: -5, timestamp: 115, rate: 0)))
+
+        var untimed = PlayheadWatch()
+        #expect(!quiet(&untimed, pause))
+        #expect(!quiet(&untimed, PlayheadSample(playing: false, elapsed: 11, timestamp: 100, rate: 0)))
+
+        let start = PlayheadSample(playing: true, elapsed: 10, timestamp: 100, rate: 1)
+        var playing = PlayheadWatch()
+        #expect(!quiet(&playing, start))
+        #expect(quiet(&playing, PlayheadSample(playing: true, elapsed: 12, timestamp: 102, rate: 1)))
+        #expect(!quiet(&playing, PlayheadSample(playing: true, elapsed: 14, timestamp: 102, rate: 1)))
+        #expect(!quiet(&playing, PlayheadSample(playing: false, elapsed: 12, timestamp: 102, rate: 0)))
+
+        var rate = PlayheadWatch()
+        #expect(!quiet(&rate, start))
+        #expect(!quiet(&rate, PlayheadSample(playing: true, elapsed: 12, timestamp: 102, rate: 1.5)))
+
+        // Measured from the last published sample, so a slow drift cannot hide inside the tolerance.
+        var anchored = PlayheadWatch()
+        #expect(!quiet(&anchored, start))
+        #expect(quiet(&anchored, PlayheadSample(playing: true, elapsed: 10.6, timestamp: 101, rate: 1)))
+        #expect(quiet(&anchored, PlayheadSample(playing: true, elapsed: 11.2, timestamp: 102, rate: 1)))
+        #expect(!quiet(&anchored, PlayheadSample(playing: true, elapsed: 11.8, timestamp: 103, rate: 1)))
+
+        var otherItem = PlayheadWatch()
+        #expect(!quiet(&otherItem, pause))
+        #expect(!quiet(&otherItem, PlayheadSample(playing: false, elapsed: 10, timestamp: 130, rate: 0), sameItem: false))
+    }
+
+    @Test func aSeekFromThisProcessIsNeverQuiet() {
+        var watch = PlayheadWatch()
+        #expect(!quiet(&watch, PlayheadSample(playing: false, elapsed: 10, timestamp: 100, rate: 0)))
+        #expect(!quiet(&watch, PlayheadSample(playing: false, elapsed: 15, timestamp: 105, rate: 0)))
+        watch.sentSeek(to: 20)
+        // The second clock-matching step would be drift, and it is the seek's answer.
+        #expect(!quiet(&watch, PlayheadSample(playing: false, elapsed: 20, timestamp: 110, rate: 0)))
+        #expect(watch.awaitingSeek == nil)
+        // The walk starts over: the next step is published, and the one after it is quiet.
+        #expect(!quiet(&watch, PlayheadSample(playing: false, elapsed: 25, timestamp: 115, rate: 0)))
+        #expect(quiet(&watch, PlayheadSample(playing: false, elapsed: 30, timestamp: 120, rate: 0)))
+
+        var late = PlayheadWatch()
+        #expect(!quiet(&late, PlayheadSample(playing: false, elapsed: 10, timestamp: 100, rate: 0)))
+        late.sentSeek(to: 15)
+        #expect(quiet(&late, PlayheadSample(playing: false, elapsed: 10, timestamp: 104, rate: 0)))
+        #expect(late.awaitingSeek == 15)
+        #expect(!quiet(&late, PlayheadSample(playing: false, elapsed: 15, timestamp: 105, rate: 0)))
+        #expect(late.awaitingSeek == nil)
+
+        var ignored = PlayheadWatch()
+        ignored.sentSeek(to: -.infinity)
+        #expect(ignored.awaitingSeek == nil)
+    }
+}
+
+@Suite("Shell animation")
+struct ShellAnimationTests {
+    private func track(_ title: String, playing: Bool, elapsed: Double, artwork: String = "cover") -> Activity {
+        Activity(id: "music", source: "nowplaying", priority: playing ? .active : .ambient,
+                 content: .nowPlaying(NowPlayingContent(title: title, artist: "A", album: "L", isPlaying: playing,
+                                                        duration: 200, elapsed: elapsed, elapsedAnchor: now,
+                                                        artworkID: artwork)),
+                 startedAt: now)
+    }
+
+    @Test func playAndPauseAnimateOnlyWhereAControlDrawsThem() {
+        let playing = track("Spring", playing: true, elapsed: 5)
+        let paused = track("Spring", playing: false, elapsed: 5)
+        let compactPlaying = Presentation.compact(primary: playing, secondary: nil)
+        let compactPaused = Presentation.compact(primary: paused, secondary: nil)
+        #expect(!compactPaused.needsContentAnimation(from: compactPlaying))
+        #expect(!Presentation.peek(paused).needsContentAnimation(from: .peek(playing)))
+        let openPlaying = Presentation.expanded(page: .activity("music"), activity: playing)
+        let openPaused = Presentation.expanded(page: .activity("music"), activity: paused)
+        #expect(openPaused.needsContentAnimation(from: openPlaying))
+    }
+
+    @Test func aTitleChangeAnimatesAndAPlayheadDoesNot() {
+        let playing = track("Spring", playing: true, elapsed: 5)
+        let renamed = track("Interrupt", playing: true, elapsed: 0)
+        #expect(Presentation.compact(primary: renamed, secondary: nil)
+            .needsContentAnimation(from: .compact(primary: playing, secondary: nil)))
+        let later = track("Spring", playing: true, elapsed: 9)
+        #expect(!Presentation.compact(primary: later, secondary: nil)
+            .needsContentAnimation(from: .compact(primary: playing, secondary: nil)))
+        let open = Presentation.expanded(page: .activity("music"), activity: playing)
+        let openLater = Presentation.expanded(page: .activity("music"), activity: later)
+        #expect(!openLater.needsContentAnimation(from: open))
+        #expect(Presentation.expanded(page: .home, activity: nil).needsContentAnimation(from: open))
+    }
+
+    @Test func aHudChangeAnimates() {
+        let quiet = Presentation.hud(HUDState(kind: .volume, level: 0.2))
+        let loud = Presentation.hud(HUDState(kind: .volume, level: 0.8))
+        #expect(loud.needsContentAnimation(from: quiet))
+    }
 }
 
 @Suite("Progress rings")

@@ -12,16 +12,27 @@ enum VisualizerMode: String, CaseIterable, Sendable {
     case smooth, ticked, still
 }
 
+/// When the ticked bars' display link should exist. It runs only while music is playing, the
+/// bars are the ticked kind, and their view is in a window. Pause, still bars, smooth bars and
+/// a view off screen schedule nothing.
+enum VisualizerTicker {
+    static func wantsLink(isPlaying: Bool, mode: VisualizerMode, inWindow: Bool) -> Bool {
+        isPlaying && inWindow && mode == .ticked
+    }
+}
+
 struct VisualizerBars: NSViewRepresentable {
     let isPlaying: Bool
     let color: Color
     /// How the bars move to a new tint, so they change colour with the cover.
     var tintEase: TintEase?
     @Environment(\.visualizerMode) private var mode
+    @Environment(\.renderMeter) private var meter
 
     func makeNSView(context: Context) -> VisualizerView { VisualizerView() }
 
     func updateNSView(_ view: VisualizerView, context: Context) {
+        meter?.barsUpdate()
         view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode, tintEase: tintEase)
     }
 }
@@ -76,6 +87,8 @@ final class VisualizerView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit { link?.invalidate() }
 
     override func layout() {
         super.layout()
@@ -149,9 +162,10 @@ final class VisualizerView: NSView {
     }
 
     /// `ticked`: the app sets the heights ~15 times a second from a display link, one small
-    /// committed transaction per step.
+    /// committed transaction per step. The link is invalidated as soon as it is no longer wanted,
+    /// including on pause, so a paused player does not keep the callback.
     private func updateTicker() {
-        let wanted = moving && mode == .ticked
+        let wanted = VisualizerTicker.wantsLink(isPlaying: isPlaying, mode: mode, inWindow: window != nil)
         if wanted, link == nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)

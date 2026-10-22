@@ -5,7 +5,8 @@ import MediaPlayer
 /// A deterministic Now Playing source for driving notch apps in tests.
 /// It synthesizes a quiet melody (so audio visualizers have signal), publishes
 /// MPNowPlayingInfoCenter metadata with generated artwork, and obeys remote commands
-/// plus `dev.lilt.testplayer.command` distributed notifications (play, pause, next, previous, quit).
+/// plus `dev.lilt.testplayer.command` distributed notifications
+/// (play, pause, next, previous, seek:<seconds>, quit).
 /// `--gap <seconds>` clears the now-playing info for that long on every track change, the way
 /// real players briefly report nothing between tracks. `--log <file>` appends every printed line.
 /// A notification whose userInfo names another process in "pid" is ignored.
@@ -92,12 +93,19 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         center.nextTrackCommand.addTarget { [unowned self] _ in self.skip(1); return .success }
         center.previousTrackCommand.addTarget { [unowned self] _ in self.skip(-1); return .success }
         center.changePlaybackPositionCommand.addTarget { [unowned self] event in
-            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            self.elapsedAtAnchor = e.positionTime
-            self.anchor = Date()
-            self.publish()
+            guard let e = event as? MPChangePlaybackPositionCommandEvent, self.seek(to: e.positionTime) else { return .commandFailed }
             return .success
         }
+    }
+
+    /// Moves the playhead to `position`, clamped to the track, and publishes. False when `position` is not a time.
+    @discardableResult
+    func seek(to position: Double) -> Bool {
+        guard position.isFinite, position >= 0 else { return false }
+        elapsedAtAnchor = min(position, tracks[index].duration)
+        anchor = Date()
+        publish()
+        return true
     }
 
     var elapsed: Double {
@@ -169,7 +177,14 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         if let target = note.userInfo?["pid"] {
             guard Self.processID(target) == ProcessInfo.processInfo.processIdentifier else { return }
         }
-        switch note.object as? String {
+        guard let command = note.object as? String else { return }
+        if command.hasPrefix("seek:") {
+            let number = command.dropFirst("seek:".count).trimmingCharacters(in: .whitespaces)
+            guard let position = Double(number) else { return }
+            seek(to: position)
+            return
+        }
+        switch command {
         case "play": play()
         case "pause": pause()
         case "next": skip(1)
