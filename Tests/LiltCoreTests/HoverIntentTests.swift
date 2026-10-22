@@ -600,12 +600,84 @@ struct PageMenuTests {
         p.send(.clickedOutside)
         p.send(.escape)
         #expect(p.model.isExpanded)
-        p.send(.selectPage(.home))
+    }
+
+    /// The tester's case: four activities, Now Playing and Home; "Building Lilt" is chosen from the
+    /// More pages menu, which hangs outside the island, so the pointer is away when it closes.
+    @Test func choosingAPageFromTheOverflowShowsItAndKeepsTheIslandOpen() {
+        var p = HoverRig()
+        for id in ["timer", "pizza", "download", "build"] {
+            p.send(.upsert(Activity(id: ActivityID(id), source: "test", priority: .active,
+                                    content: .generic(GenericContent(title: id, symbol: "star")), startedAt: t0), alert: false))
+        }
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        p.exit()
+        p.send(.selectPage(.activity("build")))
+        // The host reconciles (the pointer is beside the island, over where the menu was), then reports the close.
+        p.replaceArea(pointerInside: false)
         p.send(.menuTracking(false))
-        // Closed with the pointer away: the usual collapse delay applies.
-        #expect(p.pending[.collapse] != nil)
+        #expect(p.model.expansion.page == .activity("build"))
+        #expect(p.model.isHeldAfterMenu)
+        #expect(p.pending[.collapse] == nil)
+        // Nothing closes it while the pointer stays away, however long.
+        p.wait(30)
+        #expect(p.model.isExpanded)
+        #expect(p.model.expansion.page == .activity("build"))
+        // Coming back and leaving again is a real exit: the usual collapse delay applies.
+        p.enter()
+        #expect(!p.model.isHeldAfterMenu)
+        p.exit()
+        #expect(p.pending[.collapse]?.delay == p.model.behavior.collapseDelay)
         p.fire(.collapse)
         #expect(!p.model.isExpanded)
+    }
+
+    @Test func anExitReportedOnlyAfterTheMenuDoesNotCloseIt() {
+        // AppKit delivered no exit while the menu tracked; the reconcile after it finds the pointer outside.
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        p.send(.selectPage(.home))
+        p.replaceArea(pointerInside: false)
+        #expect(p.model.pointer == .outside)
+        p.send(.menuTracking(false))
+        #expect(p.pending[.collapse] == nil)
+        #expect(p.model.isExpanded)
+        // The exit AppKit queued during the menu arrives late, stamped before the reconcile: dropped.
+        #expect(p.tracker.exited(area: p.area, at: p.time - 0.1) == nil)
+        #expect(p.model.isExpanded)
+    }
+
+    @Test func closingTheMenuWithoutAChoiceLeavesTheIslandOpen() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        let page = p.model.expansion.page
+        p.send(.menuTracking(true))
+        p.exit()
+        p.replaceArea(pointerInside: false)
+        p.send(.menuTracking(false))
+        #expect(p.model.isExpanded)
+        #expect(p.model.expansion.page == page)
+        #expect(p.pending[.collapse] == nil)
+    }
+
+    @Test func aNormalCloseStillWorksAfterTheMenu() {
+        for close in [IslandEvent.clickedOutside, .escape, .swipe(.up), .command(.collapse), .clicked] {
+            var p = HoverRig()
+            p.enter()
+            p.send(.clicked)
+            p.send(.menuTracking(true))
+            p.exit()
+            p.replaceArea(pointerInside: false)
+            p.send(.menuTracking(false))
+            p.send(close)
+            #expect(!p.model.isExpanded, "\(close)")
+            #expect(!p.model.isHeldAfterMenu, "\(close)")
+        }
     }
 
     @Test func aCollapseScheduledBeforeTheMenuCannotFireDuringIt() {
@@ -625,10 +697,14 @@ struct PageMenuTests {
         p.send(.clicked)
         p.send(.menuTracking(true))
         p.exit()
-        p.send(.menuTracking(false))
-        // The host reconciles the pointer as soon as the menu closes.
+        // The host reconciles the pointer as soon as the menu closes, then reports the close.
         p.replaceArea(pointerInside: true)
+        p.send(.menuTracking(false))
         #expect(p.pending[.collapse] == nil)
         #expect(p.model.isExpanded)
+        #expect(!p.model.isHeldAfterMenu)
+        // The pointer was on the island when the menu closed, so leaving it closes as usual.
+        p.exit()
+        #expect(p.pending[.collapse] != nil)
     }
 }
