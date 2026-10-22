@@ -39,7 +39,7 @@ xattr -dr com.apple.quarantine /Applications/Lilt.app
 
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
-To uninstall, quit Lilt from its menu bar item, then delete `Lilt.app`. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
+To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
 
 There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases).
 
