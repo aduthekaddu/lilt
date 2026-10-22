@@ -84,3 +84,7 @@ Lilt asks for none by default. Two opt-in features ask at the moment you turn th
 - Focus and Bluetooth device activities.
 - Lock Screen presence.
 - Multiple displays: an island on each.
+
+## License
+
+Lilt is open source under the [Apache License, Version 2.0](LICENSE).
