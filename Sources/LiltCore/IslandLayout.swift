@@ -186,13 +186,15 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     /// How wide the open island's header label may be, starting `inset` from the page's left edge.
-    /// It runs up to the page buttons, keeping their clearance, and truncates only past that.
-    /// A short title still ends in the wing; a longer one uses the free width in front of the buttons.
+    /// On a notched display the label stays in the left wing and ends at the hardware notch, so
+    /// a long title truncates there instead of running under it. On a display without a notch
+    /// it runs up to the page buttons, keeping their clearance.
     public static func headerLabelWidth(pageWidth: Double, pageCount: Int, notch: NotchMetrics,
                                         openSize: OpenSize = .standard, inset: Double) -> Double {
-        let end = pageButtonRow(pageWidth: pageWidth, pageCount: pageCount, notch: notch, openSize: openSize).lowerBound
-            - pageButtonNotchClearance
-        return max(0, end - inset)
+        let untilButtons = pageButtonRow(pageWidth: pageWidth, pageCount: pageCount, notch: notch, openSize: openSize).lowerBound
+            - pageButtonNotchClearance - inset
+        let untilNotch = notch.hasNotch ? (pageWidth - notch.width) / 2 - inset : untilButtons
+        return max(0, min(untilButtons, untilNotch))
     }
 
     /// At rest the island sits exactly under the hardware notch, which hides it; on displays

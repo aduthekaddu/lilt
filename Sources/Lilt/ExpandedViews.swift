@@ -1,3 +1,4 @@
+import Foundation
 import LiltCore
 import QuickLookThumbnailing
 import SwiftUI
@@ -83,14 +84,21 @@ struct ExpandedView: View {
                         HStack(spacing: 5) {
                             Image(systemName: label.symbol).font(.system(size: 10, weight: .semibold))
                                 .accessibilityHidden(true)
-                            Text(label.title).font(.system(size: 11, weight: .semibold))
+                            Text(label.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .allowsTightening(true)
                                 .minimumScaleFactor(Self.headerMinimumScale)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                // The full page name, including the part an ellipsis hides.
+                                .accessibilityLabel(Text(label.title))
                         }
                     }
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
                     .frame(width: labelWidth, alignment: .leading)
+                    .clipped()
                     .transition(fade)
                 }
             }
@@ -575,25 +583,30 @@ final class FileIconCache {
 
 /// QuickLook thumbnails for shelf tiles. One is asked for only while its tile is on screen, made
 /// by QuickLook off the main thread at the tile's size in pixels, and kept in a small cache
-/// (`ThumbnailCache`); a tile that goes away cancels its request. Nothing runs at rest.
+/// (`ThumbnailCache`). A tile that goes away cancels its request. The file's date is read on a
+/// Dispatch queue, at most `ShelfLedger.maximumChecksInFlight` at once, so a slow path cannot
+/// pile up on the cooperative pool or outlive the shelf as an unbounded queue. Nothing runs at rest.
 @MainActor
 final class ShelfThumbnails {
     static let shared = ShelfThumbnails()
     private var cache = ThumbnailCache<NSImage>()
+    /// Shared with the shelf's own file checks: a handful of stuck reads, never one per tile.
+    private static let gate = AdmissionGate(limit: ShelfLedger.maximumChecksInFlight)
 
     /// The last thumbnail made for this file at this size, whatever its date.
     func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }
 
     /// A thumbnail of the file as it is now, or nil when it has none (the tile keeps its icon).
     func thumbnail(for key: ThumbnailKey, side: CGFloat, scale: CGFloat) async -> NSImage? {
-        let path = key.path
-        // Read off the main thread, like the shelf's other file checks.
-        let modified = await Task.detached(priority: .utility) {
-            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-        }.value
-        if let image = cache.image(for: key, modified: modified) { return image }
         guard !Task.isCancelled else { return nil }
-        guard let picture = await Self.generate(path: path, side: side, scale: scale) else {
+        guard await Self.gate.acquire() else { return nil }
+        defer { Self.gate.release() }
+        guard !Task.isCancelled else { return nil }
+        let path = key.path
+        let modified = await Self.modificationDate(of: path)
+        guard !Task.isCancelled else { return nil }
+        if let image = cache.image(for: key, modified: modified) { return image }
+        guard let picture = await ThumbnailJob().run(path: path, side: side, scale: scale) else {
             // No thumbnail. Drop a stale one, but not when this tile merely went away: another
             // tile of the same file may have just stored its picture.
             if !Task.isCancelled { cache.remove(key) }
@@ -604,36 +617,119 @@ final class ShelfThumbnails {
         return image
     }
 
-    /// Asks QuickLook for a thumbnail proper (never an icon), cancelling the request with the task.
-    private nonisolated static func generate(path: String, side: CGFloat, scale: CGFloat) async -> CGImage? {
-        let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: side, height: side),
-                                                   scale: scale, representationTypes: .thumbnail)
-        let once = ResumeOnce()
+    /// The file's modification date, off the cooperative pool. A hung volume blocks this queue,
+    /// not a pool thread; the gate above is what keeps those blocked reads few. A tile that goes
+    /// away before the read starts skips it. A read that has already entered the file call runs
+    /// to the end, which is why the gate exists.
+    private nonisolated static func modificationDate(of path: String) async -> Date? {
+        let stop = StopFlag()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                // Called once whatever happens: with a thumbnail, an error, or after a cancel.
-                // A second call (cancel racing the reply) must not resume the continuation twice.
-                QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
-                    once.resume(continuation, returning: representation?.cgImage)
+                DispatchQueue.global(qos: .utility).async {
+                    let date: Date? = stop.isStopped
+                        ? nil
+                        : (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                    continuation.resume(returning: date)
                 }
             }
         } onCancel: {
-            QLThumbnailGenerator.shared.cancel(request)
+            stop.stop()
         }
     }
 }
 
-/// Resumes a continuation at most once. QuickLook can answer and a cancel can answer too.
-private final class ResumeOnce: @unchecked Sendable {
+/// Set when a thumbnail's tile goes away, and read on the file queue before the date read starts.
+private final class StopFlag: @unchecked Sendable {
     private let lock = NSLock()
-    private var done = false
+    private var stopped = false
 
-    func resume(_ continuation: CheckedContinuation<CGImage?, Never>, returning image: CGImage?) {
+    func stop() {
         lock.lock()
-        let first = !done
-        done = true
+        stopped = true
         lock.unlock()
-        if first { continuation.resume(returning: image) }
+    }
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+}
+
+/// One QuickLook request. Submit and cancel run on different threads. `WorkSubmission` decides
+/// which wins, so a cancel that arrives before the request exists is not lost, and one that
+/// arrives while the request is being handed off is applied once that hand-off returns.
+private final class ThumbnailJob: @unchecked Sendable {
+    private let lock = NSLock()
+    private var submission = WorkSubmission()
+    private var request: QLThumbnailGenerator.Request?
+    private var continuation: CheckedContinuation<CGImage?, Never>?
+
+    func run(path: String, side: CGFloat, scale: CGFloat) async -> CGImage? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.start(continuation, path: path, side: side, scale: scale)
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    private func start(_ continuation: CheckedContinuation<CGImage?, Never>, path: String, side: CGFloat, scale: CGFloat) {
+        lock.lock()
+        if submission.isFinished {
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        let step = submission.prepare()
+        lock.unlock()
+        guard step == .submit else {
+            resume(nil)
+            return
+        }
+        let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: side, height: side),
+                                                   scale: scale, representationTypes: .thumbnail)
+        lock.lock()
+        if submission.isFinished {
+            lock.unlock()
+            return
+        }
+        self.request = request
+        lock.unlock()
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] representation, _ in
+            self?.resume(representation?.cgImage)
+        }
+        lock.lock()
+        let follow = submission.finishedSubmitting()
+        lock.unlock()
+        if follow == .cancel {
+            QLThumbnailGenerator.shared.cancel(request)
+        }
+    }
+
+    private func cancel() {
+        lock.lock()
+        let step = submission.cancel()
+        let request = self.request
+        lock.unlock()
+        if step == .cancel, let request {
+            QLThumbnailGenerator.shared.cancel(request)
+        }
+        resume(nil)
+    }
+
+    private func resume(_ image: CGImage?) {
+        lock.lock()
+        guard submission.finish() else {
+            lock.unlock()
+            return
+        }
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(returning: image)
     }
 }
 
@@ -739,6 +835,8 @@ struct ShelfItemView: View {
         // read, so the path is never spoken as the label; removing works without the hover button.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(ShelfFile.spokenLabel(name: item.name, isDirectory: item.isDirectory)))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(Text("drag out to use"))
         .accessibilityAction(named: Text("Remove from the shelf")) { actions?.removeShelfItem(item.path) }
         .help(item.path)
     }

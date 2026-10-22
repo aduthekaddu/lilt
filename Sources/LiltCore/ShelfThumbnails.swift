@@ -118,8 +118,16 @@ public struct ThumbnailLimits: Equatable, Sendable {
     /// Every file a full shelf can hold, in at most 2 MB.
     public static let shelf = ThumbnailLimits(count: ShelfContent.maximumItems, bytes: 2 << 20)
 
-    /// The memory a decoded thumbnail takes: four bytes a pixel.
-    public static func bytes(width: Int, height: Int) -> Int { max(0, width) * max(0, height) * 4 }
+    /// The memory a decoded thumbnail takes: four bytes a pixel. A huge size saturates at
+    /// `Int.max` instead of trapping, and the cache then refuses to keep it.
+    public static func bytes(width: Int, height: Int) -> Int {
+        let pixelsWide = max(0, width)
+        let pixelsHigh = max(0, height)
+        let area = pixelsWide.multipliedReportingOverflow(by: pixelsHigh)
+        if area.overflow { return Int.max }
+        let bytes = area.partialValue.multipliedReportingOverflow(by: 4)
+        return bytes.overflow ? Int.max : bytes.partialValue
+    }
 }
 
 /// The thumbnails shelf tiles have shown, least recently used first out. A thumbnail is made at

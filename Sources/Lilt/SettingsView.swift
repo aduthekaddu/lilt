@@ -17,12 +17,15 @@ final class SettingsWindowController {
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
     private let selection = SettingsSelection()
-    /// The content height the window is at, or animating to.
-    private var targetHeight: CGFloat?
+    /// The content size the window is at, or animating to. Width is part of it: a height that
+    /// did not change must not keep an old width.
+    private var targetSize: CGSize?
     /// Cached natural heights, dropped when the pages change shape.
     private var heights: [SettingsTab: CGFloat] = [:]
     private var heightKey = ""
     private var didCenter = false
+    /// Screen changes, so the window can be fitted again when it moves or the screen resizes.
+    private var screenObservers: [NSObjectProtocol] = []
 
     init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
         self.preferences = preferences
@@ -48,6 +51,7 @@ final class SettingsWindowController {
             window.isReleasedWhenClosed = false
             self.window = window
             self.hosting = hosting
+            watchScreen(of: window)
         } else if let hosting, hosting.rootView.width != width {
             hosting.rootView = view(width: width)
         }
@@ -95,21 +99,45 @@ final class SettingsWindowController {
         }
         let tab = selection.tab
         if heights[tab] == nil {
-            heights[tab] = SettingsMeasure.height(preferences: preferences, hudReplacement: hudReplacement, tab: tab, width: width)
+            heights[tab] = SettingsMeasure.height(preferences: preferences, hudReplacement: hudReplacement, tab: tab,
+                                                  width: width, loginError: selection.loginError)
         }
         selection.screenLimit = maximumContentHeight()
         selection.contentHeight = heights[tab] ?? SettingsView.initialHeight
     }
 
+    /// The window moved to another screen, or a screen changed size. Fit again, without animation:
+    /// the display change is already happening.
+    private func refitToScreen() {
+        guard let window, window.isVisible, let hosting else { return }
+        refit(signature: currentSignature(), width: hosting.rootView.width, animate: false)
+    }
+
+    private func watchScreen(of window: NSWindow) {
+        guard screenObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        screenObservers.append(center.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refitToScreen() }
+        })
+        screenObservers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refitToScreen() }
+        })
+    }
+
     /// Sizes the window to the tab on screen. A grouped form's first layout runs a little tall;
-    /// `SettingsMeasure` lays it out twice and keeps the settled height.
+    /// `SettingsMeasure` lays it out twice and keeps the settled height. A change of width resizes
+    /// even when the height is the one the window already has.
     private func refit(signature: String, width: CGFloat, animate: Bool) {
         remember(signature: signature, width: width)
         guard let window else { return }
         let height = min(selection.contentHeight, selection.screenLimit).rounded(.up)
-        let current = targetHeight ?? window.contentLayoutRect.height
-        guard abs(current - height) >= 0.5 else { return }
-        targetHeight = height
+        let size = CGSize(width: width, height: height)
+        let current = targetSize ?? window.contentLayoutRect.size
+        guard abs(current.width - size.width) >= 0.5 || abs(current.height - size.height) >= 0.5 else {
+            targetSize = size
+            return
+        }
+        targetSize = size
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: height))
         // The top edge stays put, as in a classic preferences window, unless that would leave the screen.
         // A window that has not been placed yet keeps the origin `center()` will set.
@@ -128,15 +156,26 @@ final class SettingsWindowController {
             window.setFrame(frame, display: true)
         }
     }
+
+    deinit {
+        for observer in screenObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 }
 
 /// The natural height of one settings tab, measured on a view that is not in the window.
 /// Inside the window, SwiftUI reports the window's height back, and the tall tabs stay clipped.
 @MainActor
 private enum SettingsMeasure {
-    static func height(preferences: Preferences, hudReplacement: SystemHUDReplacement, tab: SettingsTab, width: CGFloat) -> CGFloat {
+    static func height(preferences: Preferences, hudReplacement: SystemHUDReplacement, tab: SettingsTab, width: CGFloat,
+                       loginError: String?) -> CGFloat {
+        // A fresh selection, so measuring one tab does not switch the window's tab. The login
+        // failure is copied across: it lives on the window's selection, and a new view would
+        // otherwise measure General without that row.
         let selection = SettingsSelection()
         selection.tab = tab
+        if tab == .general { selection.loginError = loginError }
         let root = SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection, scrolls: false)
             .frame(width: width)
             .fixedSize(horizontal: false, vertical: true)
@@ -285,6 +324,9 @@ final class SettingsSelection {
     var screenLimit: CGFloat = 10_000
     /// Bumped when a row appears or disappears inside a page the signature cannot see.
     var layoutGeneration = 0
+    /// The "Open Lilt at login" failure. The window and the off-window measurement share it,
+    /// so the window grows for that row.
+    var loginError: String?
 }
 
 /// One tab's page: at its natural height, or filling the window when the tab scrolls.
@@ -710,22 +752,23 @@ private struct GeneralSettings: View {
     @Bindable var preferences: Preferences
     var selection: SettingsSelection
     @LocalState private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @LocalState private var loginError: String?
 
     var body: some View {
         Form {
             Section {
                 Toggle("Open Lilt at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
+                        let before = selection.loginError
                         do {
                             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                            loginError = nil
+                            selection.loginError = nil
                         } catch {
-                            loginError = error.localizedDescription
+                            selection.loginError = error.localizedDescription
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
+                        if selection.loginError != before { selection.layoutGeneration &+= 1 }
                     }
-                if let loginError {
+                if let loginError = selection.loginError {
                     Text(loginError).font(.caption).foregroundStyle(.secondary)
                 }
                 Toggle("Show the menu bar icon", isOn: $preferences.showMenuBarIcon)
@@ -757,8 +800,6 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        // The login error is a row the window has to grow for. The signature cannot see this state.
-        .onChange(of: loginError) { _, _ in selection.layoutGeneration &+= 1 }
     }
 
     private static func info(_ key: String) -> String? {

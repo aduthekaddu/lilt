@@ -140,4 +140,15 @@ struct ThumbnailCacheTests {
         #expect(tile == 23_104)
         #expect(tile * limits.count <= limits.bytes)
     }
+
+    @Test func byteSizeSaturatesInsteadOfTrapping() {
+        #expect(ThumbnailLimits.bytes(width: 0, height: 10) == 0)
+        #expect(ThumbnailLimits.bytes(width: -8, height: 40) == 0)
+        #expect(ThumbnailLimits.bytes(width: 76, height: 76) == 23_104)
+        // Wider than a pixel count that fits in an Int, including the four bytes a pixel.
+        #expect(ThumbnailLimits.bytes(width: Int.max, height: Int.max) == Int.max)
+        #expect(ThumbnailLimits.bytes(width: Int.max, height: 1) == Int.max)
+        #expect(ThumbnailLimits.bytes(width: 1 << 62, height: 2) == Int.max)
+        #expect(ThumbnailLimits.bytes(width: 1 << 61, height: 2) == Int.max)
+    }
 }

@@ -75,34 +75,59 @@ struct HeaderLabelWidthTests {
     private let notch = NotchMetrics(width: 179, height: 32, hasNotch: true)
 
     @Test(arguments: OpenSize.allCases)
-    func theLabelRunsToThePageButtons(size: OpenSize) {
-        for metrics in [notch, NotchMetrics.simulated(menuBarHeight: 24)] {
-            for template in IslandLayout.templates {
-                let width = IslandLayout.expandedSize(for: template, notch: metrics, openSize: size).width
-                for pages in 0...8 {
-                    let inset = 22.0
-                    let label = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: pages, notch: metrics, openSize: size, inset: inset)
-                    let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics, openSize: size)
-                    let end = row.lowerBound - IslandLayout.pageButtonNotchClearance
-                    #expect(label == max(0, end - inset))
-                    #expect(inset + label <= width + 1e-9)
+    func aNotchedDisplayKeepsTheLabelInTheLeftWing(size: OpenSize) {
+        for template in IslandLayout.templates {
+            let width = IslandLayout.expandedSize(for: template, notch: notch, openSize: size).width
+            let wing = (width - notch.width) / 2
+            for pages in 0...8 {
+                for inset in [18.0, 22, 26] {
+                    let label = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: pages, notch: notch, openSize: size, inset: inset)
+                    let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: notch, openSize: size)
+                    let untilButtons = row.lowerBound - IslandLayout.pageButtonNotchClearance - inset
+                    #expect(label == max(0, min(wing - inset, untilButtons)))
+                    // The label ends at the hardware notch, or sooner when the buttons are closer.
+                    #expect(inset + label <= wing + 1e-9)
                 }
             }
         }
     }
 
-    @Test func atTheStandardSizeAGenericPageUsesTheFreeWidth() {
-        // The tester's page: 390 pt wide beside a 179 pt notch, six pages (four buttons).
-        // The old label stopped at the wing, 83.5 pt, and "Downloading" read "Download…".
-        // The label now runs from the 22 pt inset to 8 pt before the buttons: 276 pt.
-        let label = IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: notch, inset: 22)
-        #expect(label == 276)
-        #expect(label > 250)
+    @Test(arguments: OpenSize.allCases)
+    func withoutANotchTheLabelRunsToThePageButtons(size: OpenSize) {
+        let metrics = NotchMetrics.simulated(menuBarHeight: 24)
+        #expect(!metrics.hasNotch)
+        for template in IslandLayout.templates {
+            let width = IslandLayout.expandedSize(for: template, notch: metrics, openSize: size).width
+            for pages in 0...8 {
+                let inset = 22.0
+                let label = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: pages, notch: metrics, openSize: size, inset: inset)
+                let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics, openSize: size)
+                #expect(label == max(0, row.lowerBound - IslandLayout.pageButtonNotchClearance - inset))
+                #expect(inset + label <= width + 1e-9)
+            }
+        }
+    }
+
+    @Test func atTheStandardSizeTheNotchStopsTheLabelAndAnOpenScreenDoesNot() {
+        // A 390 pt page beside a 179 pt notch, six pages (four buttons), 22 pt inset.
+        // The left wing is 83.5 pt. The free width up to the buttons is 276 pt, and that is
+        // what a display without a notch uses. A 218 pt notch leaves a 64 pt wing.
+        let inset = 22.0
+        let notched = IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: notch, inset: inset)
+        #expect(notched == 83.5)
+        let open = NotchMetrics(width: notch.width, height: notch.height, hasNotch: false)
+        let full = IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: open, inset: inset)
+        #expect(full == 276)
+        #expect(inset + full > (390 - open.width) / 2)
+        let wider = NotchMetrics(width: 218, height: 32, hasNotch: true)
+        #expect(IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: wider, inset: inset) == 64)
     }
 
     @Test func theWidthIsNeverNegative() {
         let wide = NotchMetrics(width: 400, height: 32, hasNotch: true)
-        #expect(IslandLayout.headerLabelWidth(pageWidth: 300, pageCount: 3, notch: wide, inset: 22) >= 0)
+        #expect(IslandLayout.headerLabelWidth(pageWidth: 300, pageCount: 3, notch: wide, inset: 22) == 0)
         #expect(IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 2, notch: notch, inset: 10_000) == 0)
+        let open = NotchMetrics(width: 400, height: 32, hasNotch: false)
+        #expect(IslandLayout.headerLabelWidth(pageWidth: 300, pageCount: 3, notch: open, inset: 10_000) == 0)
     }
 }

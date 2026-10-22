@@ -7,6 +7,15 @@ config=${1:-release}
 version=${LILT_VERSION:-1.0.0}
 build_number=${LILT_BUILD:-1}
 
+# Written straight into the plists. Digits and dots need no escaping; anything else is refused
+# so a value cannot break out of the string element.
+case $version in
+    ''|*[!0-9.]*) echo "LILT_VERSION must be made of digits and dots" >&2; exit 1 ;;
+esac
+case $build_number in
+    ''|*[!0-9.]*) echo "LILT_BUILD must be made of digits and dots" >&2; exit 1 ;;
+esac
+
 cd "$root"
 swift build -c "$config" --product Lilt
 swift build -c "$config" --product LiltMediaBridge

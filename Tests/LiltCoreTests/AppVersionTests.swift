@@ -29,6 +29,30 @@ struct AppVersionTests {
         #expect(script.contains("<key>CFBundleVersion</key><string>$build_number</string>"))
     }
 
+    /// A version is written into the plist unescaped, so anything but digits and dots fails the build
+    /// before `swift build` runs.
+    @Test(arguments: ["LILT_VERSION", "LILT_BUILD"])
+    func theBuildScriptRejectsAVersionThatIsNotDigitsAndDots(name: String) throws {
+        let script = Self.root.appendingPathComponent("scripts/build-app.sh")
+        for value in ["1.0<injected", "1.0 & 2", "v1", "1 0", "1.0;exit"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [script.path]
+            var environment = ProcessInfo.processInfo.environment
+            environment[name] = value
+            process.environment = environment
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            process.waitUntilExit()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            #expect(process.terminationStatus != 0, "\(name)=\(value) was accepted")
+            #expect(output.contains("digits and dots"))
+            #expect(!output.contains("Compiling"), "\(name)=\(value) reached the compiler")
+        }
+    }
+
     @Test func aboutNamesTheLicenseAndTheProject() throws {
         #expect(AppVersion.license == "Apache License 2.0")
         #expect(AppVersion.projectURL.absoluteString == "https://github.com/aduthekaddu/lilt")
