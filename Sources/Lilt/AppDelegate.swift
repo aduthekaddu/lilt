@@ -160,9 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
-    /// Returning from System Settings activates Lilt (its settings window), so a new grant is seen here.
+    /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
+    /// item changed outside Lilt are both seen here. The login read does not register anything.
     @objc private func applicationActivated() {
         hudReplacement.refresh()
+        settings.refreshLoginStatus()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
