@@ -3,6 +3,43 @@ import LiltCore
 import ServiceManagement
 import SwiftUI
 
+/// Reads and changes the login item. A debug launch that forces `requiresApproval` returns
+/// that status and does not call the service.
+@MainActor
+struct LoginItemActions {
+    var status: () -> LoginItemStatus
+    var register: () throws -> Void
+    var unregister: () throws -> Void
+    var openApprovalSettings: () -> Void
+
+    static func live(debugInterface: Bool) -> LoginItemActions {
+        let arguments = CommandLine.arguments
+        return LoginItemActions(
+            status: {
+                DebugLoginStatus.resolved(debugInterface: debugInterface, arguments: arguments) {
+                    Self.mapped(SMAppService.mainApp.status)
+                }
+            },
+            register: {
+                try DebugLoginStatus.callService({ try SMAppService.mainApp.register() },
+                                                 debugInterface: debugInterface, arguments: arguments)
+            },
+            unregister: {
+                try DebugLoginStatus.callService({ try SMAppService.mainApp.unregister() },
+                                                  debugInterface: debugInterface, arguments: arguments)
+            },
+            openApprovalSettings: { SMAppService.openSystemSettingsLoginItems() }
+        )
+    }
+
+    private static func mapped(_ status: SMAppService.Status) -> LoginItemStatus {
+        if status == .requiresApproval { return .requiresApproval }
+        if status == .enabled { return .enabled }
+        if status == .notFound { return .notFound }
+        return .notRegistered
+    }
+}
+
 /// The settings window. Every control writes straight to `Preferences`, which applies changes
 /// to the running island at once.
 ///
@@ -16,6 +53,7 @@ final class SettingsWindowController {
     private var hosting: NSHostingController<SettingsView>?
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
+    private let loginItems: LoginItemActions
     private let selection = SettingsSelection()
     /// The content size the window is at, or animating to. Width is part of it: a height that
     /// did not change must not keep an old width.
@@ -30,6 +68,7 @@ final class SettingsWindowController {
     init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
         self.preferences = preferences
         self.hudReplacement = hudReplacement
+        self.loginItems = .live(debugInterface: preferences.debugInterface)
     }
 
     private static let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -37,6 +76,8 @@ final class SettingsWindowController {
     func show() {
         // A permission granted since the window last opened takes effect now.
         hudReplacement.refresh()
+        // A login item changed in System Settings since the window last opened.
+        refreshLoginStatus()
         // Measured on every show, so a change of text size or screen since the last one is picked up.
         let width = SettingsWidth.measured()
         if window == nil {
@@ -69,11 +110,20 @@ final class SettingsWindowController {
         SettingsView.layoutSignature(preferences: preferences, hud: hudReplacement, generation: selection.layoutGeneration)
     }
 
+    /// Reads the login item and shows it. Does not register or unregister.
+    func refreshLoginStatus() {
+        var toggle = LaunchAtLogin(status: selection.loginStatus, error: selection.loginError)
+        toggle.refresh(status: loginItems.status)
+        selection.apply(toggle)
+    }
+
     private func view(width: CGFloat) -> SettingsView {
         SettingsView(preferences: preferences, hudReplacement: hudReplacement, width: width,
-                     selection: selection) { [weak self] signature, animate in
-            self?.refit(signature: signature, width: width, animate: animate)
-        }
+                     selection: selection, loginItems: loginItems,
+                     refreshLoginStatus: { [weak self] in self?.refreshLoginStatus() },
+                     refit: { [weak self] signature, animate in
+                         self?.refit(signature: signature, width: width, animate: animate)
+                     })
     }
 
     private func present() {
@@ -100,7 +150,8 @@ final class SettingsWindowController {
         let tab = selection.tab
         if heights[tab] == nil {
             heights[tab] = SettingsMeasure.height(preferences: preferences, hudReplacement: hudReplacement, tab: tab,
-                                                  width: width, loginError: selection.loginError)
+                                                  width: width, loginError: selection.loginError,
+                                                  loginStatus: selection.loginStatus, loginItems: loginItems)
         }
         selection.screenLimit = maximumContentHeight()
         selection.contentHeight = heights[tab] ?? SettingsView.initialHeight
@@ -169,14 +220,19 @@ final class SettingsWindowController {
 @MainActor
 private enum SettingsMeasure {
     static func height(preferences: Preferences, hudReplacement: SystemHUDReplacement, tab: SettingsTab, width: CGFloat,
-                       loginError: String?) -> CGFloat {
+                       loginError: String?, loginStatus: LoginItemStatus, loginItems: LoginItemActions) -> CGFloat {
         // A fresh selection, so measuring one tab does not switch the window's tab. The login
-        // failure is copied across: it lives on the window's selection, and a new view would
-        // otherwise measure General without that row.
+        // failure and the approval line are copied across: they live on the window's selection,
+        // and a new view would otherwise measure General without those rows. Refresh is a no-op
+        // here, so measuring does not read the service again.
         let selection = SettingsSelection()
         selection.tab = tab
-        if tab == .general { selection.loginError = loginError }
-        let root = SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection, scrolls: false)
+        if tab == .general {
+            selection.loginError = loginError
+            selection.loginStatus = loginStatus
+        }
+        let root = SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection,
+                                loginItems: loginItems, refreshLoginStatus: {}, scrolls: false)
             .frame(width: width)
             .fixedSize(horizontal: false, vertical: true)
         let host = NSHostingView(rootView: root)
@@ -250,6 +306,9 @@ struct SettingsView: View {
     let width: CGFloat
     /// Which tab is on screen, and how tall that tab's content is.
     @Bindable var selection: SettingsSelection
+    let loginItems: LoginItemActions
+    /// Reads the login item again. Does not register or unregister.
+    let refreshLoginStatus: () -> Void
     /// Asks the window to match the tab on screen. `animate` is ignored while Reduce Motion is on.
     let refit: (String, Bool) -> Void
 
@@ -273,12 +332,16 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection, scrolls: scrolls)
+        SettingsTabs(preferences: preferences, hudReplacement: hudReplacement, selection: selection,
+                     loginItems: loginItems, refreshLoginStatus: refreshLoginStatus, scrolls: scrolls)
             .frame(width: width, height: min(selection.contentHeight, selection.screenLimit), alignment: .top)
             // Pinned to the top while the window grows or shrinks around it.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .onAppear { refit(signature, false) }
-            .onChange(of: selection.tab) { _, _ in refit(signature, true) }
+            .onChange(of: selection.tab) { _, tab in
+                if tab == .general { refreshLoginStatus() }
+                refit(signature, true)
+            }
             .onChange(of: signature) { _, new in refit(new, true) }
     }
 
@@ -292,6 +355,8 @@ private struct SettingsTabs: View {
     @Bindable var preferences: Preferences
     let hudReplacement: SystemHUDReplacement
     @Bindable var selection: SettingsSelection
+    let loginItems: LoginItemActions
+    let refreshLoginStatus: () -> Void
     let scrolls: Bool
 
     var body: some View {
@@ -306,7 +371,8 @@ private struct SettingsTabs: View {
                 .modifier(SettingsPage(tab: .nowPlaying, scrolls: scrolls))
             ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
                 .modifier(SettingsPage(tab: .activities, scrolls: scrolls))
-            GeneralSettings(preferences: preferences, selection: selection)
+            GeneralSettings(preferences: preferences, selection: selection, loginItems: loginItems,
+                            refreshLoginStatus: refreshLoginStatus)
                 .modifier(SettingsPage(tab: .general, scrolls: scrolls))
             AutomationSettings()
                 .modifier(SettingsPage(tab: .automation, scrolls: scrolls))
@@ -327,6 +393,18 @@ final class SettingsSelection {
     /// The "Open Lilt at login" failure. The window and the off-window measurement share it,
     /// so the window grows for that row.
     var loginError: String?
+    /// The login item's last read. The approval line is part of it, so the window grows and
+    /// shrinks with that row the same way it does for `loginError`.
+    var loginStatus: LoginItemStatus = .notRegistered
+
+    /// Stores a login-item read. A new error or approval line changes the window's height.
+    func apply(_ toggle: LaunchAtLogin) {
+        let errorChanged = loginError != toggle.error
+        let approvalChanged = (loginStatus == .requiresApproval) != (toggle.status == .requiresApproval)
+        loginStatus = toggle.status
+        loginError = toggle.error
+        if errorChanged || approvalChanged { layoutGeneration &+= 1 }
+    }
 }
 
 /// One tab's page: at its natural height, or filling the window when the tab scrolls.
@@ -750,16 +828,28 @@ private struct ActivitySettings: View {
 
 private struct GeneralSettings: View {
     @Bindable var preferences: Preferences
-    var selection: SettingsSelection
-    @LocalState private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Bindable var selection: SettingsSelection
+    let loginItems: LoginItemActions
+    let refreshLoginStatus: () -> Void
 
     var body: some View {
         Form {
             Section {
-                // The binding setter is the user's move, and the only call into the login-item
-                // service. `userSetLaunchAtLogin` then writes `launchAtLogin` to match the real
-                // status. That write does not enter this setter, so the error stays up.
-                Toggle("Open Lilt at login", isOn: Binding(get: { launchAtLogin }, set: userSetLaunchAtLogin))
+                // The binding setter is the user's move, and the only call that registers or
+                // unregisters. It then stores the status read after that call. That write does
+                // not enter this setter, so a failure's message stays up.
+                Toggle("Open Lilt at login", isOn: Binding(get: { selection.loginStatus.isOn }, set: userSetLaunchAtLogin))
+                if let approval = selection.loginStatus.approvalMessage {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(approval)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Open Login Items") { loginItems.openApprovalSettings() }
+                            .controlSize(.small)
+                    }
+                }
                 if let loginError = selection.loginError {
                     Text(loginError).font(.caption).foregroundStyle(.secondary)
                 }
@@ -792,18 +882,16 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { refreshLoginStatus() }
     }
 
-    /// Registers or unregisters for one user move of the switch, then stores the result.
+    /// Registers or unregisters for one user move of the switch, then stores the status read
+    /// after that call.
     private func userSetLaunchAtLogin(_ wantsEnabled: Bool) {
-        let before = selection.loginError
-        var toggle = LaunchAtLogin(enabled: launchAtLogin, error: before)
-        toggle.userSet(wantsEnabled, register: { try SMAppService.mainApp.register() },
-                       unregister: { try SMAppService.mainApp.unregister() },
-                       statusEnabled: { SMAppService.mainApp.status == .enabled })
-        launchAtLogin = toggle.enabled
-        selection.loginError = toggle.error
-        if selection.loginError != before { selection.layoutGeneration &+= 1 }
+        var toggle = LaunchAtLogin(status: selection.loginStatus, error: selection.loginError)
+        toggle.userSet(wantsEnabled, register: loginItems.register, unregister: loginItems.unregister,
+                       status: loginItems.status)
+        selection.apply(toggle)
     }
 
     private static func info(_ key: String) -> String? {
