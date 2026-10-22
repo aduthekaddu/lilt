@@ -27,10 +27,12 @@ struct VisualizerBars: NSViewRepresentable {
     /// How the bars move to a new tint, so they change colour with the cover.
     var tintEase: TintEase?
     @Environment(\.visualizerMode) private var mode
+    @Environment(\.renderMeter) private var meter
 
     func makeNSView(context: Context) -> VisualizerView { VisualizerView() }
 
     func updateNSView(_ view: VisualizerView, context: Context) {
+        meter?.barsUpdate()
         view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode, tintEase: tintEase)
     }
 }

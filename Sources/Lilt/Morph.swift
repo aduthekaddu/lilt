@@ -464,6 +464,7 @@ struct CoverArt: View {
     let radius: CGFloat
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
+    @Environment(\.renderMeter) private var meter
     @LocalState private var turn: CoverTurn?
     /// When to wake and which faces to keep pinned; `CoverSchedule` decides, this view performs it.
     @LocalState private var schedule = CoverSchedule()
@@ -471,6 +472,7 @@ struct CoverArt: View {
     @LocalState private var owner = UUID()
 
     var body: some View {
+        let _ = meter?.coverBody()
         let face = artwork?.face ?? .placeholder
         // A stored turn keeps the cover already on screen. Falling back to the live face is only
         // for the first frame, before `onAppear` has recorded it. A track change otherwise paints
