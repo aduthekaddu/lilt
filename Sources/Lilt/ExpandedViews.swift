@@ -19,11 +19,15 @@ struct ExpandedView: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        let fitted = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        // While a swipe is moving, the shell is between the two pages' sizes. The fraction is the
+        // offset's, so the height arrives with the page instead of jumping ahead of it.
+        let width = slide.islandWidth > 1 ? slide.islandWidth : fitted.width
+        let height = slide.islandHeight > 1 ? slide.islandHeight : fitted.height
         let spacing = OpenSpacing(openSize)
         VStack(spacing: 0) {
-            header(width: size.width)
-            ZStack(alignment: .top) {
+            header(width: width)
+            ZStack(alignment: .topLeading) {
                 // A button change cross-fades the body. A sideways swipe slides this page and the
                 // one beside it instead, and builds nothing past that pair.
                 PageSlideBody(page: page, slide: slide, catalog: catalog, labels: pages)
@@ -31,9 +35,11 @@ struct ExpandedView: View {
             .padding(.horizontal, spacing.horizontal)
             .padding(.top, spacing.top)
             .padding(.bottom, spacing.bottom)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
+        .frame(width: width, height: height, alignment: .top)
+        .animation(nil, value: slide.islandWidth)
+        .animation(nil, value: slide.islandHeight)
     }
 
     private func header(width: Double) -> some View {

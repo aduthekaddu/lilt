@@ -81,6 +81,8 @@ final class PageSwipeDriver: NSObject {
         switch owner {
         case .paging:
             let outcome = feed(event)
+            // Before the commit renders, so that render does not spring the shape to the new page.
+            if gesture.showsSlide { controller.beginSwipeShape() }
             apply(outcome)
             publish()
             armInlineIfNeeded()
@@ -207,6 +209,10 @@ final class PageSwipeDriver: NSObject {
     private func publish() {
         var reading = PageSwipeReading()
         let snap = gesture.snapshot
+        let sliding = anchor != nil && lockedWidth > 1
+            && (gesture.showsSlide || abs(snap.offset) > 0.5)
+        // Quiet before the pair is inserted, so the neighbour appears in place instead of fading in.
+        if sliding { morphQuiet = true }
         reading.active = snap.active
         reading.axis = snap.axis
         reading.offset = snap.offset
@@ -215,11 +221,47 @@ final class PageSwipeDriver: NSObject {
         reading.width = lockedWidth
         reading.drawsInline = drawsInline
         reading.morphQuiet = morphQuiet
-        reading.sliding = drawsInline && anchor != nil && lockedWidth > 1
-            && (gesture.showsSlide || abs(snap.offset) > 0.5)
+        reading.sliding = sliding
+        if sliding, let anchor {
+            let neighbor = revealed(offset: snap.offset)
+            if let neighbor { reading.neighborWidth = contentWidth(neighbor) }
+            let shape = swipeShape(anchor: anchor, neighbor: neighbor, offset: snap.offset)
+            reading.islandWidth = shape.width
+            reading.islandHeight = shape.height
+            controller.updateSwipeShape(shape)
+        } else if controller.pageSwipeDrivesShape {
+            controller.endSwipeShape()
+        }
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) { controller.state.pageSwipe = reading }
+    }
+
+    /// The neighbour the offset has pulled on screen, if the anchor has one that way.
+    private func revealed(offset: Double) -> ExpandedPage? {
+        guard let anchor else { return nil }
+        if offset < -0.5 { return neighbour(of: anchor, next: true) }
+        if offset > 0.5 { return neighbour(of: anchor, next: false) }
+        return nil
+    }
+
+    /// Island size for this offset. No neighbour, or not yet a visible one, stays on the anchor.
+    /// At either end the size is that page's real size, so the handoff does not move a pixel.
+    private func swipeShape(anchor: ExpandedPage, neighbor: ExpandedPage?, offset: Double) -> IslandGeometry {
+        let from = pageGeometry(anchor)
+        guard let neighbor, abs(offset) > 0.5, lockedWidth > 1 else { return from }
+        let span = min(1, abs(offset) / lockedWidth)
+        if span >= 1 { return pageGeometry(neighbor) }
+        let to = pageGeometry(neighbor)
+        return IslandGeometry(width: from.width + (to.width - from.width) * span,
+                              height: from.height + (to.height - from.height) * span,
+                              topRadius: from.topRadius, bottomRadius: from.bottomRadius,
+                              shadow: from.shadow, opacity: from.opacity)
+    }
+
+    private func pageGeometry(_ page: ExpandedPage) -> IslandGeometry {
+        let activity: Activity? = if case .activity(let id) = page { controller.model.activities[id] } else { nil }
+        return controller.layout.geometry(for: .expanded(page: page, activity: activity))
     }
 
     /// One frame with a quiet morph layer, then the pages draw their own elements and slide.
@@ -340,6 +382,9 @@ final class PageSwipeDriver: NSObject {
         drawsInline = false
         morphQuiet = false
         clearGesture()
+        // The render that noticed the foreign page change is still going, and it has to spring
+        // the shape itself. Leaving the flag set would make that render skip the shape.
+        controller.pageSwipeDrivesShape = false
         publish()
         syncHold()
     }

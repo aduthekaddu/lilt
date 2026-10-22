@@ -17,6 +17,12 @@ struct PageSwipeReading: Equatable {
     var morphQuiet = false
     /// The body is the sliding pair rather than the single page.
     var sliding = false
+    /// Content width of the one neighbour on screen. Zero when the strip is the anchor alone.
+    var neighborWidth = 0.0
+    /// Island size while the strip is moving. Zero at rest, when the page's own size is used.
+    /// Both follow the offset, so the height arrives with the page.
+    var islandWidth = 0.0
+    var islandHeight = 0.0
 }
 
 /// The open page's body, shared by a button change and the sliding pair.
@@ -51,23 +57,41 @@ struct PageSlideBody: View {
     let catalog: [ActivityID: Activity]
     let labels: [PageLabel]
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let shown = pages
         let shift = slideShift(shown)
-        HStack(spacing: 0) {
+        // A fixed viewport, not a flexible frame. The row is wider than the island; a flexible
+        // frame centres that overflow, so the seam between the pages sits in the middle and the
+        // settle, which travels one full page, slides the incoming page off the other side.
+        let viewport: CGFloat? = slide.sliding && slide.islandWidth > 1
+            ? slide.islandWidth - 2 * OpenSpacing(openSize).horizontal
+            : nil
+        HStack(alignment: .top, spacing: 0) {
             ForEach(shown, id: \.self) { item in
                 OpenPageBody(page: item, activity: activity(item))
-                    .frame(width: slide.sliding ? slide.width : nil, alignment: .top)
-                    .frame(maxWidth: slide.sliding ? nil : .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(width: slide.sliding ? columnWidth(item) : nil, alignment: .topLeading)
+                    // Ideal height, so a taller neighbour is clipped by the island instead of squeezed.
+                    .fixedSize(horizontal: false, vertical: slide.sliding)
+                    .frame(maxWidth: slide.sliding ? nil : .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .id(item)
-                    .transition(slide.sliding ? .identity : .pageSwap(motion ?? MotionSystem()))
+                    // A button cross-fades. The strip's own removal, including the frame it hands
+                    // back to the single page, does not: that page is already where it will rest.
+                    .transition(slide.sliding || slide.morphQuiet ? .identity : .pageSwap(motion ?? MotionSystem()))
             }
         }
+        // The row is wider than the island. Take its ideal width, or the proposal squeezes both
+        // pages into one column and the seam lands in the middle.
+        .fixedSize(horizontal: slide.sliding, vertical: false)
         .offset(x: shift)
+        .frame(width: viewport, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
         .animation(nil, value: slide.offset)
+        .animation(nil, value: slide.sliding)
+        .animation(nil, value: slide.islandWidth)
+        .transaction { if slide.sliding || slide.morphQuiet { $0.disablesAnimations = true } }
         .allowsHitTesting(!slide.active)
     }
 
@@ -80,14 +104,25 @@ struct PageSlideBody: View {
         return [anchor]
     }
 
-    /// The pair is laid out with the anchor's neighbour beside it. A positive offset has already
-    /// placed the previous page on the left, so the strip shifts by one width less than the offset.
+    /// Column width. The anchor keeps the width the gesture locked; the neighbour keeps its own,
+    /// so it does not reflow when the island catches up.
+    private func columnWidth(_ item: ExpandedPage) -> CGFloat {
+        if item == slide.anchor { return slide.width }
+        return slide.neighborWidth > 1 ? slide.neighborWidth : slide.width
+    }
+
+    /// The anchor's left edge tracks the offset. A previous page is wider or narrower than the
+    /// anchor, and the spring still stops one locked width away, so that side is scaled to park
+    /// the neighbour flush: equal widths stay one point per point of finger.
     private func slideShift(_ shown: [ExpandedPage]) -> CGFloat {
         guard slide.sliding else { return 0 }
-        if shown.count == 2, shown.last == slide.anchor, slide.offset > 0 {
-            return slide.offset - slide.width
+        guard shown.count == 2, let first = shown.first, shown.last == slide.anchor, slide.offset > 0 else {
+            return slide.offset
         }
-        return slide.offset
+        let neighbor = columnWidth(first)
+        let locked = max(slide.width, 1)
+        if slide.offset >= locked { return slide.offset - locked }
+        return -neighbor * (1 - slide.offset / locked)
     }
 
     private func activity(_ page: ExpandedPage) -> Activity? {

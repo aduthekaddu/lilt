@@ -79,6 +79,10 @@ final class IslandController {
     /// the island opens; the new page is nil when it closes.
     var onExpandedPage: ((ExpandedPage?, ExpandedPage?) -> Void)?
     private var expandedPage: ExpandedPage?
+    /// While a sideways swipe is moving, the driver owns the silhouette. `render` still publishes
+    /// the presentation (so the header can slide) but does not spring the shape: the content spring
+    /// the driver samples does not overshoot, and the shift spring does.
+    var pageSwipeDrivesShape = false
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -185,6 +189,20 @@ final class IslandController {
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
         if state.openHUD != openHUD { state.openHUD = openHUD }
+        // The blended shape is not the presentation's shape, so this has to win over the mismatch
+        // check below. Otherwise every finger sample would start the shift spring back to the page.
+        if pageSwipeDrivesShape, presentation.kind == .expanded {
+            if state.usesGlass, !state.glassMounted { state.glassMounted = true }
+            if presentationChanged || breathing != state.isBreathing {
+                withAnimation(state.animation(.shift)) {
+                    state.presentation = presentation
+                    state.isBreathing = breathing
+                    if presentationChanged { state.revision += 1 }
+                }
+            }
+            if state.pages != pages { state.pages = pages }
+            return
+        }
         guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
@@ -230,6 +248,46 @@ final class IslandController {
                 // A close has settled under solid black, so the glass can go without a visible change.
                 if self.state.glassMounted, self.state.presentation.kind != .expanded { self.state.glassMounted = false }
             }
+        }
+        onGeometryTarget?(target)
+    }
+
+    /// The next presentation change must not be caught by a settle that is already waiting to
+    /// put the content frame back. Called before the commit's own render.
+    func beginSwipeShape() {
+        guard !pageSwipeDrivesShape else { return }
+        pageSwipeDrivesShape = true
+        state.revision += 1
+    }
+
+    /// One sample of the silhouette. Width and height follow the finger; nothing here springs.
+    func updateSwipeShape(_ geometry: IslandGeometry) {
+        if !pageSwipeDrivesShape {
+            pageSwipeDrivesShape = true
+            state.revision += 1
+        }
+        let size = CGSize(width: geometry.width, height: geometry.height)
+        guard state.geometry != geometry || state.contentSize != size else { return }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            state.geometry = geometry
+            state.contentSize = size
+        }
+        onGeometryTarget?(geometry)
+    }
+
+    /// The slide is over. The shape is already the page now showing, so this only drops the driver
+    /// and pins that page's real size. No spring: a spring here is the pop at the end of the swipe.
+    func endSwipeShape() {
+        guard pageSwipeDrivesShape else { return }
+        pageSwipeDrivesShape = false
+        let target = layout.geometry(for: model.presentation, breathing: model.isBreathing)
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            state.geometry = target
+            state.contentSize = CGSize(width: target.width, height: target.height)
         }
         onGeometryTarget?(target)
     }
