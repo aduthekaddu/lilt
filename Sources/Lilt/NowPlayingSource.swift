@@ -89,13 +89,20 @@ final class NowPlayingSource: ActivitySource {
         let serial = timerSerial
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.session.isRunning, self.timers[deadline]?.serial == serial else { return }
-                self.timers[deadline] = nil
-                self.perform(self.session.handle(.timerFired(deadline), at: Date()))
+                guard let self, self.timers[deadline]?.serial == serial else { return }
+                self.timerFired(deadline, at: Date())
             }
         }
         timers[deadline] = (serial, work)
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
+    }
+
+    /// The timer set for `deadline` went off at `now`; the session decides what that means (it
+    /// may be early). Does nothing if no timer is set for it.
+    func timerFired(_ deadline: NowPlayingSession.Deadline, at now: Date) {
+        guard session.isRunning, let timer = timers.removeValue(forKey: deadline) else { return }
+        timer.work.cancel()
+        perform(session.handle(.timerFired(deadline), at: now))
     }
 
     // MARK: - Helper process
@@ -161,21 +168,22 @@ final class NowPlayingSource: ActivitySource {
         while let newline = buffer.firstIndex(of: 0x0A) {
             let line = buffer.subdata(in: buffer.startIndex..<newline)
             buffer.removeSubrange(buffer.startIndex...newline)
-            handle(line)
+            receive(line, at: Date())
         }
         if buffer.count > 4_000_000 { buffer.removeAll() }
     }
 
-    private func handle(_ line: Data) {
+    /// One line from the helper, received at `now`.
+    func receive(_ line: Data, at now: Date) {
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = message["type"] as? String else { return }
         switch type {
         case "empty":
-            perform(session.handle(.empty, at: Date()))
+            perform(session.handle(.empty, at: now))
         case "state":
-            if let content = content(from: message) {
+            if let content = content(from: message, at: now) {
                 reportingHelper = process?.processIdentifier
-                perform(session.handle(.state(content), at: Date()))
+                perform(session.handle(.state(content), at: now))
             }
         default:
             break
@@ -183,7 +191,7 @@ final class NowPlayingSource: ActivitySource {
     }
 
     /// Decodes a state message, storing its artwork on the way. Nil without a title.
-    private func content(from message: [String: Any]) -> NowPlayingContent? {
+    private func content(from message: [String: Any], at date: Date) -> NowPlayingContent? {
         guard let title = message["title"] as? String, !title.isEmpty else { return nil }
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
@@ -195,7 +203,7 @@ final class NowPlayingSource: ActivitySource {
             guard let value = message[key] as? Double, value.isFinite, range.contains(value) else { return nil }
             return value
         }
-        let now = Date().timeIntervalSince1970
+        let now = date.timeIntervalSince1970
         let duration = number("duration", in: 0.5...(7 * 86_400))
         let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
         let content = NowPlayingContent(
