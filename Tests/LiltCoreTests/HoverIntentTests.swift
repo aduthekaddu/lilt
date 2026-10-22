@@ -708,3 +708,69 @@ struct PageMenuTests {
         #expect(p.pending[.collapse] != nil)
     }
 }
+
+@Suite("Right-click menu")
+struct RightClickMenuTests {
+    /// The host reconciles, then sends `menuTracking(false)`. Reaching a row takes the pointer
+    /// off the island while the menu is still tracking.
+    @Test func movingOntoARowKeepsTheIslandOpen() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        p.exit()
+        #expect(p.model.isExpanded)
+        #expect(p.model.isMenuOpen)
+        #expect(p.pending[.collapse] == nil)
+        // The menu has the keyboard, so these are not a close.
+        p.send(.clickedOutside)
+        p.send(.escape)
+        #expect(p.model.isExpanded)
+        p.replaceArea(pointerInside: false)
+        p.send(.menuTracking(false))
+        #expect(p.model.isHeldAfterMenu)
+        #expect(p.model.isExpanded)
+        #expect(p.pending[.collapse] == nil)
+        p.wait(30)
+        #expect(p.model.isExpanded)
+        // Coming back and leaving is a real exit.
+        p.enter()
+        #expect(!p.model.isHeldAfterMenu)
+        p.exit()
+        #expect(p.pending[.collapse]?.delay == p.model.behavior.collapseDelay)
+        p.fire(.collapse)
+        #expect(!p.model.isExpanded)
+    }
+
+    @Test func aChoiceThatHidesStaysHiddenAfterTheMenuCloses() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.menuTracking(true))
+        p.exit()
+        p.send(.suppress(.userHidden, true))
+        #expect(!p.model.isExpanded)
+        p.replaceArea(pointerInside: false)
+        p.send(.menuTracking(false))
+        #expect(p.model.isSuppressed)
+        #expect(!p.model.isExpanded)
+        #expect(!p.model.isHeldAfterMenu)
+        #expect(p.pending[.collapse] == nil)
+    }
+
+    @Test func closingAfterTheMenuStillClosesTheIsland() {
+        for close in [IslandEvent.clickedOutside, .escape, .swipe(.up), .command(.collapse)] {
+            var p = HoverRig()
+            p.enter()
+            p.send(.clicked)
+            p.send(.menuTracking(true))
+            p.exit()
+            p.replaceArea(pointerInside: false)
+            p.send(.menuTracking(false))
+            #expect(p.model.isHeldAfterMenu, "\(close)")
+            p.send(close)
+            #expect(!p.model.isExpanded, "\(close)")
+            #expect(!p.model.isHeldAfterMenu, "\(close)")
+        }
+    }
+}

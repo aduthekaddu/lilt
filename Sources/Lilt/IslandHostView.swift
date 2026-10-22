@@ -188,10 +188,10 @@ final class IslandHostView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = contextMenu else { return }
-        let panel = window as? IslandPanel
-        panel?.passesKeys = true
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
-        panel?.passesKeys = false
+        // The rows sit outside the island. Without the same tracking the page menu and the
+        // output menu report, moving onto a row closes the island under this menu.
+        // Settings, Hide and Quit run inside the loop, before the close is reported.
+        trackMenu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
     }
 
     /// A press on the closed island from an accessibility client opens it. Child controls
@@ -283,19 +283,27 @@ final class IslandHostView: NSView {
         // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, !menu.items.isEmpty else { return }
-            let panel = window as? IslandPanel
-            panel?.passesKeys = true
-            self.controller.send(.menuTracking(true))
-            let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
-            // Where the pointer is first, then that the menu closed: the reducer keeps the island
-            // open after a menu closed away from it, and needs the pointer's real position to tell.
-            // A choice has already been sent by now (`PageMenuTarget`), so the island shows it.
-            // Keys pass only while the menu tracks.
-            self.reconcilePointer()
-            self.controller.send(.menuTracking(false))
-            panel?.passesKeys = false
+            self.trackMenu {
+                let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                withExtendedLifetime(target) { _ = menu.popUp(positioning: nil, at: location, in: self) }
+            }
         }
+    }
+
+    /// Holds the island open around a menu's nested loop. The pointer is reconciled before the
+    /// close is reported, so a menu that closed away from the island leaves it open. A choice
+    /// is sent inside `present`. Keys pass only while the menu tracks.
+    private func trackMenu(_ present: () -> Void) {
+        let panel = window as? IslandPanel
+        panel?.passesKeys = true
+        controller.send(.menuTracking(true))
+        present()
+        // Where the pointer is first, then that the menu closed: the reducer keeps the island
+        // open after a menu closed away from it, and needs the pointer's real position to tell.
+        // A choice has already been sent by now, so the island shows it.
+        reconcilePointer()
+        controller.send(.menuTracking(false))
+        panel?.passesKeys = false
     }
 
     /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
