@@ -268,7 +268,9 @@ struct CommandBoundaryTests {
         #expect(output.status == 0)
         #expect(output.standardError.isEmpty)
         let text = String(decoding: output.standardOutput, as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
-        #expect(text.contains("The command exits 0 when a running Lilt was found and the request was sent."))
+        #expect(text.contains("The command exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell."))
+        #expect(text.contains("Exit 0 does not confirm that Lilt showed the request."))
+        #expect(text.contains("lilt state still waits for an answer and fails if none comes."))
         #expect(text.contains("Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends."))
     }
 

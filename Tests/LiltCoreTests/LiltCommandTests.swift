@@ -232,13 +232,14 @@ struct LiltProcessTests {
         let ids = try #require(LiltProcesses.allIDs())
         #expect(ids.contains(pid))
         #expect(LiltProcesses.lookup(matching: pid) == .known([]))
-        #expect(LiltProcesses.lookup(matching: 1) == .known([]))
+        // pid 1's path can be unreadable. That answer is "cannot tell", not an empty find.
+        let launchd = LiltProcesses.lookup(matching: 1)
+        #expect(launchd == .known([]) || launchd == .unknown)
         #expect(LiltProcesses.lookup(matching: 2147483646) == .known([]))
-        guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
-            Issue.record("listing processes on this machine could not tell")
-            return
+        // An unreadable process, and no confirmed Lilt, is also "cannot tell".
+        if case .known(let running) = LiltProcesses.lookup(matching: nil) {
+            #expect(!running.contains(pid))
         }
-        #expect(!running.contains(pid))
         #expect(LiltAudience.resolve(target: pid, lookup: LiltProcesses.lookup(matching: pid)) == .absent(pid: pid))
     }
 
@@ -279,6 +280,33 @@ struct LiltProcessTests {
         }
         #expect(ignored == .unknown)
         #expect(asked.isEmpty)
+    }
+
+    @Test func aNamedPidDoesNotListProcesses() {
+        let lilt = "/Applications/Lilt.app/Contents/MacOS/Lilt"
+        var listed = false
+        let found = LiltProcesses.lookup(matching: 4, list: {
+            listed = true
+            return .ids([1, 4, 9])
+        }, executable: { $0 == 4 ? .path(lilt) : .gone })
+        #expect(found == .known([4]))
+        #expect(!listed)
+
+        listed = false
+        let hidden = LiltProcesses.lookup(matching: 5, list: {
+            listed = true
+            return .ids([5])
+        }, executable: { _ in .unread })
+        #expect(hidden == .unknown)
+        #expect(!listed)
+
+        listed = false
+        let broadcast = LiltProcesses.lookup(matching: nil, list: {
+            listed = true
+            return .ids([4])
+        }, executable: { $0 == 4 ? .path(lilt) : .gone })
+        #expect(broadcast == .known([4]))
+        #expect(listed)
     }
 
     /// Copies a harmless executable to a temporary name `Lilt`, runs it, and stops it.

@@ -20,7 +20,8 @@ Global option, anywhere in the arguments:
                  instances ignore it. Without it, LILT_PID is used if set; otherwise
                  every running Lilt is addressed.
 
-The command exits 0 when a running Lilt was found and the request was sent.
+The command exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell. Exit 0 does not confirm that Lilt showed the request.
+lilt state still waits for an answer and fails if none comes.
 Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
 
 Examples:

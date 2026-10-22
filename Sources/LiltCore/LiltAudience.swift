@@ -89,10 +89,19 @@ public enum LiltProcesses {
     }
 
     /// The Lilts a command can reach, or `.unknown` when the lookup could not tell.
-    /// With a named pid, that process alone when it is a Lilt. With no name, every running Lilt
+    /// With a named pid, only that process is read. With no name, every running Lilt
     /// whose path could be read. An empty `.known` set means the lookup worked and found none.
     public static func lookup(matching target: Int32?) -> LiltLookup {
-        lookup(target: target, list: listedProcesses(), executable: readExecutable)
+        lookup(matching: target, list: { listedProcesses() }, executable: readExecutable)
+    }
+
+    /// `list` runs only when no pid was named. A named pid is one path read.
+    static func lookup(matching target: Int32?, list: () -> ListedProcesses, executable: (Int32) -> ExecutableRead) -> LiltLookup {
+        if let target {
+            // A named pid never needs the process list, so `list` is not called.
+            return lookup(target: target, list: .unavailable, executable: executable)
+        }
+        return lookup(target: nil, list: list(), executable: executable)
     }
 
     /// The decision behind `lookup(matching:)`. `list` and `executable` are the kernel results,
