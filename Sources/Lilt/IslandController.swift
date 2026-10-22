@@ -8,6 +8,11 @@ import SwiftUI
 /// its final size and revealed by the animated clip instead of being re-laid out every frame.
 @MainActor @Observable
 final class IslandViewState {
+    /// Current Swift 6 compilers use a declared `_$observationRegistrar` instead of generating
+    /// one. That is observed macro behaviour, not a documented extension point. This object and
+    /// `ArtworkProvider` are the two that declare `StoreThenNotifyRegistrar`, so a view rendered
+    /// during a notification reads the value just stored.
+    @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     var presentation: Presentation = .dormant
     var geometry: IslandGeometry
     var contentSize: CGSize
