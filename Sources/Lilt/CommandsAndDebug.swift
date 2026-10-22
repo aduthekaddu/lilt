@@ -64,6 +64,8 @@ final class DebugInterface: NSObject {
     var mediaHelper: (() -> pid_t?)?
     /// The HUD replacement's status and, while its tap runs, who owns each control.
     var hudReplacement: (() -> (status: String, owners: [KeyControl: KeyOwner]?))?
+    /// The audio output listener, the last route it read, and the last menu write.
+    var audioOutput: (() -> [String: Any])?
     private let launched = Date()
 
     init(controller: IslandController, window: IslandWindow) {
@@ -184,6 +186,9 @@ final class DebugInterface: NSObject {
         if case .nowPlaying(let playing) = model.activities[NowPlayingSource.activityID]?.content {
             json["nowPlaying"] = ["title": playing.title, "isPlaying": playing.isPlaying,
                                   "reportedByHelper": mediaHelper?().map { Int($0) as Any } ?? NSNull()]
+        }
+        if let audioOutput = audioOutput?() {
+            json["audioOutput"] = audioOutput
         }
         if let replacement = hudReplacement?() {
             json["hudReplacement"] = replacement.status

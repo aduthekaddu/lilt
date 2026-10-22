@@ -805,26 +805,75 @@ final class DriveSource: ActivitySource, ActionHandling {
     }
 }
 
+/// Counts listener entries from the HAL thread. The island state reads it on the main thread.
+private final class AudioOutputProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: Int] = [:]
+
+    func enter(_ name: String) {
+        lock.lock()
+        entries[name, default: 0] += 1
+        lock.unlock()
+    }
+
+    func counts() -> [String: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+}
+
+/// The object the HAL callback carries. The source owns it for as long as the listener is registered.
+private final class OutputWatch: @unchecked Sendable {
+    nonisolated(unsafe) weak var source: AudioOutputSource?
+    let probe = AudioOutputProbe()
+}
+
+/// Called on the HAL's thread. Counts the entry, then hops to the main thread. It does not touch Core Audio.
+private func outputDeviceChanged(_ objectID: AudioObjectID, _ count: UInt32,
+                                 _ addresses: UnsafePointer<AudioObjectPropertyAddress>,
+                                 _ context: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let context else { return noErr }
+    let watch = Unmanaged<OutputWatch>.fromOpaque(context).takeUnretainedValue()
+    watch.probe.enter("defaultDeviceProc")
+    DispatchQueue.main.async { MainActor.assumeIsolated { watch.source?.publish(allowRetry: true) } }
+    return noErr
+}
+
 /// Peeks when the default output route changes: AirPods connecting, a display taking over,
 /// a choice in Control Center, headphones on the built-in jack. Listeners call back on change only.
 @MainActor
 final class AudioOutputSource: ActivitySource {
     private var host: ActivityHost?
-    private let queue = DispatchQueue(label: "dev.lilt.audio-output")
-    private var listener: AudioObjectPropertyListenerBlock?
-    /// Name and data-source listener on the current output device. The same device id can rename
-    /// itself, from speakers to headphones, without a new default device.
-    private var deviceListener: AudioObjectPropertyListenerBlock?
+    private var watch: OutputWatch?
+    private var context: UnsafeMutableRawPointer?
+    /// Block listener for the default device. The C callback is registered beside it.
+    private var defaultListener: AudioObjectPropertyListenerBlock?
+    private var dataSourceListener: AudioObjectPropertyListenerBlock?
+    private var nameListener: AudioObjectPropertyListenerBlock?
     private var watchedDevice: AudioObjectID?
     /// The last route we observed. Nil until the first reading, which is the launch route and does not peek.
     private var route: AudioRoute?
-    /// A device the output menu just wrote. The matching notification does not peek. Cleared when
-    /// that device is observed, when a different route arrives, or on the next turn if the write never landed.
-    private var pendingChoice: AudioObjectID?
+    /// A device the output menu just wrote. Kept until that device is observed, the write fails, or the hold expires.
+    private var hold = OutputChoiceHold()
     private var retryQueued = false
+    private var retryDeadline: Date?
     private let peekDuration: TimeInterval
     /// False once stopped, so a change already queued on the main thread does not peek.
+    /// The menu write does not look at this. Turning the peek off must not disable the picker.
     private var isRunning = false
+    private var listenerStatus: [String: OSStatus] = [:]
+    private var lastReadID: AudioObjectID?
+    private var lastReadName: String?
+    private var lastReadStatus: OSStatus?
+    private var lastReadAt: Date?
+    private var lastDecision: String?
+    private var menuChosen: AudioObjectID?
+    private var menuWriteStatus: OSStatus?
+    private var menuReadBack: AudioObjectID?
+    private var menuReadBackStatus: OSStatus?
+    /// Menus that closed with no device id recorded. The click never reached `select`.
+    private var menuClosedUnchosen = 0
 
     init(peekDuration: TimeInterval) {
         self.peekDuration = peekDuration
@@ -833,59 +882,151 @@ final class AudioOutputSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         guard !isRunning else { return }
+        // Before the listeners. A listener added first would pin notifications to the main run loop.
         AudioDevices.useHardwareNotificationThread()
+        isRunning = true
+        let watch = self.watch ?? OutputWatch()
+        watch.source = self
+        self.watch = watch
         // Seed before listening, so the device already current at launch does not peek.
         rememberCurrentDevice()
-        isRunning = true
+        lastDecision = route == nil ? "noDevice" : AudioOutputChange.Skip.launch.rawValue
+        let probe = watch.probe
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            probe.enter("defaultDevice")
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(allowRetry: true) } }
         }
-        self.listener = listener
-        var address = AudioDevices.defaultOutputAddress
-        guard AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener) == noErr else {
-            isRunning = false
-            self.listener = nil
-            unwatch()
-            route = nil
-            return
-        }
+        defaultListener = listener
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var blockAddress = AudioDevices.defaultOutputAddress
+        // nil queue: the HAL invokes the block on its notification thread. A private queue is a second hop.
+        listenerStatus["defaultDevice"] = AudioObjectAddPropertyListenerBlock(system, &blockAddress, nil, listener)
+        var procAddress = AudioDevices.defaultOutputAddress
+        let context = Unmanaged.passUnretained(watch).toOpaque()
+        self.context = context
+        listenerStatus["defaultDeviceProc"] = AudioObjectAddPropertyListener(system, &procAddress, outputDeviceChanged, context)
     }
 
     func stop() {
         isRunning = false
-        pendingChoice = nil
+        hold.fail()
         retryQueued = false
-        if let listener {
-            var address = AudioDevices.defaultOutputAddress
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
-        }
-        listener = nil
+        retryDeadline = nil
+        removeDefaultListeners()
         unwatch()
         route = nil
         host?.end(AudioOutputChange.activityID)
     }
 
-    /// The picker in the open island. The menu already shows the choice, so the resulting change does not peek.
+    /// The output menu's choice. The write runs even when the peek is turned off.
+    /// The hold is armed before the write: an in-process change can call the listener before `set` returns.
     func select(_ id: AudioObjectID) {
-        guard isRunning, id != 0 else { return }
-        pendingChoice = id
-        guard AudioDevices.setDefaultOutput(id) else {
-            pendingChoice = nil
+        menuChosen = id
+        guard id != 0 else {
+            menuWriteStatus = kAudioHardwareBadDeviceError
+            let reading = AudioDevices.readDefaultOutput()
+            menuReadBack = reading.id
+            menuReadBackStatus = reading.status
+            note(reading)
             return
         }
-        publish(allowRetry: false)
-        let chosen = id
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                // The write never became the default. A later switch to this device should still peek.
-                guard let self, self.pendingChoice == chosen, AudioDevices.defaultOutput() != chosen else { return }
-                self.pendingChoice = nil
-            }
+        let serial = isRunning ? hold.arm(deviceID: UInt32(id), now: Date()) : nil
+        let status = AudioDevices.setDefaultOutput(id)
+        let reading = AudioDevices.readDefaultOutput()
+        menuWriteStatus = status
+        menuReadBack = reading.id
+        menuReadBackStatus = reading.status
+        note(reading)
+        guard isRunning else { return }
+        if status != noErr {
+            hold.fail()
+            return
+        }
+        publish(allowRetry: true)
+        if let serial { armExpiry(serial) }
+    }
+
+    /// The menu closed and no item recorded a device id, so `select` was not called.
+    func noteDismissedMenu() {
+        menuClosedUnchosen += 1
+    }
+
+    /// What `lilt state` reports under `audioOutput`.
+    func debugJSON() -> [String: Any] {
+        let counts = watch?.probe.counts() ?? [:]
+        func listener(_ key: String) -> [String: Any] {
+            [
+                "status": jsonStatus(listenerStatus[key]),
+                "entries": counts[key, default: 0],
+            ]
+        }
+        return [
+            "running": isRunning,
+            "runLoopStatus": jsonStatus(AudioDevices.notificationThreadStatus),
+            "runLoopNull": AudioDevices.notificationThreadIsNull,
+            "listeners": [
+                "defaultDevice": listener("defaultDevice"),
+                "defaultDeviceProc": listener("defaultDeviceProc"),
+                "dataSource": listener("dataSource"),
+                "name": listener("name"),
+            ],
+            "lastRead": [
+                "id": jsonID(lastReadID),
+                "name": lastReadName.map { $0 as Any } ?? NSNull(),
+                "status": jsonStatus(lastReadStatus),
+                "at": lastReadAt.map { Self.stamp.string(from: $0) as Any } ?? NSNull(),
+            ],
+            "lastDecision": lastDecision.map { $0 as Any } ?? NSNull(),
+            "menu": [
+                "chosenID": jsonID(menuChosen),
+                "writeStatus": jsonStatus(menuWriteStatus),
+                "readBackID": jsonID(menuReadBack),
+                "readBackStatus": jsonStatus(menuReadBackStatus),
+                "closedUnchosen": menuClosedUnchosen,
+            ],
+        ]
+    }
+
+    private func jsonStatus(_ status: OSStatus?) -> Any {
+        status.map { Int($0) as Any } ?? NSNull()
+    }
+
+    private func jsonID(_ id: AudioObjectID?) -> Any {
+        id.map { Int($0) as Any } ?? NSNull()
+    }
+
+    private static let stamp: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private func armExpiry(_ serial: Int) {
+        let deadline = hold.deadline ?? Date().addingTimeInterval(OutputChoiceHold.timeout)
+        // The timer is the deadline. Pass a time at or after it, so a clock step cannot leave the hold up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + OutputChoiceHold.timeout) { [weak self] in
+            MainActor.assumeIsolated { self?.hold.expire(serial: serial, now: max(Date(), deadline)) }
         }
     }
 
+    private func removeDefaultListeners() {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        if let defaultListener {
+            var address = AudioDevices.defaultOutputAddress
+            AudioObjectRemovePropertyListenerBlock(system, &address, nil, defaultListener)
+        }
+        defaultListener = nil
+        if let context {
+            var address = AudioDevices.defaultOutputAddress
+            AudioObjectRemovePropertyListener(system, &address, outputDeviceChanged, context)
+        }
+        context = nil
+    }
+
     private func rememberCurrentDevice() {
-        guard let id = AudioDevices.defaultOutput(), let device = AudioDevices.device(id) else {
+        let reading = AudioDevices.readDefaultOutput()
+        note(reading)
+        guard let id = reading.id, let device = AudioDevices.device(id) else {
             route = nil
             rewatch(nil)
             return
@@ -894,42 +1035,61 @@ final class AudioOutputSource: ActivitySource {
         rewatch(id)
     }
 
+    private func note(_ reading: AudioDevices.Reading) {
+        lastReadStatus = reading.status
+        lastReadAt = Date()
+        lastReadID = reading.id
+        lastReadName = reading.id.flatMap { AudioDevices.name(of: $0) }
+    }
+
     /// Read the default output and peek when `AudioOutputChange.decision` says to.
-    /// One change can be reported before the new device is readable, so a miss may look once more.
-    private func publish(allowRetry: Bool) {
-        guard isRunning else { return }
-        guard let id = AudioDevices.defaultOutput(), let device = AudioDevices.device(id) else {
+    /// A notification can arrive before the new device is readable, so a miss looks again for a short while.
+    /// File-visible so the HAL's C callback, which cannot be a method, can hop in here.
+    fileprivate func publish(allowRetry: Bool) {
+        guard isRunning else {
+            lastDecision = "stopped"
+            return
+        }
+        let reading = AudioDevices.readDefaultOutput()
+        note(reading)
+        guard let id = reading.id, let device = AudioDevices.device(id) else {
+            lastDecision = "noDevice"
             if allowRetry { scheduleRetry() }
             return
         }
+        let now = Date()
+        let ownChoice = hold.suppresses(UInt32(id), now: now)
         let current = device.route
-        let ownChoice = pendingChoice == id
-        if ownChoice || (pendingChoice != nil && route != current) {
-            pendingChoice = nil
-        }
         let previous = route
         route = current
         rewatch(id)
-        if let content = AudioOutputChange.decision(previous: previous, current: current, fromPicker: ownChoice) {
-            let now = Date()
+        switch AudioOutputChange.decision(previous: previous, current: current, fromPicker: ownChoice) {
+        case .peek(let content):
+            lastDecision = "peek"
+            retryDeadline = nil
             // Like battery moments, it leaves just before its peek would end.
             host?.upsert(Activity(id: AudioOutputChange.activityID, source: "audio", priority: .ambient,
                                   content: .generic(content),
                                   startedAt: now, expiresAt: now.addingTimeInterval(max(1, peekDuration - 0.05))), alert: true)
-            return
+        case .skip(let reason):
+            lastDecision = reason.rawValue
+            // A notification that still reads as the route we already have may have arrived early.
+            if allowRetry, !ownChoice, previous == current { scheduleRetry() }
+            else { retryDeadline = nil }
         }
-        // A notification that still reads as the route we already have may have arrived early.
-        if allowRetry, !ownChoice, previous == current { scheduleRetry() }
     }
 
+    /// Looks again for a bounded interval after a notification whose read was missing or unchanged.
     private func scheduleRetry() {
-        guard !retryQueued else { return }
+        let now = Date()
+        if retryDeadline == nil { retryDeadline = now.addingTimeInterval(1.2) }
+        guard let retryDeadline, now < retryDeadline, !retryQueued else { return }
         retryQueued = true
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.retryQueued = false
-                self.publish(allowRetry: false)
+                self.publish(allowRetry: true)
             }
         }
     }
@@ -938,26 +1098,39 @@ final class AudioOutputSource: ActivitySource {
         if watchedDevice == id { return }
         unwatch()
         guard let id, id != 0 else { return }
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(allowRetry: true) } }
-        }
-        deviceListener = block
+        let probe = watch?.probe ?? AudioOutputProbe()
+        let dataSourceBlock = listenerBlock(probe, "dataSource")
+        let nameBlock = listenerBlock(probe, "name")
+        dataSourceListener = dataSourceBlock
+        nameListener = nameBlock
         var dataSource = Self.dataSourceAddress
         var name = Self.nameAddress
-        AudioObjectAddPropertyListenerBlock(id, &dataSource, queue, block)
-        AudioObjectAddPropertyListenerBlock(id, &name, queue, block)
+        listenerStatus["dataSource"] = AudioObjectAddPropertyListenerBlock(id, &dataSource, nil, dataSourceBlock)
+        listenerStatus["name"] = AudioObjectAddPropertyListenerBlock(id, &name, nil, nameBlock)
         watchedDevice = id
     }
 
+    private func listenerBlock(_ probe: AudioOutputProbe, _ key: String) -> AudioObjectPropertyListenerBlock {
+        { [weak self] _, _ in
+            probe.enter(key)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(allowRetry: true) } }
+        }
+    }
+
     private func unwatch() {
-        if let watchedDevice, let deviceListener {
-            var dataSource = Self.dataSourceAddress
-            var name = Self.nameAddress
-            AudioObjectRemovePropertyListenerBlock(watchedDevice, &dataSource, queue, deviceListener)
-            AudioObjectRemovePropertyListenerBlock(watchedDevice, &name, queue, deviceListener)
+        if let watchedDevice {
+            if let dataSourceListener {
+                var dataSource = Self.dataSourceAddress
+                AudioObjectRemovePropertyListenerBlock(watchedDevice, &dataSource, nil, dataSourceListener)
+            }
+            if let nameListener {
+                var name = Self.nameAddress
+                AudioObjectRemovePropertyListenerBlock(watchedDevice, &name, nil, nameListener)
+            }
         }
         watchedDevice = nil
-        deviceListener = nil
+        dataSourceListener = nil
+        nameListener = nil
     }
 
     private static var dataSourceAddress: AudioObjectPropertyAddress {

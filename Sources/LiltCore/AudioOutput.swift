@@ -24,13 +24,16 @@ public enum AudioTransport: Equatable, Sendable {
     }
 }
 
-/// The default output as Lilt compares it: the name Core Audio reports, and how the device connects.
-/// Two readings with the same name and transport are the same route, even when the device id changed.
+/// The default output as Lilt compares it: the device id, the name Core Audio reports, and how it connects.
+/// The id is part of the route, so two devices that share a name and a transport are still a change.
+/// A jack that keeps one device id and only renames it, from speakers to headphones, is a change too.
 public struct AudioRoute: Equatable, Sendable {
+    public var id: UInt32
     public var name: String
     public var transport: AudioTransport
 
-    public init(name: String, transport: AudioTransport) {
+    public init(id: UInt32, name: String, transport: AudioTransport) {
+        self.id = id
         self.name = name
         self.transport = transport
     }
@@ -40,16 +43,40 @@ public struct AudioRoute: Equatable, Sendable {
 public enum AudioOutputChange {
     public static let activityID: ActivityID = "audio.output"
 
-    /// The peek for a change from `previous` to `current`, if this change should show.
+    /// Why a reading does not peek.
+    public enum Skip: String, Equatable, Sendable {
+        case launch, sameRoute, fromPicker, emptyName
+    }
+
+    /// A peek, or the reason to stay quiet.
+    public enum Decision: Equatable, Sendable {
+        case peek(GenericContent)
+        case skip(Skip)
+
+        public var peek: GenericContent? {
+            if case .peek(let content) = self { return content }
+            return nil
+        }
+
+        public var skip: Skip? {
+            if case .skip(let reason) = self { return reason }
+            return nil
+        }
+    }
+
+    /// The peek for a change from `previous` to `current`, or why there is none.
     ///
     /// Nothing is shown for the route already in use when listening starts (`previous` is nil),
-    /// for a repeat of the same route, or for a choice made in Lilt's own output menu
-    /// (`fromPicker`), which is already on screen. Every other change is shown, including a
-    /// virtual device and the return to the built-in speakers. A jack that keeps one device and
-    /// only changes its name, from speakers to headphones, is a new route.
-    public static func decision(previous: AudioRoute?, current: AudioRoute, fromPicker: Bool) -> GenericContent? {
-        guard let previous, !fromPicker, previous != current, !current.name.isEmpty else { return nil }
-        return content(deviceName: current.name, transport: current.transport)
+    /// for a repeat of the same route, for an empty name, or for a choice made in Lilt's own
+    /// output menu (`fromPicker`), which is already on screen. Every other change is shown,
+    /// including a virtual device, the return to the built-in speakers, and a second device
+    /// that happens to have the same name and transport.
+    public static func decision(previous: AudioRoute?, current: AudioRoute, fromPicker: Bool) -> Decision {
+        guard let previous else { return .skip(.launch) }
+        if fromPicker { return .skip(.fromPicker) }
+        if current.name.isEmpty { return .skip(.emptyName) }
+        if previous == current { return .skip(.sameRoute) }
+        return .peek(content(deviceName: current.name, transport: current.transport))
     }
 
     /// A symbol for the device: AirPods by model, headphones, a display, AirPlay, or a speaker.
@@ -74,5 +101,55 @@ public enum AudioOutputChange {
 
     public static func content(deviceName: String, transport: AudioTransport) -> GenericContent {
         GenericContent(title: "Playing through \(deviceName)", symbol: symbol(transport: transport, name: deviceName))
+    }
+}
+
+/// Remembers a device the output menu just wrote, so the notification from that write does not peek.
+/// The hold lasts until that device is observed, the write fails, or `timeout` elapses.
+/// A different device observed while the hold is open is not treated as the menu's choice.
+public struct OutputChoiceHold: Sendable {
+    public static let timeout: TimeInterval = 2
+
+    public private(set) var deviceID: UInt32?
+    public private(set) var deadline: Date?
+    private var serial = 0
+
+    public init() {}
+
+    public var isHolding: Bool { deviceID != nil }
+
+    /// Begin waiting. Returns the serial an expiry callback must pass back.
+    @discardableResult
+    public mutating func arm(deviceID: UInt32, now: Date) -> Int {
+        serial += 1
+        self.deviceID = deviceID
+        deadline = now.addingTimeInterval(Self.timeout)
+        return serial
+    }
+
+    public mutating func fail() {
+        deviceID = nil
+        deadline = nil
+    }
+
+    /// True when `id` is the device this hold is waiting for and the deadline has not passed.
+    /// A match clears the hold. Any other id leaves it in place. At the deadline the hold clears
+    /// and the reading is not suppressed, so a later switch to the same device can peek.
+    public mutating func suppresses(_ id: UInt32, now: Date) -> Bool {
+        guard deviceID != nil else { return false }
+        if let deadline, now >= deadline {
+            fail()
+            return false
+        }
+        guard id == deviceID else { return false }
+        fail()
+        return true
+    }
+
+    /// Drops the hold if this is still the arm from `serial` and the deadline has passed.
+    /// An expiry from an older arm does nothing.
+    public mutating func expire(serial armed: Int, now: Date) {
+        guard serial == armed, deviceID != nil else { return }
+        if let deadline, now >= deadline { fail() }
     }
 }

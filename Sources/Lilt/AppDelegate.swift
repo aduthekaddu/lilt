@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return (status: "off", owners: nil) }
                 return (status: self.hudReplacement.status.rawValue, owners: self.hudReplacement.tap.keyOwners())
             }
+            debug.audioOutput = { [weak self] in self?.audioOutput.debugJSON() ?? [:] }
             controller.onEvent = { [weak debug] event in debug?.record(event) }
             self.debug = debug
             debug.writeState()
@@ -257,19 +258,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// after the menu closes, so the write is not inside menu tracking.
     private func showOutputMenu() {
         let current = AudioDevices.defaultOutput()
-        let target = OutputMenuTarget()
-        let menu = NSMenu()
+        let menu = OutputDeviceMenu()
         for device in AudioDevices.outputs() {
-            let item = NSMenuItem(title: device.name, action: #selector(OutputMenuTarget.choose(_:)), keyEquivalent: "")
-            item.target = target
+            let item = NSMenuItem(title: device.name, action: #selector(OutputDeviceMenu.choose(_:)), keyEquivalent: "")
+            item.target = menu
             item.tag = Int(device.id)
+            item.representedObject = NSNumber(value: device.id)
+            item.isEnabled = true
             item.image = NSImage(systemSymbolName: AudioOutputChange.symbol(transport: device.transport, name: device.name),
                                  accessibilityDescription: nil)
             item.state = device.id == current ? .on : .off
             menu.addItem(item)
         }
-        window.host.popUp(menu, keeping: target) { [weak self] in
-            guard let chosen = target.chosen, chosen != AudioDevices.defaultOutput() else { return }
+        window.host.popUp(menu, keeping: menu) { [weak self] picked in
+            guard let chosen = menu.choice(itemWasChosen: picked) else {
+                self?.audioOutput.noteDismissedMenu()
+                return
+            }
             self?.audioOutput.select(chosen)
         }
     }
@@ -379,14 +384,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Receives the output menu's choice; menu items need an Objective-C target.
-/// The choice is applied after the menu closes, not from this action.
-private final class OutputMenuTarget: NSObject {
+/// The output menu. The island panel does not activate the app, and `sendAction` can then drop
+/// the item's action, so the choice is also recorded here, where tracking calls in directly.
+private final class OutputDeviceMenu: NSMenu, NSMenuDelegate {
     private(set) var chosen: AudioObjectID?
+    private var highlighted: NSMenuItem?
+
+    override init(title: String) {
+        super.init(title: title)
+        autoenablesItems = false
+        delegate = self
+    }
+
+    required init(coder: NSCoder) {
+        super.init(coder: coder)
+        autoenablesItems = false
+        delegate = self
+    }
+
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        if let item { highlighted = item }
+    }
+
+    override func performActionForItem(at index: Int) {
+        if let item = item(at: index) { remember(item) }
+        super.performActionForItem(at: index)
+    }
 
     @objc func choose(_ sender: NSMenuItem) {
-        let tag = sender.tag
-        guard tag > 0 else { return }
-        chosen = AudioObjectID(tag)
+        remember(sender)
+    }
+
+    /// The item tracking selected, or the item left highlighted when the menu reports a selection.
+    func choice(itemWasChosen: Bool) -> AudioObjectID? {
+        if let chosen { return chosen }
+        guard itemWasChosen, let highlighted else { return nil }
+        remember(highlighted)
+        return chosen
+    }
+
+    private func remember(_ item: NSMenuItem) {
+        if let number = item.representedObject as? NSNumber {
+            let id = AudioObjectID(number.uint32Value)
+            if id != 0 {
+                chosen = id
+                return
+            }
+        }
+        guard item.tag > 0 else { return }
+        chosen = AudioObjectID(item.tag)
     }
 }

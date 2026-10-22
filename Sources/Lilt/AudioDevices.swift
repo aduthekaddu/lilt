@@ -9,27 +9,43 @@ enum AudioDevices {
         let name: String
         let transport: AudioTransport
 
-        var route: AudioRoute { AudioRoute(name: name, transport: transport) }
+        var route: AudioRoute { AudioRoute(id: UInt32(id), name: name, transport: transport) }
     }
 
-    /// Set once the HAL has been asked to notify on its own thread. A failed request can be tried again.
-    private static var notificationThreadRequested = false
+    /// The OSStatus from asking the HAL to notify on its own thread, once that request has been made.
+    private(set) static var notificationThreadStatus: OSStatus?
+    /// True when a read of the run-loop property after that request came back NULL.
+    private(set) static var notificationThreadIsNull = false
 
-    /// Ask Core Audio to deliver notifications on its own thread.
+    /// Ask Core Audio to deliver notifications on its own thread, before any listener is added.
     ///
-    /// Left alone, the HAL posts them to the main run loop in a mode AppKit never runs, so a
-    /// default-output change from another process never reaches a listener. Call this before
-    /// adding any listener on the system object. The property is per process. It does not change
-    /// the default device, the volume, or the device list.
-    static func useHardwareNotificationThread() {
-        guard !notificationThreadRequested else { return }
+    /// From 10.6 the HAL otherwise posts them on the main run loop in `com.apple.audio.CoreAudio`,
+    /// a mode AppKit does not run. NULL puts them on the HAL's thread. The property is per process
+    /// and is set only once, so a later listener cannot move it. It does not change the default
+    /// device, the volume, or the device list. The value is a `CFRunLoopRef`.
+    @discardableResult
+    static func useHardwareNotificationThread() -> OSStatus {
+        // A confirmed NULL read means the HAL is already on its own thread. A failed set is tried
+        // again the next time, and the status kept here is the last set.
+        if notificationThreadIsNull, let notificationThreadStatus { return notificationThreadStatus }
+        let system = AudioObjectID(kAudioObjectSystemObject)
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyRunLoop,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var runLoop: Unmanaged<CFRunLoop>?
-        let status = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+        let status = AudioObjectSetPropertyData(system, &address, 0, nil,
                                                 UInt32(MemoryLayout<Unmanaged<CFRunLoop>?>.size), &runLoop)
-        if status == noErr { notificationThreadRequested = true }
+        notificationThreadStatus = status
+        var size = UInt32(MemoryLayout<Unmanaged<CFRunLoop>?>.size)
+        var read: Unmanaged<CFRunLoop>?
+        let got = AudioObjectGetPropertyData(system, &address, 0, nil, &size, &read)
+        if let loop = read?.takeRetainedValue() {
+            notificationThreadIsNull = false
+            _ = loop
+        } else {
+            notificationThreadIsNull = got == noErr
+        }
+        return status
     }
 
     static var defaultOutputAddress: AudioObjectPropertyAddress {
@@ -37,21 +53,35 @@ enum AudioDevices {
                                    mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
-    static func defaultOutput() -> AudioObjectID? {
-        var address = defaultOutputAddress
-        var id = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
-              id != kAudioObjectUnknown else { return nil }
-        return id
+    struct Reading {
+        var status: OSStatus
+        var id: AudioObjectID?
     }
 
-    @discardableResult
-    static func setDefaultOutput(_ id: AudioObjectID) -> Bool {
+    static func defaultOutput() -> AudioObjectID? {
+        readDefaultOutput().id
+    }
+
+    /// The default output device and the OSStatus of the read. `id` is nil when the read fails
+    /// or the HAL reports an unknown device.
+    static func readDefaultOutput() -> Reading {
         var address = defaultOutputAddress
-        var value = id
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        guard status == noErr, id != kAudioObjectUnknown else { return Reading(status: status, id: nil) }
+        return Reading(status: status, id: id)
+    }
+
+    /// Makes `id` the default output. The address, scope, element and size match a direct
+    /// `AudioObjectSetPropertyData` of `kAudioHardwarePropertyDefaultOutputDevice`.
+    /// A device that reports it cannot be the default is still written: the HAL accepts some of
+    /// those, and the returned status says whether this one was.
+    static func setDefaultOutput(_ id: AudioObjectID) -> OSStatus {
+        var address = defaultOutputAddress
+        var value = AudioDeviceID(id)
         return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
-                                          UInt32(MemoryLayout<AudioObjectID>.size), &value) == noErr
+                                          UInt32(MemoryLayout<AudioDeviceID>.size), &value)
     }
 
     /// Devices that can play sound and are not hidden, in the order Core Audio lists them.

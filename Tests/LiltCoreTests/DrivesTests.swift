@@ -134,79 +134,171 @@ struct AudioOutputTests {
     }
 
     @Test func theRouteAlreadyCurrentAtLaunchDoesNotPeek() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        #expect(AudioOutputChange.decision(previous: nil, current: speakers, fromPicker: false) == nil)
-        #expect(AudioOutputChange.decision(previous: nil, current: speakers, fromPicker: true) == nil)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        #expect(AudioOutputChange.decision(previous: nil, current: speakers, fromPicker: false).skip == .launch)
+        #expect(AudioOutputChange.decision(previous: nil, current: speakers, fromPicker: true).skip == .launch)
     }
 
     @Test func aRepeatedRouteDoesNotPeek() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        #expect(AudioOutputChange.decision(previous: speakers, current: speakers, fromPicker: false) == nil)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        #expect(AudioOutputChange.decision(previous: speakers, current: speakers, fromPicker: false).skip == .sameRoute)
     }
 
     @Test func aChoiceInTheOutputMenuDoesNotPeek() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        let airPods = AudioRoute(name: "AirPods Pro", transport: .bluetooth)
-        #expect(AudioOutputChange.decision(previous: speakers, current: airPods, fromPicker: true) == nil)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        let airPods = route(90, "AirPods Pro", .bluetooth)
+        #expect(AudioOutputChange.decision(previous: speakers, current: airPods, fromPicker: true).skip == .fromPicker)
     }
 
     @Test func aVirtualDevicePeeksAndSoDoesTheReturnToBuiltInSpeakers() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        let teams = AudioRoute(name: "Microsoft Teams Audio", transport: .virtual)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        let teams = route(57, "Microsoft Teams Audio", .virtual)
         let toTeams = AudioOutputChange.decision(previous: speakers, current: teams, fromPicker: false)
-        #expect(toTeams?.title == "Playing through Microsoft Teams Audio")
-        #expect(toTeams?.symbol == "hifispeaker.fill")
+        #expect(toTeams.peek?.title == "Playing through Microsoft Teams Audio")
+        #expect(toTeams.peek?.symbol == "hifispeaker.fill")
         let back = AudioOutputChange.decision(previous: teams, current: speakers, fromPicker: false)
-        #expect(back?.title == "Playing through MacBook Air Speakers")
-        #expect(back?.symbol == "speaker.wave.2.fill")
+        #expect(back.peek?.title == "Playing through MacBook Air Speakers")
+        #expect(back.peek?.symbol == "speaker.wave.2.fill")
     }
 
     @Test func renamingTheBuiltInOutputPeeks() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        let headphones = AudioRoute(name: "External Headphones", transport: .builtIn)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        let headphones = route(81, "External Headphones", .builtIn)
         let peek = AudioOutputChange.decision(previous: speakers, current: headphones, fromPicker: false)
-        #expect(peek?.title == "Playing through External Headphones")
-        #expect(peek?.symbol == "headphones")
+        #expect(peek.peek?.title == "Playing through External Headphones")
+        #expect(peek.peek?.symbol == "headphones")
     }
 
     @Test func aNewTransportPeeksWhenTheNameMatches() {
-        let builtIn = AudioRoute(name: "Speakers", transport: .builtIn)
-        let usb = AudioRoute(name: "Speakers", transport: .usb)
-        #expect(AudioOutputChange.decision(previous: builtIn, current: usb, fromPicker: false)?.symbol == "hifispeaker.fill")
+        let builtIn = route(81, "Speakers", .builtIn)
+        let usb = route(81, "Speakers", .usb)
+        #expect(AudioOutputChange.decision(previous: builtIn, current: usb, fromPicker: false).peek?.symbol == "hifispeaker.fill")
+    }
+
+    @Test func anotherDeviceWithTheSameNamePeeks() {
+        let first = route(81, "Speakers", .builtIn)
+        let second = route(82, "Speakers", .builtIn)
+        let peek = AudioOutputChange.decision(previous: first, current: second, fromPicker: false)
+        #expect(peek.peek?.title == "Playing through Speakers")
+        #expect(peek.peek?.symbol == "speaker.wave.2.fill")
     }
 
     @Test func anEmptyNameDoesNotPeek() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
-        let blank = AudioRoute(name: "", transport: .usb)
-        #expect(AudioOutputChange.decision(previous: speakers, current: blank, fromPicker: false) == nil)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
+        let blank = route(40, "", .usb)
+        #expect(AudioOutputChange.decision(previous: speakers, current: blank, fromPicker: false).skip == .emptyName)
     }
 
     @Test func thePeekCarriesTheSymbolForThatRoute() {
-        let speakers = AudioRoute(name: "MacBook Air Speakers", transport: .builtIn)
+        let speakers = route(81, "MacBook Air Speakers", .builtIn)
         let routes: [(AudioRoute, String)] = [
-            (AudioRoute(name: "Alex's AirPods Pro", transport: .bluetooth), "airpodspro"),
-            (AudioRoute(name: "AirPods Max", transport: .bluetooth), "airpodsmax"),
-            (AudioRoute(name: "AirPods", transport: .bluetooth), "airpods"),
-            (AudioRoute(name: "WH-1000XM5", transport: .bluetooth), "headphones"),
-            (AudioRoute(name: "Beats Fit Pro", transport: .bluetooth), "beats.headphones"),
-            (AudioRoute(name: "External Headphones", transport: .builtIn), "headphones"),
-            (AudioRoute(name: "MacBook Pro Speakers", transport: .builtIn), "speaker.wave.2.fill"),
-            (AudioRoute(name: "LG UltraFine", transport: .hdmi), "display"),
-            (AudioRoute(name: "Studio Display", transport: .displayPort), "display"),
-            (AudioRoute(name: "Pro Display XDR", transport: .thunderbolt), "display"),
-            (AudioRoute(name: "Thunderbolt Dock", transport: .thunderbolt), "hifispeaker.fill"),
-            (AudioRoute(name: "Apple TV", transport: .airPlay), "appletv.fill"),
-            (AudioRoute(name: "Living Room", transport: .airPlay), "airplayaudio"),
-            (AudioRoute(name: "Scarlett 2i2", transport: .usb), "hifispeaker.fill"),
-            (AudioRoute(name: "Microsoft Teams Audio", transport: .virtual), "hifispeaker.fill"),
-            (AudioRoute(name: "Multi-Output Device", transport: .aggregate), "hifispeaker.fill"),
-            (AudioRoute(name: "Unknown Output", transport: .other), "hifispeaker.fill"),
+            (route(1, "Alex's AirPods Pro", .bluetooth), "airpodspro"),
+            (route(2, "AirPods Max", .bluetooth), "airpodsmax"),
+            (route(3, "AirPods", .bluetooth), "airpods"),
+            (route(4, "WH-1000XM5", .bluetooth), "headphones"),
+            (route(5, "Beats Fit Pro", .bluetooth), "beats.headphones"),
+            (route(6, "External Headphones", .builtIn), "headphones"),
+            (route(7, "MacBook Pro Speakers", .builtIn), "speaker.wave.2.fill"),
+            (route(8, "LG UltraFine", .hdmi), "display"),
+            (route(9, "Studio Display", .displayPort), "display"),
+            (route(10, "Pro Display XDR", .thunderbolt), "display"),
+            (route(11, "Thunderbolt Dock", .thunderbolt), "hifispeaker.fill"),
+            (route(12, "Apple TV", .airPlay), "appletv.fill"),
+            (route(13, "Living Room", .airPlay), "airplayaudio"),
+            (route(14, "Scarlett 2i2", .usb), "hifispeaker.fill"),
+            (route(15, "Microsoft Teams Audio", .virtual), "hifispeaker.fill"),
+            (route(16, "Multi-Output Device", .aggregate), "hifispeaker.fill"),
+            (route(17, "Unknown Output", .other), "hifispeaker.fill"),
         ]
-        for (route, symbol) in routes {
-            let peek = AudioOutputChange.decision(previous: speakers, current: route, fromPicker: false)
-            #expect(peek?.title == "Playing through \(route.name)")
-            #expect(peek?.symbol == symbol)
+        for (current, symbol) in routes {
+            let peek = AudioOutputChange.decision(previous: speakers, current: current, fromPicker: false)
+            #expect(peek.peek?.title == "Playing through \(current.name)")
+            #expect(peek.peek?.symbol == symbol)
         }
+    }
+
+    @Test func aMatchingReadClearsTheHold() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        hold.arm(deviceID: 57, now: start)
+        let matched = hold.suppresses(57, now: start.addingTimeInterval(0.1))
+        #expect(matched)
+        #expect(!hold.isHolding)
+        let again = hold.suppresses(57, now: start.addingTimeInterval(0.2))
+        #expect(!again)
+    }
+
+    @Test func aDifferentDeviceLeavesTheHold() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        hold.arm(deviceID: 57, now: start)
+        let other = hold.suppresses(81, now: start.addingTimeInterval(0.2))
+        #expect(!other)
+        #expect(hold.isHolding)
+        #expect(hold.deviceID == 57)
+        let matched = hold.suppresses(57, now: start.addingTimeInterval(0.3))
+        #expect(matched)
+        #expect(!hold.isHolding)
+    }
+
+    @Test func aFailedWriteClearsTheHold() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        hold.arm(deviceID: 57, now: start)
+        hold.fail()
+        #expect(!hold.isHolding)
+        let matched = hold.suppresses(57, now: start.addingTimeInterval(0.1))
+        #expect(!matched)
+    }
+
+    @Test func theHoldSuppressesUntilTheDeadline() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        hold.arm(deviceID: 57, now: start)
+        let justBefore = start.addingTimeInterval(OutputChoiceHold.timeout - 0.001)
+        let matched = hold.suppresses(57, now: justBefore)
+        #expect(matched)
+        #expect(!hold.isHolding)
+    }
+
+    @Test func atTheDeadlineTheChoiceIsNotHeld() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        hold.arm(deviceID: 57, now: start)
+        let deadline = start.addingTimeInterval(OutputChoiceHold.timeout)
+        let atDeadline = hold.suppresses(57, now: deadline)
+        #expect(!atDeadline)
+        #expect(!hold.isHolding)
+        let later = hold.suppresses(57, now: deadline.addingTimeInterval(1))
+        #expect(!later)
+    }
+
+    @Test func expiryBeforeTheDeadlineKeepsIt() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        let serial = hold.arm(deviceID: 57, now: start)
+        hold.expire(serial: serial, now: start.addingTimeInterval(OutputChoiceHold.timeout - 0.001))
+        #expect(hold.isHolding)
+        let matched = hold.suppresses(57, now: start.addingTimeInterval(0.1))
+        #expect(matched)
+    }
+
+    @Test func anOlderExpiryLeavesTheNewHold() {
+        var hold = OutputChoiceHold()
+        let start = Date(timeIntervalSince1970: 1_000)
+        let first = hold.arm(deviceID: 57, now: start)
+        let secondStart = start.addingTimeInterval(1)
+        let second = hold.arm(deviceID: 81, now: secondStart)
+        hold.expire(serial: first, now: start.addingTimeInterval(OutputChoiceHold.timeout))
+        #expect(hold.deviceID == 81)
+        hold.expire(serial: second, now: secondStart.addingTimeInterval(OutputChoiceHold.timeout - 0.001))
+        #expect(hold.deviceID == 81)
+        hold.expire(serial: second, now: secondStart.addingTimeInterval(OutputChoiceHold.timeout))
+        #expect(!hold.isHolding)
+    }
+
+    private func route(_ id: UInt32, _ name: String, _ transport: AudioTransport) -> AudioRoute {
+        AudioRoute(id: id, name: name, transport: transport)
     }
 }
 

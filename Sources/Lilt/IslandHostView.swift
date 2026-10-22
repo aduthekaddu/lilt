@@ -242,16 +242,27 @@ final class IslandHostView: NSView {
     /// Pops up `menu` at the pointer, holding the island open while it tracks. `target` is kept
     /// alive until the menu closes, for menu items that need an Objective-C target. `onClose`
     /// runs after tracking returns, still on the main thread, with `target` still alive.
-    func popUp(_ menu: NSMenu, keeping target: AnyObject? = nil, onClose: (() -> Void)? = nil) {
+    func popUp(_ menu: NSMenu, keeping target: AnyObject? = nil, onClose: ((Bool) -> Void)? = nil) {
         // Out of the SwiftUI button's action, since popping up a menu runs a nested event loop.
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, !menu.items.isEmpty else { return }
+            guard let self, let window = self.window, !menu.items.isEmpty else {
+                onClose?(false)
+                return
+            }
             self.controller.send(.menuTracking(true))
             let location = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            var picked = false
             withExtendedLifetime(target) {
-                _ = menu.popUp(positioning: nil, at: location, in: self)
+                let show = {
+                    picked = menu.popUp(positioning: nil, at: location, in: self)
+                }
+                if let panel = window as? IslandPanel {
+                    panel.trackMenu(show)
+                } else {
+                    show()
+                }
                 self.controller.send(.menuTracking(false))
-                onClose?()
+                onClose?(picked)
             }
             self.reconcilePointer()
         }
