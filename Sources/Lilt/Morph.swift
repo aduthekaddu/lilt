@@ -260,9 +260,16 @@ private struct TimerRing: View {
     var body: some View {
         let glyph = MorphMetrics.ringGlyph(.expanded)
         let color = accent ?? LiltStyle.timer
-        // Ticks once a second, and only while a running timer is on screen.
-        TimelineView(.periodic(from: .now, by: timer.isFinished || timer.pausedRemaining != nil ? 3600 : 1)) { context in
-            ProgressRing(progress: timer.progress(at: context.date), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
+        // Ticks once a second only while a running timer is on screen. Paused or finished, the
+        // ring draws its position once and schedules nothing.
+        Group {
+            if timer.showsMovingRemaining {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    ProgressRing(progress: timer.progress(at: context.date), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
+                }
+            } else {
+                ProgressRing(progress: timer.progress(at: .now), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
+            }
         }
         .overlay(
             Image(systemName: timer.isFinished ? "checkmark" : "timer")
@@ -457,6 +464,7 @@ struct CoverArt: View {
     let radius: CGFloat
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
+    @Environment(\.renderMeter) private var meter
     @LocalState private var turn: CoverTurn?
     /// When to wake and which faces to keep pinned; `CoverSchedule` decides, this view performs it.
     @LocalState private var schedule = CoverSchedule()
@@ -464,12 +472,21 @@ struct CoverArt: View {
     @LocalState private var owner = UUID()
 
     var body: some View {
+        let _ = meter?.coverBody()
         let face = artwork?.face ?? .placeholder
-        let shown = turn ?? CoverTurn(resting: face)
+        // A stored turn keeps the cover already on screen. Falling back to the live face is only
+        // for the first frame, before `onAppear` has recorded it. A track change otherwise paints
+        // the new cover flat, then the turn starts and shows the old face again.
+        let shown = CoverTurn.resolved(turn, liveFace: face)
         CoverTurnView(angle: shown.angle, fade0: shown.fadeTargets[0], fade1: shown.fadeTargets[1], radius: radius, turn: shown)
             .onChange(of: face) { old, new in advance(from: old, to: new) }
             .onAppear {
-                schedule.appeared(shown, at: Date())
+                if turn == nil {
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet) { turn = CoverTurn(resting: face) }
+                }
+                schedule.appeared(turn ?? CoverTurn(resting: face), at: Date())
                 syncPins()
             }
             .onDisappear {
@@ -564,11 +581,10 @@ private struct CoverTurnView: View, Animatable {
     }
 
     var body: some View {
-        let (from, to, t) = turn.faces(at: angle)
-        let turnedIn = t >= 0.5
+        let shown = turn.card(at: angle)
         ZStack {
-            card(turnedIn ? to : from)
-                .rotation3DEffect(.degrees((turnedIn ? t - 1 : t) * 180), axis: (x: 0, y: 1, z: 0))
+            card(shown.face)
+                .rotation3DEffect(.degrees(shown.degrees), axis: (x: 0, y: 1, z: 0))
             ForEach(Array(turn.under.enumerated()), id: \.offset) { _, layer in
                 card(layer.face).opacity(layer.opacity)
             }

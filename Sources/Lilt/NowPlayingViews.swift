@@ -9,6 +9,7 @@ struct NowPlayingExpanded: View {
     @Environment(\.artwork) private var artwork
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.renderMeter) private var meter
 
     /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
     private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
@@ -17,7 +18,8 @@ struct NowPlayingExpanded: View {
     private var byline: String { content.artist.isEmpty ? content.album : content.artist }
 
     var body: some View {
-        VStack(spacing: OpenSpacing(openSize).gap(10)) {
+        let _ = meter?.pageBody()
+        return VStack(spacing: OpenSpacing(openSize).gap(10)) {
             HStack(spacing: 13) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
@@ -74,6 +76,7 @@ private struct GentleLine: View {
     let uiFont: NSFont
     let color: Color
     @Environment(\.islandMotion) private var motion
+    @Environment(\.renderMeter) private var meter
     @LocalState private var width: CGFloat = 0
     @LocalState private var shift: CGFloat = 0
 
@@ -91,9 +94,10 @@ private struct GentleLine: View {
     private var scrolls: Bool { !reduce && LineScroll(overflow: Double(overflow)).moves }
 
     var body: some View {
+        let _ = meter?.lineBody()
         // The moving copy is hidden from VoiceOver. Opacity zero would drop the words from the
         // accessibility tree, so the label lives on this container and is always the full line.
-        ZStack(alignment: .leading) {
+        return ZStack(alignment: .leading) {
             Text(text)
                 .font(font)
                 .foregroundStyle(color)
@@ -181,54 +185,118 @@ private struct ScrollEdgeFade: ViewModifier {
     }
 }
 
-/// Position from the model's anchor and rate, ticking once a second only while playing and visible.
+/// Position from the model's anchor and rate. While playing and visible it ticks once a second.
+/// Paused, it draws `position(at:)` for the moment it is shown and schedules nothing, so a paused
+/// player does not keep a clock. A seek changes `content` and the view draws the new position.
+/// The labels and the bar are the timeline's own content. The timeline does not write the date
+/// back into this view. That write rebuilt the scrubber, and the rebuild passed a new `.now` into
+/// the schedule, so the clock ran many times a second and the hosting view repainted with it.
+/// The drag is a sibling of the clock. Play and pause swap the clock and leave the drag mounted,
+/// so a pause clears the preview and the release still seeks.
 struct Scrubber: View {
     let content: NowPlayingContent
     let tint: Color
     /// With a fixed accent the fill always takes the tint; matching the artwork, only while dragging.
     var tintsProgress = false
     let seek: (TimeInterval) -> Void
-    @LocalState private var dragFraction: Double?
+    /// The finger's place, and whether the drag is still open. See `ScrubberDrag`.
+    @LocalState private var drag = ScrubberDrag()
+    @Environment(\.renderMeter) private var meter
+
+    /// The time labels' frames. The hit target uses the same widths, so it sits on the bar.
+    private static let elapsedWidth: CGFloat = 36
+    private static let remainingWidth: CGFloat = 40
+    private static let rowSpacing: CGFloat = 8
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: content.isPlaying ? 1 : 3600)) { context in
-            let duration = content.duration ?? 0
-            // Without a duration there is nothing to seek within: no scrubbing, no time left.
-            let canSeek = duration > 0
-            let dragging = canSeek ? dragFraction : nil
-            let position = content.position(at: context.date)
-            let fraction = dragging ?? (canSeek ? position / duration : 0)
-            // While dragging, both labels and the bar preview the seek position.
-            let shown = dragging.map { $0 * duration } ?? position
-            HStack(spacing: 8) {
-                Text(Self.format(shown))
-                    .frame(width: 36, alignment: .leading)
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
-                        Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
-                            .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { dragFraction = min(1, max(0, $0.location.x / proxy.size.width)) }
-                        .onEnded { _ in
-                            if let dragFraction, duration > 0 { seek(dragFraction * duration) }
-                            dragFraction = nil
-                        }, including: canSeek ? .all : .none)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
-                }
-                Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
-                    .frame(width: 40, alignment: .trailing)
-            }
-            .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
-            .foregroundStyle(LiltStyle.tertiary)
+        let _ = meter?.scrubberBody()
+        // The hit target is a sibling of the clock, so play and pause can swap the clock
+        // without taking the gesture with them.
+        return ZStack {
+            clock.frame(maxWidth: .infinity, maxHeight: .infinity)
+            hitTarget.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         // A drag cut short by the duration going away must not come back with it.
         .onChange(of: content.duration) { _, duration in
-            if (duration ?? 0) <= 0 { dragFraction = nil }
+            if (duration ?? 0) <= 0 { drag.ended() }
         }
+        .onChange(of: content.isPlaying) { _, _ in
+            // The preview lives here and the gesture used to live in a clock view that play
+            // and pause replaced, so the drag could end with no `onEnded` and the preview
+            // stayed. The hit target stays one view. Clearing the preview still covers a cancel.
+            // The drag stays open, so a release that does arrive seeks from where the finger is.
+            drag.playStateChanged()
+        }
+    }
+
+    /// The moving clock, or one paint of the paused position. The paused branch schedules nothing.
+    @ViewBuilder private var clock: some View {
+        if content.showsMovingPlayhead {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let _ = meter?.clockTick()
+                track(at: context.date)
+            }
+        } else {
+            track(at: Date())
+        }
+    }
+
+    /// Covers the bar and nothing else. It is not inside the clock, so play and pause do not remove it.
+    private var hitTarget: some View {
+        let duration = content.duration ?? 0
+        let canSeek = duration > 0
+        return HStack(spacing: Self.rowSpacing) {
+            Color.clear.frame(width: Self.elapsedWidth).allowsHitTesting(false)
+            GeometryReader { proxy in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let width = proxy.size.width
+                            guard width > 0 else { return }
+                            drag.moved(to: value.location.x / width)
+                        }
+                        .onEnded { value in
+                            // Read the duration now. The one captured when the drag began may
+                            // have since gone away, and that release must not seek.
+                            let position = drag.release(at: value.location.x, width: proxy.size.width, duration: content.duration ?? 0)
+                            drag.ended()
+                            if let position { seek(position) }
+                        }, including: canSeek ? .all : .none)
+            }
+            Color.clear.frame(width: Self.remainingWidth).allowsHitTesting(false)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func track(at date: Date) -> some View {
+        meter?.facePaint()
+        let duration = content.duration ?? 0
+        // Without a duration there is nothing to seek within: no scrubbing, no time left.
+        let canSeek = duration > 0
+        let dragging = canSeek ? drag.fraction : nil
+        let position = content.position(at: date)
+        let fraction = dragging ?? (canSeek ? position / duration : 0)
+        // While dragging, both labels and the bar preview the seek position.
+        let shown = dragging.map { $0 * duration } ?? position
+        return HStack(spacing: Self.rowSpacing) {
+            Text(Self.format(shown))
+                .frame(width: Self.elapsedWidth, alignment: .leading)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
+                    Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
+                        .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
+                }
+                .frame(maxHeight: .infinity)
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
+            }
+            Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
+                .frame(width: Self.remainingWidth, alignment: .trailing)
+        }
+        .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
+        .foregroundStyle(LiltStyle.tertiary)
+        .allowsHitTesting(false)
     }
 
     static func format(_ seconds: TimeInterval) -> String {
@@ -237,5 +305,37 @@ struct Scrubber: View {
         return total >= 3600
             ? String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
             : String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// The scrubber's drag. Play and pause clear the preview and leave `open`, so a release that
+/// arrives after the gesture was cancelled still seeks. The duration going away, and the finger
+/// going up, clear both, and that release does not seek.
+struct ScrubberDrag: Equatable {
+    /// The finger's place in the bar, from 0 to 1. Nil when the bar shows the playhead.
+    var fraction: Double?
+    /// A drag is in progress. Survives play and pause.
+    var open = false
+
+    mutating func moved(to raw: Double) {
+        open = true
+        fraction = min(1, max(0, raw))
+    }
+
+    /// Play or pause. The thick preview comes down. The drag stays open.
+    mutating func playStateChanged() {
+        fraction = nil
+    }
+
+    /// The finger went up, or the duration went away.
+    mutating func ended() {
+        fraction = nil
+        open = false
+    }
+
+    /// Where a release seeks, in seconds. Nil when this drag should not seek.
+    func release(at x: Double, width: Double, duration: Double) -> Double? {
+        guard open, duration > 0, width > 0 else { return nil }
+        return min(1, max(0, x / width)) * duration
     }
 }

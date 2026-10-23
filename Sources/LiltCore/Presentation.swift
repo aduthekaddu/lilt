@@ -45,6 +45,63 @@ public enum Presentation: Equatable, Sendable {
         guard case .expanded(let oldPage, _)? = old, case .expanded(let newPage, _) = new else { return false }
         return oldPage != newPage
     }
+
+    /// Whether going from `previous` to this changes something SwiftUI has to animate: words,
+    /// a symbol, a page, a HUD. A playhead update, or play and pause where no control draws it,
+    /// does not. Animating that opens a spring on a shape that did not move, and the spring
+    /// keeps ticking after the pixels have stopped.
+    public func needsContentAnimation(from previous: Presentation) -> Bool {
+        switch (previous, self) {
+        case (.compact(let oldPrimary, let oldSecondary), .compact(let newPrimary, let newSecondary)):
+            return !sameStillPicture(oldPrimary, newPrimary) || !sameStillOptional(oldSecondary, newSecondary)
+        case (.peek(let old), .peek(let new)):
+            return !sameStillPicture(old, new)
+        case (.expanded(let oldPage, let oldActivity), .expanded(let newPage, let newActivity)):
+            if oldPage != newPage { return true }
+            return !sameExpandedActivity(oldActivity, newActivity)
+        case (.hud(let old), .hud(let new)):
+            return old != new
+        default:
+            return self != previous
+        }
+    }
+}
+
+/// Same drawn content, ignoring a Now Playing playhead. Compact wings and a peek do not draw
+/// play or pause, so that flag is not part of this. The open page's button is compared separately.
+private func sameStillPicture(_ old: Activity, _ new: Activity) -> Bool {
+    guard old.id == new.id else { return false }
+    switch (old.content, new.content) {
+    case (.nowPlaying(let lhs), .nowPlaying(let rhs)):
+        return lhs.title == rhs.title && lhs.artist == rhs.artist && lhs.album == rhs.album
+            && lhs.duration == rhs.duration && lhs.artworkID == rhs.artworkID
+    default:
+        return old.content == new.content
+    }
+}
+
+private func sameStillOptional(_ old: Activity?, _ new: Activity?) -> Bool {
+    switch (old, new) {
+    case (nil, nil): return true
+    case (let old?, let new?): return sameStillPicture(old, new)
+    default: return false
+    }
+}
+
+/// The open page also draws the play/pause button, so a change of `isPlaying` there does animate.
+private func sameExpandedActivity(_ old: Activity?, _ new: Activity?) -> Bool {
+    switch (old, new) {
+    case (nil, nil):
+        return true
+    case (let old?, let new?):
+        guard sameStillPicture(old, new) else { return false }
+        if case (.nowPlaying(let lhs), .nowPlaying(let rhs)) = (old.content, new.content) {
+            return lhs.isPlaying == rhs.isPlaying
+        }
+        return true
+    default:
+        return false
+    }
 }
 
 extension IslandModel {
