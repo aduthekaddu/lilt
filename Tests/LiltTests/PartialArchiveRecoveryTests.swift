@@ -78,6 +78,22 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
+    /// A saved path does not identify an inode. The regular file now at that path stays, and so does the record.
+    @Test func startupKeepsALegacySentinel() throws {
+        try withFixture { fixture in
+            let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy").path
+            let sentinel = "unrelated-sentinel\n"
+            try #require(FileManager.default.createFile(atPath: partial, contents: Data(sentinel.utf8)))
+            fixture.seed([partial])
+
+            fixture.ledger().removeLeftovers()
+            let saved = fixture.pathsWhileRetained([partial], requireFullWindow: true)
+            #expect(saved.contains(partial), "startup recovery forgot a path-only legacy record")
+            let contents = try? String(contentsOfFile: partial, encoding: .utf8)
+            #expect(contents == sentinel, "startup recovery removed the file at a path-only legacy record")
+        }
+    }
+
     /// The parent directory exists and the partial does not. That is also a custom mount whose
     /// leftover directory is still on disk while the volume is gone. The record stays.
     @Test func missingPartialStaysAcrossLaunches() throws {
