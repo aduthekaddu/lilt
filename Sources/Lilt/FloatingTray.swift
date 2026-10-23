@@ -542,9 +542,10 @@ enum FileCompressor {
 }
 
 /// Owns the hidden partial archives on disk. Each is recorded (and saved) as soon as it is
-/// created and forgotten once published or removed. At quit the live ones are removed; at the
-/// next launch, those an earlier run recorded but never forgot (a crash or force quit) are.
-/// Only recorded paths that still name a regular `.lilt-archive-` file are ever unlinked.
+/// created and forgotten once published or removed. Cleanup forgets a path only after unlink
+/// succeeds. A failed `lstat` or unlink, including `ENOENT`, leaves the record for a later retry.
+/// A path whose file is already gone can therefore stay recorded. Only a recorded path that
+/// still names a regular `.lilt-archive-` file is ever unlinked.
 final class PartialArchiveLedger: @unchecked Sendable {
     static let shared = PartialArchiveLedger()
     private static let key = "partialArchives"
@@ -552,6 +553,16 @@ final class PartialArchiveLedger: @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
     private var archives: PartialArchives
+
+    private struct Batch {
+        let partials: [String]
+        let ineligible: [String]
+    }
+
+    private enum Cleanup {
+        case forget
+        case retry
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -568,14 +579,23 @@ final class PartialArchiveLedger: @unchecked Sendable {
 
     /// Removes what an earlier run left behind, off the main thread.
     func removeLeftovers() {
-        let paths = change { $0.takeLeftovers() }
-        guard !paths.isEmpty else { return }
-        DispatchQueue.global(qos: .utility).async { paths.forEach(Self.remove) }
+        let batch = leftoverBatch()
+        batch.ineligible.forEach(forgetLeftover)
+        guard !batch.partials.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            for path in batch.partials where self.stillLeftover(path) {
+                if Self.cleanupOutcome(path) == .forget { self.forgetLeftover(path) }
+            }
+        }
     }
 
     /// Removes this run's unfinished copies; called as the app quits.
     func removeLive() {
-        change { $0.takeLive() }.forEach(Self.remove)
+        let batch = liveBatch()
+        batch.ineligible.forEach(forget)
+        for path in batch.partials where stillLive(path) {
+            if Self.cleanupOutcome(path) == .forget { forget(path) }
+        }
     }
 
     @discardableResult
@@ -588,12 +608,49 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return result
     }
 
-    /// Unlinks `path` only if its name is still a partial archive's and it is a regular file
-    /// (not a folder, and not a symbolic link someone put in its place).
-    private static func remove(_ path: String) {
-        guard PartialArchives.isPartial(path) else { return }
+    private func read<T>(_ body: (PartialArchives) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(archives)
+    }
+
+    private func leftoverBatch() -> Batch {
+        read { archives in
+            let paths = archives.leftovers.subtracting(archives.live)
+            return Batch(partials: paths.filter(PartialArchives.isPartial).sorted(),
+                         ineligible: paths.filter { !PartialArchives.isPartial($0) }.sorted())
+        }
+    }
+
+    private func liveBatch() -> Batch {
+        read { archives in
+            Batch(partials: archives.live.filter(PartialArchives.isPartial).sorted(),
+                  ineligible: archives.live.filter { !PartialArchives.isPartial($0) }.sorted())
+        }
+    }
+
+    private func stillLeftover(_ path: String) -> Bool {
+        read { $0.leftovers.contains(path) && !$0.live.contains(path) }
+    }
+
+    private func stillLive(_ path: String) -> Bool {
+        read { $0.live.contains(path) }
+    }
+
+    /// Drops one earlier-run path. A path this run has since recorded stays in `live`.
+    private func forgetLeftover(_ path: String) {
+        change { archives in
+            guard archives.leftovers.contains(path), !archives.live.contains(path) else { return }
+            archives.forget(path)
+        }
+    }
+
+    /// Unlinks `path` only when `lstat` shows a regular file, never a directory or a final symlink.
+    /// The record is forgotten only when that unlink returns 0. `ENOENT` and every other failure stay.
+    private static func cleanupOutcome(_ path: String) -> Cleanup {
+        guard PartialArchives.isPartial(path) else { return .forget }
         var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
-        unlink(path)
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .retry }
+        return unlink(path) == 0 ? .forget : .retry
     }
 }
