@@ -78,15 +78,51 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    @Test func startupForgetsAbsentPartial() throws {
+    /// The parent directory exists and the partial does not. That is also a custom mount whose
+    /// leftover directory is still on disk while the volume is gone. The record stays.
+    @Test func missingPartialStaysAcrossLaunches() throws {
         try withFixture { fixture in
             let partial = fixture.directory.appendingPathComponent(".lilt-archive-gone").path
+            let keep = fixture.directory.appendingPathComponent("keep.txt").path
             try #require(!nodeRemains(partial))
             try #require(nodeRemains(fixture.directory.path))
-            fixture.seed([partial])
+            try #require(FileManager.default.createFile(atPath: keep, contents: Data("keep\n".utf8)))
+            fixture.seed([partial, keep])
 
             fixture.ledger().removeLeftovers()
-            #expect(fixture.becomesTrue { fixture.saved.isEmpty })
+            #expect(fixture.saved.contains(partial), "startup recovery dropped a missing partial")
+            let saved = fixture.pathsWhileRetained([partial])
+            #expect(saved.contains(partial))
+            #expect(!saved.contains(keep))
+            #expect(try String(contentsOfFile: keep, encoding: .utf8) == "keep\n")
+
+            fixture.ledger().removeLeftovers()
+            let retried = fixture.pathsWhileRetained([partial])
+            #expect(retried.contains(partial), "a second launch dropped a missing partial")
+            #expect(try String(contentsOfFile: keep, encoding: .utf8) == "keep\n")
+        }
+    }
+
+    @Test func quitKeepsAMissingPartial() throws {
+        try withFixture { fixture in
+            let partial = fixture.directory.appendingPathComponent(".lilt-archive-gone").path
+            let keep = fixture.directory.appendingPathComponent("keep.txt").path
+            try #require(!nodeRemains(partial))
+            try #require(nodeRemains(fixture.directory.path))
+            try #require(FileManager.default.createFile(atPath: keep, contents: Data("keep\n".utf8)))
+            let ledger = fixture.ledger()
+            ledger.record(partial)
+            ledger.record(keep)
+            try #require(fixture.saved.contains(partial))
+
+            ledger.removeLive()
+            #expect(fixture.saved.contains(partial), "quit recovery dropped a missing partial")
+            #expect(!fixture.saved.contains(keep))
+            #expect(try String(contentsOfFile: keep, encoding: .utf8) == "keep\n")
+
+            fixture.ledger().removeLeftovers()
+            let retried = fixture.pathsWhileRetained([partial])
+            #expect(retried.contains(partial), "the next launch dropped a missing partial")
         }
     }
 
@@ -134,17 +170,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// `/Volumes` is a directory on the data volume. A folder left there after eject is the same
-    /// shape: `statfs` names the real mount, not the leftover directory.
-    @Test func directoryAloneIsNotMounted() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lilt-not-a-mount-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(PartialArchiveLedger.isVolumeMounted("/"))
-        #expect(!PartialArchiveLedger.isVolumeMounted("/Volumes"))
-        #expect(!PartialArchiveLedger.isVolumeMounted(directory.path))
-    }
 }
 
 private struct RecoveryFixture {

@@ -542,9 +542,10 @@ enum FileCompressor {
 }
 
 /// Owns the hidden partial archives on disk. Each is recorded (and saved) as soon as it is
-/// created and forgotten once published or removed. The saved array stays until unlink succeeds
-/// or the file is confirmed absent on a mounted volume, so an unavailable volume can be retried.
-/// Only a recorded path that still names a regular `.lilt-archive-` file is ever unlinked.
+/// created and forgotten once published or removed. Cleanup forgets a path only after unlink
+/// succeeds. A failed `lstat` or unlink, including `ENOENT`, leaves the record for a later retry.
+/// A path whose file is already gone can therefore stay recorded. Only a recorded path that
+/// still names a regular `.lilt-archive-` file is ever unlinked.
 final class PartialArchiveLedger: @unchecked Sendable {
     static let shared = PartialArchiveLedger()
     private static let key = "partialArchives"
@@ -597,19 +598,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         }
     }
 
-    /// A directory at `/Volumes/<name>` can outlive the eject. The volume is mounted only when
-    /// `statfs` names this path as the mount point. `lstat` refuses a symlink placed there.
-    static func isVolumeMounted(_ path: String) -> Bool {
-        var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
-        var fs = statfs()
-        guard statfs(path, &fs) == 0 else { return false }
-        let mounted = withUnsafeBytes(of: fs.f_mntonname) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return mounted == path
-    }
-
     @discardableResult
     private func change<T>(_ body: (inout PartialArchives) -> T) -> T {
         lock.lock()
@@ -658,38 +646,11 @@ final class PartialArchiveLedger: @unchecked Sendable {
     }
 
     /// Unlinks `path` only when `lstat` shows a regular file, never a directory or a final symlink.
-    /// Any other outcome stays in the ledger.
+    /// The record is forgotten only when that unlink returns 0. `ENOENT` and every other failure stay.
     private static func cleanupOutcome(_ path: String) -> Cleanup {
         guard PartialArchives.isPartial(path) else { return .forget }
         var info = stat()
-        if lstat(path, &info) == 0 {
-            guard info.st_mode & S_IFMT == S_IFREG else { return .retry }
-            if unlink(path) == 0 || errno == ENOENT { return .forget }
-            return .retry
-        }
-        guard errno == ENOENT else { return .retry }
-        if let root = volumeRoot(path), !isVolumeMounted(root) { return .retry }
-        return confirmedAbsent(path) ? .forget : .retry
-    }
-
-    private static func volumeRoot(_ path: String) -> String? {
-        let parts = (path as NSString).pathComponents
-        guard parts.count >= 4, parts[0] == "/", parts[1] == "Volumes" else { return nil }
-        let name = parts[2]
-        guard !name.isEmpty, name != ".", name != ".." else { return nil }
-        return "/Volumes/\(name)"
-    }
-
-    private static func confirmedAbsent(_ path: String) -> Bool {
-        var current = (path as NSString).deletingLastPathComponent
-        while !current.isEmpty {
-            var info = stat()
-            if lstat(current, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR }
-            guard errno == ENOENT, current != "/" else { return false }
-            let parent = (current as NSString).deletingLastPathComponent
-            guard parent != current else { return false }
-            current = parent
-        }
-        return false
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .retry }
+        return unlink(path) == 0 ? .forget : .retry
     }
 }
