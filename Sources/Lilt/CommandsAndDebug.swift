@@ -92,6 +92,8 @@ final class DebugInterface: NSObject {
         case .timerFired: name = "timerFired"
         case .suppress: name = "suppress"
         case .command: name = "command"
+        case .shortcut: name = "shortcut"
+        case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"

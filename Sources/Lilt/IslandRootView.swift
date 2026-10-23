@@ -23,6 +23,19 @@ struct IslandRootView: View {
                 .mask(shape)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(alignment: .top) {
+            // An extra element, only while closed, so an accessibility press can open the island
+            // without replacing the wings, the peek action or the open page's own controls.
+            if kind != .expanded {
+                Color.clear
+                    .frame(width: geometry.width, height: geometry.height)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Lilt")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { send(.accessibilityPress) }
+            }
+        }
         .modifier(MorphFrameRecorder(state: state))
         .opacity(geometry.opacity)
         .environment(\.colorScheme, .dark)

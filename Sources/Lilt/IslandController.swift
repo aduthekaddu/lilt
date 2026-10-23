@@ -78,6 +78,8 @@ final class IslandController {
     var onEvent: ((IslandEvent) -> Void)?
     /// Called after every event with the new model.
     var onModelChange: ((IslandModel) -> Void)?
+    /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
+    var onKeyboardFocus: ((Bool) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -277,6 +279,10 @@ final class IslandController {
                 NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
+            case .claimKeyboardFocus:
+                onKeyboardFocus?(true)
+            case .releaseKeyboardFocus:
+                onKeyboardFocus?(false)
             }
         }
     }
