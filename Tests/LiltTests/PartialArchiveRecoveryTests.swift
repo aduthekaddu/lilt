@@ -133,6 +133,18 @@ struct PartialArchiveRecoveryTests {
             #expect(saved.contains(folder.path), "startup recovery dropped the directory record without removing it")
         }
     }
+
+    /// `/Volumes` is a directory on the data volume. A folder left there after eject is the same
+    /// shape: `statfs` names the real mount, not the leftover directory.
+    @Test func directoryAloneIsNotMounted() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lilt-not-a-mount-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(PartialArchiveLedger.isVolumeMounted("/"))
+        #expect(!PartialArchiveLedger.isVolumeMounted("/Volumes"))
+        #expect(!PartialArchiveLedger.isVolumeMounted(directory.path))
+    }
 }
 
 private struct RecoveryFixture {
