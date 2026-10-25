@@ -708,6 +708,212 @@ struct PartialArchiveRecoveryTests {
             #expect(try Data(contentsOf: source) == original)
         }
     }
+
+    /// An ordinary new lease file allows a real copy. A manager that always refuses cannot pass.
+    @Test func freshLeaseCopiesIntoTheDestination() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let lease = fixture.directory.appendingPathComponent("fresh.lock")
+            #expect(!nodeRemains(lease.path))
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            let job = try #require(ledger.copy(source, into: dest))
+            let record = try #require(ledger.ownedJobs().first)
+            #expect(try Data(contentsOf: payloadURL(record)) == original)
+            #expect(try Data(contentsOf: source) == original)
+            var info = stat()
+            #expect(lstat(lease.path, &info) == 0)
+            #expect(info.st_mode & S_IFMT == S_IFREG)
+            _ = job
+        }
+    }
+
+    /// A second manager for an ordinary lock file already held must not copy or retire the live payload.
+    @Test func heldOrdinaryLeaseRefusesTheNextCopy() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let owner = fixture.ledger()
+            let job = try #require(owner.copy(source, into: dest))
+            let record = try #require(owner.ownedJobs().first)
+            let payload = payloadURL(record)
+            try #require(try Data(contentsOf: payload) == original)
+            var leaseInfo = stat()
+            try #require(lstat(fixture.leaseURL.path, &leaseInfo) == 0)
+            try #require(leaseInfo.st_mode & S_IFMT == S_IFREG)
+
+            let intruder = fixture.ledger()
+            await intruder.removeLeftovers()
+            #expect(try Data(contentsOf: payload) == original)
+            #expect(intruder.copy(source, into: dest) == nil)
+            #expect(owner.ownedJobs() == [record])
+            var after = stat()
+            #expect(lstat(fixture.leaseURL.path, &after) == 0)
+            #expect(after.st_mode & S_IFMT == S_IFREG)
+            #expect(after.st_ino == leaseInfo.st_ino)
+            _ = job
+        }
+    }
+
+    /// A symlink lease must not be followed into its target. Startup and copy stay refused.
+    @Test func symlinkLeaseLeavesTheSentinel() async throws {
+        try await withFixture { fixture in
+            let sentinel = fixture.directory.appendingPathComponent("lease-sentinel")
+            let bytes = Data("lease-sentinel\n".utf8)
+            try bytes.write(to: sentinel)
+            try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: sentinel.path)
+            let lease = fixture.directory.appendingPathComponent("lease.lock")
+            try FileManager.default.createSymbolicLink(atPath: lease.path, withDestinationPath: sentinel.path)
+            try #require(try FileManager.default.destinationOfSymbolicLink(atPath: lease.path) == sentinel.path)
+            try #require(permissionBits(sentinel.path) == 0o640)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+            try #require(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(try Data(contentsOf: sentinel) == bytes)
+            #expect(permissionBits(sentinel.path) == 0o640)
+            var linkInfo = stat()
+            #expect(lstat(lease.path, &linkInfo) == 0)
+            #expect(linkInfo.st_mode & S_IFMT == S_IFLNK)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: lease.path) == sentinel.path)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A hard-linked lease name is the sentinel inode. Claiming it must not change that inode.
+    @Test func hardLinkedLeaseLeavesTheSentinel() async throws {
+        try await withFixture { fixture in
+            let sentinel = fixture.directory.appendingPathComponent("lease-sentinel")
+            let bytes = Data("lease-sentinel\n".utf8)
+            try bytes.write(to: sentinel)
+            try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: sentinel.path)
+            let lease = fixture.directory.appendingPathComponent("lease.lock")
+            try #require(link(sentinel.path, lease.path) == 0)
+            var before = stat()
+            try #require(lstat(sentinel.path, &before) == 0)
+            try #require(before.st_nlink == 2)
+            try #require(permissionBits(sentinel.path) == 0o640)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+            try #require(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(try Data(contentsOf: sentinel) == bytes)
+            #expect(permissionBits(sentinel.path) == 0o640)
+            #expect(permissionBits(lease.path) == 0o640)
+            var left = stat()
+            var right = stat()
+            #expect(lstat(sentinel.path, &left) == 0)
+            #expect(lstat(lease.path, &right) == 0)
+            #expect(left.st_ino == right.st_ino)
+            #expect(left.st_nlink == 2)
+            #expect(right.st_mode & S_IFMT == S_IFREG)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A fifo lease is the wrong type. Opening it must not change it, and copy stays refused.
+    @Test func fifoLeaseIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let lease = fixture.directory.appendingPathComponent("lease.fifo")
+            try #require(mkfifo(lease.path, 0o640) == 0)
+            try #require(chmod(lease.path, 0o640) == 0)
+            try #require(permissionBits(lease.path) == 0o640)
+            var before = stat()
+            try #require(lstat(lease.path, &before) == 0)
+            try #require(before.st_mode & S_IFMT == S_IFIFO)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+            try #require(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            var after = stat()
+            #expect(lstat(lease.path, &after) == 0)
+            #expect(after.st_mode & S_IFMT == S_IFIFO)
+            #expect(after.st_ino == before.st_ino)
+            #expect(permissionBits(lease.path) == 0o640)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A directory at the lease path is the wrong type. Rejecting it must leave the directory in place.
+    @Test func directoryLeaseIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let lease = try fixture.subdirectory("lease-entry")
+            try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: lease.path)
+            try #require(permissionBits(lease.path) == 0o750)
+            var before = stat()
+            try #require(lstat(lease.path, &before) == 0)
+            try #require(before.st_mode & S_IFMT == S_IFDIR)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+            try #require(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            var after = stat()
+            #expect(lstat(lease.path, &after) == 0)
+            #expect(after.st_mode & S_IFMT == S_IFDIR)
+            #expect(after.st_ino == before.st_ino)
+            #expect(permissionBits(lease.path) == 0o750)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
 }
 
 private struct RecoveryFixture {
@@ -797,6 +1003,12 @@ private final class MemoryJournal: ArchiveJournal {
 private func nodeRemains(_ path: String) -> Bool {
     var info = stat()
     return lstat(path, &info) == 0
+}
+
+private func permissionBits(_ path: String) -> mode_t? {
+    var info = stat()
+    guard lstat(path, &info) == 0 else { return nil }
+    return info.st_mode & mode_t(0o777)
 }
 
 private func payloadURL(_ record: OwnedJobRecord) -> URL {
