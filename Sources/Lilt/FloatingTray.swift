@@ -479,9 +479,6 @@ enum FileCompressor {
         case placed, otherVolume, failed
     }
 
-    /// Moves `archive` into `folder` as `name`, `name 2`, ..., never replacing a file. A visible
-    /// name only ever points to a complete archive. Across volumes the owned-job module copies
-    /// the archive and publishes it exclusively; a failed copy or publish retires only that job.
     private static func place(_ archive: URL, in folder: URL, as name: String) -> Bool {
         switch publish(archive.path, in: folder, as: name) {
         case .placed:

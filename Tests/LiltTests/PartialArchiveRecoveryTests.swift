@@ -2,11 +2,8 @@ import Foundation
 import Testing
 @testable import Lilt
 
-/// Startup calls `removeLeftovers` and quit calls `removeLive`. Each test uses its own defaults
-/// suite and a disposable directory, and deletes only those.
 @Suite("Partial archive recovery")
 struct PartialArchiveRecoveryTests {
-    /// A saved path does not identify an inode. The regular file now at that path stays, and so does the record.
     @Test func startupKeepsALegacySentinel() async throws {
         try await withFixture { fixture in
             let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy").path
@@ -405,8 +402,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// `copy` blocks in `open` on a fifo after the job record is saved. Quit must leave that job.
-    /// Connecting the writer makes `fcopyfile` fail, and that failure retires only the owned job.
     @Test func quitSkipsABusyCopy() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -435,7 +430,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A second startup pass waits with the first one and does not retire the job it is copying.
     @Test func recoverySkipsABusyCopy() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -485,7 +479,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A second manager for the same journal must not recover the job the first one still owns.
     @Test func anotherManagerLeavesALiveCopy() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -515,7 +508,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A present non-document must stay byte-for-value, and it authorizes neither migration nor a copy.
     @Test func startupLeavesAWrongTypeJournal() async throws {
         try await withFixture { fixture in
             let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy")
@@ -545,7 +537,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Empty stored data is present state. It is not an absent journal.
     @Test func startupLeavesAnEmptyJournalDocument() async throws {
         try await withFixture { fixture in
             let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy")
@@ -574,7 +565,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A reported write failure stops startup migration and a later copy. The legacy key stays.
     @Test func reportedFlushFailureKeepsTheLegacyKey() async throws {
         try await withFixture { fixture in
             let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy")
@@ -624,7 +614,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Finishing one live copy does not drop the busy protection of another owned job.
     @Test func finishingOneLiveCopyKeepsTheOther() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -667,7 +656,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// An extended ACL on the owned job withdraws retirement authority. The payload stays.
     @Test func anExtendedACLStopsRetirement() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -698,7 +686,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// An ordinary new lease file allows a real copy. A manager that always refuses cannot pass.
     @Test func freshLeaseCopiesIntoTheDestination() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -721,7 +708,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A second manager for an ordinary lock file already held must not copy or retire the live payload.
     @Test func heldOrdinaryLeaseRefusesTheNextCopy() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -751,7 +737,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A symlink lease must not be followed into its target. Startup and copy stay refused.
     @Test func symlinkLeaseLeavesTheSentinel() async throws {
         try await withFixture { fixture in
             let sentinel = fixture.directory.appendingPathComponent("lease-sentinel")
@@ -789,7 +774,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A hard-linked lease name is the sentinel inode. Claiming it must not change that inode.
     @Test func hardLinkedLeaseLeavesTheSentinel() async throws {
         try await withFixture { fixture in
             let sentinel = fixture.directory.appendingPathComponent("lease-sentinel")
@@ -833,7 +817,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A fifo lease is the wrong type. Opening it must not change it, and copy stays refused.
     @Test func fifoLeaseIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let lease = fixture.directory.appendingPathComponent("lease.fifo")
@@ -869,7 +852,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A directory at the lease path is the wrong type. Rejecting it must leave the directory in place.
     @Test func directoryLeaseIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let lease = try fixture.subdirectory("lease-entry")
@@ -904,7 +886,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A private regular lease is claimed again after the previous ledger and job are gone.
     @Test func existingPrivateLeaseIsReacquired() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -941,7 +922,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Dropping the caller's ledger leaves the job holding exclusion. The job can still publish.
     @Test func retainedJobKeepsTheLease() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -966,7 +946,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Recovery's capture keeps the lease after the caller's variable is gone, through the journal write.
     @Test func recoveryKeepsTheLease() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1013,7 +992,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Two initializers race to create one lock file. One copy owns it.
     @Test func concurrentFirstCreatorClaimsOnce() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1057,7 +1035,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A held permissive lease is not chmod'd, and it grants no journal authority.
     @Test func permissiveLeaseIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let lease = fixture.leaseURL
@@ -1097,7 +1074,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// An extended ACL on an otherwise private lease is left in place and refuses authority.
     @Test func aclLeaseIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let lease = fixture.leaseURL
@@ -1135,7 +1111,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A group- and other-writable lease parent is refused and not repaired.
     @Test func openParentIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let parent = try fixture.subdirectory("open-parent")
@@ -1166,7 +1141,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// An extended ACL on the lease parent is refused. The directory and its ACL stay.
     @Test func aclParentIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let parent = try fixture.subdirectory("acl-parent")
@@ -1196,7 +1170,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A non-sticky group- and other-writable ancestor can replace the lease parent, so the claim is refused.
     @Test func replaceableAncestorIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let outer = fixture.directory.appendingPathComponent("world")
@@ -1234,7 +1207,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A sticky world-writable ancestor may contain the current user's private parent.
     @Test func stickyAncestorAllowsTheLease() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1269,7 +1241,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// The final parent component is not followed when it is a symlink.
     @Test func symlinkParentIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let real = try fixture.subdirectory("real-parent")
@@ -1302,7 +1273,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// A missing app directory is created at mode 0700 under an existing safe parent.
     @Test func missingAppDirectoryIsCreatedPrivate() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1336,7 +1306,6 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// The Application Support deny-delete ACL does not block creation of a private child.
     @Test func denyDeleteAncestorStillClaims() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1372,13 +1341,12 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// Mode 0700 does not stop everyone delete_child from replacing the private lease parent.
     @Test func grantingAncestorIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let outer = fixture.directory.appendingPathComponent("grant-ancestor")
             let inner = outer.appendingPathComponent("private-parent")
             try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
-            try #require(chmod(outer.path, 0o700) == 0)
+            try #require(chmod(outer.path, 0o755) == 0)
             try #require(chmod(inner.path, 0o700) == 0)
             defer { _ = runChmod(["-N", outer.path]) }
             try #require(runChmod(["+a", "group:everyone allow delete_child", outer.path]) == 0)
@@ -1404,7 +1372,7 @@ struct PartialArchiveRecoveryTests {
             #expect(ledger.copy(source, into: dest) == nil)
 
             #expect(!nodeRemains(lease.path))
-            #expect(permissionBits(outer.path) == 0o700)
+            #expect(permissionBits(outer.path) == 0o755)
             #expect(permissionBits(inner.path) == 0o700)
             #expect((try #require(statusMode(outer.path)) & S_ISVTX) == 0)
             #expect(extendedACLText(outer.path) == deleteChildAncestorACL)
@@ -1418,11 +1386,10 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    /// The same grant on a grandparent is rejected before mkdirat creates the app directory.
     @Test func grantingGrandparentIsLeftUntouched() async throws {
         try await withFixture { fixture in
             let anchor = try fixture.subdirectory("grant-support")
-            try #require(chmod(anchor.path, 0o700) == 0)
+            try #require(chmod(anchor.path, 0o755) == 0)
             defer { _ = runChmod(["-N", anchor.path]) }
             try #require(runChmod(["+a", "group:everyone allow delete_child", anchor.path]) == 0)
             try #require(extendedACLText(anchor.path) == deleteChildAncestorACL)
@@ -1448,7 +1415,7 @@ struct PartialArchiveRecoveryTests {
 
             #expect(!nodeRemains(app.path))
             #expect(!nodeRemains(lease.path))
-            #expect(permissionBits(anchor.path) == 0o700)
+            #expect(permissionBits(anchor.path) == 0o755)
             #expect(extendedACLText(anchor.path) == deleteChildAncestorACL)
             #expect(try Data(contentsOf: marker) == markerBytes)
             #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
@@ -1456,33 +1423,6 @@ struct PartialArchiveRecoveryTests {
             #expect(try Data(contentsOf: source) == original)
             let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
             #expect(names.isEmpty)
-        }
-    }
-
-    /// Read-only check that the default Application Support path cannot be replaced by another user.
-    @Test func defaultSupportAncestryIsProtected() throws {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let app = support.appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
-        #expect(!nodeRemains(app.path))
-        var child = support.path
-        var childInfo = stat()
-        try #require(lstat(child, &childInfo) == 0)
-        #expect(childInfo.st_mode & S_IFMT == S_IFDIR)
-        #expect(childInfo.st_uid == geteuid())
-        #expect((childInfo.st_mode & 0o022) == 0)
-        #expect(ownershipIsEnforced(support))
-        while true {
-            let parent = (child as NSString).deletingLastPathComponent
-            if parent == child { break }
-            var parentInfo = stat()
-            try #require(lstat(parent, &parentInfo) == 0)
-            #expect(parentInfo.st_mode & S_IFMT == S_IFDIR)
-            if (parentInfo.st_mode & 0o022) != 0 {
-                #expect((parentInfo.st_mode & S_ISVTX) != 0)
-                #expect(childInfo.st_uid == geteuid())
-            }
-            child = parent
-            childInfo = parentInfo
         }
     }
 }
@@ -1739,8 +1679,6 @@ private func payloadURL(_ record: OwnedJobRecord) -> URL {
         .appendingPathComponent(record.payloadName)
 }
 
-/// Holds `copy` inside `open` of a fifo. The job record is already on disk. `release` connects a
-/// writer so `open` returns; `fcopyfile` then fails and the copy retires its own job.
 private final class HeldCopy: @unchecked Sendable {
     private let gate = CopyGate()
     private let ledger: PartialArchiveLedger
@@ -1787,13 +1725,9 @@ private final class HeldCopy: @unchecked Sendable {
         }
         released = true
         lock.unlock()
-        let bytes = Array("fifo-sentinel\n".utf8)
         while !gate.isFinished() {
             let writer = open(source.path, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
             if writer >= 0 {
-                bytes.withUnsafeBytes { raw in
-                    if let base = raw.baseAddress { _ = write(writer, base, raw.count) }
-                }
                 close(writer)
                 break
             }

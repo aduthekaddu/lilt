@@ -1,7 +1,6 @@
 import Foundation
 import LiltCore
 
-/// Where a copied archive was published. A visible name is never a cleanup target.
 enum ArchivePlacement {
     case placed
     case failed
@@ -34,7 +33,6 @@ struct OwnershipStore: Codable, Equatable {
     var roots: [OwnedRootRecord] = []
 }
 
-/// The ledger's journal. A failed write or removal leaves the previous value.
 protocol ArchiveJournal: AnyObject {
     func object(forKey key: String) -> Any?
     func data(forKey key: String) -> Data?
@@ -75,13 +73,6 @@ final class DefaultsJournal: ArchiveJournal {
     }
 }
 
-/// One copied archive, pinned to the directories it was created in.
-///
-/// Cleanup removes an owned payload only after the root and job descriptors match the saved
-/// volume, file id, and nonce. It never unlinks a public directory by path. `st_dev` is not
-/// stored. A legacy path string authorizes no deletion. Same-user mutation inside an already
-/// trusted root, a cloned copy of the whole identity, and a filesystem that fails provisioning
-/// are outside this guarantee.
 final class OwnedArchiveJob {
     private let ledger: PartialArchiveLedger
     private let record: OwnedJobRecord
@@ -105,7 +96,6 @@ final class OwnedArchiveJob {
         close(destinationFD)
     }
 
-    /// Renames the pinned payload into the pinned destination. Only `EEXIST` tries the next name.
     func publish(as name: String) -> ArchivePlacement {
         gate.lock()
         defer { gate.unlock() }
@@ -121,7 +111,6 @@ final class OwnedArchiveJob {
         return .failed
     }
 
-    /// Retires this job when its identity still matches. A visible archive is not consulted.
     func finish() {
         gate.lock()
         defer { gate.unlock() }
@@ -131,7 +120,6 @@ final class OwnedArchiveJob {
     }
 }
 
-/// Creates, publishes, and recovers owned partial copies. Legacy path strings stay inert.
 final class PartialArchiveLedger: @unchecked Sendable {
     static let shared: PartialArchiveLedger = {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -165,7 +153,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         self.init(journal: DefaultsJournal(defaults), leaseURL: leaseURL)
     }
 
-    /// Takes the exclusive lease before reading or migrating. A lost claim does neither.
     init(journal: ArchiveJournal, leaseURL: URL) {
         self.journal = journal
         let claimed = Self.claimLease(leaseURL)
@@ -179,8 +166,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         if leaseFD >= 0 { close(leaseFD) }
     }
 
-    /// One coordination file for the journal. The descriptor stays with this ledger until deinit,
-    /// and deinit does not unlink it. A lost claim returns -1 and leaves the entry in place.
     private static func claimLease(_ url: URL) -> Int32 {
         let name = url.lastPathComponent
         guard singleComponent(name) else { return -1 }
@@ -191,8 +176,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return openLeaseEntry(parentFD, name)
     }
 
-    /// Opens the lease parent without following its final component. A missing final component is
-    /// created at mode 0700 only when its existing parent is already safe. Existing metadata is not repaired.
     private static func pinLeaseParent(_ url: URL) -> Int32 {
         let existing = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if existing >= 0 { return existing }
@@ -204,7 +187,8 @@ final class PartialArchiveLedger: @unchecked Sendable {
         let grandFD = open(grand.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard grandFD >= 0 else { return -1 }
         defer { close(grandFD) }
-        guard directoryOwnedAndPrivate(grandFD), ancestryBlocksReplacement(grandFD) else { return -1 }
+        guard directoryOwnedAndPrivate(grandFD), ancestorACLAllows(grandFD),
+              ancestryBlocksReplacement(grandFD) else { return -1 }
         if mkdirat(grandFD, name, 0o700) != 0 && errno != EEXIST { return -1 }
         return openat(grandFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     }
@@ -222,8 +206,9 @@ final class PartialArchiveLedger: @unchecked Sendable {
     }
 
     /// Stops another user from renaming the lease parent out of the path. A group- or other-writable
-    /// ancestor can replace its child unless the sticky bit keeps the current user's entry. Ancestor
-    /// ACL absence is not required: the per-user Application Support directory carries `everyone deny delete`.
+    /// ancestor can replace its child unless the sticky bit keeps the current user's entry. Only root
+    /// or the effective uid may own an ancestor, because another owner can change that directory's mode.
+    /// Each directory in the walk, including the start, must have an absent ACL or deny-only entries.
     private static func ancestryBlocksReplacement(_ start: Int32) -> Bool {
         let current = dup(start)
         guard current >= 0 else { return false }
@@ -233,6 +218,10 @@ final class PartialArchiveLedger: @unchecked Sendable {
     private static func walkLeaseAncestors(_ fd: Int32) -> Bool {
         var current = fd
         for _ in 0..<64 {
+            if !ancestorACLAllows(current) {
+                close(current)
+                return false
+            }
             var info = stat()
             if fstat(current, &info) != 0 {
                 close(current)
@@ -254,7 +243,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
                 close(current)
                 return true
             }
-            if parentCanReplace(parentInfo, info)
+            if !ancestorCoordinates(parentInfo, info)
                 || (parentInfo.st_dev != info.st_dev && !ownershipEnforced(parent)) {
                 close(parent)
                 close(current)
@@ -267,10 +256,11 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return false
     }
 
-    private static func parentCanReplace(_ parent: stat, _ child: stat) -> Bool {
-        if parent.st_mode & 0o022 == 0 { return false }
-        if (parent.st_mode & S_ISVTX) != 0 && child.st_uid == geteuid() { return false }
-        return true
+    private static func ancestorCoordinates(_ parent: stat, _ child: stat) -> Bool {
+        if parent.st_uid != 0 && parent.st_uid != geteuid() { return false }
+        if parent.st_mode & 0o022 == 0 { return true }
+        if (parent.st_mode & S_ISVTX) != 0 && child.st_uid == geteuid() { return true }
+        return false
     }
 
     private static func openLeaseEntry(_ parentFD: Int32, _ name: String) -> Int32 {
@@ -344,8 +334,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return store.jobs
     }
 
-    /// Copies `archive` into an owned job on `destination`'s volume. Nil means nothing was published
-    /// and any payload this call created was retired, or the evidence could not be saved.
     func copy(_ archive: URL, into destination: URL) -> OwnedArchiveJob? {
         guard canCreate() else { return nil }
         guard let uuid = Self.volumeUUID(destination), Self.volumeSupportsOwnership(destination) else { return nil }
@@ -371,8 +359,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
         }
         defer { close(input) }
         var source = stat()
-        let kind = fstat(input, &source) == 0 ? source.st_mode & S_IFMT : 0
-        guard kind == S_IFREG || kind == S_IFIFO else {
+        guard fstat(input, &source) == 0, source.st_mode & S_IFMT == S_IFREG else {
             releaseFailed(record: made.record, rootFD: root.fd, jobFD: made.jobFD, destinationFD: destinationFD)
             return nil
         }
@@ -397,7 +384,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
             return nil
         }
         let copied = fcopyfile(input, payload, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
-            && fchmod(payload, kind == S_IFREG ? source.st_mode & 0o777 : 0o600) == 0
+            && fchmod(payload, source.st_mode & 0o777) == 0
             && fsync(payload) == 0
         close(payload)
         guard copied else {
@@ -407,8 +394,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return OwnedArchiveJob(ledger: self, record: made.record, rootFD: root.fd, jobFD: made.jobFD, destinationFD: destinationFD)
     }
 
-    /// Retires a job this call created, then closes the descriptors it pinned. The caller has not
-    /// published anything.
     private func releaseFailed(record: OwnedJobRecord, rootFD: Int32, jobFD: Int32, destinationFD: Int32) {
         retire(record, rootFD: rootFD, jobFD: jobFD, ownsBusy: true)
         close(rootFD)
@@ -416,7 +401,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         close(destinationFD)
     }
 
-    /// Finishes recovery started earlier, or runs it. A second caller waits for the same pass.
     func removeLeftovers() async {
         guard holdsLease() else { return }
         let task = startRecovery()
@@ -444,7 +428,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Stops new jobs and retires idle ones. A job whose copy or publish is still in this process stays.
     func removeLive() {
         lock.lock()
         guard managing else {
@@ -507,7 +490,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return managing && accepting && !foreign
     }
 
-    /// An absent key is an empty journal. Any present value that is not a version-2 document is left untouched.
     private func load() {
         guard journal.object(forKey: Self.storageKey) != nil else {
             store = OwnershipStore()
@@ -738,12 +720,21 @@ final class PartialArchiveLedger: @unchecked Sendable {
     }
 
     /// Evidence from `acl_get_fd_np` for `ACL_TYPE_EXTENDED`.
-    /// A directory on this volume with no extended ACL returns nil and `ENOENT`, including after an
-    /// empty ACL is stored. A returned entry is present. Every other result stays unknown.
+    /// No extended ACL returns nil and `ENOENT`, including after an empty ACL is stored.
     private enum ACLEvidence {
         case absent
-        case present
+        case denyOnly
+        case granting
         case unknown
+    }
+
+    private static func ancestorACLAllows(_ fd: Int32) -> Bool {
+        switch extendedACL(fd) {
+        case .absent, .denyOnly:
+            return true
+        case .granting, .unknown:
+            return false
+        }
     }
 
     private static func extendedACL(_ fd: Int32) -> ACLEvidence {
@@ -753,9 +744,30 @@ final class PartialArchiveLedger: @unchecked Sendable {
         }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
-        errno = 0
-        guard acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == 0 else { return .unknown }
-        return .present
+        var entryID = ACL_FIRST_ENTRY.rawValue
+        var sawDeny = false
+        // `ACL_MAX_ENTRIES` is 128. Stop rather than treat a missing end as permission.
+        for _ in 0..<128 {
+            errno = 0
+            let result = acl_get_entry(acl, entryID, &entry)
+            if result != 0 {
+                // Measured end of a readable list is -1 and `EINVAL`, including a repeated next call.
+                if sawDeny && errno == EINVAL { return .denyOnly }
+                return .unknown
+            }
+            guard let entry else { return .unknown }
+            var tag = ACL_UNDEFINED_TAG
+            if acl_get_tag_type(entry, &tag) != 0 { return .unknown }
+            if tag == ACL_EXTENDED_DENY {
+                sawDeny = true
+            } else if tag == ACL_EXTENDED_ALLOW {
+                return .granting
+            } else {
+                return .unknown
+            }
+            entryID = ACL_NEXT_ENTRY.rawValue
+        }
+        return .unknown
     }
 
     /// `MNT_IGNORE_OWNERSHIP` is a mount flag. Foundation capability bits do not report it.
