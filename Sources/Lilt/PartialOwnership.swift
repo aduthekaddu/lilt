@@ -152,8 +152,8 @@ final class PartialArchiveLedger: @unchecked Sendable {
 
     private let lock = NSLock()
     private let journal: ArchiveJournal
-    private var leaseFD: Int32 = -1
-    private var managing = false
+    private let leaseFD: Int32
+    private var managing: Bool { leaseFD >= 0 }
     private var store = OwnershipStore()
     private var foreign = false
     private var accepting = true
@@ -169,40 +169,162 @@ final class PartialArchiveLedger: @unchecked Sendable {
     init(journal: ArchiveJournal, leaseURL: URL) {
         self.journal = journal
         let claimed = Self.claimLease(leaseURL)
-        leaseFD = claimed
-        managing = claimed >= 0
-        guard managing else { return }
+        self.leaseFD = claimed
+        guard claimed >= 0 else { return }
         load()
         migrateLegacy()
     }
 
-    deinit { release() }
-
-    /// Drops the exclusive lease. A released manager no longer reads or writes the journal.
-    func release() {
-        lock.lock()
-        let fd = leaseFD
-        leaseFD = -1
-        managing = false
-        lock.unlock()
-        guard fd >= 0 else { return }
-        _ = flock(fd, LOCK_UN)
-        close(fd)
+    deinit {
+        if leaseFD >= 0 { close(leaseFD) }
     }
 
+    /// One coordination file for the journal. The descriptor stays with this ledger until deinit,
+    /// and deinit does not unlink it. A lost claim returns -1 and leaves the entry in place.
     private static func claimLease(_ url: URL) -> Int32 {
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
+        let name = url.lastPathComponent
+        guard singleComponent(name) else { return -1 }
+        let parentFD = pinLeaseParent(url.deletingLastPathComponent())
+        guard parentFD >= 0 else { return -1 }
+        defer { close(parentFD) }
+        guard acceptedLeaseParent(parentFD), ancestryBlocksReplacement(parentFD) else { return -1 }
+        return openLeaseEntry(parentFD, name)
+    }
+
+    /// Opens the lease parent without following its final component. A missing final component is
+    /// created at mode 0700 only when its existing parent is already safe. Existing metadata is not repaired.
+    private static func pinLeaseParent(_ url: URL) -> Int32 {
+        let existing = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if existing >= 0 { return existing }
+        guard errno == ENOENT else { return -1 }
+        let name = url.lastPathComponent
+        guard singleComponent(name) else { return -1 }
+        let grand = url.deletingLastPathComponent()
+        if grand.path == url.path { return -1 }
+        let grandFD = open(grand.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard grandFD >= 0 else { return -1 }
+        defer { close(grandFD) }
+        guard directoryOwnedAndPrivate(grandFD), ancestryBlocksReplacement(grandFD) else { return -1 }
+        if mkdirat(grandFD, name, 0o700) != 0 && errno != EEXIST { return -1 }
+        return openat(grandFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    }
+
+    private static func directoryOwnedAndPrivate(_ fd: Int32) -> Bool {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return false }
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid() else { return false }
+        guard info.st_mode & 0o022 == 0 else { return false }
+        return ownershipEnforced(fd)
+    }
+
+    private static func acceptedLeaseParent(_ fd: Int32) -> Bool {
+        directoryOwnedAndPrivate(fd) && extendedACL(fd) == .absent
+    }
+
+    /// Stops another user from renaming the lease parent out of the path. A group- or other-writable
+    /// ancestor can replace its child unless the sticky bit keeps the current user's entry. Ancestor
+    /// ACL absence is not required: the per-user Application Support directory carries `everyone deny delete`.
+    private static func ancestryBlocksReplacement(_ start: Int32) -> Bool {
+        let current = dup(start)
+        guard current >= 0 else { return false }
+        return walkLeaseAncestors(current)
+    }
+
+    private static func walkLeaseAncestors(_ fd: Int32) -> Bool {
+        var current = fd
+        for _ in 0..<64 {
+            var info = stat()
+            if fstat(current, &info) != 0 {
+                close(current)
+                return false
+            }
+            let parent = openat(current, "..", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if parent < 0 {
+                close(current)
+                return false
+            }
+            var parentInfo = stat()
+            if fstat(parent, &parentInfo) != 0 {
+                close(parent)
+                close(current)
+                return false
+            }
+            if parentInfo.st_dev == info.st_dev && parentInfo.st_ino == info.st_ino {
+                close(parent)
+                close(current)
+                return true
+            }
+            if parentCanReplace(parentInfo, info)
+                || (parentInfo.st_dev != info.st_dev && !ownershipEnforced(parent)) {
+                close(parent)
+                close(current)
+                return false
+            }
+            close(current)
+            current = parent
+        }
+        close(current)
+        return false
+    }
+
+    private static func parentCanReplace(_ parent: stat, _ child: stat) -> Bool {
+        if parent.st_mode & 0o022 == 0 { return false }
+        if (parent.st_mode & S_ISVTX) != 0 && child.st_uid == geteuid() { return false }
+        return true
+    }
+
+    private static func openLeaseEntry(_ parentFD: Int32, _ name: String) -> Int32 {
+        for _ in 0..<2 {
+            var pre = stat()
+            if fstatat(parentFD, name, &pre, AT_SYMLINK_NOFOLLOW) != 0 {
+                if errno != ENOENT { return -1 }
+                let created = openat(
+                    parentFD, name,
+                    O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
+                    0o600)
+                if created >= 0 {
+                    if acceptedOpenLease(parentFD, name, created) { return created }
+                    close(created)
+                    return -1
+                }
+                if errno == EEXIST { continue }
+                return -1
+            }
+            guard pre.st_mode & S_IFMT == S_IFREG, pre.st_uid == geteuid(), pre.st_nlink == 1,
+                  pre.st_mode & 0o077 == 0 else {
+                return -1
+            }
+            let opened = openat(parentFD, name, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard opened >= 0 else { return -1 }
+            if acceptedOpenLease(parentFD, name, opened) { return opened }
+            close(opened)
             return -1
         }
-        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return -1 }
-        if fchmod(fd, 0o600) != 0 || flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            close(fd)
-            return -1
+        return -1
+    }
+
+    private static func acceptedOpenLease(_ parentFD: Int32, _ name: String, _ fd: Int32) -> Bool {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return false }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
+              info.st_mode & 0o077 == 0 else {
+            return false
         }
-        return fd
+        guard extendedACL(fd) == .absent, ownershipEnforced(fd) else { return false }
+        guard leaseBindingMatches(parentFD, name, info) else { return false }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
+        var held = stat()
+        guard fstat(fd, &held) == 0, held.st_dev == info.st_dev, held.st_ino == info.st_ino else {
+            return false
+        }
+        return leaseBindingMatches(parentFD, name, held)
+    }
+
+    private static func leaseBindingMatches(_ parentFD: Int32, _ name: String, _ opened: stat) -> Bool {
+        var entry = stat()
+        guard fstatat(parentFD, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+        return entry.st_dev == opened.st_dev && entry.st_ino == opened.st_ino
+            && entry.st_mode & S_IFMT == S_IFREG
     }
 
     private func jobKey(_ record: OwnedJobRecord) -> JobKey {
@@ -229,7 +351,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
         guard let uuid = Self.volumeUUID(destination), Self.volumeSupportsOwnership(destination) else { return nil }
         let destinationFD = open(destination.path, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard destinationFD >= 0 else { return nil }
-        guard ownershipEnforced(destinationFD) else {
+        guard Self.ownershipEnforced(destinationFD) else {
             close(destinationFD)
             return nil
         }
@@ -610,8 +732,8 @@ final class PartialArchiveLedger: @unchecked Sendable {
         var info = stat()
         guard fstat(fd, &info) == 0 else { return false }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else { return false }
-        guard extendedACL(fd) == .absent else { return false }
-        guard ownershipEnforced(fd) else { return false }
+        guard Self.extendedACL(fd) == .absent else { return false }
+        guard Self.ownershipEnforced(fd) else { return false }
         return Self.volumeUUID(of: fd) == uuid
     }
 
@@ -624,7 +746,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
         case unknown
     }
 
-    private func extendedACL(_ fd: Int32) -> ACLEvidence {
+    private static func extendedACL(_ fd: Int32) -> ACLEvidence {
         errno = 0
         guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
             return errno == ENOENT ? .absent : .unknown
@@ -637,7 +759,7 @@ final class PartialArchiveLedger: @unchecked Sendable {
     }
 
     /// `MNT_IGNORE_OWNERSHIP` is a mount flag. Foundation capability bits do not report it.
-    private func ownershipEnforced(_ fd: Int32) -> Bool {
+    private static func ownershipEnforced(_ fd: Int32) -> Bool {
         var info = statfs()
         guard fstatfs(fd, &info) == 0 else { return false }
         return info.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) == 0

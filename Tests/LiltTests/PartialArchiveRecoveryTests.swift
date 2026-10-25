@@ -14,10 +14,15 @@ struct PartialArchiveRecoveryTests {
             try #require(FileManager.default.createFile(atPath: partial, contents: Data(sentinel.utf8)))
             fixture.seed([partial])
 
-            let ledger = fixture.ledger()
-            await ledger.removeLeftovers()
-            ledger.release()
-            let saved = fixture.ledger().legacyPaths()
+            func migrated() async {
+                let ledger = fixture.ledger()
+                await ledger.removeLeftovers()
+            }
+            await migrated()
+            func savedPaths() -> [String] {
+                fixture.ledger().legacyPaths()
+            }
+            let saved = savedPaths()
             #expect(saved.contains(partial), "startup recovery forgot a path-only legacy record")
             let contents = try? String(contentsOfFile: partial, encoding: .utf8)
             #expect(contents == sentinel, "startup recovery removed the file at a path-only legacy record")
@@ -31,12 +36,14 @@ struct PartialArchiveRecoveryTests {
             try #require(FileManager.default.createFile(atPath: partial, contents: Data(sentinel.utf8)))
             fixture.seed([partial])
 
-            let first = fixture.ledger()
-            first.removeLive()
-            #expect(first.legacyPaths() == [partial])
-            await first.removeLeftovers()
-            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
-            first.release()
+            func firstPass() async {
+                let first = fixture.ledger()
+                first.removeLive()
+                #expect(first.legacyPaths() == [partial])
+                await first.removeLeftovers()
+                #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
+            }
+            await firstPass()
 
             let second = fixture.ledger()
             await second.removeLeftovers()
@@ -68,27 +75,31 @@ struct PartialArchiveRecoveryTests {
             let firstWave = [kept.path, link.path, folder.path, missing, unmounted]
             fixture.seed(firstWave)
 
-            let first = fixture.ledger()
-            await first.removeLeftovers()
-            #expect(first.legacyPaths() == firstWave)
-            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
-            #expect(try Data(contentsOf: kept) == keptBytes)
-            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == kept.path)
-            #expect(try Data(contentsOf: child) == childBytes)
-            #expect(!nodeRemains(missing))
-            first.release()
+            func migratedFirst() async throws {
+                let first = fixture.ledger()
+                await first.removeLeftovers()
+                #expect(first.legacyPaths() == firstWave)
+                #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
+                #expect(try Data(contentsOf: kept) == keptBytes)
+                #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == kept.path)
+                #expect(try Data(contentsOf: child) == childBytes)
+                #expect(!nodeRemains(missing))
+            }
+            try await migratedFirst()
 
             try extraBytes.write(to: extra)
             fixture.seed([kept.path, extra.path])
-            let second = fixture.ledger()
-            await second.removeLeftovers()
             let union = firstWave + [extra.path]
-            #expect(second.legacyPaths() == union)
-            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
-            #expect(try Data(contentsOf: kept) == keptBytes)
-            #expect(try Data(contentsOf: extra) == extraBytes)
-            #expect(try Data(contentsOf: child) == childBytes)
-            second.release()
+            func migratedSecond() async throws {
+                let second = fixture.ledger()
+                await second.removeLeftovers()
+                #expect(second.legacyPaths() == union)
+                #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
+                #expect(try Data(contentsOf: kept) == keptBytes)
+                #expect(try Data(contentsOf: extra) == extraBytes)
+                #expect(try Data(contentsOf: child) == childBytes)
+            }
+            try await migratedSecond()
 
             let source = fixture.directory.appendingPathComponent("source.bin")
             let archived = Data("owned-archive-bytes\n".utf8)
@@ -137,15 +148,9 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try siblingBytes.write(to: sibling)
             try #require(ownershipIsEnforced(dest))
-            let ledger = fixture.ledger()
-            var job: OwnedArchiveJob? = ledger.copy(source, into: dest)
-            try #require(job != nil)
-            let record = try #require(ledger.ownedJobs().first)
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
-            job = nil
-            try #require(try Data(contentsOf: payload) == original)
-            ledger.release()
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -328,17 +333,12 @@ struct PartialArchiveRecoveryTests {
             let source = fixture.directory.appendingPathComponent("source.bin")
             let original = Data("owned-archive-bytes\n".utf8)
             try original.write(to: source)
-            let ledger = fixture.ledger()
-            var job: OwnedArchiveJob? = ledger.copy(source, into: dest)
-            try #require(job != nil)
-            let record = try #require(ledger.ownedJobs().first)
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
-            job = nil
             try FileManager.default.removeItem(at: payload)
             let replacement = Data("mismatch-sentinel\n".utf8)
             try replacement.write(to: payload)
-            ledger.release()
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -356,20 +356,15 @@ struct PartialArchiveRecoveryTests {
             let source = fixture.directory.appendingPathComponent("source.bin")
             let original = Data("owned-archive-bytes\n".utf8)
             try original.write(to: source)
-            let ledger = fixture.ledger()
-            var job: OwnedArchiveJob? = ledger.copy(source, into: dest)
-            try #require(job != nil)
-            let record = try #require(ledger.ownedJobs().first)
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
             let root = dest.appendingPathComponent(record.rootName)
             let aside = dest.appendingPathComponent("aside-root")
-            job = nil
             try FileManager.default.moveItem(at: root, to: aside)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
             let decoy = root.appendingPathComponent("decoy.txt")
             let decoyBytes = Data("decoy-sentinel\n".utf8)
             try decoyBytes.write(to: decoy)
             let realPayload = aside.appendingPathComponent(record.jobName).appendingPathComponent(record.payloadName)
-            ledger.release()
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -626,7 +621,6 @@ struct PartialArchiveRecoveryTests {
             #expect(journal.stringArray(forKey: PartialArchiveLedger.legacyKey) == [partial.path])
             #expect(journal.data(forKey: PartialArchiveLedger.storageKey) == afterFinish)
             #expect(afterFinish != saved)
-            ledger.release()
         }
     }
 
@@ -684,14 +678,9 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try siblingBytes.write(to: sibling)
             try #require(ownershipIsEnforced(dest))
-            let ledger = fixture.ledger()
-            var job: OwnedArchiveJob? = ledger.copy(source, into: dest)
-            try #require(job != nil)
-            let record = try #require(ledger.ownedJobs().first)
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
-            job = nil
-            ledger.release()
 
             let chmod = Process()
             chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
@@ -914,6 +903,501 @@ struct PartialArchiveRecoveryTests {
             #expect(names.isEmpty)
         }
     }
+
+    /// A private regular lease is claimed again after the previous ledger and job are gone.
+    @Test func existingPrivateLeaseIsReacquired() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+
+            func claimed() -> ino_t? {
+                let ledger = fixture.ledger()
+                guard let job = ledger.copy(source, into: dest) else { return nil }
+                job.finish()
+                var info = stat()
+                guard lstat(fixture.leaseURL.path, &info) == 0 else { return nil }
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return nil }
+                guard permissionBits(fixture.leaseURL.path) == 0o600 else { return nil }
+                return info.st_ino
+            }
+            let inode = try #require(claimed())
+
+            let next = fixture.ledger()
+            let job = try #require(next.copy(source, into: dest))
+            let record = try #require(next.ownedJobs().first)
+            #expect(try Data(contentsOf: payloadURL(record)) == original)
+            var after = stat()
+            #expect(lstat(fixture.leaseURL.path, &after) == 0)
+            #expect(after.st_ino == inode)
+            #expect(after.st_nlink == 1)
+            #expect(after.st_mode & S_IFMT == S_IFREG)
+            #expect(permissionBits(fixture.leaseURL.path) == 0o600)
+            job.finish()
+            #expect(next.ownedJobs().isEmpty)
+            #expect(nodeRemains(fixture.leaseURL.path))
+        }
+    }
+
+    /// Dropping the caller's ledger leaves the job holding exclusion. The job can still publish.
+    @Test func retainedJobKeepsTheLease() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let held = try #require(retainedJob(in: fixture, source: source, destination: dest))
+            let payload = payloadURL(held.record)
+            try #require(try Data(contentsOf: payload) == original)
+            let saved = fixture.defaults.data(forKey: PartialArchiveLedger.storageKey)
+
+            let intruder = fixture.ledger()
+            await intruder.removeLeftovers()
+            #expect(intruder.copy(source, into: dest) == nil)
+            #expect(try Data(contentsOf: payload) == original)
+            #expect(fixture.defaults.data(forKey: PartialArchiveLedger.storageKey) == saved)
+            #expect(held.job.publish(as: "Notes.zip") == .placed)
+            #expect(try Data(contentsOf: dest.appendingPathComponent("Notes.zip")) == original)
+            #expect(try Data(contentsOf: source) == original)
+            held.job.finish()
+        }
+    }
+
+    /// Recovery's capture keeps the lease after the caller's variable is gone, through the journal write.
+    @Test func recoveryKeepsTheLease() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let sibling = dest.appendingPathComponent("keep.txt")
+            let original = Data("owned-archive-bytes\n".utf8)
+            let siblingBytes = Data("sibling-sentinel\n".utf8)
+            try original.write(to: source)
+            try siblingBytes.write(to: sibling)
+            try #require(ownershipIsEnforced(dest))
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let payload = payloadURL(record)
+            try #require(try Data(contentsOf: payload) == original)
+            let saved = try #require(fixture.defaults.data(forKey: PartialArchiveLedger.storageKey))
+
+            let journal = MemoryJournal()
+            journal.plant(saved, forKey: PartialArchiveLedger.storageKey)
+            let lease = fixture.directory.appendingPathComponent("recover.lock")
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            journal.armBarrier(entered: entered, release: release)
+            let task = startBlockedRecovery(journal: journal, lease: lease)
+            let started = waitForSignal(entered, seconds: 5)
+            if started {
+                let intruder = PartialArchiveLedger(journal: journal, leaseURL: lease)
+                await intruder.removeLeftovers()
+                #expect(intruder.copy(source, into: dest) == nil)
+                #expect(journal.data(forKey: PartialArchiveLedger.storageKey) == saved)
+                #expect(try Data(contentsOf: sibling) == siblingBytes)
+            }
+            #expect(started)
+            release.signal()
+            await task.value
+
+            let next = PartialArchiveLedger(journal: journal, leaseURL: lease)
+            #expect(next.ownedJobs().isEmpty)
+            #expect(!nodeRemains(payload.path))
+            #expect(try Data(contentsOf: sibling) == siblingBytes)
+            #expect(try Data(contentsOf: source) == original)
+            let resumed = try #require(next.copy(source, into: dest))
+            resumed.finish()
+            #expect(next.ownedJobs().isEmpty)
+            #expect(nodeRemains(lease.path))
+        }
+    }
+
+    /// Two initializers race to create one lock file. One copy owns it.
+    @Test func concurrentFirstCreatorClaimsOnce() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let journal = MemoryJournal()
+            let lease = fixture.directory.appendingPathComponent("race.lock")
+            #expect(!nodeRemains(lease.path))
+            let ready = DispatchSemaphore(value: 0)
+            let done = DispatchSemaphore(value: 0)
+            let box = JobBox()
+            for _ in 0..<2 {
+                Thread.detachNewThread {
+                    ready.wait()
+                    let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
+                    box.add(ledger.copy(source, into: dest))
+                    done.signal()
+                }
+            }
+            ready.signal()
+            ready.signal()
+            #expect(waitForSignal(done, seconds: 10))
+            #expect(waitForSignal(done, seconds: 10))
+            let jobs = box.snapshot()
+            #expect(jobs.count == 2)
+            #expect(jobs.compactMap { $0 }.count == 1)
+            var info = stat()
+            #expect(lstat(lease.path, &info) == 0)
+            #expect(info.st_mode & S_IFMT == S_IFREG)
+            #expect(info.st_nlink == 1)
+            #expect(permissionBits(lease.path) == 0o600)
+            let winner = try #require(jobs.compactMap { $0 }.first)
+            #expect(winner.publish(as: "Notes.zip") == .placed)
+            #expect(try Data(contentsOf: dest.appendingPathComponent("Notes.zip")) == original)
+            winner.finish()
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.contains("Notes.zip"))
+            #expect(names.filter { $0.hasPrefix(".lilt-r-") }.count == 1)
+        }
+    }
+
+    /// A held permissive lease is not chmod'd, and it grants no journal authority.
+    @Test func permissiveLeaseIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let lease = fixture.leaseURL
+            let bytes = Data("lease-sentinel\n".utf8)
+            try bytes.write(to: lease)
+            try #require(chmod(lease.path, 0o640) == 0)
+            try #require(permissionBits(lease.path) == 0o640)
+            let held = open(lease.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+            try #require(held >= 0)
+            defer { close(held) }
+            try #require(flock(held, LOCK_EX) == 0)
+            var before = stat()
+            try #require(lstat(lease.path, &before) == 0)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = fixture.ledger()
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(try Data(contentsOf: lease) == bytes)
+            #expect(permissionBits(lease.path) == 0o640)
+            var after = stat()
+            #expect(lstat(lease.path, &after) == 0)
+            #expect(after.st_ino == before.st_ino)
+            #expect(after.st_nlink == 1)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// An extended ACL on an otherwise private lease is left in place and refuses authority.
+    @Test func aclLeaseIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let lease = fixture.leaseURL
+            let bytes = Data("lease-sentinel\n".utf8)
+            try bytes.write(to: lease)
+            try #require(chmod(lease.path, 0o600) == 0)
+            try #require(runChmod(["+a", "user:\(NSUserName()) allow read", lease.path]) == 0)
+            try #require(extendedACLPresent(lease.path) == true)
+            var before = stat()
+            try #require(lstat(lease.path, &before) == 0)
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = fixture.ledger()
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(try Data(contentsOf: lease) == bytes)
+            #expect(permissionBits(lease.path) == 0o600)
+            #expect(extendedACLPresent(lease.path) == true)
+            var after = stat()
+            #expect(lstat(lease.path, &after) == 0)
+            #expect(after.st_ino == before.st_ino)
+            #expect(after.st_nlink == 1)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A group- and other-writable lease parent is refused and not repaired.
+    @Test func openParentIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let parent = try fixture.subdirectory("open-parent")
+            try #require(chmod(parent.path, 0o777) == 0)
+            let marker = parent.appendingPathComponent("keep.txt")
+            let markerBytes = Data("keep-sentinel\n".utf8)
+            try markerBytes.write(to: marker)
+            let lease = parent.appendingPathComponent("lease.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(!nodeRemains(lease.path))
+            #expect(permissionBits(parent.path) == 0o777)
+            #expect(try Data(contentsOf: marker) == markerBytes)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// An extended ACL on the lease parent is refused. The directory and its ACL stay.
+    @Test func aclParentIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let parent = try fixture.subdirectory("acl-parent")
+            try #require(chmod(parent.path, 0o700) == 0)
+            try #require(runChmod(["+a", "user:\(NSUserName()) allow read", parent.path]) == 0)
+            try #require(extendedACLPresent(parent.path) == true)
+            let lease = parent.appendingPathComponent("lease.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(!nodeRemains(lease.path))
+            #expect(permissionBits(parent.path) == 0o700)
+            #expect(extendedACLPresent(parent.path) == true)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A non-sticky group- and other-writable ancestor can replace the lease parent, so the claim is refused.
+    @Test func replaceableAncestorIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let outer = fixture.directory.appendingPathComponent("world")
+            let inner = outer.appendingPathComponent("private-parent")
+            try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+            try #require(chmod(inner.path, 0o700) == 0)
+            try #require(chmod(outer.path, 0o777) == 0)
+            let outerMode = try #require(statusMode(outer.path))
+            #expect((outerMode & S_ISVTX) == 0)
+            let marker = inner.appendingPathComponent("keep.txt")
+            let markerBytes = Data("keep-sentinel\n".utf8)
+            try markerBytes.write(to: marker)
+            let lease = inner.appendingPathComponent("lease.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(!nodeRemains(lease.path))
+            #expect(permissionBits(outer.path) == 0o777)
+            #expect((try #require(statusMode(outer.path)) & S_ISVTX) == 0)
+            #expect(permissionBits(inner.path) == 0o700)
+            #expect(try Data(contentsOf: marker) == markerBytes)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A sticky world-writable ancestor may contain the current user's private parent.
+    @Test func stickyAncestorAllowsTheLease() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let outer = fixture.directory.appendingPathComponent("sticky-world")
+            let inner = outer.appendingPathComponent("private-parent")
+            try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+            try #require(chmod(inner.path, 0o700) == 0)
+            try #require(chmod(outer.path, 0o1777) == 0)
+            let outerMode = try #require(statusMode(outer.path))
+            try #require((outerMode & S_ISVTX) != 0)
+            let lease = inner.appendingPathComponent("lease.lock")
+
+            func claimed() -> Bool {
+                let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+                guard let job = ledger.copy(source, into: dest) else { return false }
+                job.finish()
+                return ledger.ownedJobs().isEmpty
+            }
+            #expect(claimed())
+            #expect(permissionBits(lease.path) == 0o600)
+            var info = stat()
+            #expect(lstat(lease.path, &info) == 0)
+            #expect(info.st_mode & S_IFMT == S_IFREG)
+            #expect(info.st_nlink == 1)
+            #expect(permissionBits(inner.path) == 0o700)
+            #expect(permissionBits(outer.path) == 0o777)
+            #expect((try #require(statusMode(outer.path)) & S_ISVTX) != 0)
+        }
+    }
+
+    /// The final parent component is not followed when it is a symlink.
+    @Test func symlinkParentIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let real = try fixture.subdirectory("real-parent")
+            let marker = real.appendingPathComponent("keep.txt")
+            let markerBytes = Data("keep-sentinel\n".utf8)
+            try markerBytes.write(to: marker)
+            let link = fixture.directory.appendingPathComponent("link-parent")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+            let lease = link.appendingPathComponent("lease.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == real.path)
+            #expect(!nodeRemains(real.appendingPathComponent("lease.lock").path))
+            #expect(!nodeRemains(lease.path))
+            #expect(try Data(contentsOf: marker) == markerBytes)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// A missing app directory is created at mode 0700 under an existing safe parent.
+    @Test func missingAppDirectoryIsCreatedPrivate() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let anchor = try fixture.subdirectory("support")
+            try #require(chmod(anchor.path, 0o700) == 0)
+            let app = anchor.appendingPathComponent("dev.lilt.Lilt")
+            #expect(!nodeRemains(app.path))
+            let lease = app.appendingPathComponent("partial-archive.lock")
+
+            func claimed() -> Bool {
+                let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+                guard let job = ledger.copy(source, into: dest) else { return false }
+                job.finish()
+                return ledger.ownedJobs().isEmpty
+            }
+            #expect(claimed())
+            #expect(permissionBits(anchor.path) == 0o700)
+            #expect(permissionBits(app.path) == 0o700)
+            #expect(extendedACLPresent(app.path) == false)
+            #expect(permissionBits(lease.path) == 0o600)
+            #expect(extendedACLPresent(lease.path) == false)
+            var info = stat()
+            #expect(lstat(lease.path, &info) == 0)
+            #expect(info.st_mode & S_IFMT == S_IFREG)
+            #expect(info.st_nlink == 1)
+            #expect(try Data(contentsOf: source) == original)
+        }
+    }
+
+    /// The Application Support deny-delete ACL does not block creation of a private child.
+    @Test func denyDeleteAncestorStillClaims() async throws {
+        try await withFixture { fixture in
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            let anchor = try fixture.subdirectory("support-like")
+            try #require(chmod(anchor.path, 0o700) == 0)
+            defer { _ = runChmod(["-N", anchor.path]) }
+            try #require(runChmod(["+a", "group:everyone deny delete", anchor.path]) == 0)
+            try #require(extendedACLPresent(anchor.path) == true)
+            let app = anchor.appendingPathComponent("AppDir")
+            let lease = app.appendingPathComponent("partial-archive.lock")
+
+            func claimed() -> Bool {
+                let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+                guard let job = ledger.copy(source, into: dest) else { return false }
+                job.finish()
+                return ledger.ownedJobs().isEmpty
+            }
+            #expect(claimed())
+            #expect(permissionBits(anchor.path) == 0o700)
+            #expect(extendedACLPresent(anchor.path) == true)
+            #expect(permissionBits(app.path) == 0o700)
+            #expect(extendedACLPresent(app.path) == false)
+            #expect(permissionBits(lease.path) == 0o600)
+            #expect(extendedACLPresent(lease.path) == false)
+            var info = stat()
+            #expect(lstat(lease.path, &info) == 0)
+            #expect(info.st_nlink == 1)
+            #expect(info.st_mode & S_IFMT == S_IFREG)
+        }
+    }
+
+    /// Read-only check that the default Application Support path cannot be replaced by another user.
+    @Test func defaultSupportAncestryIsProtected() throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let app = support.appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
+        #expect(!nodeRemains(app.path))
+        var child = support.path
+        var childInfo = stat()
+        try #require(lstat(child, &childInfo) == 0)
+        #expect(childInfo.st_mode & S_IFMT == S_IFDIR)
+        #expect(childInfo.st_uid == geteuid())
+        #expect((childInfo.st_mode & 0o022) == 0)
+        #expect(ownershipIsEnforced(support))
+        while true {
+            let parent = (child as NSString).deletingLastPathComponent
+            if parent == child { break }
+            var parentInfo = stat()
+            try #require(lstat(parent, &parentInfo) == 0)
+            #expect(parentInfo.st_mode & S_IFMT == S_IFDIR)
+            if (parentInfo.st_mode & 0o022) != 0 {
+                #expect((parentInfo.st_mode & S_ISVTX) != 0)
+                #expect(childInfo.st_uid == geteuid())
+            }
+            child = parent
+            childInfo = parentInfo
+        }
+    }
 }
 
 private struct RecoveryFixture {
@@ -971,33 +1455,163 @@ private func ownershipIsEnforced(_ url: URL) -> Bool {
     return info.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) == 0
 }
 
-private final class MemoryJournal: ArchiveJournal {
+private final class WriteBarrier: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: (entered: DispatchSemaphore, release: DispatchSemaphore)?
+
+    func arm(entered: DispatchSemaphore, release: DispatchSemaphore) {
+        lock.lock()
+        pending = (entered, release)
+        lock.unlock()
+    }
+
+    func waitIfNeeded() {
+        lock.lock()
+        let pending = self.pending
+        self.pending = nil
+        lock.unlock()
+        guard let pending else { return }
+        pending.entered.signal()
+        pending.release.wait()
+    }
+}
+
+private final class MemoryJournal: ArchiveJournal, @unchecked Sendable {
+    private let lock = NSLock()
     private var values: [String: Any] = [:]
+    private var barrier: WriteBarrier?
     var failWrites = false
 
+    func armBarrier(entered: DispatchSemaphore, release: DispatchSemaphore) {
+        let barrier = WriteBarrier()
+        barrier.arm(entered: entered, release: release)
+        lock.lock()
+        self.barrier = barrier
+        lock.unlock()
+    }
+
     func plant(_ value: Any?, forKey key: String) {
+        lock.lock()
         if let value {
             values[key] = value
         } else {
             values.removeValue(forKey: key)
         }
+        lock.unlock()
     }
 
-    func object(forKey key: String) -> Any? { values[key] }
-    func data(forKey key: String) -> Data? { values[key] as? Data }
-    func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
+    func object(forKey key: String) -> Any? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key]
+    }
+
+    func data(forKey key: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key] as? Data
+    }
+
+    func stringArray(forKey key: String) -> [String]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key] as? [String]
+    }
 
     func write(_ data: Data, forKey key: String) -> Bool {
         if failWrites { return false }
+        lock.lock()
+        let barrier = self.barrier
+        lock.unlock()
+        barrier?.waitIfNeeded()
+        lock.lock()
         values[key] = data
+        lock.unlock()
         return true
     }
 
     func remove(forKey key: String) -> Bool {
         if failWrites { return false }
+        lock.lock()
         values.removeValue(forKey: key)
+        lock.unlock()
         return true
     }
+}
+
+private final class JobBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var jobs: [OwnedArchiveJob?] = []
+
+    func add(_ job: OwnedArchiveJob?) {
+        lock.lock()
+        jobs.append(job)
+        lock.unlock()
+    }
+
+    func snapshot() -> [OwnedArchiveJob?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return jobs
+    }
+}
+
+private func abandonedRecord(in fixture: RecoveryFixture, source: URL, destination: URL) -> OwnedJobRecord? {
+    let ledger = fixture.ledger()
+    guard ledger.copy(source, into: destination) != nil else { return nil }
+    return ledger.ownedJobs().first
+}
+
+private func retainedJob(
+    in fixture: RecoveryFixture, source: URL, destination: URL
+) -> (job: OwnedArchiveJob, record: OwnedJobRecord)? {
+    let ledger = fixture.ledger()
+    guard let job = ledger.copy(source, into: destination) else { return nil }
+    guard let record = ledger.ownedJobs().first else { return nil }
+    return (job, record)
+}
+
+private func waitForSignal(_ semaphore: DispatchSemaphore, seconds: Double) -> Bool {
+    semaphore.wait(timeout: .now() + seconds) == .success
+}
+
+private func startBlockedRecovery(journal: MemoryJournal, lease: URL) -> Task<Void, Never> {
+    let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
+    return Task { await ledger.removeLeftovers() }
+}
+
+@discardableResult
+private func runChmod(_ arguments: [String]) -> Int32 {
+    let chmod = Process()
+    chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    chmod.arguments = arguments
+    do {
+        try chmod.run()
+    } catch {
+        return -1
+    }
+    chmod.waitUntilExit()
+    return chmod.terminationStatus
+}
+
+private func extendedACLPresent(_ path: String) -> Bool? {
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    errno = 0
+    guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
+        return errno == ENOENT ? false : nil
+    }
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    var entry: acl_entry_t?
+    errno = 0
+    return acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == 0 ? true : nil
+}
+
+private func statusMode(_ path: String) -> mode_t? {
+    var info = stat()
+    guard lstat(path, &info) == 0 else { return nil }
+    return info.st_mode
 }
 
 private func nodeRemains(_ path: String) -> Bool {
