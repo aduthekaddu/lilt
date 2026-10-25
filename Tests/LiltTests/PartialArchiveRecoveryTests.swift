@@ -1372,6 +1372,93 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
+    /// Mode 0700 does not stop everyone delete_child from replacing the private lease parent.
+    @Test func grantingAncestorIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let outer = fixture.directory.appendingPathComponent("grant-ancestor")
+            let inner = outer.appendingPathComponent("private-parent")
+            try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+            try #require(chmod(outer.path, 0o700) == 0)
+            try #require(chmod(inner.path, 0o700) == 0)
+            defer { _ = runChmod(["-N", outer.path]) }
+            try #require(runChmod(["+a", "group:everyone allow delete_child", outer.path]) == 0)
+            try #require(extendedACLText(outer.path) == deleteChildAncestorACL)
+            try #require(extendedACLText(inner.path) == "")
+            let outerMode = try #require(statusMode(outer.path))
+            try #require((outerMode & 0o022) == 0)
+            try #require((outerMode & S_ISVTX) == 0)
+            let marker = inner.appendingPathComponent("keep.txt")
+            let markerBytes = Data("keep-sentinel\n".utf8)
+            try markerBytes.write(to: marker)
+            let lease = inner.appendingPathComponent("lease.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(!nodeRemains(lease.path))
+            #expect(permissionBits(outer.path) == 0o700)
+            #expect(permissionBits(inner.path) == 0o700)
+            #expect((try #require(statusMode(outer.path)) & S_ISVTX) == 0)
+            #expect(extendedACLText(outer.path) == deleteChildAncestorACL)
+            #expect(extendedACLText(inner.path) == "")
+            #expect(try Data(contentsOf: marker) == markerBytes)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
+    /// The same grant on a grandparent is rejected before mkdirat creates the app directory.
+    @Test func grantingGrandparentIsLeftUntouched() async throws {
+        try await withFixture { fixture in
+            let anchor = try fixture.subdirectory("grant-support")
+            try #require(chmod(anchor.path, 0o700) == 0)
+            defer { _ = runChmod(["-N", anchor.path]) }
+            try #require(runChmod(["+a", "group:everyone allow delete_child", anchor.path]) == 0)
+            try #require(extendedACLText(anchor.path) == deleteChildAncestorACL)
+            let anchorMode = try #require(statusMode(anchor.path))
+            try #require((anchorMode & 0o022) == 0)
+            let marker = anchor.appendingPathComponent("keep.txt")
+            let markerBytes = Data("keep-sentinel\n".utf8)
+            try markerBytes.write(to: marker)
+            let app = anchor.appendingPathComponent("AppDir")
+            #expect(!nodeRemains(app.path))
+            let lease = app.appendingPathComponent("partial-archive.lock")
+            let legacy = [fixture.directory.appendingPathComponent("legacy-record").path]
+            fixture.seed(legacy)
+
+            let ledger = PartialArchiveLedger(defaults: fixture.defaults, leaseURL: lease)
+            await ledger.removeLeftovers()
+            let dest = try fixture.subdirectory("dest")
+            let source = fixture.directory.appendingPathComponent("source.bin")
+            let original = Data("owned-archive-bytes\n".utf8)
+            try original.write(to: source)
+            try #require(ownershipIsEnforced(dest))
+            #expect(ledger.copy(source, into: dest) == nil)
+
+            #expect(!nodeRemains(app.path))
+            #expect(!nodeRemains(lease.path))
+            #expect(permissionBits(anchor.path) == 0o700)
+            #expect(extendedACLText(anchor.path) == deleteChildAncestorACL)
+            #expect(try Data(contentsOf: marker) == markerBytes)
+            #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == legacy)
+            #expect(fixture.defaults.object(forKey: PartialArchiveLedger.storageKey) == nil)
+            #expect(try Data(contentsOf: source) == original)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dest.path)
+            #expect(names.isEmpty)
+        }
+    }
+
     /// Read-only check that the default Application Support path cannot be replaced by another user.
     @Test func defaultSupportAncestryIsProtected() throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -1592,6 +1679,26 @@ private func runChmod(_ arguments: [String]) -> Int32 {
     }
     chmod.waitUntilExit()
     return chmod.terminationStatus
+}
+
+/// Darwin `acl_to_text` for `group:everyone allow delete_child` with no inherit words.
+/// Flag 12 is the text form chmod stores for this entry. An empty read is absence. Nil is unknown.
+private let deleteChildAncestorACL =
+    "!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow:delete_child\n"
+
+private func extendedACLText(_ path: String) -> String? {
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    errno = 0
+    guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
+        return errno == ENOENT ? "" : nil
+    }
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    var length = ssize_t(0)
+    guard let text = acl_to_text(acl, &length) else { return nil }
+    defer { acl_free(UnsafeMutableRawPointer(text)) }
+    return String(cString: text)
 }
 
 private func extendedACLPresent(_ path: String) -> Bool? {
