@@ -11,18 +11,15 @@ struct PartialArchiveRecoveryTests {
             try #require(FileManager.default.createFile(atPath: partial, contents: Data(sentinel.utf8)))
             fixture.seed([partial])
 
-            func migrated() async {
-                let ledger = fixture.ledger()
-                await ledger.removeLeftovers()
-            }
-            await migrated()
-            func savedPaths() -> [String] {
-                fixture.ledger().legacyPaths()
-            }
-            let saved = savedPaths()
-            #expect(saved.contains(partial), "startup recovery forgot a path-only legacy record")
-            let contents = try? String(contentsOfFile: partial, encoding: .utf8)
-            #expect(contents == sentinel, "startup recovery removed the file at a path-only legacy record")
+            let ledger = fixture.ledger()
+            await ledger.removeLeftovers()
+            try #require(ledger.legacyPaths().contains(partial))
+            let stored = try #require(fixture.defaults.data(forKey: PartialArchiveLedger.storageKey))
+            let decoded = try JSONDecoder().decode(OwnershipStore.self, from: stored)
+            try #require(decoded.version == 2)
+            try #require(decoded.legacy.contains(partial))
+            try #require(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
+            try #require(try String(contentsOfFile: partial, encoding: .utf8) == sentinel)
         }
     }
 
@@ -33,14 +30,17 @@ struct PartialArchiveRecoveryTests {
             try #require(FileManager.default.createFile(atPath: partial, contents: Data(sentinel.utf8)))
             fixture.seed([partial])
 
+            let prior = PriorManager()
             func firstPass() async {
                 let first = fixture.ledger()
+                prior.observe(first)
                 first.removeLive()
                 #expect(first.legacyPaths() == [partial])
                 await first.removeLeftovers()
                 #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
             }
             await firstPass()
+            try await requireRetired(prior)
 
             let second = fixture.ledger()
             await second.removeLeftovers()
@@ -72,8 +72,10 @@ struct PartialArchiveRecoveryTests {
             let firstWave = [kept.path, link.path, folder.path, missing, unmounted]
             fixture.seed(firstWave)
 
+            let priorFirst = PriorManager()
             func migratedFirst() async throws {
                 let first = fixture.ledger()
+                priorFirst.observe(first)
                 await first.removeLeftovers()
                 #expect(first.legacyPaths() == firstWave)
                 #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
@@ -83,12 +85,15 @@ struct PartialArchiveRecoveryTests {
                 #expect(!nodeRemains(missing))
             }
             try await migratedFirst()
+            try await requireRetired(priorFirst)
 
             try extraBytes.write(to: extra)
             fixture.seed([kept.path, extra.path])
             let union = firstWave + [extra.path]
+            let priorSecond = PriorManager()
             func migratedSecond() async throws {
                 let second = fixture.ledger()
+                priorSecond.observe(second)
                 await second.removeLeftovers()
                 #expect(second.legacyPaths() == union)
                 #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
@@ -97,6 +102,7 @@ struct PartialArchiveRecoveryTests {
                 #expect(try Data(contentsOf: child) == childBytes)
             }
             try await migratedSecond()
+            try await requireRetired(priorSecond)
 
             let source = fixture.directory.appendingPathComponent("source.bin")
             let archived = Data("owned-archive-bytes\n".utf8)
@@ -145,9 +151,11 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try siblingBytes.write(to: sibling)
             try #require(ownershipIsEnforced(dest))
-            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let prior = PriorManager()
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest, prior: prior))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
+            try await requireRetired(prior)
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -330,12 +338,14 @@ struct PartialArchiveRecoveryTests {
             let source = fixture.directory.appendingPathComponent("source.bin")
             let original = Data("owned-archive-bytes\n".utf8)
             try original.write(to: source)
-            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let prior = PriorManager()
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest, prior: prior))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
             try FileManager.default.removeItem(at: payload)
             let replacement = Data("mismatch-sentinel\n".utf8)
             try replacement.write(to: payload)
+            try await requireRetired(prior)
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -353,7 +363,8 @@ struct PartialArchiveRecoveryTests {
             let source = fixture.directory.appendingPathComponent("source.bin")
             let original = Data("owned-archive-bytes\n".utf8)
             try original.write(to: source)
-            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let prior = PriorManager()
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest, prior: prior))
             let root = dest.appendingPathComponent(record.rootName)
             let aside = dest.appendingPathComponent("aside-root")
             try FileManager.default.moveItem(at: root, to: aside)
@@ -362,6 +373,7 @@ struct PartialArchiveRecoveryTests {
             let decoyBytes = Data("decoy-sentinel\n".utf8)
             try decoyBytes.write(to: decoy)
             let realPayload = aside.appendingPathComponent(record.jobName).appendingPathComponent(record.payloadName)
+            try await requireRetired(prior)
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -666,7 +678,8 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try siblingBytes.write(to: sibling)
             try #require(ownershipIsEnforced(dest))
-            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let prior = PriorManager()
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest, prior: prior))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
 
@@ -676,6 +689,7 @@ struct PartialArchiveRecoveryTests {
             try chmod.run()
             chmod.waitUntilExit()
             try #require(chmod.terminationStatus == 0)
+            try await requireRetired(prior)
 
             let next = fixture.ledger()
             await next.removeLeftovers()
@@ -894,8 +908,10 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try #require(ownershipIsEnforced(dest))
 
+            let prior = PriorManager()
             func claimed() -> ino_t? {
                 let ledger = fixture.ledger()
+                prior.observe(ledger)
                 guard let job = ledger.copy(source, into: dest) else { return nil }
                 job.finish()
                 var info = stat()
@@ -905,6 +921,7 @@ struct PartialArchiveRecoveryTests {
                 return info.st_ino
             }
             let inode = try #require(claimed())
+            try await requireRetired(prior)
 
             let next = fixture.ledger()
             let job = try #require(next.copy(source, into: dest))
@@ -956,9 +973,11 @@ struct PartialArchiveRecoveryTests {
             try original.write(to: source)
             try siblingBytes.write(to: sibling)
             try #require(ownershipIsEnforced(dest))
-            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest))
+            let abandoned = PriorManager()
+            let record = try #require(abandonedRecord(in: fixture, source: source, destination: dest, prior: abandoned))
             let payload = payloadURL(record)
             try #require(try Data(contentsOf: payload) == original)
+            try await requireRetired(abandoned)
             let saved = try #require(fixture.defaults.data(forKey: PartialArchiveLedger.storageKey))
 
             let journal = MemoryJournal()
@@ -967,18 +986,24 @@ struct PartialArchiveRecoveryTests {
             let entered = DispatchSemaphore(value: 0)
             let release = DispatchSemaphore(value: 0)
             journal.armBarrier(entered: entered, release: release)
-            let task = startBlockedRecovery(journal: journal, lease: lease)
-            let started = waitForSignal(entered, seconds: 5)
-            if started {
-                let intruder = PartialArchiveLedger(journal: journal, leaseURL: lease)
-                await intruder.removeLeftovers()
-                #expect(intruder.copy(source, into: dest) == nil)
-                #expect(journal.data(forKey: PartialArchiveLedger.storageKey) == saved)
-                #expect(try Data(contentsOf: sibling) == siblingBytes)
+            let recovery = PriorManager()
+            func blocked() async throws -> PriorManager {
+                let task = startBlockedRecovery(journal: journal, lease: lease, prior: recovery)
+                let started = waitForSignal(entered, seconds: 5)
+                if started {
+                    let intruder = PartialArchiveLedger(journal: journal, leaseURL: lease)
+                    await intruder.removeLeftovers()
+                    #expect(intruder.copy(source, into: dest) == nil)
+                    #expect(journal.data(forKey: PartialArchiveLedger.storageKey) == saved)
+                    #expect(try Data(contentsOf: sibling) == siblingBytes)
+                }
+                #expect(started)
+                release.signal()
+                await task.value
+                return recovery
             }
-            #expect(started)
-            release.signal()
-            await task.value
+            let prior = try await blocked()
+            try await requireRetired(prior)
 
             let next = PartialArchiveLedger(journal: journal, leaseURL: lease)
             #expect(next.ownedJobs().isEmpty)
@@ -1583,8 +1608,26 @@ private final class JobBox: @unchecked Sendable {
     }
 }
 
-private func abandonedRecord(in fixture: RecoveryFixture, source: URL, destination: URL) -> OwnedJobRecord? {
+private final class PriorManager {
+    weak var ledger: PartialArchiveLedger?
+    func observe(_ ledger: PartialArchiveLedger) { self.ledger = ledger }
+}
+
+private func requireRetired(_ prior: PriorManager) async throws {
+    let deadline = Date().addingTimeInterval(2)
+    while prior.ledger != nil && Date() < deadline {
+        await Task.yield()
+        if prior.ledger == nil { break }
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    try #require(prior.ledger == nil, "prior manager was still alive; retirement was not observed")
+}
+
+private func abandonedRecord(
+    in fixture: RecoveryFixture, source: URL, destination: URL, prior: PriorManager
+) -> OwnedJobRecord? {
     let ledger = fixture.ledger()
+    prior.observe(ledger)
     guard ledger.copy(source, into: destination) != nil else { return nil }
     return ledger.ownedJobs().first
 }
@@ -1602,8 +1645,11 @@ private func waitForSignal(_ semaphore: DispatchSemaphore, seconds: Double) -> B
     semaphore.wait(timeout: .now() + seconds) == .success
 }
 
-private func startBlockedRecovery(journal: MemoryJournal, lease: URL) -> Task<Void, Never> {
+private func startBlockedRecovery(
+    journal: MemoryJournal, lease: URL, prior: PriorManager
+) -> Task<Void, Never> {
     let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
+    prior.observe(ledger)
     return Task { await ledger.removeLeftovers() }
 }
 
