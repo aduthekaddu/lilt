@@ -479,9 +479,6 @@ enum FileCompressor {
         case placed, otherVolume, failed
     }
 
-    /// Moves `archive` into `folder` as `name`, `name 2`, ..., never replacing a file. A visible
-    /// name only ever points to a complete archive: across volumes the archive is first copied
-    /// to a hidden file beside the destination, which is then renamed into place the same way.
     private static func place(_ archive: URL, in folder: URL, as name: String) -> Bool {
         switch publish(archive.path, in: folder, as: name) {
         case .placed:
@@ -489,11 +486,9 @@ enum FileCompressor {
         case .failed:
             return false
         case .otherVolume:
-            guard let partial = copyBeside(archive, in: folder) else { return false }
-            defer { PartialArchiveLedger.shared.forget(partial) }
-            if publish(partial, in: folder, as: name) == .placed { return true }
-            unlink(partial)
-            return false
+            guard let job = PartialArchiveLedger.shared.copy(archive, into: folder) else { return false }
+            defer { job.finish() }
+            return job.publish(as: name) == .placed
         }
     }
 
@@ -509,148 +504,5 @@ enum FileCompressor {
             }
         }
         return .failed
-    }
-
-    /// Copies `archive` to a new hidden file in `folder` (so on its volume) and returns its path,
-    /// or nil, with nothing left behind, if any part of the copy fails. The file is recorded in
-    /// `PartialArchiveLedger` from the moment it exists; the caller forgets it once it is
-    /// published or removed.
-    static func copyBeside(_ archive: URL, in folder: URL) -> String? {
-        var template = Array(folder.appendingPathComponent(PartialArchives.prefix + "XXXXXX").path.utf8CString)
-        // mkstemp creates the file exclusively; nothing else can have that name.
-        let out = mkstemp(&template)
-        guard out >= 0 else { return nil }
-        let path = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-        PartialArchiveLedger.shared.record(path)
-        let input = open(archive.path, O_RDONLY)
-        var ok = input >= 0
-        // mkstemp makes the file private. The archive takes the mode `ditto` gave it, which
-        // already reflects the user's umask, as any file they create would.
-        var info = stat()
-        ok = ok && fstat(input, &info) == 0
-        ok = ok && fcopyfile(input, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
-        if input >= 0 { close(input) }
-        ok = ok && fchmod(out, info.st_mode & 0o777) == 0 && fsync(out) == 0
-        ok = close(out) == 0 && ok
-        guard ok else {
-            unlink(path)
-            PartialArchiveLedger.shared.forget(path)
-            return nil
-        }
-        return path
-    }
-}
-
-/// Owns the hidden partial archives on disk. Each is recorded (and saved) as soon as it is
-/// created and forgotten once published or removed. Cleanup forgets a path only after unlink
-/// succeeds. A failed `lstat` or unlink, including `ENOENT`, leaves the record for a later retry.
-/// A path whose file is already gone can therefore stay recorded. Only a recorded path that
-/// still names a regular `.lilt-archive-` file is ever unlinked.
-final class PartialArchiveLedger: @unchecked Sendable {
-    static let shared = PartialArchiveLedger()
-    private static let key = "partialArchives"
-
-    private let lock = NSLock()
-    private let defaults: UserDefaults
-    private var archives: PartialArchives
-
-    private struct Batch {
-        let partials: [String]
-        let ineligible: [String]
-    }
-
-    private enum Cleanup {
-        case forget
-        case retry
-    }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        archives = PartialArchives(saved: defaults.stringArray(forKey: Self.key) ?? [])
-    }
-
-    func record(_ path: String) {
-        change { $0.record(path) }
-    }
-
-    func forget(_ path: String) {
-        change { $0.forget(path) }
-    }
-
-    /// Removes what an earlier run left behind, off the main thread.
-    func removeLeftovers() {
-        let batch = leftoverBatch()
-        batch.ineligible.forEach(forgetLeftover)
-        guard !batch.partials.isEmpty else { return }
-        DispatchQueue.global(qos: .utility).async {
-            for path in batch.partials where self.stillLeftover(path) {
-                if Self.cleanupOutcome(path) == .forget { self.forgetLeftover(path) }
-            }
-        }
-    }
-
-    /// Removes this run's unfinished copies; called as the app quits.
-    func removeLive() {
-        let batch = liveBatch()
-        batch.ineligible.forEach(forget)
-        for path in batch.partials where stillLive(path) {
-            if Self.cleanupOutcome(path) == .forget { forget(path) }
-        }
-    }
-
-    @discardableResult
-    private func change<T>(_ body: (inout PartialArchives) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        let result = body(&archives)
-        let saved = archives.saved
-        if saved.isEmpty { defaults.removeObject(forKey: Self.key) } else { defaults.set(saved, forKey: Self.key) }
-        return result
-    }
-
-    private func read<T>(_ body: (PartialArchives) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(archives)
-    }
-
-    private func leftoverBatch() -> Batch {
-        read { archives in
-            let paths = archives.leftovers.subtracting(archives.live)
-            return Batch(partials: paths.filter(PartialArchives.isPartial).sorted(),
-                         ineligible: paths.filter { !PartialArchives.isPartial($0) }.sorted())
-        }
-    }
-
-    private func liveBatch() -> Batch {
-        read { archives in
-            Batch(partials: archives.live.filter(PartialArchives.isPartial).sorted(),
-                  ineligible: archives.live.filter { !PartialArchives.isPartial($0) }.sorted())
-        }
-    }
-
-    private func stillLeftover(_ path: String) -> Bool {
-        read { $0.leftovers.contains(path) && !$0.live.contains(path) }
-    }
-
-    private func stillLive(_ path: String) -> Bool {
-        read { $0.live.contains(path) }
-    }
-
-    /// Drops one earlier-run path. A path this run has since recorded stays in `live`.
-    private func forgetLeftover(_ path: String) {
-        change { archives in
-            guard archives.leftovers.contains(path), !archives.live.contains(path) else { return }
-            archives.forget(path)
-        }
-    }
-
-    /// Unlinks `path` only when `lstat` shows a regular file, never a directory or a final symlink.
-    /// The record is forgotten only when that unlink returns 0. `ENOENT` and every other failure stay.
-    private static func cleanupOutcome(_ path: String) -> Cleanup {
-        guard PartialArchives.isPartial(path) else { return .forget }
-        var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .retry }
-        return unlink(path) == 0 ? .forget : .retry
     }
 }
