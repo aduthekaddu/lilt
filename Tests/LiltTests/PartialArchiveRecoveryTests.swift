@@ -626,7 +626,7 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    @Test func rejectedPayloadIDWriteLeaksEmptyPayload() async throws {
+    @Test func rejectedPayloadIDWriteRetiresPayloadAndRecord() async throws {
         try await withFixture { fixture in
             let probe = try rejectPayloadCopy(in: fixture, andFollowingWrites: false)
             let payload = payloadURL(probe.record)
@@ -656,7 +656,7 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
-    @Test func rejectedPayloadIDAndFollowingWritesLeakEmptyPayload() async throws {
+    @Test func rejectedPayloadIDAndFollowingWritesKeepNilIDEvidence() async throws {
         try await withFixture { fixture in
             let probe = try rejectPayloadCopy(in: fixture, andFollowingWrites: true)
             let payload = payloadURL(probe.record)

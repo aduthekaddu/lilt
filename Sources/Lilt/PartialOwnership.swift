@@ -376,11 +376,8 @@ final class PartialArchiveLedger: @unchecked Sendable {
         }
         made.record.payloadFileID = UInt64(payloadInfo.st_ino)
         guard rememberPayload(made.record) else {
+            releaseFailed(record: made.record, rootFD: root.fd, jobFD: made.jobFD, destinationFD: destinationFD)
             close(payload)
-            clearBusy(jobKey(made.record))
-            close(root.fd)
-            close(made.jobFD)
-            close(destinationFD)
             return nil
         }
         let copied = fcopyfile(input, payload, nil, copyfile_flags_t(COPYFILE_DATA)) == 0
@@ -817,12 +814,6 @@ final class PartialArchiveLedger: @unchecked Sendable {
         if writeStore() { return true }
         store.jobs[index].payloadFileID = nil
         return false
-    }
-
-    private func clearBusy(_ id: JobKey) {
-        lock.lock()
-        busy.remove(id)
-        lock.unlock()
     }
 
     private func lockedRoots() -> [OwnedRootRecord] {
