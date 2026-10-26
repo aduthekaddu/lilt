@@ -626,6 +626,107 @@ struct PartialArchiveRecoveryTests {
         }
     }
 
+    @Test func rejectedPayloadIDWriteLeaksEmptyPayload() async throws {
+        try await withFixture { fixture in
+            let probe = try rejectPayloadCopy(in: fixture, andFollowingWrites: false)
+            let payload = payloadURL(probe.record)
+            let jobDirectory = payload.deletingLastPathComponent()
+            let payloadCount = (try? Data(contentsOf: payload))?.count
+            let payloadMode = permissionBits(payload.path)
+            let jobMode = permissionBits(jobDirectory.path)
+            #expect(probe.record.payloadFileID != nil)
+            #expect(probe.record.parentPath == probe.sibling.deletingLastPathComponent().path)
+            #expect(payloadCount == nil)
+            #expect(payloadMode == nil)
+            #expect(jobMode == nil)
+            let stored = try #require(probe.journal.data(forKey: PartialArchiveLedger.storageKey))
+            let decoded = try JSONDecoder().decode(OwnershipStore.self, from: stored)
+            let retainedPayloadIDs = decoded.jobs
+                .filter { $0.jobFileID == probe.record.jobFileID }
+                .map(\.payloadFileID)
+            #expect(retainedPayloadIDs.isEmpty)
+            #expect(try Data(contentsOf: probe.sibling) == probe.siblingBytes)
+            #expect(try Data(contentsOf: probe.source) == probe.sourceBytes)
+
+            try await requireRetired(probe.prior)
+            let next = PartialArchiveLedger(journal: probe.journal, leaseURL: probe.lease)
+            await next.removeLeftovers()
+            #expect(try Data(contentsOf: probe.sibling) == probe.siblingBytes)
+            #expect(try Data(contentsOf: probe.source) == probe.sourceBytes)
+        }
+    }
+
+    @Test func rejectedPayloadIDAndFollowingWritesLeakEmptyPayload() async throws {
+        try await withFixture { fixture in
+            let probe = try rejectPayloadCopy(in: fixture, andFollowingWrites: true)
+            let payload = payloadURL(probe.record)
+            let jobDirectory = payload.deletingLastPathComponent()
+            let payloadCount = (try? Data(contentsOf: payload))?.count
+            let payloadMode = permissionBits(payload.path)
+            let jobMode = permissionBits(jobDirectory.path)
+            #expect(probe.record.payloadFileID != nil)
+            #expect(probe.record.parentPath == probe.sibling.deletingLastPathComponent().path)
+            #expect(payloadCount == nil)
+            #expect(payloadMode == nil)
+            #expect(jobMode == nil)
+            let stored = try #require(probe.journal.data(forKey: PartialArchiveLedger.storageKey))
+            #expect(stored == probe.nilPayloadIDStore)
+            let decoded = try JSONDecoder().decode(OwnershipStore.self, from: stored)
+            let retained = try #require(decoded.jobs.first { $0.jobFileID == probe.record.jobFileID })
+            #expect(retained.payloadFileID == nil)
+            #expect(retained.nonce == probe.record.nonce)
+            #expect(try Data(contentsOf: probe.sibling) == probe.siblingBytes)
+            #expect(try Data(contentsOf: probe.source) == probe.sourceBytes)
+
+            try await requireRetired(probe.prior)
+            let next = PartialArchiveLedger(journal: probe.journal, leaseURL: probe.lease)
+            await next.removeLeftovers()
+            #expect(try Data(contentsOf: probe.sibling) == probe.siblingBytes)
+            #expect(try Data(contentsOf: probe.source) == probe.sourceBytes)
+            let afterRecovery = try #require(probe.journal.data(forKey: PartialArchiveLedger.storageKey))
+            #expect(afterRecovery == probe.nilPayloadIDStore)
+        }
+    }
+
+    @Test func failedLegacyRemovalKeepsThePathUntilRetry() async throws {
+        try await withFixture { fixture in
+            let partial = fixture.directory.appendingPathComponent(".lilt-archive-legacy")
+            let sentinel = Data("unrelated-sentinel\n".utf8)
+            try sentinel.write(to: partial)
+            let journal = MemoryJournal()
+            journal.failRemoves = true
+            journal.plant([partial.path], forKey: PartialArchiveLedger.legacyKey)
+            let lease = fixture.directory.appendingPathComponent("remove.lock")
+            let prior = PriorManager()
+            func failedRemoval() async {
+                let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
+                prior.observe(ledger)
+                await ledger.removeLeftovers()
+                ledger.removeLive()
+            }
+            await failedRemoval()
+
+            let stored = try #require(journal.data(forKey: PartialArchiveLedger.storageKey))
+            let decoded = try JSONDecoder().decode(OwnershipStore.self, from: stored)
+            #expect(decoded.version == 2)
+            #expect(decoded.legacy == [partial.path])
+            #expect(journal.stringArray(forKey: PartialArchiveLedger.legacyKey) == [partial.path])
+            #expect(try Data(contentsOf: partial) == sentinel)
+
+            journal.failRemoves = false
+            try await requireRetired(prior)
+            let next = PartialArchiveLedger(journal: journal, leaseURL: lease)
+            await next.removeLeftovers()
+            next.removeLive()
+            let retry = try #require(journal.data(forKey: PartialArchiveLedger.storageKey))
+            let decodedRetry = try JSONDecoder().decode(OwnershipStore.self, from: retry)
+            #expect(retry == stored)
+            #expect(decodedRetry.legacy == [partial.path])
+            #expect(journal.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
+            #expect(try Data(contentsOf: partial) == sentinel)
+        }
+    }
+
     @Test func finishingOneLiveCopyKeepsTheOther() async throws {
         try await withFixture { fixture in
             let dest = try fixture.subdirectory("dest")
@@ -1529,10 +1630,44 @@ private final class WriteBarrier: @unchecked Sendable {
 }
 
 private final class MemoryJournal: ArchiveJournal, @unchecked Sendable {
+    private enum PayloadIDFault {
+        case allow
+        case rejectOnce
+        case rejectOnceAndFollowing
+    }
+
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     private var barrier: WriteBarrier?
+    private var payloadIDFault: PayloadIDFault = .allow
+    private var didRejectPayloadID = false
+    private var rejectLaterWrites = false
+    private var rejectedRecord: OwnedJobRecord?
+    private var preservedNilPayloadIDStore: Data?
     var failWrites = false
+    var failRemoves = false
+
+    func rejectPayloadIDWrite(andFollowing: Bool) {
+        lock.lock()
+        payloadIDFault = andFollowing ? .rejectOnceAndFollowing : .rejectOnce
+        didRejectPayloadID = false
+        rejectLaterWrites = false
+        rejectedRecord = nil
+        preservedNilPayloadIDStore = nil
+        lock.unlock()
+    }
+
+    func rejectedPayloadRecord() -> OwnedJobRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        return rejectedRecord
+    }
+
+    func nilPayloadIDStore() -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return preservedNilPayloadIDStore
+    }
 
     func armBarrier(entered: DispatchSemaphore, release: DispatchSemaphore) {
         let barrier = WriteBarrier()
@@ -1573,6 +1708,20 @@ private final class MemoryJournal: ArchiveJournal, @unchecked Sendable {
     func write(_ data: Data, forKey key: String) -> Bool {
         if failWrites { return false }
         lock.lock()
+        if rejectLaterWrites {
+            lock.unlock()
+            return false
+        }
+        if payloadIDFault != .allow && !didRejectPayloadID, let record = nonNilPayloadRecord(in: data) {
+            didRejectPayloadID = true
+            rejectedRecord = record
+            preservedNilPayloadIDStore = values[key] as? Data
+            if payloadIDFault == .rejectOnceAndFollowing {
+                rejectLaterWrites = true
+            }
+            lock.unlock()
+            return false
+        }
         let barrier = self.barrier
         lock.unlock()
         barrier?.waitIfNeeded()
@@ -1583,11 +1732,16 @@ private final class MemoryJournal: ArchiveJournal, @unchecked Sendable {
     }
 
     func remove(forKey key: String) -> Bool {
-        if failWrites { return false }
+        if failWrites || failRemoves { return false }
         lock.lock()
         values.removeValue(forKey: key)
         lock.unlock()
         return true
+    }
+
+    private func nonNilPayloadRecord(in data: Data) -> OwnedJobRecord? {
+        guard let store = try? JSONDecoder().decode(OwnershipStore.self, from: data) else { return nil }
+        return store.jobs.first { $0.payloadFileID != nil }
     }
 }
 
@@ -1621,6 +1775,47 @@ private func requireRetired(_ prior: PriorManager) async throws {
         try await Task.sleep(nanoseconds: 10_000_000)
     }
     try #require(prior.ledger == nil, "prior manager was still alive; retirement was not observed")
+}
+
+private struct PayloadRejectionProbe {
+    let journal: MemoryJournal
+    let prior: PriorManager
+    let lease: URL
+    let record: OwnedJobRecord
+    let nilPayloadIDStore: Data
+    let source: URL
+    let sibling: URL
+    let sourceBytes: Data
+    let siblingBytes: Data
+}
+
+private func rejectPayloadCopy(
+    in fixture: RecoveryFixture, andFollowingWrites: Bool
+) throws -> PayloadRejectionProbe {
+    let destination = try fixture.subdirectory("dest")
+    let source = fixture.directory.appendingPathComponent("source.bin")
+    let sibling = destination.appendingPathComponent("keep.txt")
+    let sourceBytes = Data("owned-archive-bytes\n".utf8)
+    let siblingBytes = Data("keep-sentinel\n".utf8)
+    try sourceBytes.write(to: source)
+    try siblingBytes.write(to: sibling)
+    try #require(ownershipIsEnforced(destination))
+    let journal = MemoryJournal()
+    journal.rejectPayloadIDWrite(andFollowing: andFollowingWrites)
+    let lease = fixture.directory.appendingPathComponent("payload.lock")
+    let prior = PriorManager()
+    func attempt() -> OwnedArchiveJob? {
+        let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
+        prior.observe(ledger)
+        return ledger.copy(source, into: destination)
+    }
+    try #require(attempt() == nil)
+    let record = try #require(journal.rejectedPayloadRecord())
+    let nilPayloadIDStore = try #require(journal.nilPayloadIDStore())
+    return PayloadRejectionProbe(
+        journal: journal, prior: prior, lease: lease, record: record,
+        nilPayloadIDStore: nilPayloadIDStore, source: source, sibling: sibling,
+        sourceBytes: sourceBytes, siblingBytes: siblingBytes)
 }
 
 private func abandonedRecord(
