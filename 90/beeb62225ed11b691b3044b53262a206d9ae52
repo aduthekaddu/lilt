@@ -1,0 +1,21 @@
+.github/workflows/claude-code-review.yml
+  s_ec4079ee224dd2::t_c3e2ddc1d5ae5a 21
+.github/workflows/claude.yml
+  s_ec4079ee224dd2::t_9d7aa7604fccc2 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "90beeb62225ed11b691b3044b53262a206d9ae52",
+  "prompts": {},
+  "sessions": {
+    "s_ec4079ee224dd2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20043-7d15-7b12-b493-6976c3db9be7",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "aduthekaddu <138025602+aduthekaddu@users.noreply.github.com>"
+    }
+  }
+}
