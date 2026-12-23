@@ -22,24 +22,28 @@ jobs:
       - name: Run tests serially
         run: swift test --no-parallel
 
-      - name: Package and verify Lilt.app
+      - name: Archive preview with executable permissions
+        env:
+          LILT_VERSION: 0.0.${{ github.run_number }}
+          LILT_BUILD: ${{ github.run_attempt }}
         run: |
           make app
-          codesign --verify --deep --strict --verbose build/Lilt.app
+          ditto -c -k --keepParent build/Lilt.app build/Lilt.zip
 
-      - name: Check that Lilt launches and stays running
+      - name: Verify and launch the extracted preview
+        timeout-minutes: 2
         run: |
-          open build/Lilt.app
-          sleep 5
-          pgrep -x Lilt
-          pkill -x Lilt
-
-      - name: Archive app with executable permissions
-        run: ditto -c -k --keepParent build/Lilt.app build/Lilt.zip
+          dir=$(mktemp -d)
+          ditto -x -k build/Lilt.zip "$dir"
+          app="$dir/Lilt.app"
+          codesign --verify --deep --strict --verbose "$app"
+          test -x "$app/Contents/Helpers/lilt"
+          test -x "$app/Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge"
+          swift scripts/check-launch.swift "$app"
 
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository
         with:
-          name: Lilt-macOS-arm64${{ github.event_name == 'pull_request' && '-PR-preview' || '' }}
+          name: Lilt-macOS-arm64-preview-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/Lilt.zip
           if-no-files-found: error

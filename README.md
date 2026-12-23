@@ -27,15 +27,7 @@ Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designe
 
 v1 ships as `Lilt-1.0.0.zip` on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
-Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
-
-Open System Settings > Privacy & Security. Find the message about Lilt. Click Open Anyway, then confirm.
-
-Or run this in Terminal, then open Lilt normally:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Lilt.app
-```
+Lilt is ad hoc signed and not notarized. Gatekeeper may warn or block the first launch. Only if you trust the source, open System Settings > Privacy & Security, find the message about Lilt, click Open Anyway and confirm.
 
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
@@ -55,7 +47,15 @@ make run     # build and open it
 
 Lilt lives in the menu bar. Right-click the island for settings.
 
-The macOS build runs on pull requests, pushes to `main`, and manual runs. It tests the package, verifies the app signature, and checks that Lilt stays running after launch. Download **Lilt-macOS-arm64** only from a successful [main branch build](https://github.com/aduthekaddu/lilt/actions/workflows/macos.yml?query=branch%3Amain+event%3Apush) and unpack the enclosed `Lilt.zip` for the ad hoc signed app.
+### Try a macOS preview
+
+GitHub Actions previews are not releases. They share the installed app’s bundle ID and settings. Version `0.0.N` identifies workflow run N and the build number is the run attempt.
+
+1. Choose a successful [main branch build](https://github.com/aduthekaddu/lilt/actions/workflows/macos.yml?query=branch%3Amain+event%3Apush). Only use a PR preview if you trust that revision.
+2. Extract `Lilt-macOS-arm64-preview-N-attempt.zip`, then extract the enclosed `Lilt.zip` to get `Lilt.app`.
+3. Quit any running copy of Lilt. Move the preview to a separate folder in Applications to avoid replacing the release, then open it. The same [Gatekeeper warning](#install) may appear.
+
+CI verifies the extracted app’s signature and checks that its own process finishes launching and stays alive for five seconds. It does not test menu interactions or Gatekeeper on a downloaded copy.
 
 ### The `lilt` command
 
