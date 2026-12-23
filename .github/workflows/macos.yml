@@ -18,8 +18,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test and build all products
-        run: make check
+      # The rendered-page and recovery tests share tight wall-clock deadlines.
+      - name: Run tests serially
+        run: swift test --no-parallel
 
       - name: Package and verify Lilt.app
         run: |
@@ -37,7 +38,8 @@ jobs:
         run: ditto -c -k --keepParent build/Lilt.app build/Lilt.zip
 
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository
         with:
-          name: Lilt-macOS-arm64
+          name: Lilt-macOS-arm64${{ github.event_name == 'pull_request' && '-PR-preview' || '' }}
           path: build/Lilt.zip
           if-no-files-found: error
