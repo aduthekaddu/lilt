@@ -1,0 +1,43 @@
+name: macOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test and build all products
+        run: make check
+
+      - name: Package and verify Lilt.app
+        run: |
+          make app
+          codesign --verify --deep --strict --verbose build/Lilt.app
+
+      - name: Check that Lilt launches and stays running
+        run: |
+          open build/Lilt.app
+          sleep 5
+          pgrep -x Lilt
+          pkill -x Lilt
+
+      - name: Archive app with executable permissions
+        run: ditto -c -k --keepParent build/Lilt.app build/Lilt.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lilt-macOS-arm64
+          path: build/Lilt.zip
+          if-no-files-found: error

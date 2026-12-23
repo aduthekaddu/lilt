@@ -55,6 +55,8 @@ make run     # build and open it
 
 Lilt lives in the menu bar. Right-click the island for settings.
 
+The [macOS build](https://github.com/aduthekaddu/lilt/actions/workflows/macos.yml) runs on pull requests, pushes to `main`, and manual runs. It tests the package, verifies the app signature, and checks that Lilt stays running after launch. Download **Lilt-macOS-arm64** from a successful run and unpack the enclosed `Lilt.zip` for the ad hoc signed app.
+
 ### The `lilt` command
 
 ```sh
