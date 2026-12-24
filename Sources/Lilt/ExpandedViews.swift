@@ -765,6 +765,15 @@ private struct ShelfNameCaption: View {
     }
 }
 
+/// What a drag of a shelved file carries: the file itself, by URL, so Finder copies it under its
+/// own name. `NSItemProvider(contentsOf:)` offers the file's content first, and SwiftUI turns that
+/// into a file promise named after the type ("rich text (RTF).rtf"). Reads nothing from disk.
+enum ShelfDrag {
+    static func provider(for item: ShelfItem) -> NSItemProvider {
+        NSItemProvider(object: URL(fileURLWithPath: item.path, isDirectory: item.isDirectory) as NSURL)
+    }
+}
+
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
 /// lines. VoiceOver reads the name and kind; the path is only the tooltip.
 struct ShelfItemView: View {
@@ -827,12 +836,7 @@ struct ShelfItemView: View {
             let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: Self.imageSide, scale: displayScale)
             if !Task.isCancelled { thumbnail = made }
         }
-        .onDrag {
-            if let provider = NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) { return provider }
-            // The file moved or was deleted since it was shelved.
-            actions?.revalidateShelf()
-            return NSItemProvider()
-        }
+        .onDrag { ShelfDrag.provider(for: item) }
         // One element named by the file's name and kind. Its children (and their tooltips) are not
         // read, so the path is never spoken as the label; removing works without the hover button.
         .accessibilityElement(children: .ignore)
