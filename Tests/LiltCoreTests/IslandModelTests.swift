@@ -130,6 +130,68 @@ struct HoverAndClickTests {
         #expect(h.model.isExpanded)
     }
 
+    /// The pointer arrives, hover opens the island, and the click that was already on its way lands.
+    @Test func aClickJustAfterAHoverOpenKeepsItOpen() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.1
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        // The second click of a double click means the same thing.
+        h.now += 0.2
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+        // Later, a click on empty space closes it, and resting there does not reopen it.
+        h.now += 0.5
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+        h.send(.pointerRested)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aClickWellAfterAHoverOpenCloses() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.71
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aClickAfterTheClockWentBackwardsCloses() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now -= 3_600
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+    }
+
+    /// Only a hover open is confirmed by a click. After any other way in, a click closes at once.
+    @Test func aClickClosesAnIslandThatHoverDidNotOpen() {
+        for open in [IslandEvent.clicked, .command(.expand), .shortcut, .swipe(.down), .accessibilityPress] {
+            var h = Harness()
+            // An earlier hover open that has closed again leaves nothing behind.
+            h.send(.pointerEntered)
+            h.send(.pointerRested)
+            h.send(.escape)
+            h.send(open)
+            h.now += 0.1
+            h.send(.clicked)
+            #expect(!h.model.isExpanded, "\(open)")
+        }
+    }
+
+    @Test func aClickOutsideClosesJustAfterAHoverOpen() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.1
+        h.send(.clickedOutside)
+        #expect(!h.model.isExpanded)
+    }
+
     @Test func outsideClickAndEscapeCollapse() {
         var h = Harness()
         h.send(.command(.expand))

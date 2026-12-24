@@ -229,6 +229,21 @@ struct DeliberateHoverTests {
         #expect(p.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
+    /// Arriving and clicking is one gesture. It opens the island and leaves it open whether the
+    /// click lands before, just after or well after the hover delay (0.35 s) has passed.
+    @Test(arguments: [0.2, 0.34, 0.36, 0.5, 0.9])
+    func arrivingAndClickingOpensTheIsland(pressedAfter: TimeInterval) {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.05)
+        p.wait(pressedAfter - 0.05)
+        p.send(.clicked)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .click))
+        // A hover delay that was still running when the click landed changes nothing.
+        p.wait(2)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .click))
+    }
+
     @Test func thePointerMovesFastAndTheIslandStaysClosed() {
         var p = HoverRig()
         p.enter()

@@ -93,6 +93,13 @@ Nothing else in the app keeps island state. `Presentation` is computed from the 
 
 The presentation follows a fixed order. A suppressed island is hidden. Otherwise the user's expansion wins, then a HUD, then a peek, then the top activity in compact form, and finally the dormant shape.
 
+### Opening the island
+
+The rules for what opens the island are stated here and applied in `IslandModel`.
+
+- **A click opens it at once**, whether or not the hover delay has passed. A hover delay that ends later changes nothing.
+- **A click within 0.7 s after a hover opened it confirms the open.** The click was aimed at the closed island. The island stays open and now counts as opened by a click, so it takes the keyboard and Escape closes it. Every click in that time does the same, so a double click also leaves it open. After that, or if the clock went backwards, a click on empty space closes it.
+
 ### Motion
 
 | Spring | Response | Damping ratio | Overshoot | Used for |
@@ -147,7 +154,7 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 
 ## As built: what changed while building
 
-- **Clicks open on mouse down.** SwiftUI's tap fires on mouse up and measured 109–130 ms from click to motion. The host view now claims clicks on the closed island in `hitTest` and opens on mouse down (47–67 ms). Once the island is open, clicks go to the SwiftUI controls, and a click on empty space closes it.
+- **Clicks open on mouse down.** SwiftUI's tap fires on mouse up and measured 109–130 ms from click to motion. The host view now claims clicks on the closed island in `hitTest` and opens on mouse down (47–67 ms). Once the island is open, clicks go to the SwiftUI controls, and a click on empty space closes it, except just after a hover opened it (see [Opening the island](#opening-the-island)).
 - **Pointer events are idempotent.** AppKit re-sends "entered" whenever a tracking area is rebuilt under the pointer, which could reopen an island the user had just closed. The reducer now ignores an enter while the pointer is already inside, and an exit while it is already outside.
 - **The visualizer is driven by the app at ~15 fps.** Render-server animation cost the app nothing but cost WindowServer about 6 points of CPU. Updating four small layers from a display link costs the app 0.37 mW and WindowServer 2.3 points. See [performance.md](performance.md) for the experiments that did not help.
 - **Limits on everything a local process can send.** External activities have a global token bucket (burst 40, 20 per second), a per-activity limit of 20 updates a second, and at most 16 live per client set. Command timers are capped at 8. The island itself holds at most 64 activities.

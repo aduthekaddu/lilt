@@ -68,6 +68,12 @@ public enum Expansion: Equatable, Sendable {
         if case .expanded(let page, _) = self { return page }
         return nil
     }
+
+    /// Whether the open island holds the keyboard (`ExpansionOrigin.takesKeyboardFocus`).
+    var takesKeyboardFocus: Bool {
+        if case .expanded(_, let origin) = self { return origin.takesKeyboardFocus }
+        return false
+    }
 }
 
 public enum HUDKind: String, Sendable, Codable, CaseIterable {
@@ -141,7 +147,8 @@ public enum IslandEvent: Equatable, Sendable {
     /// closes until the pointer comes back and leaves again (`IslandModel.isHeldAfterMenu`). The
     /// host reports where the pointer is (a reconcile) before it sends `false`.
     case menuTracking(Bool)
-    /// A primary click on the island's own surface (not on a control inside it).
+    /// A primary click on the island's own surface (not on a control inside it). Opens the closed
+    /// island and closes the open one, except just after a hover opened it (`hoverConfirmDuration`).
     case clicked
     case clickedOutside
     case swipe(SwipeDirection)
@@ -204,9 +211,14 @@ public struct IslandModel: Equatable, Sendable {
     /// the menu chose, until the pointer comes back and leaves again, or a normal close (a click
     /// outside, Escape, a swipe, a command).
     public private(set) var isHeldAfterMenu = false
+    /// When resting on the island opened it, until it closes.
+    private var hoverOpenedAt: Date?
     private var nextSerial: UInt64 = 1
 
     public static let maximumActivities = 64
+    /// A click this soon after a hover opened the island was aimed at the closed one, so it
+    /// confirms the open instead of closing it.
+    public static let hoverConfirmDuration: TimeInterval = 0.7
     public static let pageMemoryDuration: TimeInterval = 5 * 60
 
     public struct PageMemory: Equatable, Sendable {
@@ -233,6 +245,7 @@ public struct IslandModel: Equatable, Sendable {
     public mutating func reduce(_ event: IslandEvent, now: Date) -> [IslandEffect] {
         var effects: [IslandEffect] = []
         let wasExpanded = isExpanded
+        let hadKeyboardFocus = expansion.takesKeyboardFocus
 
         switch event {
         case .pointerEntered:
@@ -269,7 +282,9 @@ public struct IslandModel: Equatable, Sendable {
             }
 
         case .clicked:
-            if isExpanded {
+            if case .expanded(let page, _) = expansion, isJustHoverOpened(now: now) {
+                expansion = .expanded(page: page, origin: .click)
+            } else if isExpanded {
                 collapse(now: now, &effects)
             } else if !isSuppressed {
                 expand(origin: .click, now: now, &effects)
@@ -389,14 +404,9 @@ public struct IslandModel: Equatable, Sendable {
         }
 
         holdOrReleaseTransients(&effects)
+        if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         if wasExpanded != isExpanded {
-            if isExpanded {
-                if case .expanded(_, let origin) = expansion, origin.takesKeyboardFocus {
-                    effects.append(.claimKeyboardFocus)
-                }
-            } else {
-                effects.append(.releaseKeyboardFocus)
-            }
+            if !isExpanded { effects.append(.releaseKeyboardFocus) }
             effects.append(.watchOutsideClicks(isExpanded))
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
         }
@@ -437,6 +447,12 @@ public struct IslandModel: Equatable, Sendable {
         return lastPage.page
     }
 
+    private func isJustHoverOpened(now: Date) -> Bool {
+        guard let hoverOpenedAt else { return false }
+        // A negative interval means the clock went backwards; the click then closes as usual.
+        return (0..<Self.hoverConfirmDuration).contains(now.timeIntervalSince(hoverOpenedAt))
+    }
+
     private mutating func expand(origin: ExpansionOrigin, now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
         let page: ExpandedPage
@@ -451,6 +467,7 @@ public struct IslandModel: Equatable, Sendable {
         }
         clearPeek(&effects)
         isHeldAfterMenu = false
+        hoverOpenedAt = origin == .hover ? now : nil
         expansion = .expanded(page: page, origin: origin)
     }
 
@@ -462,6 +479,7 @@ public struct IslandModel: Equatable, Sendable {
         if pointer == .inside { restCanOpen = false }
         isDragging = false
         isHeldAfterMenu = false
+        hoverOpenedAt = nil
         expansion = .collapsed
     }
 
