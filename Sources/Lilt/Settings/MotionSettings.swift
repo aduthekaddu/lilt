@@ -1,0 +1,103 @@
+import LiltCore
+import SwiftUI
+
+struct MotionSettings: View {
+    @Bindable var preferences: Preferences
+
+    private var motion: MotionSystem { preferences.motion }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Character", selection: $preferences.motionPresetName) {
+                    ForEach(MotionPreset.all, id: \.name) { preset in Text(preset.name).tag(preset.name) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("Reduce motion", isOn: $preferences.reduceMotion)
+            } footer: {
+                Text("Gentle settles softly, Lively bounces a little more. Closing never bounces.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Preview") {
+                HStack(alignment: .center, spacing: 18) {
+                    MotionPreview(motion: motion)
+                        .frame(width: 230, height: 110)
+                    VStack(alignment: .leading, spacing: 10) {
+                        SpringReadout(name: "Open", spring: motion.spring(.open))
+                        SpringReadout(name: "Close", spring: motion.spring(.close))
+                        SpringReadout(name: "HUD", spring: motion.spring(.hud))
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// A miniature island that keeps opening and closing with the chosen springs.
+private struct MotionPreview: View {
+    let motion: MotionSystem
+    @LocalState private var open = false
+
+    var body: some View {
+        let notch = NotchMetrics(width: 64, height: 12, hasNotch: true)
+        let geometry = open
+            ? IslandGeometry(width: 190, height: 82, topRadius: 5, bottomRadius: 18)
+            : IslandGeometry(width: 104, height: 12, topRadius: 3, bottomRadius: 6)
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.32, green: 0.36, blue: 0.62), Color(red: 0.62, green: 0.4, blue: 0.5)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            IslandShape(geometry).fill(Color.black)
+            Rectangle().fill(Color.black).frame(width: notch.width, height: notch.height)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .task(id: motion) {
+            while !Task.isCancelled {
+                // A cancelled sleep throws; stop there rather than toggle once more.
+                do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
+                let spring = motion.spring(open ? .close : .open)
+                withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) { open.toggle() }
+            }
+        }
+    }
+}
+
+private struct SpringReadout: View {
+    let name: String
+    let spring: SpringSpec
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SpringCurve(spring: spring).frame(width: 54, height: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 12, weight: .semibold))
+                Text(String(format: "%.0f%% overshoot · settles in %.2f s", spring.overshoot * 100, spring.settlingTime()))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+}
+
+/// The spring's step response over its first 0.8 s.
+private struct SpringCurve: View {
+    let spring: SpringSpec
+
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            let samples = 60
+            for i in 0...samples {
+                let t = Double(i) / Double(samples) * 0.8
+                let y = spring.value(at: t)
+                let point = CGPoint(x: size.width * CGFloat(i) / CGFloat(samples), y: size.height * (1 - CGFloat(y) / 1.15))
+                i == 0 ? path.move(to: point) : path.addLine(to: point)
+            }
+            let target = size.height * (1 - 1 / 1.15)
+            context.stroke(Path { $0.move(to: CGPoint(x: 0, y: target)); $0.addLine(to: CGPoint(x: size.width, y: target)) },
+                           with: .color(.secondary.opacity(0.4)), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+            context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+        }
+    }
+}
