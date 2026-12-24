@@ -47,116 +47,97 @@ final class ActivityHost {
     }
 }
 
-/// Countdown timers started from the island or the CLI. Each timer is one activity; the
-/// only scheduled work is a single wake-up at the moment it finishes.
+/// Countdown timers started from the island or the CLI, kept across launches. A thin adapter
+/// around `TimerLedger`, which holds every rule: this class saves to UserDefaults, shows the
+/// timers, plays the chime, and tells the ledger when to look at the clock. The only scheduled
+/// work is a single wake-up at the moment the next timer finishes.
 @MainActor
 final class TimerSource: ActivitySource {
     private var host: ActivityHost?
-    private var timers: [ActivityID: TimerContent] = [:]
-    private var finishWork: [ActivityID: DispatchWorkItem] = [:]
-    private var counter = 0
+    private var ledger = TimerLedger()
+    private var wakeUp: DispatchSourceTimer?
+    private var clockObserver: NSObjectProtocol?
+    private let defaults: UserDefaults
+    private static let key = "timers"
     /// Plays a chime when a timer finishes (a setting).
     var playsSound = true
 
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
     func start(_ host: ActivityHost) {
         self.host = host
+        clockObserver = NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.send(.checkClock) }
+        }
+        send(.launch(saved: (defaults.array(forKey: Self.key) ?? []).compactMap(SavedTimer.init(propertyList:))))
     }
 
+    /// Takes the timers off the island. They stay saved, so the next start brings them back.
     func stop() {
-        finishWork.values.forEach { $0.cancel() }
-        finishWork.removeAll()
-        for id in timers.keys { host?.end(id) }
-        timers.removeAll()
+        if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
+        clockObserver = nil
+        wake(at: nil)
+        for id in ledger.ids { host?.end(id) }
+        ledger = TimerLedger()
     }
 
+    /// Nil when there are already `TimerLedger.maximumTimers`.
     @discardableResult
     func startTimer(duration: TimeInterval, label: String) -> ActivityID? {
-        guard timers.count < Self.maximumTimers else { return nil }
-        counter += 1
-        let id = ActivityID("timer.\(counter)")
-        let content = TimerContent(label: label, duration: duration, endsAt: Date().addingTimeInterval(duration))
-        timers[id] = content
-        publish(id, alert: true)
-        scheduleFinish(id)
+        guard let id = ledger.nextID else { return nil }
+        send(.start(duration: duration, label: label))
         return id
     }
 
     func toggle(_ id: ActivityID) {
-        guard var timer = timers[id], !timer.isFinished else { return }
-        let now = Date()
-        if let paused = timer.pausedRemaining {
-            timer.endsAt = now.addingTimeInterval(paused)
-            timer.pausedRemaining = nil
-        } else {
-            let remaining = timer.remaining(at: now)
-            // At or past the deadline, before the queued finish work has run: the timer is
-            // done. Pausing would store zero and cancel the only finish, so it would never alert.
-            guard remaining > 0 else {
-                finish(id)
-                return
-            }
-            timer.pausedRemaining = remaining
-        }
-        timers[id] = timer
-        publish(id)
-        scheduleFinish(id)
+        send(.toggle(id))
     }
 
     func extend(_ id: ActivityID, by seconds: TimeInterval) {
-        guard var timer = timers[id], !timer.isFinished else { return }
-        if let paused = timer.pausedRemaining {
-            timer.pausedRemaining = paused + seconds
-        } else {
-            timer.endsAt = timer.endsAt.addingTimeInterval(seconds)
-        }
-        timer.duration += seconds
-        timers[id] = timer
-        publish(id)
-        scheduleFinish(id)
+        send(.extend(id, by: seconds))
     }
 
     func cancel(_ id: ActivityID) {
-        finishWork.removeValue(forKey: id)?.cancel()
-        guard timers.removeValue(forKey: id) != nil else { return }
-        host?.end(id)
+        send(.cancel(id))
     }
 
-    func owns(_ id: ActivityID) -> Bool { timers[id] != nil }
+    /// Whether `id` is an unfinished timer. A finished one is an ordinary activity that expires.
+    func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
-    static let maximumTimers = 8
-    var count: Int { timers.count }
-
-    private func publish(_ id: ActivityID, alert: Bool = false) {
-        guard let timer = timers[id] else { return }
-        let activity = Activity(id: id, source: "timer", priority: timer.isFinished ? .urgent : .active,
-                                content: .timer(timer), startedAt: Date(),
-                                expiresAt: timer.isFinished ? Date().addingTimeInterval(45) : nil)
-        host?.upsert(activity, alert: alert)
+    private func send(_ event: TimerEvent) {
+        for effect in ledger.reduce(event, now: Date()) { perform(effect) }
     }
 
-    private func scheduleFinish(_ id: ActivityID) {
-        finishWork.removeValue(forKey: id)?.cancel()
-        guard let timer = timers[id], timer.pausedRemaining == nil, !timer.isFinished else { return }
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.finish(id) }
+    private func perform(_ effect: TimerEffect) {
+        switch effect {
+        case .publish(let activity, let alert):
+            host?.upsert(activity, alert: alert)
+        case .end(let id):
+            host?.end(id)
+        case .chime:
+            if playsSound { NSSound(named: "Glass")?.play() }
+        case .wake(let date):
+            wake(at: date)
+        case .save(let timers):
+            defaults.set(timers.map(\.propertyList), forKey: Self.key)
         }
-        finishWork[id] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, timer.endsAt.timeIntervalSinceNow), execute: work)
     }
 
-    private func finish(_ id: ActivityID) {
-        guard var timer = timers[id], !timer.isFinished else { return }
-        timer.isFinished = true
-        timers[id] = timer
-        finishWork.removeValue(forKey: id)?.cancel()
-        publish(id, alert: true)
-        if playsSound { NSSound(named: "Glass")?.play() }
-        // The finished timer expires on its own; forget it once the island drops it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 46) { [weak self] in
-            MainActor.assumeIsolated {
-                if self?.timers[id]?.isFinished == true { self?.timers[id] = nil }
-            }
+    /// A strict timer rather than `asyncAfter`, which the system may run late by a tenth of the
+    /// delay (up to a minute). On the wall clock, so a timer that ends during sleep finishes at wake.
+    private func wake(at date: Date?) {
+        wakeUp?.cancel()
+        wakeUp = nil
+        guard let date else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.send(.checkClock) }
         }
+        timer.resume()
+        wakeUp = timer
     }
 }
 
