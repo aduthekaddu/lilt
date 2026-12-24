@@ -6,11 +6,14 @@ import LiltCore
 /// One defaults suite across several launches of Lilt. Each launch has its own island and source.
 @MainActor
 private final class Launches {
-    private let suite = "dev.lilt.tests.timers.\(UUID().uuidString)"
+    /// The suite is a file in here: a named one leaves its file in the user's Library.
+    private let folder: URL
     let defaults: UserDefaults
 
-    init() {
-        defaults = UserDefaults(suiteName: suite)!
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-timers-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defaults = try #require(UserDefaults(suiteName: folder.appendingPathComponent("timers").path))
     }
 
     func launch() -> (timers: TimerSource, controller: IslandController) {
@@ -22,11 +25,8 @@ private final class Launches {
         return (timers, controller)
     }
 
-    /// The suite's file stays behind after its values are removed, so it goes too.
     func forget() {
-        defaults.removePersistentDomain(forName: suite)
-        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(suite).plist")
-        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: folder)
     }
 }
 
@@ -40,7 +40,7 @@ extension IslandController {
 @Suite("Timers across launches")
 struct TimerSourceTests {
     @Test func timersComeBackQuietlyAfterAQuit() throws {
-        let launches = Launches()
+        let launches = try Launches()
         defer { launches.forget() }
         let first = launches.launch()
         first.timers.startTimer(duration: 1500, label: "Focus")
@@ -58,7 +58,7 @@ struct TimerSourceTests {
     }
 
     @Test func aCrashLosesNothing() throws {
-        let launches = Launches()
+        let launches = try Launches()
         defer { launches.forget() }
         // No `stop`: a process that is killed never gets to it.
         let first = launches.launch()
@@ -73,7 +73,7 @@ struct TimerSourceTests {
     }
 
     @Test func aRestoredTimerNeverTakesTheIDOfANewOne() throws {
-        let launches = Launches()
+        let launches = try Launches()
         defer { launches.forget() }
         launches.launch().timers.startTimer(duration: 1500, label: "Focus")
 
@@ -83,7 +83,7 @@ struct TimerSourceTests {
     }
 
     @Test func aTimerThatEndedWhileLiltWasClosedIsAnnouncedOnce() async throws {
-        let launches = Launches()
+        let launches = try Launches()
         defer { launches.forget() }
         let first = launches.launch()
         first.timers.startTimer(duration: 0.2, label: "Tea")
@@ -98,7 +98,7 @@ struct TimerSourceTests {
     }
 
     @Test func aRestoredTimerFinishes() async throws {
-        let launches = Launches()
+        let launches = try Launches()
         defer { launches.forget() }
         launches.launch().timers.startTimer(duration: 0.6, label: "Tea")
 
@@ -112,8 +112,8 @@ struct TimerSourceTests {
         #expect(second.controller.model.peek != nil)
     }
 
-    @Test func damagedEntriesDoNotCostTheGoodOnes() {
-        let launches = Launches()
+    @Test func damagedEntriesDoNotCostTheGoodOnes() throws {
+        let launches = try Launches()
         defer { launches.forget() }
         launches.launch().timers.startTimer(duration: 1500, label: "Focus")
         let good = launches.defaults.array(forKey: "timers") ?? []
