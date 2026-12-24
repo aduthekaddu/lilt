@@ -276,8 +276,8 @@ public struct IslandModel: Equatable, Sendable {
             if open || isHeldAfterMenu { cancel(.collapse, &effects) }
 
         case .pointerRested:
-            // A peek or HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
-            if pointer == .inside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil, peek == nil {
+            // A HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
+            if pointer == .inside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil {
                 expand(origin: .hover, now: now, &effects)
             }
 

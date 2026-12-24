@@ -290,23 +290,80 @@ struct DeliberateHoverTests {
         #expect(p.model.isExpanded)
     }
 
-    @Test func hoveringAPeekHoldsItAndLeavingRestartsItsTimer() {
+    @Test func movingThroughAPeekHoldsItAndLeavingRestartsItsTimer() {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
         #expect(p.pending[.peek] != nil)
         p.enter()
         #expect(p.pending[.peek] == nil)
-        p.move(speed: 40, for: 0.1)
-        p.wait(10)
+        p.move(speed: 400, for: 0.6)
         // Held, not opened.
         #expect(p.model.presentation.kind == .peek)
         #expect(!p.model.isExpanded)
-        p.time += 0.5
         p.exit()
         #expect(p.pending[.peek]?.delay == p.model.behavior.peekDuration)
         #expect(p.model.presentation.kind == .peek)
         p.fire(.peek)
         #expect(p.model.presentation.kind == .compact)
+    }
+
+    @Test func restingOnAPeekOpensThePageItCameFrom() {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        // Home was the last page and "b" ranks first; the peek is about "a".
+        p.send(.command(.expand))
+        p.send(.selectPage(.home))
+        p.send(.command(.collapse))
+        p.send(.upsert(activity("a"), alert: true))
+        p.enter()
+        p.move(speed: 400, for: 0.1)
+        p.move(speed: 40, for: 0.1)
+        #expect(p.model.presentation.kind == .peek)
+        p.wait(0.3)
+        #expect(p.model.expansion == .expanded(page: .activity("a"), origin: .hover))
+        #expect(p.model.peek == nil)
+        #expect(p.pending[.peek] == nil)
+    }
+
+    /// The pointer was on its way to rest when the peek appeared: it still came to rest there.
+    @Test func aPeekThatArrivesDuringTheHoverDelayOpensOnItsPage() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.send(.upsert(activity("music"), alert: true))
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.presentation.kind == .peek)
+        p.wait(0.3)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
+    }
+
+    @Test func aHUDOverAPeekIsHeldAndNotOpened() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(3)
+        #expect(p.model.presentation.kind == .hud)
+        #expect(!p.model.isExpanded)
+    }
+
+    /// Closing the island under the pointer holds for a peek too, until the pointer comes back.
+    @Test func aPeekUnderAPointerThatJustClosedTheIslandStaysClosed() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        p.move(speed: 40, for: 0.1)
+        p.wait(3)
+        #expect(p.model.presentation.kind == .peek)
+        p.exit()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(0.4)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
     }
 
     @Test func aClickStillOpensAHeldPeek() {
@@ -336,14 +393,15 @@ struct DeliberateHoverTests {
         #expect(p.model.presentation == .dormant)
     }
 
-    @Test func aRestRejectedForAPeekCanOpenAfterAPause() {
+    @Test func aRestRejectedForAHUDCanOpenAfterAPause() {
         var p = HoverRig()
-        p.send(.upsert(activity("music"), alert: true))
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
         p.enter()
         p.move(speed: 40, for: 0.1)
         p.wait(0.5)
-        // The rest fired, but a peek was showing, so it only held the peek.
-        #expect(p.model.presentation.kind == .peek)
+        // The rest fired, but a HUD was showing, so it only held the HUD.
+        #expect(p.model.presentation.kind == .hud)
         p.send(.swipe(.up))
         #expect(p.model.presentation.kind == .compact)
         p.wait(2)
@@ -459,7 +517,6 @@ struct TrackingAreaTests {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
         p.enter()
-        p.move(speed: 40, for: 0.1)
         p.wait(1)
         #expect(p.model.presentation.kind == .peek)
         // The activity ends; the island shrinks to dormant, away from the still pointer, and
@@ -513,12 +570,12 @@ struct TrackingAreaTests {
         #expect(p.tracker.deadline == nil)
         // AppKit's own "entered" for the new area changes nothing.
         p.enter()
-        p.send(.swipe(.up))
         p.wait(5)
-        #expect(!p.model.isExpanded)
+        #expect(p.model.presentation.kind == .peek)
+        // Once the pointer moves and rests, the peek opens.
         p.move(speed: 40, for: 0.05)
         p.wait(0.4)
-        #expect(p.model.isExpanded)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
     }
 
     @Test func movementQueuedBeforeAReconcileIsDropped() {
