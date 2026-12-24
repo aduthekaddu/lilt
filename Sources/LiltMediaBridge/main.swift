@@ -62,34 +62,11 @@ private enum InfoKey {
     static let title = prefix + "Title"
 }
 
-private struct Snapshot: Equatable {
-    var playing: Bool
-    var bundle: String?
-    var title: String
-    var artist: String
-    var album: String
-    var duration: Double?
-    var elapsed: Double
-    var timestamp: Double
-    var rate: Double
-    var artworkID: String?
-
-    /// Same player and the same item. The playhead is decided separately.
-    func sameItem(as other: Snapshot) -> Bool {
-        bundle == other.bundle && title == other.title && artist == other.artist
-            && album == other.album && duration == other.duration && artworkID == other.artworkID
-    }
-
-    var sample: PlayheadSample {
-        PlayheadSample(playing: playing, elapsed: elapsed, timestamp: timestamp, rate: rate)
-    }
-}
-
 private final class Bridge {
     private let remote: MediaRemote
     private let queue = DispatchQueue(label: "dev.lilt.media-bridge")
     private var pending: DispatchWorkItem?
-    private var last: Snapshot?
+    private var last: PlayerReport?
     /// Which playhead samples are worth publishing, including a seek this process sent.
     private var playhead = PlayheadWatch()
     private var lastWasEmpty = false
@@ -103,6 +80,8 @@ private final class Bridge {
     }
 
     func start() {
+        // Queued before anything can report, so it is the first line.
+        queue.async { [self] in emit(.hello) }
         remote.register(queue)
         let names = [
             InfoKey.didChangeNotification,
@@ -115,7 +94,6 @@ private final class Bridge {
                 self?.scheduleRefresh()
             }
         }
-        emit(["type": "hello", "version": 1])
         scheduleRefresh()
     }
 
@@ -157,13 +135,11 @@ private final class Bridge {
             if !lastWasEmpty {
                 lastWasEmpty = true
                 last = nil
-                emit(["type": "empty"])
+                emit(.empty)
             }
             return
         }
         lastWasEmpty = false
-        let timestamp = (info[InfoKey.timestamp] as? Date)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
-        let rateValue = info[InfoKey.playbackRate] as? Double ?? (playing ? 1 : 0)
         var artworkID: String?
         var encodedArtwork: String?
         if let data = info[InfoKey.artworkData] as? Data, !data.isEmpty {
@@ -177,16 +153,17 @@ private final class Bridge {
                 encodedArtwork = encoded
             }
         }
-        let snapshot = Snapshot(
+        let report = PlayerReport(
             playing: playing, bundle: bundle, title: title,
             artist: info[InfoKey.artist] as? String ?? "",
             album: info[InfoKey.album] as? String ?? "",
-            duration: (info[InfoKey.duration] as? Double).flatMap { $0 > 0 ? $0 : nil },
-            elapsed: info[InfoKey.elapsedTime] as? Double ?? 0,
-            timestamp: timestamp, rate: playing ? max(rateValue, 0) : 0, artworkID: artworkID)
-        let sameItem = last.map { snapshot.sameItem(as: $0) } ?? false
-        if playhead.isQuiet(snapshot.sample, sameItem: sameItem) { return }
-        let isNewTrack = last.map { $0.title != snapshot.title || $0.artist != snapshot.artist || $0.album != snapshot.album } ?? true
+            duration: info[InfoKey.duration] as? Double,
+            elapsed: info[InfoKey.elapsedTime] as? Double,
+            timestamp: (info[InfoKey.timestamp] as? Date)?.timeIntervalSince1970,
+            rate: info[InfoKey.playbackRate] as? Double, artworkID: artworkID, now: Date().timeIntervalSince1970)
+        let sameItem = last.map { report.sameItem(as: $0) } ?? false
+        if playhead.isQuiet(report.sample, sameItem: sameItem) { return }
+        let isNewTrack = last.map { $0.title != report.title || $0.artist != report.artist || $0.album != report.album } ?? true
         // MediaRemote publishes the metadata of a new track ~50 ms before its artwork. Hold the
         // update up to 100 ms, checking every 25 ms, so the new track and its cover arrive together.
         if isNewTrack, artworkID == nil, artworkWaits < 4 {
@@ -195,22 +172,11 @@ private final class Bridge {
             return
         }
         artworkWaits = 0
-        last = snapshot
+        last = report
 
-        var message: [String: Any] = [
-            "type": "state", "playing": snapshot.playing, "title": snapshot.title, "artist": snapshot.artist,
-            "album": snapshot.album, "elapsed": snapshot.elapsed, "timestamp": snapshot.timestamp, "rate": snapshot.rate,
-        ]
-        if let bundle = snapshot.bundle { message["bundle"] = bundle }
-        if let duration = snapshot.duration { message["duration"] = duration }
-        if let artworkID {
-            message["artworkId"] = artworkID
-            if artworkID != sentArtworkID, let encodedArtwork {
-                message["artwork"] = encodedArtwork
-                sentArtworkID = artworkID
-            }
-        }
-        emit(message)
+        let newArtwork = artworkID != nil && artworkID != sentArtworkID ? encodedArtwork : nil
+        if newArtwork != nil { sentArtworkID = artworkID }
+        emit(.state(report, artwork: newArtwork))
     }
 
     /// Downscales artwork to 256 px JPEG so a track change costs a few kilobytes on the pipe.
@@ -239,21 +205,27 @@ private final class Bridge {
         case "next": _ = remote.command(4, nil)
         case "previous": _ = remote.command(5, nil)
         case "seek":
-            // Record the seek before it is sent. The answer can arrive on this queue, and a
+            // Record the seek before it is sent. The answer arrives on the same queue, and a
             // sample that merely matches the clock must not be dropped as drift.
             if let position = object["position"] as? Double, position.isFinite, position >= 0 {
-                queue.async { [self] in self.playhead.sentSeek(to: position) }
-                remote.setElapsed?(position)
+                queue.sync {
+                    playhead.sentSeek(to: position)
+                    remote.setElapsed?(position)
+                }
             }
         case "refresh": scheduleRefresh()
         default: break
         }
     }
 
-    private func emit(_ object: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
-        FileHandle.standardOutput.write(data)
-        FileHandle.standardOutput.write(Data([0x0A]))
+    /// Call on `queue` only. Each line is one write, so lines never mix.
+    private func emit(_ message: MediaBridgeMessage) {
+        do {
+            try FileHandle.standardOutput.write(contentsOf: message.line())
+        } catch {
+            // Nobody reads this process any more. Lilt starts another when it needs one.
+            exit(1)
+        }
     }
 }
 
@@ -267,18 +239,14 @@ bridge.start()
 
 // Commands arrive one JSON object per line. EOF means Lilt is gone, so the bridge exits with it.
 private let input = FileHandle.standardInput
-private var pendingInput = Data()
+// A command is well under a hundred bytes.
+private var commands = LineSplitter(limit: 64 * 1024)
 input.readabilityHandler = { handle in
     let chunk = handle.availableData
     if chunk.isEmpty {
         exit(0)
     }
-    pendingInput.append(chunk)
-    while let newline = pendingInput.firstIndex(of: 0x0A) {
-        let line = pendingInput.subdata(in: pendingInput.startIndex..<newline)
-        pendingInput.removeSubrange(pendingInput.startIndex...newline)
-        bridge.handle(command: line)
-    }
+    commands.append(chunk).forEach(bridge.handle)
 }
 
 RunLoop.main.run()
