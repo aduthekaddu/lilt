@@ -39,11 +39,7 @@ public struct VideoCallLink: Equatable, Sendable {
     /// The call link `text` names, if it is one. Ordinary pages on the same sites (pricing,
     /// support, a calendar) do not count; only paths that join a meeting do.
     public static func link(for text: String) -> VideoCallLink? {
-        var text = text
-        if text.range(of: #"^[a-z][a-z0-9+.\-]*:/"#, options: [.regularExpression, .caseInsensitive]) == nil {
-            text = "https://" + text
-        }
-        guard let components = URLComponents(string: text), let url = components.url,
+        guard let components = unwrapped(text), let url = components.url,
               let scheme = components.scheme?.lowercased() else { return nil }
         let path = components.path.lowercased()
         switch scheme {
@@ -58,10 +54,6 @@ public struct VideoCallLink: Equatable, Sendable {
         guard let host = components.host?.lowercased() else { return nil }
         func on(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
 
-        if on("safelinks.protection.outlook.com"),
-           let inner = components.queryItems?.first(where: { $0.name == "url" })?.value {
-            return link(for: inner)
-        }
         if on("zoom.us") || on("zoomgov.com") {
             return isZoomJoin(components) ? VideoCallLink(provider: .zoom, url: url) : nil
         }
@@ -78,6 +70,27 @@ public struct VideoCallLink: Equatable, Sendable {
         }
         if host == "facetime.apple.com" {
             return path.hasPrefix("/join") ? VideoCallLink(provider: .faceTime, url: url) : nil
+        }
+        return nil
+    }
+
+    /// How many Safe Links wrappers come off a link. A mail system adds one, and an invitation
+    /// forwarded through another may gain a second.
+    private static let maximumUnwraps = 5
+
+    /// The address `text` names, taken out of any Safe Links wrappers around it. Whoever wrote the
+    /// text chose how deep it nests, so past `maximumUnwraps` it names nothing.
+    private static func unwrapped(_ text: String) -> URLComponents? {
+        var text = text
+        for _ in 0...maximumUnwraps {
+            if text.range(of: #"^[a-z][a-z0-9+.\-]*:/"#, options: [.regularExpression, .caseInsensitive]) == nil {
+                text = "https://" + text
+            }
+            guard let components = URLComponents(string: text) else { return nil }
+            guard ["http", "https"].contains(components.scheme?.lowercased()), let host = components.host?.lowercased(),
+                  ("." + host).hasSuffix(".safelinks.protection.outlook.com"),
+                  let inner = components.queryItems?.first(where: { $0.name == "url" })?.value else { return components }
+            text = inner
         }
         return nil
     }
