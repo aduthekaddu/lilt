@@ -118,8 +118,10 @@ private final class CarbonHotKey {
             MainActor.assumeIsolated { onPress() }
             return noErr
         }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { throw .refused }
+        // macOS reports a clash only between apps that both ask for the keys exclusively.
         let status = RegisterEventHotKey(UInt32(shortcut.keyCode), shortcut.modifiers.carbon,
-                                         EventHotKeyID(signature: Self.signature, id: 1), GetApplicationEventTarget(), 0, &hotKey)
+                                         EventHotKeyID(signature: Self.signature, id: 1), GetApplicationEventTarget(),
+                                         OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { throw status == OSStatus(eventHotKeyExistsErr) ? .usedByAnotherApp : .refused }
     }
 
