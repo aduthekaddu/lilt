@@ -184,24 +184,24 @@ struct CommandAnswerTests {
     }
 
     /// The whole way round: posts a request as the command posts it and returns the reply it hears.
-    private func ask(_ name: String, _ object: String) async throws -> CommandReply.Outcome? {
+    /// Without a reply it returns nil at the suite's time limit.
+    private func ask(_ name: String, _ object: String) async -> CommandReply.Outcome? {
         let request = UUID().uuidString
         let pid = Int(ProcessInfo.processInfo.processIdentifier)
-        let reply = Task { @MainActor in
-            for await note in DistributedNotificationCenter.default().notifications(named: Notification.Name(CommandReply.notificationName)) {
-                if note.object as? String == request { return CommandReply.outcome(in: note.userInfo) }
-            }
-            return nil
+        let center = DistributedNotificationCenter.default()
+        let (replies, reply) = AsyncStream.makeStream(of: CommandReply.Outcome?.self)
+        let observer = center.addObserver(forName: Notification.Name(CommandReply.notificationName), object: request, queue: .main) {
+            reply.yield(CommandReply.outcome(in: $0.userInfo))
         }
-        try await Task.sleep(for: .milliseconds(50))
-        DistributedNotificationCenter.default().postNotificationName(
+        defer { center.removeObserver(observer) }
+        center.postNotificationName(
             Notification.Name(name), object: object,
             userInfo: [CommandAddress.key: pid, CommandReply.requestKey: request], deliverImmediately: true)
-        return await reply.value
+        return await replies.first { _ in true } ?? nil
     }
 
-    @Test func aRequestWithAnIdIsAnsweredUnderThatId() async throws {
-        #expect(try await ask(LiltCommand.notificationName, "timer:300:Tea") == .accepted())
+    @Test func aRequestWithAnIdIsAnsweredUnderThatId() async {
+        #expect(await ask(LiltCommand.notificationName, "timer:300:Tea") == .accepted())
         #expect(timerCount == 1)
     }
 
@@ -216,7 +216,7 @@ struct CommandAnswerTests {
         let debug = DebugInterface(controller: controller, window: window, stateURL: file)
         for expanded in [false, true] {
             controller.send(.command(expanded ? .expand : .collapse))
-            guard case .state(let text) = try await ask(LiltCommand.debugNotificationName, "state") else {
+            guard case .state(let text) = await ask(LiltCommand.debugNotificationName, "state") else {
                 Issue.record("no state")
                 return
             }
