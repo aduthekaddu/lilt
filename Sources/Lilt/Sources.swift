@@ -103,7 +103,7 @@ final class TimerSource: ActivitySource {
         send(.cancel(id))
     }
 
-    /// Whether `id` is an unfinished timer. A finished one is an ordinary activity that expires.
+    /// Whether `id` is a timer, running, paused or finished a moment ago.
     func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
     private func send(_ event: TimerEvent) {

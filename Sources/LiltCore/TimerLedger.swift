@@ -94,6 +94,8 @@ public enum TimerEffect: Equatable, Sendable {
 ///   past the timer's duration, so it is cut to the duration.
 /// - Identity: every timer gets its ID here, restored ones included, from one count. IDs are not
 ///   saved, so a restored timer cannot take the ID of a new one.
+/// - Names: no two timers on the island have the same name. A new one whose name is taken gets the
+///   first free number after it ("5 min 2"), which stays with it until it leaves the island.
 public struct TimerLedger: Sendable {
     public static let maximumTimers = 8
     public static let finishedLinger: TimeInterval = 45
@@ -117,8 +119,16 @@ public struct TimerLedger: Sendable {
         }
     }
 
+    /// A finished timer that is still on the island.
+    private struct Finished: Sendable {
+        let id: ActivityID
+        let label: String
+        let until: Date
+    }
+
     /// Unfinished timers, oldest first.
     private var entries: [Entry] = []
+    private var finished: [Finished] = []
     private var count = 0
     /// The list last saved, or read at launch.
     private var persisted: [SavedTimer] = []
@@ -127,8 +137,8 @@ public struct TimerLedger: Sendable {
 
     public init() {}
 
-    /// The unfinished timers, oldest first.
-    public var ids: [ActivityID] { entries.map(\.id) }
+    /// The timers on the island.
+    public var ids: [ActivityID] { entries.map(\.id) + finished.map(\.id) }
 
     /// The ID the next timer gets, or nil when there are already `maximumTimers`.
     public var nextID: ActivityID? {
@@ -143,14 +153,15 @@ public struct TimerLedger: Sendable {
             let latest = now.addingTimeInterval(entries[index].timer.duration)
             if endsAt > latest { entries[index].timer.clock = .running(endsAt: latest) }
         }
-        let finished = entries.filter { $0.timer.hasEnded(at: now) }
-        entries.removeAll { finished.contains($0) }
+        let ended = entries.filter { $0.timer.hasEnded(at: now) }
+        entries.removeAll { ended.contains($0) }
         for entry in entries where !before.contains(entry) {
             let isNew = !before.contains { $0.id == entry.id }
             effects.append(.publish(entry.activity(), alert: isNew && event.isStart))
         }
-        for entry in finished { effects.append(.publish(entry.activity(finishedAt: now), alert: true)) }
-        if !finished.isEmpty { effects.append(.chime) }
+        finished += ended.map { Finished(id: $0.id, label: $0.timer.label, until: now.addingTimeInterval(Self.finishedLinger)) }
+        for entry in ended { effects.append(.publish(entry.activity(finishedAt: now), alert: true)) }
+        if !ended.isEmpty { effects.append(.chime) }
 
         let nextEnd = entries.compactMap { if case .running(let endsAt) = $0.timer.clock { endsAt } else { nil } }.min()
         if nextEnd != wakeUp {
@@ -166,6 +177,7 @@ public struct TimerLedger: Sendable {
     }
 
     private mutating func apply(_ event: TimerEvent, now: Date) -> [TimerEffect] {
+        finished.removeAll { $0.until <= now }
         switch event {
         case .launch(let saved):
             persisted = saved
@@ -195,8 +207,8 @@ public struct TimerLedger: Sendable {
             }
 
         case .cancel(let id):
-            guard let index = entries.firstIndex(where: { $0.id == id }) else { break }
-            entries.remove(at: index)
+            entries.removeAll { $0.id == id }
+            finished.removeAll { $0.id == id }
             return [.end(id)]
 
         case .checkClock:
@@ -209,7 +221,18 @@ public struct TimerLedger: Sendable {
     private mutating func add(_ timer: SavedTimer) {
         guard let id = nextID else { return }
         count += 1
+        var timer = timer
+        timer.label = freeName(timer.label)
         entries.append(Entry(id: id, timer: timer))
+    }
+
+    /// `name`, with the first free number after it if a timer on the island has it.
+    private func freeName(_ name: String) -> String {
+        let taken = Set(entries.map(\.timer.label) + finished.map(\.label))
+        guard taken.contains(name) else { return name }
+        var number = 2
+        while taken.contains("\(name) \(number)") { number += 1 }
+        return "\(name) \(number)"
     }
 }
 

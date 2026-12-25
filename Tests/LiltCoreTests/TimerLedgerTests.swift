@@ -65,6 +65,13 @@ private final class Harness {
         ActivityStore(Array(island.values)).ranked.compactMap { timer($0.id) }
     }
 
+    /// The names on the island, in the order the timers were made.
+    var names: [String] {
+        island.values.filter { $0.expiresAt.map { $0 > now } ?? true }
+            .sorted { Int($0.id.rawValue.dropFirst(6))! < Int($1.id.rawValue.dropFirst(6))! }
+            .compactMap { timer($0.id)?.label }
+    }
+
     /// The labels of the timers the last event made peek.
     var peeked: [String] {
         effects.compactMap {
@@ -194,6 +201,45 @@ struct TimerLedgerTests {
         #expect(lilt.send(.start(duration: 5, label: "One too many")).isEmpty)
         lilt.wait(60)
         #expect(lilt.ledger.nextID != nil)
+    }
+
+    // MARK: - Names
+
+    @Test func timersWithTheSameNameAreNumbered() {
+        let lilt = Harness()
+        _ = lilt.start(300, "5 min")
+        let second = lilt.start(300, "5 min")
+        _ = lilt.start(300, "5 min")
+        #expect(lilt.names == ["5 min", "5 min 2", "5 min 3"])
+        // A name stays with its timer, and the next timer takes the first free one.
+        lilt.send(.toggle(second))
+        lilt.wait(300)
+        #expect(lilt.peeked == ["5 min", "5 min 3"])
+        #expect(lilt.names == ["5 min", "5 min 2", "5 min 3"])
+        lilt.wait(TimerLedger.finishedLinger)
+        _ = lilt.start(300, "5 min")
+        #expect(lilt.names == ["5 min 2", "5 min"])
+    }
+
+    /// It stays on the island for a while after it finished, so its name is taken until then.
+    @Test func aFinishedTimerKeepsItsNameUntilItLeavesTheIsland() {
+        let lilt = Harness()
+        let first = lilt.start(300, "5 min")
+        lilt.wait(300)
+        _ = lilt.start(300, "5 min")
+        #expect(lilt.names == ["5 min", "5 min 2"])
+        lilt.send(.cancel(first))
+        #expect(lilt.names == ["5 min 2"])
+        _ = lilt.start(300, "5 min")
+        #expect(lilt.names == ["5 min 2", "5 min"])
+    }
+
+    @Test func savedTimersWithTheSameNameAreNumberedAtLaunch() {
+        let saved = (1...2).map { SavedTimer(label: "Tea", duration: 300, startedAt: t0, clock: .paused(remaining: Double($0))) }
+        let lilt = Harness(saved: saved)
+        #expect(lilt.names == ["Tea", "Tea 2"])
+        #expect(lilt.saved.map(\.label) == ["Tea", "Tea 2"])
+        #expect(lilt.relaunched().names == ["Tea", "Tea 2"])
     }
 
     // MARK: - Across launches
