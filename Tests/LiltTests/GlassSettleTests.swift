@@ -20,8 +20,8 @@ struct GlassSettleTests {
             startedAt: when)
     }
 
-    @Test func aContentUpdateDuringCloseUnmountsTheGlass() async {
-        #expect(SurfaceStyle.glassAvailable)
+    @Test(.enabled(if: SurfaceStyle.glassAvailable, "Liquid Glass needs macOS 26"))
+    func aContentUpdateDuringCloseUnmountsTheGlass() async {
         let controller = IslandController(notch: notch, behavior: IslandBehavior(haptics: false), motion: MotionSystem())
         defer { if controller.model.isExpanded { controller.send(.command(.collapse)) } }
         controller.updateReduceTransparency(false)

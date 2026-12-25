@@ -148,9 +148,12 @@ final class IslandHostView: NSView {
                                   at: time, reducer: controller.model.pointer))
     }
 
+    /// Where the pointer is on the screen. Tests replace it.
+    var mouseLocation: () -> NSPoint = { NSEvent.mouseLocation }
+
     /// Where the pointer is now, in this view's coordinates.
     private var pointerLocation: NSPoint? {
-        window.map { convert($0.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
+        window.map { convert($0.convertPoint(fromScreen: mouseLocation()), from: nil) }
     }
 
     private var isPointerOnPeekAction: Bool {
@@ -207,7 +210,7 @@ final class IslandHostView: NSView {
         // The rows sit outside the island. Without the same tracking the page menu and the
         // output menu report, moving onto a row closes the island under this menu.
         // Settings, Hide and Quit run inside the loop, before the close is reported.
-        trackMenu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        trackMenu { runContextMenu(menu, event, self) }
     }
 
     /// A press on the closed island from an accessibility client opens it. Child controls
@@ -219,6 +222,8 @@ final class IslandHostView: NSView {
     }
 
     var contextMenu: NSMenu?
+    /// Shows the menu and returns once it has closed. Tests replace it, since it waits for a person.
+    var runContextMenu: (NSMenu, NSEvent, NSView) -> Void = { NSMenu.popUpContextMenu($0, with: $1, for: $2) }
 
     /// Accepts dropped files; returns whether any were kept.
     var onDrop: (([URL]) -> Bool)?
