@@ -595,6 +595,18 @@ struct MediaKeyPlansTests {
         #expect(read?.plan.levels == [0, 0.4375])
     }
 
+    /// macOS handles a press while the brightness cannot be read, so what Lilt asked for before is old.
+    @Test func aBrightnessPressLeftToMacOSForgetsWhatLiltAskedFor() {
+        var planner = LevelKeyPlanner()
+        let up = planner.brightness(.brightnessUp, display: 1, level: 0.5, readTime: 10, steps: 16)
+        #expect(up?.plan.levels == [0.5625])
+        if let up { planner.applied(up, setterTimes: [10.001]) }
+        // macOS takes this one down again, to where Lilt began.
+        #expect(planner.brightness(.brightnessDown, display: 1, level: nil, readTime: 10.05, steps: 16) == nil)
+        let next = planner.brightness(.brightnessUp, display: 1, level: 0.5, readTime: 10.1, steps: 16)
+        #expect(next?.plan.levels == [0.5625])
+    }
+
     @Test func unwrittenChannelThatStaysKeepsBurst() {
         var planner = LevelKeyPlanner()
         var reading = [0.0, 0.5]

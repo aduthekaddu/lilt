@@ -213,6 +213,17 @@ struct HoverIntentTests {
         #expect(rested)
     }
 
+    /// A finger that lies on the trackpad moves the pointer a point now and then. That is a rest.
+    @Test func aPointerThatCreepsRests() {
+        for interval in [0.05, 0.2, 0.3] {
+            var intent = HoverIntent(restDuration: 0.35)
+            intent.enter(x: 0, y: 0, at: 0)
+            // The first point starts the rest, and it is seen at the latest one point after it is over.
+            let seen = (1...20).first { intent.move(x: Double($0), y: 0, at: Double($0) * interval) }
+            #expect(Double(seen ?? .max) * interval <= interval + 0.35 + interval, "a point every \(interval) s")
+        }
+    }
+
     @Test func aJumpAfterAPauseRestartsTheSpeedSegment() {
         var intent = HoverIntent(restDuration: 0.35)
         intent.enter(x: 0, y: 0, at: 0)

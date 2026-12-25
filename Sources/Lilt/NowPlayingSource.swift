@@ -201,12 +201,13 @@ final class NowPlayingSource: ActivitySource {
     private func content(from message: [String: Any], at date: Date) -> NowPlayingContent? {
         func text(_ key: String) -> String { message[key] as? String ?? "" }
         let bundle = message["bundle"] as? String
-        guard let names = TrackNames(title: text("title"), artist: text("artist"), album: text("album"),
-                                     app: { bundle.flatMap(appName) }) else { return nil }
+        // First, and also for a track nothing names yet: the bridge sends each cover only once.
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
         }
+        guard let names = TrackNames(title: text("title"), artist: text("artist"), album: text("album"),
+                                     app: { bundle.flatMap(appName) }) else { return nil }
         let playing = message["playing"] as? Bool ?? false
         // Players report odd numbers (live streams, broken metadata). Keep only sane, finite values.
         func number(_ key: String, in range: ClosedRange<Double>) -> Double? {

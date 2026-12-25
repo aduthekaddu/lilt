@@ -479,10 +479,13 @@ public struct LevelKeyPlanner: Equatable, Sendable {
 
     /// `level` is nil when the brightness could not be read; it was read at `readTime`.
     public mutating func brightness(_ key: MediaKey, display: UInt32, level: Double?, readTime: TimeInterval, steps: Int) -> Press? {
-        let basis = level.flatMap {
-            intent.basis(device: display, elements: [0], levels: [$0], readTimes: [readTime], mute: .unsupported,
-                         muteReadTime: readTime).levels[0]
+        guard let level else {
+            // As for the volume, the press goes to macOS.
+            intent.clear()
+            return nil
         }
+        let basis = intent.basis(device: display, elements: [0], levels: [level], readTimes: [readTime], mute: .unsupported,
+                                 muteReadTime: readTime).levels[0]
         guard let plan = KeyPlan.brightness(key, level: basis, steps: steps), let basis else { return nil }
         return Press(plan: plan, device: display, elements: [0], basis: [basis], mutedBasis: nil, readTimes: [readTime])
     }

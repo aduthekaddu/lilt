@@ -434,6 +434,16 @@ struct ContentMathTests {
         }
     }
 
+    /// Reports come a little early or late, so a step of a second can read as a little less than one.
+    @Test func aPausedPlayheadThatWalksUnevenlyIsQuiet() {
+        var watch = PlayheadWatch()
+        let published = (0...60).filter { step in
+            let elapsed = 40 + Double(step) * 0.98
+            return !quiet(&watch, PlayheadSample(playing: false, elapsed: elapsed, timestamp: 1_000 + Double(step), rate: 0))
+        }
+        #expect(published.count == 2, "\(published)")
+    }
+
     /// Once the playhead has stood still, a jump that happens to match the clock is a seek again.
     @Test func aSeekAfterThePlayheadStoppedWalkingIsPublished() {
         var watch = PlayheadWatch()

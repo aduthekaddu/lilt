@@ -94,6 +94,19 @@ struct NowPlayingPageTests {
         #expect(island.model.activities[NowPlayingSource.activityID] == nil)
     }
 
+    /// The bridge sends a cover once. One that came before anything named the track is there when a title comes.
+    @Test func theCoverOfATrackThatIsNamedLaterIsKept() {
+        let island = Island()
+        island.source.appName = { _ in nil }
+        var nameless = Track.springConstant
+        (nameless.title, nameless.artist, nameless.album) = ("", "", "")
+        island.play(nameless)
+        island.play(.springConstant, after: 1)
+        island.openNowPlaying()
+        #expect(island.artwork.image(Track.springConstant.artworkID) != nil)
+        island.expectShowsLastReport(in: .expanded)
+    }
+
     /// A player that changes tracks without reporting nothing in between.
     @Test(arguments: everyMotion)
     func nextWithoutAGap(motion: MotionSystem) {
