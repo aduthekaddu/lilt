@@ -78,6 +78,16 @@ struct QuestionWaitTests {
         #expect(end(.reply(.asking(process: 7)), .timedOut) == .timedOut)
     }
 
+    /// Another Lilt may show it, and has until its answer is overdue to say so.
+    @Test func aLiltThatQuitsEarlyDoesNotEndItForTheOthers() {
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .liltEnded(7)) == nil)
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .liltEnded(7), .reply(.asking(process: 8)), .replyOverdue) == nil)
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .liltEnded(7), .reply(.asking(process: 8)), .reply(.pressed(0))) == .pressed(0))
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .liltEnded(7), .replyOverdue) == .liltEnded)
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .liltEnded(7), .reply(.refused(reason: "full"))) == .liltEnded)
+        #expect(end(listeners: 2, .reply(.asking(process: 7)), .replyOverdue, .liltEnded(7)) == .liltEnded)
+    }
+
     @Test(arguments: [-1, 2, 99])
     func aButtonTheQuestionDoesNotHaveIsNoAnswer(index: Int) {
         #expect(end(.reply(.asking(process: 7)), .reply(.pressed(index))) == nil)

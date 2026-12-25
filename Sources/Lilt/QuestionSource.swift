@@ -17,7 +17,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     private var host: ActivityHost?
     private var questions: [ActivityID: Question] = [:]
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
-    /// When a question last left the island, in system uptime.
+    /// When the question on screen last left the island, in system uptime.
     private var lastClosed = -TimeInterval.infinity
     static let maximumQuestions = 8
     /// A press this soon after a question came, or took the place of another, was aimed at what was
@@ -87,7 +87,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     @discardableResult
     private func close(_ id: ActivityID) -> Question? {
         guard let question = questions.removeValue(forKey: id) else { return nil }
-        lastClosed = uptime()
+        if host?.showsButtons(of: id) == true { lastClosed = uptime() }
         host?.end(id)
         return question
     }

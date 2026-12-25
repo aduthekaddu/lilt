@@ -45,6 +45,11 @@ final class ActivityHost {
     func activity(_ id: ActivityID) -> Activity? {
         controller.model.activities[id]
     }
+
+    /// Whether its buttons are on screen, in its peek or on its page.
+    func showsButtons(of id: ActivityID) -> Bool {
+        controller.model.peek == id || controller.model.expansion.page == .activity(id)
+    }
 }
 
 /// Countdown timers started from the island or the CLI, kept across launches. A thin adapter

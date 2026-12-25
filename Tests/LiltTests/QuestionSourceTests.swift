@@ -120,6 +120,18 @@ struct QuestionSourceTests {
     }
 
     /// It was aimed at whatever the question covered.
+    @Test func anotherQuestionThatLeavesDoesNotHoldUpTheOneOnScreen() async throws {
+        defer { source.stop() }
+        let shown = try ask("First?"), other = try Asker()
+        let waiting = try ask("Second?", process: other.pid)
+        replies.now += 5
+        other.end()
+        for _ in 0..<200 where controller.model.activities[waiting.id] != nil { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(controller.model.activities[waiting.id] == nil)
+        press(0, on: shown.id)
+        #expect(replies.sent.map(\.0) == [.pressed(0)])
+    }
+
     @Test func aPressAsTheQuestionComesIsNotAnAnswer() throws {
         defer { source.stop() }
         let question = try ask()

@@ -88,6 +88,10 @@ public struct QuestionWait: Equatable, Sendable {
     private let listeners: Int
     private var asking: Set<Int32> = []
     private var refusals: [String] = []
+    /// How many Lilts have said whether they ask.
+    private var replies = 0
+    private var isOverdue = false
+    private var oneEnded = false
 
     /// `listeners` is how many Lilts the question went to.
     public init(buttons: Int, listeners: Int) {
@@ -99,6 +103,7 @@ public struct QuestionWait: Equatable, Sendable {
         switch event {
         case .reply(.asking(let process, _)):
             asking.insert(process)
+            replies += 1
         case .reply(.pressed(let index)):
             // A place the question does not have is not an answer to it.
             if (0..<buttons).contains(index) { return .pressed(index) }
@@ -106,16 +111,18 @@ public struct QuestionWait: Equatable, Sendable {
             return .dismissed
         case .reply(.refused(let reason)):
             refusals.append(reason)
-            if asking.isEmpty, refusals.count >= listeners { return .refused(refusals[0]) }
+            replies += 1
         case .reply:
             break
         case .liltEnded(let process):
-            if asking.remove(process) != nil, asking.isEmpty { return .liltEnded }
+            if asking.remove(process) != nil { oneEnded = true }
         case .replyOverdue:
-            if asking.isEmpty { return refusals.first.map(End.refused) ?? .noReply }
+            isOverdue = true
         case .timedOut:
             return .timedOut
         }
-        return nil
+        // Over when no Lilt asks and none can still say that it does.
+        guard asking.isEmpty, isOverdue || replies >= listeners else { return nil }
+        return oneEnded ? .liltEnded : refusals.first.map(End.refused) ?? .noReply
     }
 }
