@@ -50,7 +50,7 @@ final class CommandReceiver: NSObject {
             }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
             guard timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label) != nil else {
-                return .refused(reason: "Lilt already has \(TimerSource.maximumTimers) timers, the most it keeps at once; "
+                return .refused(reason: "Lilt already has \(TimerLedger.maximumTimers) timers, the most it keeps at once; "
                     + "cancel one with lilt timer cancel <id>")
             }
         case "timers":

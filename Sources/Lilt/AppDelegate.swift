@@ -57,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireActions()
         let external = ExternalActivityReceiver()
         sources = [timers, external, nowPlaying, battery, shelf, calendar]
+        // A timer that ended while Lilt was closed finishes as the source starts.
+        timers.playsSound = preferences.timerSound
         for source in sources { source.start(host) }
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in

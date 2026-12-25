@@ -260,15 +260,19 @@ private struct TimerRing: View {
     var body: some View {
         let glyph = MorphMetrics.ringGlyph(.expanded)
         let color = accent ?? LiltStyle.timer
-        // Ticks once a second only while a running timer is on screen. Paused or finished, the
-        // ring draws its position once and schedules nothing.
+        // Ticks once a second only while a running timer is on screen, on the same beat as the time
+        // left. Paused or finished, the ring draws its position once and schedules nothing. A tick
+        // moves the arc by a fraction of a pixel, so it moves at once; only a change to the timer
+        // itself, such as a minute added, slides it.
         Group {
             if timer.showsMovingRemaining {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ProgressRing(progress: timer.progress(at: context.date), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
+                TimelineView(.periodic(from: timer.beat, by: 1)) { context in
+                    ProgressRing(progress: timer.progress(at: context.date), color: color,
+                                 lineWidth: MorphMetrics.ringLineWidth(stage), slidesWith: timer)
                 }
             } else {
-                ProgressRing(progress: timer.progress(at: .now), color: color, lineWidth: MorphMetrics.ringLineWidth(stage))
+                ProgressRing(progress: timer.progress(at: .now), color: color,
+                             lineWidth: MorphMetrics.ringLineWidth(stage), slidesWith: timer)
             }
         }
         .overlay(
@@ -282,7 +286,8 @@ private struct TimerRing: View {
 }
 
 /// The time left, drawn at the open island's size and scaled, so it grows smoothly. Its colour
-/// cross-fades between the wings' orange and the open island's white.
+/// cross-fades between the wings' orange and the open island's white. The second text is there
+/// only while the two cross.
 private struct TimerRemaining: View {
     let timer: TimerContent
     let stage: MorphStage
@@ -290,11 +295,12 @@ private struct TimerRemaining: View {
 
     var body: some View {
         let expanded = stage == .expanded
-        let font = MorphMetrics.timerFont(.expanded)
         ZStack {
             // In the wings the time takes the ring's colour.
-            TimerText(timer: timer, font: font).foregroundStyle(accent ?? LiltStyle.timer).opacity(expanded ? 0 : 1)
-            TimerText(timer: timer, font: font).foregroundStyle(LiltStyle.primary).opacity(expanded ? 1 : 0)
+            TimerText(timer: timer, font: MorphMetrics.timerFont(.expanded))
+                .foregroundStyle(expanded ? LiltStyle.primary : accent ?? LiltStyle.timer)
+                .id(expanded)
+                .transition(.opacity)
         }
         // Laid out at full size so the scaled text is never truncated by its smaller frame.
         .fixedSize()
@@ -563,7 +569,7 @@ struct CoverArt: View {
 /// Draws the cover at any point of a change: the card shows the face turning away until edge-on,
 /// then the one turning in from the other edge; over it lie the frozen blend a fade started from
 /// and the face fading in.
-private struct CoverTurnView: View, Animatable {
+struct CoverTurnView: View, Animatable {
     var angle: Double
     var fade0: Double
     var fade1: Double
@@ -594,9 +600,11 @@ private struct CoverTurnView: View, Animatable {
         }
     }
 
+    /// The card is the size it is given, and the face is laid over it. A picture that fills a square
+    /// is larger than it unless it is square itself, and a flexible frame around it would grow to match.
     private func card(_ face: ArtworkHold.Face) -> some View {
-        CoverFace(face: face)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Color.clear
+            .overlay { CoverFace(face: face) }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }

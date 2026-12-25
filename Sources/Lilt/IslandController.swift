@@ -267,7 +267,13 @@ final class IslandController {
                     }
                 }
                 timers[token.slot] = (token.serial, item)
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+                // An activity expires at a date, so time asleep counts. A HUD, a peek and the
+                // collapse delay are lengths of time on screen, so it does not.
+                if case .expiry = token.slot {
+                    DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay, execute: item)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+                }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
             case .haptic(let kind):

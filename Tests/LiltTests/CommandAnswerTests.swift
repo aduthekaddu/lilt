@@ -10,7 +10,7 @@ import LiltCore
 struct CommandAnswerTests {
     private let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
                                               behavior: IslandBehavior(haptics: false), motion: MotionSystem())
-    private let timers = TimerSource()
+    private let timers = TimerSource(defaults: MemoryDefaults())
     private let external = ExternalActivityReceiver()
     private let commands: CommandReceiver
 
@@ -31,6 +31,11 @@ struct CommandAnswerTests {
         return external.handle(payload)
     }
 
+    /// How many timers `lilt timer list` would show.
+    private var timerCount: Int {
+        if case .timers(let timers) = commands.handle("timers") { timers.count } else { 0 }
+    }
+
     private func refusal(_ outcome: CommandReply.Outcome) -> String? {
         if case .refused(let reason) = outcome { reason } else { nil }
     }
@@ -39,7 +44,7 @@ struct CommandAnswerTests {
         #expect(commands.handle("expand") == .accepted())
         #expect(controller.model.isExpanded)
         #expect(commands.handle("timer:300:Tea") == .accepted())
-        #expect(timers.count == 1)
+        #expect(timerCount == 1)
         #expect(try activity("start", "build", "--title", "Building") == .accepted())
         #expect(controller.model.activities["ext:cli/build"] != nil)
         #expect(try activity("end", "build") == .accepted())
@@ -51,7 +56,7 @@ struct CommandAnswerTests {
         #expect(refusal(commands.handle("timer:0:Tea")) != nil)
         #expect(refusal(external.handle("{}")) != nil)
         #expect(refusal(external.handle(#"{"action":"upsert","id":"build"}"#)) == "title: required")
-        #expect(timers.count == 0)
+        #expect(commands.handle("timers") == .timers([]))
     }
 
     @Test func timersAreListedWithTheirTimeAndState() throws {
@@ -87,9 +92,9 @@ struct CommandAnswerTests {
     }
 
     @Test func aTimerOverTheLimitIsRefused() {
-        for n in 1...TimerSource.maximumTimers { #expect(commands.handle("timer:300:Tea \(n)") == .accepted()) }
+        for n in 1...TimerLedger.maximumTimers { #expect(commands.handle("timer:300:Tea \(n)") == .accepted()) }
         #expect(refusal(commands.handle("timer:300:One more"))?.contains("8 timers") == true)
-        #expect(timers.count == TimerSource.maximumTimers)
+        #expect(timerCount == TimerLedger.maximumTimers)
     }
 
     /// A typo in a script's id is an error, not a second activity.
@@ -181,7 +186,7 @@ struct CommandAnswerTests {
 
     @Test func aRequestWithAnIdIsAnsweredUnderThatId() async throws {
         #expect(try await ask(LiltCommand.notificationName, "timer:300:Tea") == .accepted())
-        #expect(timers.count == 1)
+        #expect(timerCount == 1)
     }
 
     /// Two calls in the same moment each get the state of their moment, and the file that the

@@ -138,19 +138,35 @@ final class IslandHostView: NSView {
     /// Tells the tracker and the reducer where the pointer really is, measured against the
     /// current tracking area. Never counts as movement.
     private func reconcilePointer() {
-        guard !pointerReportsHeld, let window else { return }
+        guard !pointerReportsHeld else { return }
         // Time first, then position: the boundary is never later than the position it describes,
         // so a move made between the two reads is not dropped as stale.
         let time = ProcessInfo.processInfo.systemUptime
-        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        guard let point = pointerLocation else { return }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         deliver(tracker.reconcile(pointerInside: areaRect.contains(point), x: point.x, y: point.y,
                                   at: time, reducer: controller.model.pointer))
     }
 
+    /// Where the pointer is now, in this view's coordinates.
+    private var pointerLocation: NSPoint? {
+        window.map { convert($0.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
+    }
+
+    private var isPointerOnPeekAction: Bool {
+        guard let rect = peekActionRect, let point = pointerLocation else { return false }
+        return rect.contains(point)
+    }
+
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
+    /// A rest on a peek's action button is withdrawn: the user is about to press the button, and
+    /// opening the island would take it away. Moving off the button can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if let event { controller.send(event) }
+        if event == .pointerRested, isPointerOnPeekAction {
+            tracker.withdrawRest()
+        } else if let event {
+            controller.send(event)
+        }
         if tracker.deadline == nil {
             restCheck?.cancel()
             restCheck = nil
