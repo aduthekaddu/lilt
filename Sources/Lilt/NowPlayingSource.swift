@@ -20,6 +20,10 @@ final class NowPlayingSource: ActivitySource {
     /// Each timer remembers its serial, so a block that was replaced does nothing if it still runs.
     private var timers: [NowPlayingSession.Deadline: (serial: UInt64, work: DispatchWorkItem)] = [:]
     private var timerSerial: UInt64 = 0
+    /// The name of a running app, for a track whose player gives it no words. Tests replace it.
+    var appName: (_ bundleID: String) -> String? = {
+        NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.localizedName
+    }
     /// A new track peeks with its cover (a setting). Off, the wings still update.
     var peeksOnTrackChange = true
     /// The process id of the helper whose report is on screen. The debug interface shows it, so
@@ -185,15 +189,20 @@ final class NowPlayingSource: ActivitySource {
             if let content = content(from: message, at: now) {
                 reportingHelper = process?.processIdentifier
                 perform(session.handle(.state(content), at: now))
+            } else {
+                perform(session.handle(.empty, at: now))
             }
         default:
             break
         }
     }
 
-    /// Decodes a state message, storing its artwork on the way. Nil without a title.
+    /// Decodes a state message, storing its artwork on the way. Nil when nothing names the track.
     private func content(from message: [String: Any], at date: Date) -> NowPlayingContent? {
-        guard let title = message["title"] as? String, !title.isEmpty else { return nil }
+        func text(_ key: String) -> String { message[key] as? String ?? "" }
+        let bundle = message["bundle"] as? String
+        guard let names = TrackNames(title: text("title"), artist: text("artist"), album: text("album"),
+                                     app: { bundle.flatMap(appName) }) else { return nil }
         if let id = message["artworkId"] as? String, let encoded = message["artwork"] as? String,
            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
             artwork.store(image, for: id)
@@ -208,10 +217,10 @@ final class NowPlayingSource: ActivitySource {
         let duration = number("duration", in: 0.5...(7 * 86_400))
         let elapsed = min(number("elapsed", in: 0...(7 * 86_400)) ?? 0, duration ?? .greatestFiniteMagnitude)
         let content = NowPlayingContent(
-            title: String(title.prefix(300)),
-            artist: String((message["artist"] as? String ?? "").prefix(300)),
-            album: String((message["album"] as? String ?? "").prefix(300)),
-            sourceBundleID: message["bundle"] as? String,
+            title: String(names.title.prefix(300)),
+            artist: String(names.artist.prefix(300)),
+            album: String(names.album.prefix(300)),
+            sourceBundleID: bundle,
             isPlaying: playing,
             duration: duration,
             elapsed: elapsed,

@@ -60,6 +60,40 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track?.duration == nil)
     }
 
+    /// A radio may name only the station, and some players name nothing. The title line takes the
+    /// first there is of the title, the artist, the album and the app, and the byline what is left.
+    @Test(arguments: [
+        ("", "The Dampers", "Critically Damped", ["The Dampers", "", "Critically Damped"]),
+        ("  ", "", "Critically Damped", ["Critically Damped", "", ""]),
+        ("", "", "", ["Test Player", "", ""]),
+    ])
+    func aTrackWithoutATitleIsShown(title: String, artist: String, album: String, shown: [String]) {
+        let island = Island()
+        island.source.appName = { $0 == "dev.lilt.testplayer" ? "Test Player" : nil }
+        var track = Track.springConstant
+        (track.title, track.artist, track.album) = (title, artist, album)
+        island.play(track)
+        #expect(island.page.shown.kind == .peek)
+        island.openNowPlaying()
+        #expect(island.page.shown.kind == .expanded)
+        #expect(island.page.shown.track.map { [$0.title, $0.artist, $0.album] } == shown)
+    }
+
+    /// Nothing names it: an app that is not running, or none at all. The track before it goes, as
+    /// when the player reports nothing.
+    @Test(arguments: ["com.example.gone", nil] as [String?])
+    func aTrackNothingNamesIsNoTrack(bundle: String?) {
+        let island = Island()
+        island.source.appName = { _ in nil }
+        island.play(.springConstant)
+        var nameless = Track.springConstant.from(bundle)
+        (nameless.title, nameless.artist, nameless.album) = ("", "", "")
+        island.play(nameless, after: 5)
+        island.wait(2)
+        #expect(island.modelShows.track == nil)
+        #expect(island.model.activities[NowPlayingSource.activityID] == nil)
+    }
+
     /// A player that changes tracks without reporting nothing in between.
     @Test(arguments: everyMotion)
     func nextWithoutAGap(motion: MotionSystem) {
