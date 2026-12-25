@@ -23,9 +23,18 @@ public enum ShelfFile {
         return "Document"
     }
 
-    /// What VoiceOver reads for a tile: the file's name and its kind, never its path.
-    public static func spokenLabel(name: String, isDirectory: Bool) -> String {
-        "\(name), \(kind(name: name, isDirectory: isDirectory))"
+    /// What VoiceOver reads for a tile: the file's name and its kind, never its path, and whether
+    /// it cannot be found.
+    public static func spokenLabel(for item: ShelfItem) -> String {
+        "\(item.name), \(kind(name: item.name, isDirectory: item.isDirectory))" + (item.isAvailable ? "" : ", \(notFound)")
+    }
+
+    /// What a tile says in place of the name's second line when its file is not available.
+    public static let notFound = "Not found"
+
+    /// Whether a path is in a Trash: the user's, iCloud Drive's or another volume's.
+    public static func isInTrash(_ path: String) -> Bool {
+        (path as NSString).pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
     }
 
     private static func type(of name: String) -> UTType? {
