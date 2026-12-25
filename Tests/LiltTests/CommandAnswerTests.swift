@@ -86,8 +86,8 @@ struct CommandAnswerTests {
         _ = commands.handle("timer:300:Tea")
         _ = commands.handle("timer:300:Eggs")
         #expect(commands.handle("cancel-timer:timer.1") == .accepted())
-        #expect(controller.model.activities["timer.1"] == nil)
-        #expect(controller.model.activities["timer.2"] != nil)
+        // The island still offers it back for a moment; the command is done with it.
+        #expect(commands.handle("timers") == .timers([.init(id: "timer.2", label: "Eggs", remainingSeconds: 300, state: .running)]))
         #expect(refusal(commands.handle("cancel-timer:timer.1"))?.contains("no timer 'timer.1'") == true)
         // Only timers can be canceled this way.
         _ = try activity("start", "build", "--title", "Building")
@@ -99,7 +99,9 @@ struct CommandAnswerTests {
     @Test func aFinishedTimerCanBeCancelledToo() async throws {
         _ = commands.handle("timer:1:Egg")
         let id = try #require(controller.model.activities.ranked.first?.id)
-        while timers.owns(id) { try await Task.sleep(for: .milliseconds(50)) }
+        while case .timer(let timer)? = controller.model.activities[id]?.content, !timer.isFinished {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(timerCount == 1)
         #expect(commands.handle("cancel-timer:\(id.rawValue)") == .accepted())
         #expect(timerCount == 0)

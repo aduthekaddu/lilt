@@ -106,10 +106,14 @@ final class DebugInterface: NSObject {
         let name: String
         switch event {
         case .pointerEntered: name = "pointerEntered"
+        case .pointerEnteredBubble: name = "pointerEnteredBubble"
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
+        case .editing(let editing): name = editing ? "editingStarted" : "editingEnded"
         case .clicked: name = "clicked"
+        case .clickedBubble: name = "clickedBubble"
+        case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
         case .escape: name = "escape"
@@ -138,9 +142,12 @@ final class DebugInterface: NSObject {
         case "event":
             switch parts.dropFirst().first {
             case "enter": controller.send(.pointerEntered)
+            case "enterBubble": controller.send(.pointerEnteredBubble)
             case "exit": controller.send(.pointerExited)
             case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
+            case "clickBubble": controller.send(.clickedBubble)
+            case "dismissPeek": controller.send(.dismissPeek)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
             default: break
@@ -178,7 +185,7 @@ final class DebugInterface: NSObject {
         let g = state.geometry
         var json: [String: Any] = [
             "presentation": state.presentation.kind.rawValue,
-            "breathing": state.isBreathing,
+            "breathing": state.hover != .outside,
             "pointer": model.pointer.rawValue,
             "expanded": model.isExpanded,
             "activities": model.activities.ranked.map { activity -> [String: Any] in
@@ -197,6 +204,11 @@ final class DebugInterface: NSObject {
             "menuOpen": model.isMenuOpen,
             "heldAfterMenu": model.isHeldAfterMenu,
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
+            // The second activity and where its bubble is heading, its centre in the panel's points
+            // with a top-left origin, like `morph`.
+            "bubble": state.presentation.bubble.flatMap { activity in
+                g.bubble.map { ["activity": activity.id.rawValue, "x": controller.canvasSize.width / 2 + $0.x, "y": $0.y, "diameter": $0.diameter] as [String: Any] }
+            } ?? NSNull(),
             // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
             "glassMounted": state.glassMounted,
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],

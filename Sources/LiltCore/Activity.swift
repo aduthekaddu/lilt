@@ -38,6 +38,16 @@ public struct Activity: Equatable, Sendable, Identifiable {
         self.startedAt = startedAt
         self.expiresAt = expiresAt
     }
+
+    /// Whether the closed island may show it. What the user just removed is live only so that its
+    /// page can offer Undo.
+    public var showsWhenClosed: Bool {
+        switch content {
+        case .shelf(let shelf): !shelf.items.isEmpty
+        case .timer(let timer): !timer.isStopped
+        case .nowPlaying, .battery, .generic: true
+        }
+    }
 }
 
 public enum ActivityContent: Equatable, Sendable {
@@ -112,31 +122,31 @@ public struct NowPlayingContent: Equatable, Sendable {
 public struct ShelfContent: Equatable, Sendable {
     /// Oldest first.
     public var items: [ShelfItem]
+    /// How many files Undo would put back now.
+    public var removed: Int
     public static let maximumItems = 50
 
-    public init(items: [ShelfItem]) {
+    public init(items: [ShelfItem], removed: Int = 0) {
         self.items = items
+        self.removed = removed
     }
 
-    /// Adds items whose paths are not on the shelf yet. Over `limit`, the oldest go first, but none
-    /// of the items just added, even one that was on the shelf already and keeps its old place.
-    /// Only the last `limit` distinct items are ever looked at, so a huge drop costs no more than a small one.
+    /// No files, and none to put back.
+    public var isEmpty: Bool { items.isEmpty && removed == 0 }
+
+    /// Puts items at the newest end, those already on the shelf included, and keeps the newest
+    /// `limit`. Only the last `limit` distinct items are ever looked at, so a huge drop costs no
+    /// more than a small one.
     public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, limit: Int = maximumItems) -> ShelfContent
     where Incoming.Element == ShelfItem {
-        let shelved = Set(items.map(\.path))
-        var added = Set<String>()
+        var seen = Set<String>()
         var fresh: [ShelfItem] = []
         for item in incoming.reversed() {
-            if added.count >= limit { break }
-            if added.insert(item.path).inserted, !shelved.contains(item.path) { fresh.append(item) }
+            if fresh.count >= limit { break }
+            if seen.insert(item.path).inserted { fresh.append(item) }
         }
-        var overflow = items.count + fresh.count - limit
-        let kept = items.filter { item in
-            guard overflow > 0, !added.contains(item.path) else { return true }
-            overflow -= 1
-            return false
-        }
-        return ShelfContent(items: kept + fresh.reversed())
+        let others = items.filter { !seen.contains($0.path) }
+        return ShelfContent(items: Array((others + fresh.reversed()).suffix(max(0, limit))))
     }
 
     /// Saved paths worth checking on launch: the newest `limit` distinct ones, oldest first.
@@ -170,25 +180,38 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
 }
 
 public struct TimerContent: Equatable, Sendable {
-    public var label: String
-    public var duration: TimeInterval
-    public var endsAt: Date
-    /// Remaining seconds while paused; nil while running.
-    public var pausedRemaining: TimeInterval?
-    public var isFinished: Bool
-
-    public init(label: String, duration: TimeInterval, endsAt: Date, pausedRemaining: TimeInterval? = nil, isFinished: Bool = false) {
-        self.label = label
-        self.duration = duration
-        self.endsAt = endsAt
-        self.pausedRemaining = pausedRemaining
-        self.isFinished = isFinished
+    public enum Phase: Equatable, Sendable {
+        case running(endsAt: Date)
+        case paused(remaining: TimeInterval)
+        case finished
+        /// Cancelled with this much left, and offered back for a moment.
+        case stopped(remaining: TimeInterval)
     }
 
+    public var label: String
+    public var duration: TimeInterval
+    public var phase: Phase
+
+    public init(label: String, duration: TimeInterval, phase: Phase) {
+        self.label = label
+        self.duration = duration
+        self.phase = phase
+    }
+
+    /// A running timer.
+    public init(label: String, duration: TimeInterval, endsAt: Date) {
+        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt))
+    }
+
+    public var isFinished: Bool { phase == .finished }
+    public var isStopped: Bool { if case .stopped = phase { true } else { false } }
+
     public func remaining(at date: Date) -> TimeInterval {
-        if isFinished { return 0 }
-        if let pausedRemaining { return pausedRemaining }
-        return max(0, endsAt.timeIntervalSince(date))
+        switch phase {
+        case .running(let endsAt): max(0, endsAt.timeIntervalSince(date))
+        case .paused(let remaining), .stopped(let remaining): remaining
+        case .finished: 0
+        }
     }
 
     public func progress(at date: Date) -> Double {
@@ -196,13 +219,13 @@ public struct TimerContent: Equatable, Sendable {
         return min(1, max(0, 1 - remaining(at: date) / duration))
     }
 
-    /// A visible ring schedules a one-second tick only while the timer is running.
-    /// Paused or finished, the caller draws `progress(at:)` once.
-    public var showsMovingRemaining: Bool { !isFinished && pausedRemaining == nil }
-
     /// A moment at which a running timer has whole seconds left. Everything that ticks with it
-    /// ticks every second from here, so the ring and the time share one wake-up.
-    public var beat: Date { endsAt.addingTimeInterval(-duration.rounded(.up)) }
+    /// ticks every second from here, so the ring and the time share one wake-up. Nil unless it
+    /// runs: the caller then draws the ring and the time once and schedules nothing.
+    public var beat: Date? {
+        guard case .running(let endsAt) = phase else { return nil }
+        return endsAt.addingTimeInterval(-duration.rounded(.up))
+    }
 }
 
 extension ClosedRange where Bound == Date {

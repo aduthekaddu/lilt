@@ -99,7 +99,7 @@ extension Presentation {
     var wings: (activity: Activity, peeking: Bool)? {
         switch self {
         case .compact(let primary, _): (primary, false)
-        case .peek(let activity): (activity, true)
+        case .peek(let activity, _): (activity, true)
         default: nil
         }
     }
@@ -252,7 +252,7 @@ struct SharedElement: View {
     }
 }
 
-private struct TimerRing: View {
+struct TimerRing: View {
     let timer: TimerContent
     let stage: MorphStage
     @Environment(\.islandAccent) private var accent
@@ -265,8 +265,8 @@ private struct TimerRing: View {
         // moves the arc by a fraction of a pixel, so it moves at once; only a change to the timer
         // itself, such as a minute added, slides it.
         Group {
-            if timer.showsMovingRemaining {
-                TimelineView(.periodic(from: timer.beat, by: 1)) { context in
+            if let beat = timer.beat {
+                TimelineView(.periodic(from: beat, by: 1)) { context in
                     ProgressRing(progress: timer.progress(at: context.date), color: color,
                                  lineWidth: MorphMetrics.ringLineWidth(stage), slidesWith: timer)
                 }

@@ -120,7 +120,7 @@ private final class OffscreenTimer {
 
         var body: some View {
             let activity = Activity(id: "timer.1", source: "timer", priority: .active, content: .timer(model.timer),
-                                    startedAt: model.timer.endsAt)
+                                    startedAt: Date(timeIntervalSinceReferenceDate: 0))
             if slot {
                 SharedSlot(activity: activity, role: role, stage: model.stage).environment(\.morphNamespace, namespace)
             } else {
@@ -154,8 +154,9 @@ private final class OffscreenTimer {
 
     func extend(by seconds: TimeInterval) {
         var timer = model.timer
+        guard case .running(let endsAt) = timer.phase else { return }
         timer.duration += seconds
-        timer.endsAt += seconds
+        timer.phase = .running(endsAt: endsAt + seconds)
         model.timer = timer
     }
 

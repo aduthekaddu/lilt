@@ -10,6 +10,9 @@ struct ActivityWings: View {
     let activity: Activity
     let notch: NotchMetrics
     let peeking: Bool
+    /// The pointer is on the island, so a peek offers its close button.
+    let hovered: Bool
+    let dismissPeek: () -> Void
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
@@ -29,7 +32,7 @@ struct ActivityWings: View {
                     .accessibilityHidden(peeking)
             }
             if peeking {
-                PeekDetail(activity: activity, notch: notch)
+                PeekDetail(activity: activity, notch: notch, hovered: hovered, dismiss: dismissPeek)
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
         }
@@ -79,6 +82,80 @@ extension View {
     }
 }
 
+/// The second activity, in a round bubble beside the right wing: its cover, its ring or its symbol.
+/// Nothing in it moves by itself but the ring of a running timer, which ticks once a second.
+struct ActivityBubble: View {
+    /// Nil while the bubble waits behind the wing.
+    let activity: Activity?
+    let notch: NotchMetrics
+    let geometry: BubbleGeometry
+    let highContrast: Bool
+    let open: () -> Void
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        Circle().fill(Color.black)
+            .overlay { if highContrast { Circle().stroke(Color.white.opacity(0.28), lineWidth: 1) } }
+            .overlay {
+                if let activity {
+                    BubbleContent(activity: activity, side: BubbleGeometry.diameter(notch: notch) - 8)
+                        .id(activity.id)
+                        .transition(.islandFade(motion ?? MotionSystem()))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(ActivityText.title(activity)))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction(.default, open)
+                }
+            }
+            .frame(width: geometry.diameter, height: geometry.diameter)
+            // What arrives in or leaves a moving bubble moves with it.
+            .geometryGroup()
+            .offset(x: geometry.x, y: geometry.y - geometry.diameter / 2)
+        // Not `allowsHitTesting(false)`: the window server then gives a press here to the menu bar.
+        // The host view takes the clicks while the island is closed.
+    }
+}
+
+private struct BubbleContent: View {
+    let activity: Activity
+    let side: CGFloat
+    @Environment(\.islandAccent) private var accent
+
+    var body: some View {
+        switch activity.content {
+        case .nowPlaying:
+            CoverArt(radius: side / 2).frame(width: side, height: side)
+        case .timer(let timer):
+            TimerRing(timer: timer, stage: .compact).frame(width: side, height: side)
+        case .generic(let generic):
+            if let progress = generic.progress {
+                ProgressRing(progress: progress, color: accent ?? LiltStyle.accent(generic.accent), lineWidth: 2.5)
+                    .frame(width: side, height: side)
+                    .overlay {
+                        Image(systemName: generic.symbol)
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(LiltStyle.accent(generic.accent))
+                    }
+            } else {
+                SharedElement(activity: activity, role: .symbol, stage: .compact)
+            }
+        case .battery:
+            SharedElement(activity: activity, role: .symbol, stage: .compact).scaleEffect(0.75)
+        case .shelf:
+            ShelfSymbol()
+        }
+    }
+}
+
+/// The shelf as the closed island shows it.
+private struct ShelfSymbol: View {
+    var body: some View {
+        Image(systemName: "tray.full.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(LiltStyle.secondary)
+    }
+}
+
 struct WingRow<Leading: View, Trailing: View>: View {
     let notch: NotchMetrics
     let wing: Double
@@ -112,9 +189,7 @@ struct CompactLeading: View {
         case .battery, .generic:
             SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
-            Image(systemName: "tray.full.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LiltStyle.secondary)
+            ShelfSymbol()
         }
     }
 }
@@ -161,10 +236,10 @@ struct TimerText: View {
         Group {
             if timer.isFinished {
                 Text("Done")
-            } else if timer.showsMovingRemaining {
+            } else if let beat = timer.beat {
                 // Not `Text(timerInterval:)`, which changes about 30 ms after the second. When two
                 // ticks are that close, SwiftUI draws at the display's rate from one to the other.
-                TimelineView(.periodic(from: timer.beat, by: 1)) { context in
+                TimelineView(.periodic(from: beat, by: 1)) { context in
                     time(timer.remaining(at: context.date).rounded())
                 }
             } else {

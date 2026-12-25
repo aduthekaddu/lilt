@@ -96,8 +96,49 @@ private final class Harness {
         send(.checkTimedOut(path: path(name), generation: generation))
     }
 
+    /// Lets the time to take back the last removal, or an earlier one, run out.
+    func letUndoExpire(_ offer: Int = 0) {
+        let offers = effects.compactMap { if case .expireUndo(let number, _) = $0 { number } else { nil } }
+        send(.undoExpired(number: offers[offers.count - 1 - offer]))
+    }
+
     func launch(_ names: [String]) {
         send(.launch(saved: names.map { record($0) }))
+    }
+}
+
+@Suite("Shelf pages")
+struct ShelfPageTests {
+    private func line(files: Int, turned: Int, removed: Int = 0) -> String {
+        let shelf = ShelfContent(items: (0..<files).map { item("f\($0)") }, removed: removed)
+        return shelf.summary(ShelfPage(turned: turned, files: files, perPage: 4))
+    }
+
+    @Test func pagesCountFromTheNewestFiles() {
+        let pages = (0...2).map { ShelfPage(turned: $0, files: 9, perPage: 4) }
+        #expect(pages.map(\.items) == [5..<9, 1..<5, 0..<1])
+        #expect(pages.map(\.number) == [1, 2, 3])
+        #expect(pages.map(\.count) == [3, 3, 3])
+    }
+
+    /// Files leave while an older page is showing.
+    @Test func aPageThatIsGoneIsTheOldestThereIs() {
+        #expect(ShelfPage(turned: 2, files: 5, perPage: 4) == ShelfPage(turned: 1, files: 5, perPage: 4))
+        #expect(ShelfPage(turned: 2, files: 4, perPage: 4).items == 0..<4)
+        let empty = ShelfPage(turned: 2, files: 0, perPage: 4)
+        #expect(empty.items.isEmpty && empty.number == 1 && empty.count == 1)
+    }
+
+    @Test func theLineAboveTheFilesSaysHowManyAndWhere() {
+        #expect(line(files: 1, turned: 0) == "1 file · drag out to use")
+        #expect(line(files: 4, turned: 0) == "4 files · drag out to use")
+        #expect(line(files: 5, turned: 0) == "5 files · 1 of 2")
+        #expect(line(files: 5, turned: 1) == "5 files · 2 of 2")
+    }
+
+    @Test func aRemovalSaysThatNothingWasDeleted() {
+        #expect(line(files: 4, turned: 0, removed: 1) == "1 file removed, original kept")
+        #expect(line(files: 0, turned: 0, removed: 5) == "5 files removed, originals kept")
     }
 }
 
@@ -728,9 +769,19 @@ struct ShelfLedgerTests {
         let names = (0..<(ShelfContent.maximumItems + 5)).map { "f\($0)" }
         h.send(.drop(names.map(item)))
         h.send(.drop([item("f10")]))
-        #expect(h.ledger.shelf.items.count == ShelfContent.maximumItems)
-        #expect(h.names.first == "f5")
-        #expect(h.names.last == names.last)
+        #expect(h.names == names.dropFirst(5).filter { $0 != "f10" } + ["f10"])
+    }
+
+    /// The shelf opens on its newest files, so a file dropped again is not left where nobody looks.
+    @Test func aFileDroppedAgainMovesToTheNewestPlace() throws {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c", "d"].map(item)))
+        _ = h.revalidate()
+        try h.answer("b", nowCalled: "b")
+        h.send(.drop([item("b"), item("x"), item("a")]))
+        #expect(h.names == ["c", "d", "b", "x", "a"])
+        // What was known about it goes with it.
+        #expect(h.savedRecords == [record("c"), record("d"), record("b", bookmark: bookmark("b")), record("x"), record("a")])
     }
 
     @Test func droppingTheOldestFileAgainOnAFullShelfKeepsIt() {
@@ -738,17 +789,142 @@ struct ShelfLedgerTests {
         h.send(.drop((0..<ShelfContent.maximumItems).map { item("f\($0)") }))
         h.send(.drop([item("f0"), item("new")]))
         #expect(h.ledger.shelf.items.count == ShelfContent.maximumItems)
-        #expect(h.names.prefix(2) == ["f0", "f2"])
-        #expect(h.names.last == "new")
+        #expect(h.names.prefix(2) == ["f2", "f3"])
+        #expect(h.names.suffix(2) == ["f0", "new"])
         #expect(h.ledger.savedRecords.map(\.path) == h.ledger.shelf.items.map(\.path))
     }
 
-    @Test func anEmptyShelfEndsTheActivity() {
+    @Test func anEmptyShelfEndsTheActivityOnceItCannotBeUndone() {
         let h = Harness()
         let dropped = h.send(.drop([item("a")]))
         #expect(dropped == [.save([record("a")]), .publish(ShelfContent(items: [item("a")]))])
         let removed = h.send(.remove(path: path("a")))
-        #expect(removed == [.save([]), .end])
+        #expect(removed == [.save([]), .publish(ShelfContent(items: [], removed: 1)), .expireUndo(number: 1, after: 6)])
+        #expect(h.send(.undoExpired(number: 1)) == [.end])
+        #expect(h.send(.undo).isEmpty)
+    }
+
+    // MARK: Undo
+
+    @Test func undoAfterClearPutsEveryFileBackAsItWas() throws {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c"].map(item)))
+        _ = h.revalidate()
+        try h.answer("a", nowCalled: "a2")
+        try h.answer("b", exists: false)
+        try h.answer("c", nowCalled: "c")
+        let before = (h.ledger.shelf, h.savedRecords)
+        h.send(.clear)
+        #expect(h.names.isEmpty)
+        #expect(h.savedRecords == [])
+        #expect(h.ledger.shelf.removed == 3)
+        h.send(.undo)
+        #expect(h.ledger.shelf == before.0)
+        #expect(h.savedRecords == before.1)
+        // It can be taken back once.
+        #expect(h.send(.undo).isEmpty)
+    }
+
+    @Test(arguments: ["a", "b", "c"])
+    func undoAfterRemovingOneFilePutsItBackInItsPlace(name: String) {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c"].map(item)))
+        h.send(.remove(path: path(name)))
+        h.send(.drop([item("x")]))
+        #expect(h.ledger.shelf.removed == 1)
+        h.send(.undo)
+        #expect(h.names == ["a", "b", "c", "x"])
+    }
+
+    @Test func filesRemovedOneAfterAnotherComeBackTogether() {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c"].map(item)))
+        h.send(.remove(path: path("b")))
+        h.send(.remove(path: path("a")))
+        #expect(h.ledger.shelf.removed == 2)
+        // The first removal's time running out does not cut the second one's short.
+        h.letUndoExpire(1)
+        #expect(h.ledger.shelf.removed == 2)
+        h.send(.undo)
+        #expect(h.names == ["a", "b", "c"])
+    }
+
+    @Test func afterItsTimeARemovalStands() {
+        let h = Harness()
+        h.send(.drop(["a", "b"].map(item)))
+        h.send(.remove(path: path("a")))
+        h.letUndoExpire()
+        #expect(h.ledger.shelf == ShelfContent(items: [item("b")]))
+        h.send(.undo)
+        #expect(h.names == ["b"])
+        // The next removal is on its own.
+        h.send(.remove(path: path("b")))
+        #expect(h.ledger.shelf.removed == 1)
+    }
+
+    /// The user has already taken care of "a": it is the newest file, not the one that was removed.
+    @Test func aFileDroppedAgainAfterItsRemovalKeepsItsNewPlace() {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c"].map(item)))
+        h.send(.clear)
+        h.send(.drop([item("a")]))
+        #expect(h.ledger.shelf.removed == 2)
+        h.send(.undo)
+        #expect(h.names == ["b", "c", "a"])
+
+        h.send(.remove(path: path("c")))
+        h.send(.drop([item("c")]))
+        #expect(h.ledger.shelf.removed == 0)
+        h.send(.undo)
+        #expect(h.names == ["b", "a", "c"])
+    }
+
+    @Test func undoOnAFullShelfKeepsTheNewestFiles() {
+        let h = Harness()
+        h.send(.drop(["a", "b"].map(item)))
+        h.send(.clear)
+        let fresh = (1..<ShelfContent.maximumItems).map { "fresh\($0)" }
+        h.send(.drop(fresh.map(item)))
+        h.send(.undo)
+        #expect(h.names == ["b"] + fresh)
+    }
+
+    /// Files the restore was still looking for are cleared with the rest, so they come back with it.
+    @Test func undoAfterAClearDuringARestoreBringsBackTheSavedFiles() throws {
+        let h = Harness()
+        h.launch(["a", "b", "c"])
+        try h.answer("b", exists: true)
+        h.send(.clear)
+        #expect(h.saved == [])
+        h.send(.undo)
+        #expect(h.names == ["a", "b", "c"])
+        #expect(h.saved == ["a", "b", "c"].map(path))
+        // Their checks are still in flight, and count.
+        try h.answer("a", exists: true)
+        try h.answer("c", exists: false)
+        #expect(h.available == ["a", "b"])
+    }
+
+    /// A check that started before "a" was dropped last cannot say that it is gone.
+    @Test func aRemovalAndItsUndoDoNotMakeAnOldCheckCount() throws {
+        let h = Harness()
+        h.send(.drop([item("a")]))
+        _ = h.revalidate()
+        h.send(.drop([item("a")]))
+        h.send(.remove(path: path("a")))
+        h.send(.undo)
+        try h.answer("a", exists: false)
+        #expect(h.available == ["a"])
+    }
+
+    @Test func aRemovalThatTakesNothingLeavesTheLastOneOffered() {
+        let h = Harness()
+        h.send(.drop([item("a")]))
+        h.send(.clear)
+        #expect(h.send(.clear).isEmpty)
+        #expect(h.send(.remove(path: path("a"))).isEmpty)
+        h.send(.undo)
+        #expect(h.names == ["a"])
     }
 
     // MARK: Saved files

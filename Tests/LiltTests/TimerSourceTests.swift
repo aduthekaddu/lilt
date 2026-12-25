@@ -39,8 +39,7 @@ struct TimerSourceTests {
 
         let second = launches.launch()
         #expect(second.controller.timers.map(\.label) == ["Tea", "Focus"])
-        #expect(second.controller.timers.map(\.pausedRemaining) == before.map(\.pausedRemaining))
-        #expect(second.controller.timers.last?.endsAt == before.last?.endsAt)
+        #expect(second.controller.timers.map(\.phase) == before.map(\.phase))
         #expect(second.controller.model.peek == nil)
     }
 

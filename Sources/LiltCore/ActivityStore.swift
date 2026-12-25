@@ -38,10 +38,9 @@ public struct ActivityStore: Equatable, Sendable {
         }
     }
 
-    public var primary: Activity? { ranked.first }
+    /// The highest-ranked activity the closed island may show.
+    public var primary: Activity? { ranked.first(where: \.showsWhenClosed) }
 
-    public var secondary: Activity? {
-        let ranked = ranked
-        return ranked.count > 1 ? ranked[1] : nil
-    }
+    /// The highest-ranked one other than `shown`: the one beside it in the closed island.
+    public func next(to shown: ActivityID) -> Activity? { ranked.first { $0.id != shown && $0.showsWhenClosed } }
 }

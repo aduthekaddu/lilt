@@ -177,9 +177,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
+        actions.renameTimer = { [weak self] id, name in self?.timers.rename(id, to: name) }
+        actions.undoTimer = { [weak self] in self?.timers.undo() }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
+        actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
+        actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
         actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
+        actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.shelf.add(urls) ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }

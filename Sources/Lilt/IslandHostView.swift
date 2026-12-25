@@ -5,7 +5,20 @@ import SwiftUI
 /// Hosting view that takes the first click. A click on the island acts even when the panel
 /// is not yet key, and an unused key does not beep once the panel is.
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    /// A view's own right-click menu (`contextMenu`) opened or closed, however it was opened.
+    var onMenuTracking: ((Bool) -> Void)?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        onMenuTracking?(true)
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        onMenuTracking?(false)
+    }
 
     override func noResponder(for eventSelector: Selector) {
         if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
@@ -19,21 +32,21 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 final class IslandHostView: NSView {
     private let controller: IslandController
     private let hosting: FirstMouseHostingView<IslandEnvironment>
-    private var trackingArea: NSTrackingArea?
+    /// One over the island and one over its bubble while there is one.
+    private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
     private var scrollMonitor: Any?
     private var swipe = SwipeAccumulator()
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
-    /// Whether the tracking area currently asks for mouse-moved events.
+    /// Whether the tracking areas currently ask for mouse-moved events.
     private var tracksMoves = false
-    /// The current tracking area's rectangle, which `reconcilePointer` measures against.
-    private var areaRect = NSRect.zero
     /// Set while the panel hides and shows itself to give up key status. Enter, exit and
     /// move reports in that gap describe the hide, not the pointer.
     private var pointerReportsHeld = false
     private var pointerHoldGeneration: UInt64 = 0
     private static let areaKey = "area"
+    private static let bubbleKey = "bubble"
 
     /// The view that owns keyboard focus while the panel is key.
     var focusTarget: NSView { hosting }
@@ -59,6 +72,7 @@ final class IslandHostView: NSView {
             controller?.send(event)
         })
         super.init(frame: .zero)
+        hosting.onMenuTracking = { [weak self] open in self?.menuTracking(open) }
         // Layer-back the whole content view so updates travel as Core Animation commits
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true
@@ -89,9 +103,9 @@ final class IslandHostView: NSView {
     }
 
     func setTarget(_ geometry: IslandGeometry) {
-        let oldRect = islandRect
+        let oldRects = [islandRect, bubbleRect]
         target = geometry
-        if islandRect != oldRect || wantsMoves != tracksMoves { updateTrackingAreas() }
+        if [islandRect, bubbleRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 
     /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves
@@ -106,9 +120,10 @@ final class IslandHostView: NSView {
         deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
     }
 
-    /// Mouse-moved samples only matter while resting could open the island.
+    /// Mouse-moved samples matter while resting could open the island, and next to a bubble: its
+    /// tracking area is a square, so only moves tell when the pointer crosses the circle's edge.
     private var wantsMoves: Bool {
-        controller.model.behavior.expandOnHover && controller.state.presentation.kind != .expanded
+        (controller.model.behavior.expandOnHover || target.bubble != nil) && controller.state.presentation.kind != .expanded
     }
 
     /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
@@ -117,16 +132,42 @@ final class IslandHostView: NSView {
         return NSRect(x: bounds.midX - width / 2, y: bounds.maxY - target.height, width: width, height: target.height)
     }
 
+    /// Where a pointer counts as on the island. Next to a bubble it ends at the wing's straight
+    /// edge and leaves out the top corner's flare, so the clear space between them is neither's.
+    private var islandArea: NSRect {
+        var area = islandRect
+        if target.bubble != nil { area.size.width -= target.topRadius }
+        return area.insetBy(dx: -1, dy: -1)
+    }
+
+    /// The square around the bubble, or nil without one.
+    private var bubbleRect: NSRect? {
+        target.bubble.map {
+            NSRect(x: bounds.midX + $0.x - $0.diameter / 2, y: bounds.maxY - $0.y - $0.diameter / 2, width: $0.diameter, height: $0.diameter)
+        }
+    }
+
+    /// The part of the closed island at a point: the bubble's circle, not its square, and nothing
+    /// in the clear space between it and the wing.
+    private func part(at point: NSPoint) -> Pointer {
+        if islandArea.contains(point) { return .inside }
+        if let bubbleRect, hypot(point.x - bubbleRect.midX, point.y - bubbleRect.midY) <= bubbleRect.width / 2 + 1 { return .onBubble }
+        return .outside
+    }
+
     override func updateTrackingAreas() {
-        if let trackingArea { removeTrackingArea(trackingArea) }
+        installedAreas.forEach(removeTrackingArea)
         tracksMoves = wantsMoves
         var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
         if tracksMoves { options.insert(.mouseMoved) }
-        areaRect = islandRect.insetBy(dx: -1, dy: -1)
-        let area = NSTrackingArea(rect: areaRect, options: options, owner: self,
-                                  userInfo: [Self.areaKey: NSNumber(value: tracker.newArea())])
-        addTrackingArea(area)
-        trackingArea = area
+        let id = NSNumber(value: tracker.newArea())
+        installedAreas = [NSTrackingArea(rect: islandArea, options: options, owner: self,
+                                         userInfo: [Self.areaKey: id])]
+        if let bubbleRect {
+            installedAreas.append(NSTrackingArea(rect: bubbleRect, options: options, owner: self,
+                                                 userInfo: [Self.areaKey: id, Self.bubbleKey: true]))
+        }
+        installedAreas.forEach(addTrackingArea)
         super.updateTrackingAreas()
         // AppKit sends no exit when an area shrinks away from a still pointer.
         reconcilePointer()
@@ -136,7 +177,7 @@ final class IslandHostView: NSView {
     var pendingWorkCount: Int { restCheck == nil ? 0 : 1 }
 
     /// Tells the tracker and the reducer where the pointer really is, measured against the
-    /// current tracking area. Never counts as movement.
+    /// current shapes. Never counts as movement.
     private func reconcilePointer() {
         guard !pointerReportsHeld else { return }
         // Time first, then position: the boundary is never later than the position it describes,
@@ -144,8 +185,7 @@ final class IslandHostView: NSView {
         let time = ProcessInfo.processInfo.systemUptime
         guard let point = pointerLocation else { return }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
-        deliver(tracker.reconcile(pointerInside: areaRect.contains(point), x: point.x, y: point.y,
-                                  at: time, reducer: controller.model.pointer))
+        deliver(tracker.reconcile(on: part(at: point), x: point.x, y: point.y, at: time, reducer: controller.model.pointer))
     }
 
     /// Where the pointer is on the screen. Tests replace it.
@@ -156,16 +196,16 @@ final class IslandHostView: NSView {
         window.map { convert($0.convertPoint(fromScreen: mouseLocation()), from: nil) }
     }
 
-    private var isPointerOnPeekAction: Bool {
-        guard let rect = peekActionRect, let point = pointerLocation else { return false }
-        return rect.contains(point)
+    private var isPointerOnPeekButton: Bool {
+        guard let point = pointerLocation else { return false }
+        return peekButtonRects.contains { $0.contains(point) }
     }
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
-    /// A rest on a peek's action button is withdrawn: the user is about to press the button, and
+    /// A rest on one of a peek's buttons is withdrawn: the user is about to press the button, and
     /// opening the island would take it away. Moving off the button can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if event == .pointerRested, isPointerOnPeekAction {
+        if event == .pointerRested, isPointerOnPeekButton {
             tracker.withdrawRest()
         } else if let event {
             controller.send(event)
@@ -182,27 +222,38 @@ final class IslandHostView: NSView {
         (event.trackingArea?.userInfo?[Self.areaKey] as? NSNumber)?.uint64Value
     }
 
-    /// While the island is not open, a press anywhere on it opens it immediately (on mouse
-    /// down, not up), except on a peek's action button. Once open, clicks go to the SwiftUI
+    private func areaPart(of event: NSEvent) -> Pointer {
+        event.trackingArea?.userInfo?[Self.bubbleKey] == nil ? .inside : .onBubble
+    }
+
+    /// While the island is not open, a press anywhere on it or its bubble opens it immediately (on
+    /// mouse down, not up), except on a peek's buttons. Once open, clicks go to the SwiftUI
     /// controls inside.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if controller.state.presentation.kind != .expanded {
-            if peekActionRect?.contains(local) == true { return super.hitTest(point) }
-            return islandRect.contains(local) ? self : nil
+            if peekButtonRects.contains(where: { $0.contains(local) }) { return super.hitTest(point) }
+            return islandRect.contains(local) || part(at: local) == .onBubble ? self : nil
         }
         return super.hitTest(point)
     }
 
-    /// The peek's action button in this view's coordinates, while a peek with one is on screen.
-    private var peekActionRect: NSRect? {
-        guard case .peek(let activity) = controller.state.presentation, activity.peekAction != nil else { return nil }
-        let frame = controller.layout.peekActionFrame()
-        return NSRect(x: bounds.midX + frame.x, y: bounds.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+    /// The peek's close button and, when it has one, its action button, in this view's
+    /// coordinates. Empty without a peek.
+    private var peekButtonRects: [NSRect] {
+        guard case .peek(let activity, _) = controller.state.presentation else { return [] }
+        let layout = controller.layout
+        let frames = [layout.peekDismissFrame()] + (activity.peekAction == nil ? [] : [layout.peekActionFrame()])
+        return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 
     override func mouseDown(with event: NSEvent) {
-        controller.send(.clicked)
+        // A click beside a text field finishes it, as anywhere on the Mac, and does not close the island.
+        guard !controller.model.isEditing else {
+            window?.makeFirstResponder(hosting)
+            return
+        }
+        controller.send(part(at: convert(event.locationInWindow, from: nil)) == .onBubble ? .clickedBubble : .clicked)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -265,19 +316,25 @@ final class IslandHostView: NSView {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         let point = convert(event.locationInWindow, from: nil)
-        deliver(tracker.entered(area: id, x: point.x, y: point.y, at: event.timestamp))
+        let entered = areaPart(of: event)
+        // A corner of the bubble's square is not the bubble. A move onto the circle reports it.
+        guard entered == .inside || part(at: point) == entered else { return }
+        deliver(tracker.entered(area: id, on: entered, x: point.x, y: point.y, at: event.timestamp))
     }
 
     override func mouseExited(with event: NSEvent) {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
-        deliver(tracker.exited(area: id, at: event.timestamp))
+        deliver(tracker.exited(area: id, from: areaPart(of: event), at: event.timestamp))
     }
 
     override func mouseMoved(with event: NSEvent) {
         guard !pointerReportsHeld, tracksMoves else { return }
         let point = convert(event.locationInWindow, from: nil)
-        // A move outside the current area means an exit went missing.
-        guard areaRect.contains(point) else { return reconcilePointer() }
+        // A move off the part the tracker has the pointer on means an enter or exit went missing.
+        let part = part(at: point)
+        guard part == tracker.part else { return reconcilePointer() }
+        // Over a clear corner of the bubble's square, which is no place to rest.
+        guard part != .outside else { return }
         deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
     }
 
@@ -311,20 +368,27 @@ final class IslandHostView: NSView {
         }
     }
 
-    /// Holds the island open around a menu's nested loop. The pointer is reconciled before the
-    /// close is reported, so a menu that closed away from the island leaves it open. A choice
-    /// is sent inside `present`. Keys pass only while the menu tracks.
+    /// Holds the island open around a menu's nested loop. A choice is sent inside `present`.
     private func trackMenu(_ present: () -> Void) {
-        let panel = window as? IslandPanel
-        panel?.passesKeys = true
-        controller.send(.menuTracking(true))
+        menuTracking(true)
         present()
-        // Where the pointer is first, then that the menu closed: the reducer keeps the island
-        // open after a menu closed away from it, and needs the pointer's real position to tell.
-        // A choice has already been sent by now, so the island shows it.
-        reconcilePointer()
-        controller.send(.menuTracking(false))
-        panel?.passesKeys = false
+        menuTracking(false)
+    }
+
+    /// The pointer is reconciled before the close is reported, so a menu that closed away from the
+    /// island leaves it open. Keys pass only while the menu tracks.
+    private func menuTracking(_ open: Bool) {
+        let panel = window as? IslandPanel
+        if open {
+            panel?.passesKeys = true
+            controller.send(.menuTracking(true))
+        } else {
+            // Where the pointer is first, then that the menu closed: the reducer keeps the island
+            // open after a menu closed away from it, and needs the pointer's real position to tell.
+            reconcilePointer()
+            controller.send(.menuTracking(false))
+            panel?.passesKeys = false
+        }
     }
 
     /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.

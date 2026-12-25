@@ -349,6 +349,57 @@ struct ActivityFlowTests {
         #expect(h.model.presentation.kind == .compact)
     }
 
+    @Test func whatIsRemovedDuringItsPeekLeavesTheClosedIsland() {
+        var h = Harness()
+        var timer = activity("timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .running(endsAt: t0.addingTimeInterval(300))))
+        h.send(.upsert(timer, alert: true))
+        #expect(h.model.presentation.kind == .peek)
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .stopped(remaining: 299)))
+        h.send(.upsert(timer, alert: false))
+        #expect(h.model.presentation == .dormant)
+        #expect(h.pending[.peek] == nil)
+    }
+
+    @Test func whatIsRemovedLeavesTheBubble() {
+        var h = Harness()
+        var timer = activity("timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .running(endsAt: t0.addingTimeInterval(300))))
+        h.send(.upsert(timer, alert: false))
+        h.send(.upsert(activity("music", startedAt: t0.addingTimeInterval(5)), alert: false))
+        #expect(h.model.presentation.bubble?.id == "timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .stopped(remaining: 299)))
+        h.send(.upsert(timer, alert: false))
+        #expect(h.model.presentation.bubble == nil)
+    }
+
+    @Test func dismissingAPeekLeavesTheActivityAndTheNextOneStillPeeks() {
+        for dismiss in [IslandEvent.swipe(.up), .dismissPeek] {
+            var h = Harness()
+            h.send(.upsert(activity("music"), alert: true))
+            h.send(.pointerEntered)
+            h.send(dismiss)
+            #expect(h.model.presentation.kind == .compact)
+            #expect(h.model.activities["music"] != nil)
+            #expect(h.pending[.peek] == nil)
+            // The pointer came to send the peek away, not to open the island.
+            h.send(.pointerRested)
+            #expect(!h.model.isExpanded)
+            h.send(.upsert(activity("music"), alert: true))
+            #expect(h.model.presentation.kind == .peek)
+        }
+    }
+
+    @Test func thePeeksCloseButtonWorksWithSwipesTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
+        h.send(.upsert(activity("music"), alert: true))
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .peek)
+        h.send(.dismissPeek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
     @Test func activityCountIsBounded() {
         var h = Harness()
         for i in 0..<(IslandModel.maximumActivities + 10) {
@@ -399,6 +450,51 @@ struct ActivityFlowTests {
     }
 }
 
+/// A name is being typed on the open page.
+@Suite("Editing")
+struct EditingTests {
+    private func editing() -> Harness {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.editing(true))
+        return h
+    }
+
+    @Test func theIslandStaysOpenWhileANameIsTyped() {
+        var h = editing()
+        h.send(.pointerExited)
+        #expect(h.pending[.collapse] == nil)
+        // Done, with the pointer still away: the result shows for a moment.
+        h.send(.editing(false))
+        #expect(h.model.isExpanded)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aNameFinishedUnderThePointerLeavesTheIslandOpen() {
+        var h = editing()
+        h.send(.editing(false))
+        #expect(h.pending[.collapse] == nil)
+        h.send(.pointerExited)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    /// The field goes with its page, and may say so late.
+    @Test(arguments: [IslandEvent.selectPage(.home), .clickedOutside, .end("a"), .dragEntered])
+    func anotherPageOrACloseEndsIt(event: IslandEvent) {
+        var h = editing()
+        h.send(event)
+        #expect(!h.model.isEditing)
+        h.send(.dragEnded)
+        h.send(.command(.expand))
+        h.send(.selectPage(.activity("a")))
+        #expect(!h.model.isEditing)
+    }
+}
+
 @Suite("Suppression")
 struct SuppressionTests {
     @Test func fullscreenHidesButKeepsHUDs() {
@@ -442,7 +538,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 24 {
+            switch rng.next() % 28 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -466,6 +562,10 @@ struct EventStormTests {
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
+            case 19: event = .editing(rng.next() % 2 == 0)
+            case 20: event = .pointerEnteredBubble
+            case 21: event = .clickedBubble
+            case 22: event = .dismissPeek
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -488,6 +588,14 @@ struct EventStormTests {
             if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
                 #expect(model.presentation == .dormant)
             }
+            // The bubble and the wings never show the same activity, and only the closed island has a bubble.
+            switch model.presentation {
+            case .compact(let shown, let second), .peek(let shown, let second):
+                #expect(second?.id != shown.id)
+                #expect((second == nil) == (model.activities.count == 1))
+            default:
+                #expect(model.presentation.bubble == nil)
+            }
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
             }
@@ -502,7 +610,7 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing { #expect(model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
                 #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)
@@ -573,6 +681,25 @@ struct DragTests {
         h.send(.pointerEntered)
         h.send(.timerFired(collapse))
         #expect(h.model.isExpanded)
+    }
+
+    /// Until its time to undo is up, a cleared shelf has a page and nothing else.
+    @Test func aClearedShelfOffersUndoOnItsPageAndLeavesTheClosedIsland() {
+        var h = Harness()
+        let page = ExpandedPage.activity(IslandModel.shelfID)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.command(.expand))
+        var cleared = shelf([])
+        cleared.content = .shelf(ShelfContent(items: [], removed: 1))
+        h.send(.upsert(cleared, alert: false))
+        #expect(h.model.expansion.page == page)
+        h.send(.command(.collapse))
+        #expect(h.model.presentation == .dormant)
+        // Opened again in that time, it is still there to undo.
+        h.send(.command(.expand))
+        #expect(h.model.expansion.page == page)
+        h.send(.end(IslandModel.shelfID))
+        #expect(h.model.expansion.page == .home)
     }
 
     @Test func suppressedIslandIgnoresDrags() {
@@ -661,9 +788,9 @@ struct ShelfContentTests {
         names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) }
     }
 
-    @Test func addingSkipsFilesAlreadyThere() {
-        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["b", "c", "c"]))
-        #expect(shelf.items.map(\.name) == ["a", "b", "c"])
+    @Test func addingAFileAlreadyThereMovesItToTheNewestEnd() {
+        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["a", "c", "c"]))
+        #expect(shelf.items.map(\.name) == ["b", "a", "c"])
     }
 
     @Test func addingKeepsTheNewest() {
@@ -673,7 +800,7 @@ struct ShelfContentTests {
 
     @Test func aFileDroppedAgainIsNotPushedOutByTheRestOfItsDrop() {
         let shelf = ShelfContent(items: items(["a", "b", "c"])).adding(items(["a", "d"]), limit: 3)
-        #expect(shelf.items.map(\.name) == ["a", "c", "d"])
+        #expect(shelf.items.map(\.name) == ["c", "a", "d"])
         // Among more files than fit, only the newest of the drop stay.
         let overfull = ShelfContent(items: items(["a", "b", "c"])).adding(items(["a", "d", "b", "e", "f"]), limit: 3)
         #expect(overfull.items.map(\.name) == ["b", "e", "f"])

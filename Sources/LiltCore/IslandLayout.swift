@@ -18,6 +18,40 @@ public struct NotchMetrics: Equatable, Sendable {
     }
 }
 
+/// A second activity's bubble: a circle that hangs beside the right wing, clear of it.
+public struct BubbleGeometry: Equatable, Sendable {
+    /// The bubble's centre, in points from the island's horizontal centre (x) and top edge (y).
+    public var x: Double
+    public var y: Double
+    public var diameter: Double
+
+    /// Clear space between the wing and the bubble. Clicks there go to whatever is underneath.
+    public static let gap = 8.0
+
+    /// A little smaller than the menu bar, so it is a circle of its own and not cut by the screen's edge.
+    public static func diameter(notch: NotchMetrics) -> Double { notch.height - 4 }
+
+    /// Beside an island of this width.
+    init(besideWidth width: Double, notch: NotchMetrics) {
+        let diameter = Self.diameter(notch: notch)
+        self.init(x: width / 2 + Self.gap + diameter / 2, y: notch.height / 2, diameter: diameter)
+    }
+
+    init(x: Double, y: Double, diameter: Double) {
+        self.x = x
+        self.y = y
+        self.diameter = diameter
+    }
+
+    /// Where the bubble is while no activity needs it: out of sight behind the right wing. It comes
+    /// out from there and goes back, so it leaves and joins the island in one movement.
+    public static func tucked(behind island: IslandGeometry, notch: NotchMetrics) -> BubbleGeometry {
+        let diameter = min(Self.diameter(notch: notch), island.height)
+        return BubbleGeometry(x: min(notch.width, island.width - 2 * diameter) / 2 + diameter / 2,
+                              y: min(notch.height, island.height) / 2, diameter: diameter)
+    }
+}
+
 /// The target shape of the island. The panel animates toward it with springs.
 public struct IslandGeometry: Equatable, Sendable {
     public var width: Double
@@ -28,14 +62,18 @@ public struct IslandGeometry: Equatable, Sendable {
     /// 0 for none, 1 for the full expanded shadow.
     public var shadow: Double
     public var opacity: Double
+    /// The second activity's bubble, or nil when the island shows at most one.
+    public var bubble: BubbleGeometry?
 
-    public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1) {
+    public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1,
+                bubble: BubbleGeometry? = nil) {
         self.width = width
         self.height = height
         self.topRadius = topRadius
         self.bottomRadius = bottomRadius
         self.shadow = shadow
         self.opacity = opacity
+        self.bubble = bubble
     }
 }
 
@@ -118,7 +156,10 @@ public struct IslandLayout: Equatable, Sendable {
         notch.width + 2 * (pageButtonEdgeInset + pageButtonNotchClearance + pageButtonWidth)
     }
 
-    public func geometry(for presentation: Presentation, breathing: Bool = false) -> IslandGeometry {
+    /// `hover` is the part of the closed island under the pointer, which grows a little. The
+    /// island pushes its bubble along as it grows; the bubble grows where it is, so it never moves
+    /// away from the pointer that is on it.
+    public func geometry(for presentation: Presentation, hover: Pointer = .outside) -> IslandGeometry {
         let h = notch.height
         var geometry: IslandGeometry
         switch presentation {
@@ -139,10 +180,14 @@ public struct IslandLayout: Equatable, Sendable {
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
         }
-        if breathing {
+        if hover == .inside {
             geometry.width += Self.breathingGrow.width
             geometry.height += Self.breathingGrow.height
             geometry.bottomRadius += 2
+        }
+        if presentation.bubble != nil {
+            geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)
+            if hover == .onBubble { geometry.bubble?.diameter += Self.breathingGrow.height }
         }
         return geometry
     }
@@ -153,7 +198,7 @@ public struct IslandLayout: Equatable, Sendable {
 
     public static let pageButtonWidth = 18.0
     public static let maximumPageButtons = 5
-    /// Space between the last page button and the island's right edge.
+    /// Space between the last page button and the right edge of the narrowest page.
     public static let pageButtonEdgeInset = 12.0
     /// The least space between the first page button and the notch.
     public static let pageButtonNotchClearance = 8.0
@@ -162,10 +207,20 @@ public struct IslandLayout: Equatable, Sendable {
     /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
     /// never narrower than `minimumExpandedWidth`, so there is always at least one.
     public static func pageButtonSlots(notch: NotchMetrics, openSize: OpenSize = .standard) -> Int {
-        let narrowest = templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.min() ?? 0
-        let room = (narrowest - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
+        let room = (narrowestPageWidth(notch: notch, openSize: openSize) - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
         // The epsilon keeps an exact fit from rounding down to one fewer.
         return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
+    }
+
+    private static func narrowestPageWidth(notch: NotchMetrics, openSize: OpenSize) -> Double {
+        templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.min() ?? 0
+    }
+
+    /// Space between the last page button and the right edge of a page `pageWidth` wide. Every
+    /// page is centred on the notch, so a wider page leaves more: the buttons are where the
+    /// narrowest page puts them, and stay under the pointer when the page changes.
+    public static func pageButtonTrailingInset(pageWidth: Double, notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
+        pageButtonEdgeInset + (pageWidth - narrowestPageWidth(notch: notch, openSize: openSize)) / 2
     }
 
     /// Of `pageCount` pages, how many get a button of their own, and whether the rest are
@@ -181,7 +236,7 @@ public struct IslandLayout: Equatable, Sendable {
                                      openSize: OpenSize = .standard) -> ClosedRange<Double> {
         let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
         let count = Double(split.direct + (split.overflow ? 1 : 0))
-        let maxX = pageWidth - pageButtonEdgeInset
+        let maxX = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
         return (maxX - count * pageButtonWidth)...maxX
     }
 
