@@ -61,6 +61,8 @@ public enum TimerEvent: Equatable, Sendable {
     /// Pauses a running timer and resumes a paused one.
     case toggle(ActivityID)
     case extend(ActivityID, by: TimeInterval)
+    /// The user typed this name.
+    case rename(ActivityID, String)
     case cancel(ActivityID)
     /// Brings back the timer cancelled last, while it is offered.
     case undo
@@ -111,6 +113,7 @@ public struct TimerLedger: Sendable {
     public static let maximumTimers = 8
     public static let finishedLinger: TimeInterval = 45
     public static let missedLimit: TimeInterval = 86_400
+    public static let maximumNameLength = 40
 
     private struct Entry: Equatable, Sendable {
         /// Its place among all timers of this launch.
@@ -229,6 +232,11 @@ public struct TimerLedger: Sendable {
             case .running(let endsAt): entries[index].timer.clock = .running(endsAt: endsAt.addingTimeInterval(seconds))
             case .paused(let remaining): entries[index].timer.clock = .paused(remaining: remaining + seconds)
             }
+
+        case .rename(let id, let typed):
+            let name = String(typed.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.maximumNameLength))
+            guard !name.isEmpty, let index = entries.firstIndex(where: { $0.id == id }), entries[index].timer.label != name else { break }
+            entries[index].timer.label = freeName(name)
 
         case .cancel(let id):
             if let index = entries.firstIndex(where: { $0.id == id }) {

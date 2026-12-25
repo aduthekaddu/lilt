@@ -351,6 +351,28 @@ struct TimerLedgerTests {
         #expect(lilt.relaunched().names == ["Tea", "Tea 2"])
     }
 
+    @Test func aTimerCanBeRenamed() {
+        let lilt = Harness()
+        let id = lilt.start(300, "5 min")
+        _ = lilt.start(300, "Tea")
+        lilt.send(.rename(id, "  Soft\nboiled   eggs "))
+        #expect(lilt.names == ["Soft boiled eggs", "Tea"])
+        #expect(lilt.relaunched().names == ["Soft boiled eggs", "Tea"])
+        #expect(lilt.wakeUp == t0.addingTimeInterval(300))
+        lilt.send(.rename(id, "Tea"))
+        #expect(lilt.names == ["Tea 2", "Tea"])
+        lilt.send(.rename(id, String(repeating: "a", count: 200)))
+        #expect(lilt.names == [String(repeating: "a", count: TimerLedger.maximumNameLength), "Tea"])
+    }
+
+    @Test func anEmptyNameOrTheSameOneChangesNothing() {
+        let lilt = Harness()
+        let id = lilt.start(300, "Tea")
+        #expect(lilt.send(.rename(id, " \n ")).isEmpty)
+        #expect(lilt.send(.rename(id, "Tea")).isEmpty)
+        #expect(lilt.names == ["Tea"])
+    }
+
     // MARK: - Across launches
 
     @Test func runningAndPausedTimersComeBackWithoutAPeek() {
@@ -437,12 +459,13 @@ struct TimerLedgerTests {
         for _ in 0..<200 {
             lilt.wait(TimeInterval(Int.random(in: Bool.random(using: &random) ? 0...5 : 0...90, using: &random)))
             let id = started.randomElement(using: &random) ?? "timer.none"
-            switch Int.random(in: 0..<8, using: &random) {
+            switch Int.random(in: 0..<9, using: &random) {
             case 0, 1: if lilt.ledger.nextID != nil { started.append(lilt.start(TimeInterval(Int.random(in: 1...600, using: &random)))) }
             case 2: lilt.send(.toggle(id))
             case 3: lilt.send(.extend(id, by: 60))
             case 4, 5: lilt.send(.cancel(id))
             case 6: lilt.send(.undo)
+            case 7: lilt.send(.rename(id, ["Tea", "Eggs"].randomElement(using: &random)!))
             default: lilt.send(.checkClock)
             }
             let unfinished = lilt.timers.filter { if case .stopped = $0.phase { false } else { !$0.isFinished } }

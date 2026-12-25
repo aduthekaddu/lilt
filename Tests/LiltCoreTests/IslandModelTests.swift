@@ -399,6 +399,51 @@ struct ActivityFlowTests {
     }
 }
 
+/// A name is being typed on the open page.
+@Suite("Editing")
+struct EditingTests {
+    private func editing() -> Harness {
+        var h = Harness()
+        h.send(.upsert(activity("a", startedAt: t0), alert: false))
+        h.send(.pointerEntered)
+        h.send(.clicked)
+        h.send(.editing(true))
+        return h
+    }
+
+    @Test func theIslandStaysOpenWhileANameIsTyped() {
+        var h = editing()
+        h.send(.pointerExited)
+        #expect(h.pending[.collapse] == nil)
+        // Done, with the pointer still away: the result shows for a moment.
+        h.send(.editing(false))
+        #expect(h.model.isExpanded)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aNameFinishedUnderThePointerLeavesTheIslandOpen() {
+        var h = editing()
+        h.send(.editing(false))
+        #expect(h.pending[.collapse] == nil)
+        h.send(.pointerExited)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+    }
+
+    /// The field goes with its page, and may say so late.
+    @Test(arguments: [IslandEvent.selectPage(.home), .clickedOutside, .end("a"), .dragEntered])
+    func anotherPageOrACloseEndsIt(event: IslandEvent) {
+        var h = editing()
+        h.send(event)
+        #expect(!h.model.isEditing)
+        h.send(.dragEnded)
+        h.send(.command(.expand))
+        h.send(.selectPage(.activity("a")))
+        #expect(!h.model.isEditing)
+    }
+}
+
 @Suite("Suppression")
 struct SuppressionTests {
     @Test func fullscreenHidesButKeepsHUDs() {
@@ -442,7 +487,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 24 {
+            switch rng.next() % 25 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -466,6 +511,7 @@ struct EventStormTests {
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
+            case 19: event = .editing(rng.next() % 2 == 0)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -502,7 +548,7 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing { #expect(model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
                 #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)

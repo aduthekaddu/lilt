@@ -45,7 +45,7 @@ struct ExpandedView: View {
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
-                case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
+                case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
@@ -406,6 +406,7 @@ struct ProgressBar: View {
 struct TimerExpanded: View {
     let activity: Activity
     let timer: TimerContent
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
 
@@ -415,16 +416,18 @@ struct TimerExpanded: View {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
-                InPlaceSwap(key: name + (state ?? "")) {
-                    HStack(spacing: 0) {
-                        Text(name).truncationMode(.tail)
-                        if let state { Text(" · \(state)").fixedSize() }
+                HStack(spacing: 0) {
+                    switch timer.phase {
+                    case .running, .paused:
+                        EditableName(name: name, rename: { actions?.renameTimer(activity.id, $0) }, editing: { send(.editing($0)) })
+                    case .finished, .stopped:
+                        Text(name)
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
-                    .accessibilityElement(children: .combine)
+                    InPlaceSwap(key: state) { Text(state).fixedSize() }
                 }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(LiltStyle.secondary)
+                .lineLimit(1)
             }
             Spacer(minLength: 0)
             switch timer.phase {
@@ -463,17 +466,68 @@ struct TimerExpanded: View {
             .accessibilityLabel(toggle)
     }
 
-    /// What the timer does, unless it simply runs.
-    private var state: String? {
+    /// What follows the name, unless the timer simply runs.
+    private var state: String {
         switch timer.phase {
-        case .running: nil
-        case .paused: "Paused"
-        case .finished: "Finished"
-        case .stopped: "Stopped"
+        case .running: ""
+        case .paused: " · Paused"
+        case .finished: " · Finished"
+        case .stopped: " · Stopped"
         }
     }
 
     private var isStopped: Bool { if case .stopped = timer.phase { true } else { false } }
+}
+
+/// A name that a click turns into a text field in the same place. Return, a click elsewhere or
+/// anything that takes the field away keeps what was typed; Escape does not.
+private struct EditableName: View {
+    let name: String
+    let rename: (String) -> Void
+    let editing: (Bool) -> Void
+    /// What has been typed; nil while the name is only shown.
+    @LocalState private var draft: String?
+    @LocalState private var hovering = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        if let draft {
+            TextField("Name", text: Binding(get: { draft }, set: { self.draft = $0 }))
+                .textFieldStyle(.plain)
+                .foregroundStyle(LiltStyle.primary)
+                .background(highlight.opacity(0.14))
+                .focused($isFocused)
+                .onSubmit { finish(keeping: true) }
+                .onExitCommand { finish(keeping: false) }
+                .onChange(of: isFocused) { _, focused in if !focused { finish(keeping: true) } }
+                .onAppear { isFocused = true }
+                .onDisappear { finish(keeping: true) }
+        } else {
+            Button {
+                draft = name
+                editing(true)
+            } label: {
+                Text(name)
+                    .foregroundStyle(hovering ? LiltStyle.primary : LiltStyle.secondary)
+                    .background(highlight.opacity(hovering ? 0.14 : 0))
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Rename \(name)")
+        }
+    }
+
+    private var highlight: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white).padding(.horizontal, -4).padding(.vertical, -1)
+    }
+
+    private func finish(keeping: Bool) {
+        guard let draft else { return }
+        self.draft = nil
+        hovering = false
+        if keeping { rename(draft) }
+        editing(false)
+    }
 }
 
 struct BatteryExpanded: View {

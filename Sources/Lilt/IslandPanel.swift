@@ -26,6 +26,8 @@ final class IslandPanel: NSPanel {
     var resumePointerReports: ((UInt64) -> Void)?
     /// While a menu is tracking, keys pass through so the menu can use them.
     var passesKeys = false
+    /// Whether the user is typing in one of the island's text fields, which then gets the keys.
+    var isTyping: (() -> Bool)?
     /// Escape is handled on the next turn, so hiding the panel never runs inside the key event.
     private var closeQueued = false
 
@@ -99,6 +101,8 @@ final class IslandPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        // Keys go elsewhere now, so a name being typed is finished.
+        if isTyping?() == true { makeFirstResponder(keyContent) }
         // Another window took focus, or `yieldKey` ordered us out. Do not hide again.
         wantsKey = false
         removeKeyMonitor()
@@ -113,6 +117,10 @@ final class IslandPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isTyping?() == true {
+            if let command = Self.editCommand(from: event), firstResponder?.tryToPerform(command, with: nil) == true { return true }
+            return super.performKeyEquivalent(with: event)
+        }
         guard isKeyWindow, !passesKeys, event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
         let chord = Self.chord(from: event)
         if chord.event == .escape {
@@ -124,7 +132,7 @@ final class IslandPanel: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isKeyWindow, !passesKeys else {
+        guard isKeyWindow, !passesKeys, isTyping?() != true else {
             super.keyDown(with: event)
             return
         }
@@ -156,7 +164,7 @@ final class IslandPanel: NSPanel {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isKeyWindow, !self.passesKeys else { return event }
+            guard let self, self.isKeyWindow, !self.passesKeys, self.isTyping?() != true else { return event }
             guard event.window === self || event.window == nil else { return event }
             let chord = Self.chord(from: event)
             if chord.event == .escape {
@@ -171,6 +179,18 @@ final class IslandPanel: NSPanel {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+    }
+
+    /// Lilt has no menu bar, so there is no Edit menu to give a text field these.
+    private static func editCommand(from event: NSEvent) -> Selector? {
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return nil }
+        return switch event.charactersIgnoringModifiers {
+        case "x": #selector(NSText.cut(_:))
+        case "c": #selector(NSText.copy(_:))
+        case "v": #selector(NSText.paste(_:))
+        case "a": #selector(NSText.selectAll(_:))
+        default: nil
         }
     }
 

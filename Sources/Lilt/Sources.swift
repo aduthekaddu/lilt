@@ -99,6 +99,10 @@ final class TimerSource: ActivitySource {
         send(.extend(id, by: seconds))
     }
 
+    func rename(_ id: ActivityID, to name: String) {
+        send(.rename(id, name))
+    }
+
     func cancel(_ id: ActivityID) {
         send(.cancel(id))
     }

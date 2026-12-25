@@ -33,6 +33,52 @@ struct TimerPageTests {
         #expect(island.controller.model.expansion.page == .activity(tea))
     }
 
+    /// How typing a name can end, and whether what was typed is kept.
+    enum Ending: CaseIterable {
+        case enter, escape, clickOnThePage, clickElsewhere, anotherPage, anotherAppTakesTheKeyboard
+
+        var keeps: Bool { self != .escape }
+        var closes: Bool { self == .clickElsewhere }
+
+        @MainActor func happen(to island: PointedIsland) async {
+            switch self {
+            case .enter: island.pointer.press("\r", code: 36)
+            case .escape: island.pointer.press("\u{1b}", code: 53)
+            case .clickOnThePage: await island.pointer.click(island.body(fromRight: 150, fromTop: 65))
+            case .clickElsewhere: island.controller.send(.clickedOutside)
+            case .anotherPage: island.controller.send(.selectPage(.home))
+            case .anotherAppTakesTheKeyboard: island.pointer.panel.resignKey()
+            }
+        }
+    }
+
+    @Test(arguments: Ending.allCases)
+    func aTimerIsRenamedInPlace(ending: Ending) async throws {
+        let island = PointedIsland()
+        defer { island.close() }
+        let id = try #require(island.timers.startTimer(duration: 300, label: "5 min"))
+        await island.open()
+        await island.pointer.settle(0.4)
+
+        await island.pointer.click(island.body(fromRight: 262, fromTop: 47))
+        #expect(island.controller.model.isEditing)
+        await island.pointer.settle(0.1)
+        // The whole name is selected, so typing replaces it; Command-A selects it again.
+        await island.pointer.type("Eggs")
+        island.pointer.press("a", code: 0, command: true)
+        await island.pointer.type("Tea")
+        #expect(island.timer(id)?.label == "5 min")
+
+        await ending.happen(to: island)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while island.controller.model.isEditing || (ending.keeps && island.timer(id)?.label == "5 min"), ContinuousClock.now < deadline {
+            await island.pointer.settle(0.02)
+        }
+        #expect(island.timer(id)?.label == (ending.keeps ? "Tea" : "5 min"))
+        #expect(!island.controller.model.isEditing)
+        #expect(island.controller.model.isExpanded == !ending.closes)
+    }
+
     /// The one test that waits for the real time an offer lasts, for the shelf and the timers at once.
     @Test func undoGoesAwayByItself() async throws {
         let island = PointedIsland()

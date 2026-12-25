@@ -66,12 +66,19 @@ final class OffscreenPointer {
         event(.rightMouseDown, at: point).flatMap(hosting.menu(for:))
     }
 
-    func press(_ characters: String, code: UInt16) {
-        guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    func press(_ characters: String, code: UInt16, command: Bool = false) {
+        guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
                                           characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
         else { return }
+        // The order `NSApplication` tries them in.
+        if command, panel.performKeyEquivalent(with: down) { return }
         panel.sendEvent(down)
+    }
+
+    func type(_ text: String) async {
+        for character in text { press(String(character), code: 0) }
+        await settle()
     }
 
     /// What is drawn now.
@@ -113,12 +120,15 @@ final class PointedIsland {
         actions.toggleTimer = { timers.toggle($0) }
         actions.endActivity = { timers.cancel($0) }
         actions.undoTimer = { timers.undo() }
+        actions.renameTimer = { timers.rename($0, to: $1) }
         timers.playsSound = false
         self.shelf = shelf
         self.timers = timers
         size = controller.canvasSize
         let host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
         pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
+        pointer.panel.keyContent = host.focusTarget
+        pointer.panel.isTyping = { [controller] in controller.model.isEditing }
         let activities = ActivityHost(controller: controller)
         shelf.start(activities)
         timers.start(activities)

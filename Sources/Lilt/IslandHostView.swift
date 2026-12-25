@@ -213,6 +213,11 @@ final class IslandHostView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // A click beside a text field finishes it, as anywhere on the Mac, and does not close the island.
+        guard !controller.model.isEditing else {
+            window?.makeFirstResponder(hosting)
+            return
+        }
         controller.send(.clicked)
     }
 

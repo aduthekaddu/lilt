@@ -32,6 +32,7 @@ final class IslandActions {
     var startTimer: (TimeInterval, String) -> Void = { _, _ in }
     var toggleTimer: (ActivityID) -> Void = { _ in }
     var extendTimer: (ActivityID, TimeInterval) -> Void = { _, _ in }
+    var renameTimer: (ActivityID, String) -> Void = { _, _ in }
     var endActivity: (ActivityID) -> Void = { _ in }
     /// Brings back the timer just stopped.
     var undoTimer: () -> Void = {}
