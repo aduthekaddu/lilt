@@ -330,7 +330,7 @@ public struct LevelChange: Equatable, Sendable {
 }
 
 /// A press the HUD acknowledges by stretching its bar toward the pressed limit and springing
-/// back. `serial` tells repeated presses apart, since each one restarts the stretch.
+/// back. `serial` tells repeated presses apart, since each one holds the stretch for longer.
 public struct HUDStretch: Equatable, Sendable {
     public var direction: LevelDirection
     public var serial: Int
@@ -339,6 +339,9 @@ public struct HUDStretch: Equatable, Sendable {
     public static let distance: Double = 6
     /// The reach out is quick and fixed; the bar springs back on `MotionSystem.stretchReturn`.
     public static let reach: TimeInterval = 0.06
+    /// The bar starts back this long after the latest press. It is longer than the 90 ms between
+    /// repeats of a held key at macOS's default rate, so holding the key does not shake the bar.
+    public static let hold: TimeInterval = 0.12
 
     public init(direction: LevelDirection, serial: Int) {
         self.direction = direction
