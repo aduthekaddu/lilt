@@ -126,12 +126,13 @@ final class TimerSource: ActivitySource {
     }
 
     /// A strict timer rather than `asyncAfter`, which the system may run late by a tenth of the
-    /// delay (up to a minute). On the wall clock, so a timer that ends during sleep finishes at wake.
+    /// delay (up to a minute), and which App Nap may delay further. On the wall clock, so a timer
+    /// that ends during sleep finishes at wake.
     private func wake(at date: Date?) {
         wakeUp?.cancel()
         wakeUp = nil
         guard let date else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
         timer.schedule(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.send(.checkClock) }
