@@ -319,7 +319,7 @@ struct GenericExpanded: View {
                 }
                 Spacer(minLength: 8)
                 if let target = content.countdownTo {
-                    Text(timerInterval: Date()...max(Date(), target), countsDown: true)
+                    Text(timerInterval: .countdown(to: target), countsDown: true)
                         .font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(LiltStyle.accent(content.accent))
                 }

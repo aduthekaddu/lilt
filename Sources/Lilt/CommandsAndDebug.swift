@@ -37,7 +37,6 @@ final class CommandReceiver: NSObject {
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
-            guard timers.count < TimerSource.maximumTimers else { return }
             timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
         default: break
         }

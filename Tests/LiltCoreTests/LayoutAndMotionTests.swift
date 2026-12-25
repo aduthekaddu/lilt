@@ -297,6 +297,21 @@ struct ContentMathTests {
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
 
+    @Test(arguments: [(300, 299.6), (300, 0.4), (90.5, 90.5), (0.2, 0.1)] as [(TimeInterval, TimeInterval)])
+    func aRunningTimerBeatsOnWholeSecondsLeft(duration: TimeInterval, remaining: TimeInterval) {
+        let timer = TimerContent(label: "Tea", duration: duration, endsAt: now.addingTimeInterval(remaining))
+        let seconds = timer.remaining(at: timer.beat)
+        #expect(abs(seconds - seconds.rounded()) < 0.001)
+        // A schedule that began later would show nothing until then.
+        #expect(timer.beat <= now)
+    }
+
+    @Test func aCountdownIsEmptyOnceItsEndHasPassed() {
+        #expect(ClosedRange.countdown(to: now.addingTimeInterval(30), from: now) == now...now.addingTimeInterval(30))
+        #expect(ClosedRange.countdown(to: now, from: now) == now...now)
+        #expect(ClosedRange.countdown(to: now.addingTimeInterval(-30), from: now) == now...now)
+    }
+
     @Test func aPausedPlayheadAndTimerDoNotTick() {
         var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
         #expect(content.showsMovingPlayhead)

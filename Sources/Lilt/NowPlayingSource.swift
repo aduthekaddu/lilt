@@ -94,7 +94,8 @@ final class NowPlayingSource: ActivitySource {
             }
         }
         timers[deadline] = (serial, work)
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
+        // The session's deadlines are dates it checks against the clock, so time asleep counts.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), execute: work)
     }
 
     /// The timer set for `deadline` went off at `now`; the session decides what that means (it
