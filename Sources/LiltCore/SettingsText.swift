@@ -13,6 +13,9 @@ public enum AppVersion {
 
     public static let license = "Apache License 2.0"
     public static let projectURL = URL(string: "https://github.com/aduthekaddu/lilt")!
+    public static let helpURL = URL(string: "#readme", relativeTo: projectURL)!.absoluteURL
+    public static let reportBugURL = projectURL.appending(path: "issues/new")
+    public static let whatsNewURL = projectURL.appending(path: "releases")
 }
 
 /// A shell command as the Automation settings show it: parts that are only ever broken between,
