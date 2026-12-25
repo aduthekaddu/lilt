@@ -14,7 +14,7 @@ struct MediaSettings: View {
                     Text("Still").tag("still")
                 }
             } footer: {
-                Text("Automatic moves the bars at an efficient 15 frames a second and holds them still in Low Power Mode. Smooth animates every frame at a higher cost to the window server.")
+                Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -28,9 +28,9 @@ struct ActivitySettings: View {
     var body: some View {
         Form {
             Section("Moments") {
-                Toggle("Peek when a new track starts", isOn: $preferences.nowPlayingPeeks)
-                Toggle("Battery moments", isOn: $preferences.batteryMoments)
-                Toggle("Drives connecting, with Eject", isOn: $preferences.drives)
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                Toggle("Battery and charging changes", isOn: $preferences.batteryMoments)
+                Toggle("Drives you connect, with an Eject button", isOn: $preferences.drives)
                 Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
             }
@@ -44,7 +44,7 @@ struct ActivitySettings: View {
             } header: {
                 Text("HUDs")
             } footer: {
-                Text("Replacing the system HUD makes Lilt answer the volume and brightness keys itself, so only its HUD appears. This needs the Accessibility permission; without it, the system's HUD appears beside Lilt's. Keys for a HUD that is off stay with the system.")
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn a HUD off here, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -56,7 +56,7 @@ struct ActivitySettings: View {
             } header: {
                 Text("Calendar")
             } footer: {
-                Text("Shows an event ten minutes before it starts, with a Join button for video calls. Turning it on asks for access to your calendars; nothing leaves your Mac.")
+                Text("Shows an event ten minutes before it starts, with a Join button for video calls. Lilt asks for access to your calendars when you turn this on. Nothing leaves your Mac.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -77,7 +77,7 @@ private struct HUDReplacementStatus: View {
                     .foregroundStyle(.orange)
             }
         case .unavailable:
-            Text("Lilt could not watch the keys, so the system's HUD still appears beside Lilt's.")
+            Text("Lilt could not answer the keys, so you see both HUDs.")
                 .foregroundStyle(.secondary)
         case .active:
             Label("On", systemImage: "checkmark.circle.fill")

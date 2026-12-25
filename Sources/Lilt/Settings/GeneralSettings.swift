@@ -69,7 +69,7 @@ struct GeneralSettings: View {
                 }
                 Toggle("Show the menu bar icon", isOn: $preferences.showMenuBarIcon)
             } footer: {
-                Text("Without the menu bar icon, right-click the island for settings.").foregroundStyle(.secondary)
+                Text("Without the icon, right-click the island to open Settings.").foregroundStyle(.secondary)
             }
             Section {
                 LabeledContent("Open and close the island") {

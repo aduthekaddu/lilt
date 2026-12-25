@@ -80,13 +80,14 @@ private struct SpringReadout: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            SpringCurve(spring: spring).frame(width: 54, height: 22)
+            SpringCurve(spring: spring).frame(width: 54, height: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 12, weight: .semibold))
-                Text(String(format: "%.0f%% overshoot · settles in %.2f s", spring.overshoot * 100, spring.settlingTime()))
+                Text(String(format: "%.0f%% bounce · settles in %.2f s", spring.overshoot * 100, spring.settlingTime()))
                     .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 

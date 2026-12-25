@@ -8,7 +8,7 @@ struct AutomationSettings: View {
     var body: some View {
         Form {
             Section("Live activities from scripts") {
-                Text("Any script can put a live activity in the island with the bundled `lilt` command. Nothing is loaded into Lilt; requests are validated and rate-limited.")
+                Text("Any script can show a live activity in the island with the `lilt` command. Lilt checks every request and runs no code from it.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(ShellLine.examples, id: \.text) { CommandRow(line: $0) }
@@ -52,7 +52,7 @@ private struct CommandRow: View {
             } label: { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless)
                 .help("Copy")
-                .accessibilityLabel(Text("Copy"))
+                .accessibilityLabel(Text("Copy \(line.text)"))
         }
     }
 }

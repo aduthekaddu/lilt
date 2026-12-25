@@ -36,7 +36,7 @@ struct AppearanceSettings: View {
                 ColorPicker("Color", selection: accentColor, supportsOpacity: false)
                     .disabled(preferences.accentMode != AccentMode.fixed.rawValue)
             } footer: {
-                Text("The accent tints the visualizer bars, progress and the timer ring.")
+                Text("The accent colors the music bars, the progress bars and the timer ring.")
                     .foregroundStyle(.secondary)
             }
             Section("Preview") {
