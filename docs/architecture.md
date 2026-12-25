@@ -74,6 +74,10 @@ LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
 
 lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --pid (or LILT_PID)
             every notification carries "pid" in its userInfo, and other Lilt processes ignore it.
+            Each request also carries a one-time id ("reply"). Lilt posts a CommandReply (LiltCore,
+            versioned JSON: accepted, or refused with a reason) as `dev.lilt.reply` with that id as
+            the object. The command waits up to 1 s; silence, which is all Lilt 1.0.0 gives, is not
+            a failure.
 ```
 
 ### State lives in one place

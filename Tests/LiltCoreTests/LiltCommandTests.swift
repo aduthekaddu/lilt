@@ -10,15 +10,28 @@ private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 struct LiltCommandTests {
     private struct Outcome {
         var sent: [LiltCommand.Delivery] = []
+        /// How many Lilts the request was sent to.
+        var listeners: Int?
+        var report: LiltCommand.Report?
         var refusal: LiltCommand.Refusal?
     }
 
-    private static func run(_ arguments: [String], target: Int32? = nil, lookup: LiltLookup = .known([])) -> Outcome {
+    private static func run(_ arguments: [String], target: Int32? = nil, lookup: LiltLookup = .known([]),
+                            answer: CommandReply.Outcome? = nil) -> Outcome {
+        run(arguments, target: target, answer: answer) { lookup }
+    }
+
+    private static func run(_ arguments: [String], target: Int32? = nil, answer: CommandReply.Outcome? = nil,
+                            asking lookup: () -> LiltLookup) -> Outcome {
         let parsed = try! CommandLineOptions.parse(arguments)
         var outcome = Outcome()
         do {
-            try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: target, lookup: { lookup },
-                               now: now, usage: "USAGE") { outcome.sent.append($0) }
+            outcome.report = try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: target,
+                                                 lookup: lookup, now: now, usage: "USAGE") { delivery, listeners in
+                outcome.sent.append(delivery)
+                outcome.listeners = listeners
+                return answer
+            }
         } catch {
             outcome.refusal = error
         }
@@ -61,7 +74,7 @@ struct LiltCommandTests {
 
     @Test func theTwoFailuresUseDifferentStatuses() {
         #expect(LiltCommand.usageStatus == 2)
-        #expect(LiltCommand.notRunningStatus == 1)
+        #expect(LiltCommand.failureStatus == 1)
     }
 
     @Test func theAudienceNamesThePidItWasAskedAbout() {
@@ -84,14 +97,14 @@ struct LiltCommandTests {
     func noLiltRefusesEverySendingCommand(script: Script) {
         let outcome = Self.run(script.arguments)
         #expect(outcome.sent.isEmpty)
-        #expect(outcome.refusal == LiltCommand.Refusal(message: Self.absent, status: LiltCommand.notRunningStatus))
+        #expect(outcome.refusal == LiltCommand.Refusal(message: Self.absent, status: LiltCommand.failureStatus))
     }
 
     @Test(arguments: scripts)
     func aNamedPidThatIsNotALiltRefusesEverySendingCommand(script: Script) {
         let outcome = Self.run(script.arguments, target: 4242, lookup: .known([7]))
         #expect(outcome.sent.isEmpty)
-        #expect(outcome.refusal == LiltCommand.Refusal(message: Self.absent(pid: 4242), status: LiltCommand.notRunningStatus))
+        #expect(outcome.refusal == LiltCommand.Refusal(message: Self.absent(pid: 4242), status: LiltCommand.failureStatus))
     }
 
     @Test(arguments: scripts)
@@ -146,6 +159,33 @@ struct LiltCommandTests {
         }
     }
 
+    // MARK: Lilt answers
+
+    @Test(arguments: scripts)
+    func aRefusalFailsWithItsReason(script: Script) {
+        let outcome = Self.run(script.arguments, lookup: .known([8]), answer: .refused(reason: "not now"))
+        #expect(outcome.report == nil)
+        #expect(outcome.refusal == LiltCommand.Refusal(message: "not now", status: 1))
+    }
+
+    @Test func aWarningIsReportedAndTheCommandWorked() {
+        let outcome = Self.run(["open"], lookup: .known([8]), answer: .accepted(warning: "look here"))
+        #expect(outcome.refusal == nil)
+        #expect(outcome.report?.warning == "look here")
+    }
+
+    /// A Lilt from before replies never answers. Its commands keep working.
+    @Test(arguments: scripts)
+    func silenceIsNotAFailure(script: Script) {
+        #expect(Self.run(script.arguments, lookup: .known([8]), answer: nil).refusal == nil)
+    }
+
+    @Test func everyLiltTheRequestGoesToIsWaitedFor() {
+        #expect(Self.run(["open"], lookup: .known([8, 9])).listeners == 2)
+        #expect(Self.run(["open"], target: 8, lookup: .known([8, 9])).listeners == 1)
+        #expect(Self.run(["open"], lookup: .unknown).listeners == 1)
+    }
+
     // MARK: A wrong command still wins
 
     @Test(arguments: [
@@ -176,22 +216,10 @@ struct LiltCommandTests {
 
     @Test func aWrongCommandDoesNotAskTheLookup() {
         var asked = false
-        let outcome = Self.runAsking(["nope"]) { asked = true; return .unknown }
+        let outcome = Self.run(["nope"]) { asked = true; return .unknown }
         #expect(asked == false)
         #expect(outcome.sent.isEmpty)
         #expect(outcome.refusal?.status == 2)
-    }
-
-    private static func runAsking(_ arguments: [String], lookup: @escaping () -> LiltLookup) -> Outcome {
-        let parsed = try! CommandLineOptions.parse(arguments)
-        var outcome = Outcome()
-        do {
-            try LiltCommand.run(positional: parsed.positional, options: parsed.options, target: nil, lookup: lookup,
-                               now: now, usage: "USAGE") { outcome.sent.append($0) }
-        } catch {
-            outcome.refusal = error
-        }
-        return outcome
     }
 
     @Test func anOversizedActivityIsStillAUsageErrorWhenNothingIsListening() {
@@ -310,45 +338,9 @@ struct LiltProcessTests {
         #expect(listed)
     }
 
-    /// A small program built under a temporary `name` and run. Its file is deleted while it runs
-    /// when `unlinked`, as an update that replaces an app does. It is compiled here because macOS
-    /// kills a copy of one of its own tools as soon as it starts.
-    private static func withRunningProgram(named name: String, unlinked: Bool = false, _ body: (Process) throws -> Void) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-named-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let executable = root.appendingPathComponent(name)
-        let source = root.appendingPathComponent("echo.c")
-        try "#include <unistd.h>\nint main(void) { char c; while (read(0, &c, 1) == 1) write(1, &c, 1); return 0; }\n"
-            .write(to: source, atomically: true, encoding: .utf8)
-        let compiler = try Process.run(URL(fileURLWithPath: "/usr/bin/cc"), arguments: ["-o", executable.path, source.path])
-        compiler.waitUntilExit()
-        try #require(compiler.terminationStatus == 0)
-
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        process.executableURL = executable
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        defer {
-            if process.isRunning {
-                process.terminate()
-                process.waitUntilExit()
-            }
-        }
-        // A process whose file goes before it has loaded dies. One that echoes has loaded.
-        input.fileHandleForWriting.write(Data("!".utf8))
-        try #require(output.fileHandleForReading.availableData == Data("!".utf8))
-        if unlinked { try FileManager.default.removeItem(at: executable) }
-        try body(process)
-    }
-
     /// The positive path has to see a real process, not only a set handed to the decision.
     @Test func aLiveExecutableNamedLiltIsFoundAndThenStopped() throws {
-        try Self.withRunningProgram(named: LiltProcesses.executableName) { process in
+        try StandInProcess.run(named: LiltProcesses.executableName) { process in
             let pid = process.processIdentifier
             #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
             guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
@@ -366,7 +358,7 @@ struct LiltProcessTests {
     /// An app that updated itself while running has no readable executable path. It is still
     /// known not to be Lilt, so it cannot hide that no Lilt is running.
     @Test func aStrangerWhoseFileIsGoneIsKnownNotToBeLilt() throws {
-        try Self.withRunningProgram(named: "stranger", unlinked: true) { process in
+        try StandInProcess.run(named: "stranger", unlinked: true) { process in
             #expect(LiltProcesses.lookup(matching: process.processIdentifier) == .known([]))
             #expect(LiltProcesses.lookup(matching: nil) != .unknown)
         }
@@ -374,7 +366,7 @@ struct LiltProcessTests {
 
     /// The same happens to Lilt when its app is replaced under it. It still answers commands.
     @Test func aLiltWhoseFileIsGoneIsStillFound() throws {
-        try Self.withRunningProgram(named: LiltProcesses.executableName, unlinked: true) { process in
+        try StandInProcess.run(named: LiltProcesses.executableName, unlinked: true) { process in
             let pid = process.processIdentifier
             #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
             guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {

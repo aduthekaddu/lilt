@@ -2,15 +2,15 @@ import Foundation
 import Testing
 @testable import LiltCore
 
-// The `lilt` executable run as a child process. `ActivityCommandTests` covers what the command
-// decides and what it posts, in this process. What only the executable shows is its exit code
-// and what reaches stderr, so that is all these tests look at. No test here reads a
-// notification: they could only conclude "nothing posted" by waiting, which a slow machine
-// turns into a flake, and the in-process seam says the same thing without waiting.
+// The `lilt` executable run as a child process. `ActivityCommandTests` and `LiltCommandTests`
+// cover what the command decides and what it posts, in this process. What only the executable
+// shows is its exit code, what it prints, and that an answer reaches it. No test here waits to
+// conclude that nothing was posted: a slow machine turns that into a flake, and the in-process
+// seam says the same thing without waiting.
 
 /// A child process with a deadline. Output goes to files, so no amount of it can fill a pipe
 /// and block the child; the deadline ends a child that never exits.
-private enum BoundedProcess {
+enum BoundedProcess {
     struct Output {
         var status: Int32
         var standardOutput: Data
@@ -188,7 +188,7 @@ struct CommandBoundaryTests {
 
     /// Runs `lilt` with `arguments`. `pid` is passed as `--pid` when set. `environmentPID` is
     /// `LILT_PID` when set, and the variable is removed otherwise.
-    private static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil) throws -> BoundedProcess.Output {
+    static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil) throws -> BoundedProcess.Output {
         guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
             throw CommandMissing(path: commandURL.path)
         }
@@ -252,8 +252,7 @@ struct CommandBoundaryTests {
 
         let option = try Self.run(["open", "--title", "x"])
         #expect(option.status == 2)
-        #expect(option.errorText.contains("unknown option --title"))
-        #expect(!option.errorText.contains("not running"))
+        #expect(option.errorText.hasPrefix("lilt: unknown option --title\n"))
     }
 
     @Test func aMalformedProcessVariableIsStillAUsageError() throws {
@@ -267,11 +266,11 @@ struct CommandBoundaryTests {
         let output = try Self.run([arguments], pid: nil, environmentPID: "nope")
         #expect(output.status == 0)
         #expect(output.standardError.isEmpty)
-        let text = String(decoding: output.standardOutput, as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
-        #expect(text.contains("The command exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell."))
-        #expect(text.contains("Exit 0 does not confirm that Lilt showed the request."))
-        #expect(text.contains("lilt state still waits for an answer and fails if none comes."))
-        #expect(text.contains("Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends."))
+        // The exit statuses a script relies on.
+        let text = String(decoding: output.standardOutput, as: UTF8.self)
+        #expect(text.contains("0   Lilt took the request"))
+        #expect(text.contains("1   Lilt is not running, or it refused the request"))
+        #expect(text.contains("2   the command is wrong"))
     }
 
     @Test(arguments: ["start", "update"])
@@ -288,5 +287,60 @@ struct CommandBoundaryTests {
         #expect(text.split(separator: "\n").count == 1)
         #expect(text.utf8.count < 200)
         #expect(!text.contains("\u{0301}"))
+    }
+}
+
+/// The executable and an answering Lilt: a stand-in process carries the name the command looks
+/// for, and this process answers what is addressed to it. Each request names the stand-in's pid,
+/// so a real Lilt on this Mac ignores it.
+@Suite("lilt command answers", .serialized)
+struct CommandAnswerBoundaryTests {
+    private static func run(_ arguments: [String], answering outcome: CommandReply.Outcome?) throws -> BoundedProcess.Output {
+        var output: BoundedProcess.Output?
+        try StandInProcess.run(named: LiltProcesses.executableName) { process in
+            let pid = process.processIdentifier
+            let center = DistributedNotificationCenter.default()
+            let observers = ["dev.lilt.command", ExternalActivityRequest.notificationName].map { name in
+                center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { request in
+                    guard request.userInfo?[CommandAddress.key] != nil, CommandAddress.isFor(pid, userInfo: request.userInfo), let outcome,
+                          let id = CommandReply.requestID(in: request.userInfo) else { return }
+                    DistributedNotificationCenter.default().postNotificationName(
+                        Notification.Name(CommandReply.notificationName), object: id,
+                        userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
+                }
+            }
+            defer { observers.forEach(center.removeObserver) }
+            output = try CommandBoundaryTests.run(arguments, pid: String(pid))
+        }
+        return try #require(output)
+    }
+
+    @Test func aRefusalExitsWithOneAndItsReason() throws {
+        let output = try Self.run(["activity", "end", "build"], answering: .refused(reason: "there is no activity 'build'"))
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText == "lilt: there is no activity 'build'\n")
+    }
+
+    @Test func aWarningIsPrintedAndTheCommandStillExitsZero() throws {
+        let output = try Self.run(["activity", "start", "build", "--title", "Building"], answering: .accepted(warning: "look here"))
+        #expect(output.status == 0)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText == "lilt: warning: look here\n")
+    }
+
+    @Test func anAcceptedRequestSaysNothing() throws {
+        let output = try Self.run(["open"], answering: .accepted())
+        #expect(output.status == 0)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.standardError.isEmpty)
+    }
+
+    /// Lilt 1.0.0 does not answer. The command then does what it did before.
+    @Test func aLiltThatNeverAnswersStillExitsZero() throws {
+        let output = try Self.run(["open"], answering: nil)
+        #expect(output.status == 0)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.standardError.isEmpty)
     }
 }

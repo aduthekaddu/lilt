@@ -73,7 +73,15 @@ trap 'lilt activity end build 2>/dev/null || true' EXIT
 
 It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
-The command finds Lilt by its executable name, `Lilt`. It exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell. Exit 0 does not confirm that Lilt showed the request. `lilt state` still waits for an answer and fails if none comes. Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
+Lilt answers each request, so the exit status can be trusted:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Lilt took the request. The island may still be hidden, for example behind a full-screen app. |
+| 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
+| 2 | The command is wrong. Nothing was sent. |
+
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt state` needs the answer and fails without one. Lilt shows up to 16 activities from scripts at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
 
 ## Measured against Alcove and Droppy
 

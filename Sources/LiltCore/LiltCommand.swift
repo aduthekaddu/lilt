@@ -1,16 +1,18 @@
 import Foundation
 
-/// One `lilt` invocation after its arguments have been parsed, up to the point of sending.
+/// One `lilt` invocation after its arguments have been parsed.
 ///
-/// Building the notification, and deciding whether a running Lilt was found, live here. The
-/// command supplies `send`, which posts the distributed notification the way it always has.
-/// Tests supply a `send` that records and a lookup of their own, so "nothing was sent" is
-/// a list they can check. A wrong command is refused before that decision, with `usageStatus`.
+/// Building the notification, deciding whether a running Lilt was found, and turning Lilt's
+/// answer into what the command prints and its exit status live here. The command supplies
+/// `send`, which posts the distributed notification and waits for the answer. Tests supply a
+/// `send` that records and a lookup of their own, so "nothing was sent" is a list they can
+/// check. A wrong command is refused before that decision, with `usageStatus`.
 public enum LiltCommand {
     /// The status a wrong command has always used.
     public static let usageStatus: Int32 = 2
-    /// The lookup worked and found no Lilt. Different from `usageStatus`, so a script can tell the two apart.
-    public static let notRunningStatus: Int32 = 1
+    /// No Lilt is running, or Lilt refused the request. Different from `usageStatus`, so a script
+    /// can tell a wrong command from one Lilt could not carry out.
+    public static let failureStatus: Int32 = 1
 
     /// The notification to post. `userInfo` does not carry a pid. The command adds that, when
     /// one was named, in the same place it always has.
@@ -29,6 +31,15 @@ public enum LiltCommand {
         }
     }
 
+    /// What a command that worked prints. `warning` goes to stderr.
+    public struct Report: Equatable, Sendable {
+        public var warning: String?
+
+        public init(warning: String? = nil) {
+            self.warning = warning
+        }
+    }
+
     public struct Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         public var message: String
         public var status: Int32
@@ -42,17 +53,25 @@ public enum LiltCommand {
     }
 
     /// Validates the command, then asks `lookup`, and calls `send` once when a running Lilt was
-    /// found or the lookup could not tell. Only a lookup that worked and found no Lilt is refused,
-    /// with `notRunningStatus`. `lookup` is asked after validation, so a wrong command never
-    /// depends on which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
+    /// found or the lookup could not tell. A lookup that worked and found no Lilt is refused
+    /// without sending. `lookup` is asked after validation, so a wrong command never depends on
+    /// which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
+    ///
+    /// `send` is given how many Lilts the request goes to and returns what they answered, or nil
+    /// when no answer came. A Lilt from before replies never answers, so silence is not a failure.
     public static func run(positional: [String], options: [String: String], target: Int32?, lookup: () -> LiltLookup,
-                           now: Date, usage: String, send: (Delivery) -> Void) throws(Refusal) {
+                           now: Date, usage: String,
+                           send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> Report {
         let delivery = try delivery(for: positional, options: options, now: now, usage: usage)
         let audience = LiltAudience.resolve(target: target, lookup: lookup())
         if let message = audience.refusal {
-            throw Refusal(message: message, status: notRunningStatus)
+            throw Refusal(message: message, status: failureStatus)
         }
-        send(delivery)
+        switch send(delivery, audience.listeners) {
+        case .refused(let reason): throw Refusal(message: reason, status: failureStatus)
+        case .accepted(let warning): return Report(warning: warning)
+        case nil: return Report()
+        }
     }
 
     private static func delivery(for positional: [String], options: [String: String], now: Date,

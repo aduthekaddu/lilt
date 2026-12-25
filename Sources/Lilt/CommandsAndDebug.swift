@@ -6,6 +6,13 @@ extension Notification {
     var isForThisProcess: Bool {
         CommandAddress.isFor(ProcessInfo.processInfo.processIdentifier, userInfo: userInfo)
     }
+
+    /// Tells the `lilt` command that sent this what became of it, if it asked.
+    func answer(_ outcome: CommandReply.Outcome) {
+        guard let id = CommandReply.requestID(in: userInfo), let reply = try? CommandReply(outcome).userInfo() else { return }
+        DistributedNotificationCenter.default().postNotificationName(Notification.Name(CommandReply.notificationName), object: id,
+                                                                     userInfo: reply, deliverImmediately: true)
+    }
 }
 
 /// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
@@ -28,6 +35,10 @@ final class CommandReceiver: NSObject {
 
     @objc private func received(_ notification: Notification) {
         guard notification.isForThisProcess, let command = notification.object as? String else { return }
+        notification.answer(handle(command))
+    }
+
+    func handle(_ command: String) -> CommandReply.Outcome {
         let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
         switch parts.first {
         case "expand": controller.send(.command(.expand))
@@ -35,12 +46,17 @@ final class CommandReceiver: NSObject {
         case "toggle": controller.send(.command(.toggle))
         case "settings": openSettings()
         case "timer":
-            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
+            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {
+                return .refused(reason: "a timer runs from 1 second to 24 hours")
+            }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
-            guard timers.count < TimerSource.maximumTimers else { return }
-            timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
-        default: break
+            guard timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label) != nil else {
+                return .refused(reason: "Lilt already has \(TimerSource.maximumTimers) timers, the most it keeps at once")
+            }
+        default:
+            return .refused(reason: "this Lilt does not know that command; it may be older than the lilt command")
         }
+        return .accepted()
     }
 }
 

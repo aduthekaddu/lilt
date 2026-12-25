@@ -20,9 +20,14 @@ Global option, anywhere in the arguments:
                  instances ignore it. Without it, LILT_PID is used if set; otherwise
                  every running Lilt is addressed.
 
-The command exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell. Exit 0 does not confirm that Lilt showed the request.
-lilt state still waits for an answer and fails if none comes.
-Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
+Exit status:
+  0   Lilt took the request
+  1   Lilt is not running, or it refused the request; the reason is on stderr
+  2   the command is wrong
+Lilt answers at once. If no answer comes within a second, because Lilt is busy or older than
+this command, the command exits 0: the request was sent, but nothing confirms it. lilt state
+needs the answer and fails without one.
+Lilt shows up to 16 activities from scripts at once and refuses further ones until one ends.
 
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
@@ -36,16 +41,38 @@ func fail(_ message: String, status: Int32 = 2) -> Never {
     exit(status)
 }
 
-func post(_ name: String, object: String? = nil, userInfo: [String: Any]? = nil) {
-    var info = userInfo ?? [:]
+/// Posts the request and waits for the answer of the Lilts it goes to. Nil when none came in
+/// time: Lilt may be busy, or from before it answered.
+func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+    let request = UUID().uuidString
+    var info: [String: Any] = delivery.userInfo
+    info[CommandReply.requestKey] = request
     if let target { info[CommandAddress.key] = Int(target) }
-    DistributedNotificationCenter.default().postNotificationName(Notification.Name(name), object: object,
-                                                                 userInfo: info.isEmpty ? nil : info, deliverImmediately: true)
-    // Give the notification a moment to leave before the process exits.
-    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+    let center = DistributedNotificationCenter.default()
+    var answers: [CommandReply.Outcome] = []
+    let observer = center.addObserver(forName: Notification.Name(CommandReply.notificationName), object: request, queue: nil) { reply in
+        if let outcome = CommandReply.outcome(in: reply.userInfo) { answers.append(outcome) }
+    }
+    defer { center.removeObserver(observer) }
+    center.postNotificationName(Notification.Name(delivery.name), object: delivery.object, userInfo: info, deliverImmediately: true)
+
+    let deadline = Date().addingTimeInterval(CommandReply.timeout)
+    while Date() < deadline {
+        if let outcome = CommandReply.settled(answers, listeners: listeners) {
+            // The next command in a script may update the same activity. Leaving any earlier
+            // would have Lilt refuse it.
+            if delivery.name == ExternalActivityRequest.notificationName {
+                Thread.sleep(forTimeInterval: ExternalActivityRequest.minimumUpdateInterval)
+            }
+            return outcome
+        }
+        RunLoop.current.run(mode: .default, before: deadline)
+    }
+    return answers.first
 }
 
-func deliver(_ delivery: LiltCommand.Delivery) {
+func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
     // `lilt state` remembers the file's date before posting, then waits for a newer answer.
     let watched: (url: URL, before: Date)?
     if delivery.waitsForDebugState {
@@ -56,10 +83,8 @@ func deliver(_ delivery: LiltCommand.Delivery) {
     } else {
         watched = nil
     }
-    var info: [String: Any] = [:]
-    for (key, value) in delivery.userInfo { info[key] = value }
-    post(delivery.name, object: delivery.object, userInfo: info.isEmpty ? nil : info)
-    guard let watched else { return }
+    let outcome = send(delivery, to: listeners)
+    guard let watched else { return outcome }
     let deadline = Date().addingTimeInterval(2)
     while Date() < deadline {
         if let modified = try? FileManager.default.attributesOfItem(atPath: watched.url.path)[.modificationDate] as? Date,
@@ -100,10 +125,10 @@ if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.
 guard !args.isEmpty else { print(usage); exit(0) }
 
 // A wrong command is refused inside `LiltCommand` before it looks for a running Lilt.
-// `post` is unchanged: it still attaches `--pid`.
 do {
-    try LiltCommand.run(positional: args, options: opts, target: target,
-                        lookup: { LiltProcesses.lookup(matching: target) }, now: Date(), usage: usage) { deliver($0) }
+    let report = try LiltCommand.run(positional: args, options: opts, target: target,
+                                     lookup: { LiltProcesses.lookup(matching: target) }, now: Date(), usage: usage, send: deliver)
+    if let warning = report.warning { FileHandle.standardError.write(Data("lilt: warning: \(warning)\n".utf8)) }
 } catch let refusal {
     fail(refusal.message, status: refusal.status)
 }

@@ -37,6 +37,16 @@ public enum LiltAudience: Equatable, Sendable {
         }
     }
 
+    /// How many Lilts a request goes to, and so how many answers to expect. One when the lookup
+    /// could not tell.
+    public var listeners: Int {
+        switch self {
+        case .running(let pids): pids.count
+        case .absent: 0
+        case .unknown: 1
+        }
+    }
+
     /// `.unknown` sends. A `.known` set holds the running Lilts the lookup found. A named pid
     /// is present only when that process is one of them. With no name, the set is every one found.
     public static func resolve(target: Int32?, lookup: LiltLookup) -> LiltAudience {

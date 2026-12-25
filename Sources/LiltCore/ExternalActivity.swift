@@ -68,10 +68,13 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
 
     /// The most UTF-8 bytes a serialized request may have. A request is checked against it
     /// where it is written (`encoded()`) and where it is read (`decode(_:)`), so the sender
-    /// refuses every payload the receiver would drop for its size. That is the only drop it
-    /// can predict: the receiver may still drop a valid request for its rate limits, its
+    /// refuses every payload the receiver would refuse for its size. That is the only refusal it
+    /// can predict: the receiver may still refuse a valid request for its rate limits, its
     /// per-activity throttling or its capacity of 16 activities.
     public static let maximumPayloadBytes = 4096
+
+    /// Lilt takes one update of an activity in this many seconds. More would only burn energy.
+    public static let minimumUpdateInterval: TimeInterval = 0.05
 
     private static func check(payload text: String) throws {
         guard text.utf8.count <= maximumPayloadBytes else {

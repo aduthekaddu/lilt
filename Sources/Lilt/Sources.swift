@@ -168,7 +168,6 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     private var lastAccepted: [ActivityID: Date] = [:]
     private var live: Set<ActivityID> = []
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
-    var onReject: ((String) -> Void)?
     static let maximumLive = 16
 
     func start(_ host: ActivityHost) {
@@ -186,18 +185,17 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     @objc private func received(_ notification: Notification) {
         guard notification.isForThisProcess else { return }
         guard let payload = notification.userInfo?[ExternalActivityRequest.payloadKey] as? String else {
-            onReject?("missing payload")
+            notification.answer(.refused(reason: "the request names no activity"))
             return
         }
-        handle(payload)
+        notification.answer(handle(payload))
     }
 
-    func handle(_ payload: String) {
+    func handle(_ payload: String) -> CommandReply.Outcome {
         let now = Date()
         // A global budget before any parsing: a flood from one process costs a few comparisons.
         guard budget.take(now: now) else {
-            onReject?("rate limited")
-            return
+            return .refused(reason: "too many requests at once; Lilt takes about \(Int(budget.refillPerSecond)) a second")
         }
         do {
             let request = try ExternalActivityRequest.decode(payload)
@@ -209,19 +207,20 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                 host?.end(id)
                 live.remove(id)
             case .upsert:
-                // At most 20 updates a second per activity; extra updates would only burn energy.
-                if let last = lastAccepted[id], now.timeIntervalSince(last) < 0.05 { return }
+                if let last = lastAccepted[id], now.timeIntervalSince(last) < ExternalActivityRequest.minimumUpdateInterval {
+                    return .refused(reason: "activity '\(request.id)' was updated less than \(ExternalActivityRequest.minimumUpdateInterval) s ago")
+                }
                 guard live.contains(id) || live.count < Self.maximumLive else {
-                    onReject?("too many live external activities")
-                    return
+                    return .refused(reason: "Lilt already shows \(Self.maximumLive) activities from scripts; end one first")
                 }
                 let activity = try request.activity(now: now)
                 lastAccepted[id] = now
                 live.insert(id)
                 host?.upsert(activity, alert: request.alert ?? (host?.activity(id) == nil))
             }
+            return .accepted()
         } catch {
-            onReject?(String(describing: error))
+            return .refused(reason: String(describing: error))
         }
     }
 }
