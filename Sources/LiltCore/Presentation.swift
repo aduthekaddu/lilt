@@ -4,8 +4,9 @@ import Foundation
 public enum Presentation: Equatable, Sendable {
     case hidden
     case dormant
+    /// The primary activity is in the wings, the secondary one in the bubble beside them.
     case compact(primary: Activity, secondary: Activity?)
-    case peek(Activity)
+    case peek(Activity, secondary: Activity? = nil)
     case hud(HUDState)
     case expanded(page: ExpandedPage, activity: Activity?)
 
@@ -38,6 +39,14 @@ public enum Presentation: Equatable, Sendable {
         public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
     }
 
+    /// The activity in the bubble beside the right wing, if there is one.
+    public var bubble: Activity? {
+        switch self {
+        case .compact(_, let secondary), .peek(_, let secondary): secondary
+        case .hidden, .dormant, .hud, .expanded: nil
+        }
+    }
+
     /// Whether going from `old` to `new` changes the page of an island that stays open, so one
     /// page body replaces another (`MotionSystem.pageSwap`). An activity updating on its own page,
     /// and opening or closing, are not page changes.
@@ -52,10 +61,9 @@ public enum Presentation: Equatable, Sendable {
     /// keeps ticking after the pixels have stopped.
     public func needsContentAnimation(from previous: Presentation) -> Bool {
         switch (previous, self) {
-        case (.compact(let oldPrimary, let oldSecondary), .compact(let newPrimary, let newSecondary)):
+        case (.compact(let oldPrimary, let oldSecondary), .compact(let newPrimary, let newSecondary)),
+             (.peek(let oldPrimary, let oldSecondary), .peek(let newPrimary, let newSecondary)):
             return !sameStillPicture(oldPrimary, newPrimary) || !sameStillOptional(oldSecondary, newSecondary)
-        case (.peek(let old), .peek(let new)):
-            return !sameStillPicture(old, new)
         case (.expanded(let oldPage, let oldActivity), .expanded(let newPage, let newActivity)):
             if oldPage != newPage { return true }
             return !sameExpandedActivity(oldActivity, newActivity)
@@ -120,8 +128,8 @@ extension IslandModel {
             return .expanded(page: .home, activity: nil)
         }
         if let hud { return .hud(hud) }
-        if let peek, let activity = activities[peek] { return .peek(activity) }
-        if let primary = activities.primary { return .compact(primary: primary, secondary: activities.secondary) }
+        if let peek, let activity = activities[peek] { return .peek(activity, secondary: activities.next(to: peek)) }
+        if let primary = activities.primary { return .compact(primary: primary, secondary: activities.next(to: primary.id)) }
         return .dormant
     }
 
@@ -134,8 +142,9 @@ extension IslandModel {
         return true
     }
 
-    /// The pointer rests on the collapsed island: it should acknowledge the hover.
-    public var isBreathing: Bool {
-        pointer == .inside && !isExpanded && !isSuppressed
-    }
+    /// Where on the closed island the pointer is. That part acknowledges it by growing a little.
+    public var hover: Pointer { isExpanded || isSuppressed ? .outside : pointer }
+
+    /// The pointer is on the closed island or its bubble.
+    public var isBreathing: Bool { hover != .outside }
 }

@@ -102,7 +102,7 @@ extension Presentation {
     public var morphSubject: (activity: Activity, stage: MorphStage)? {
         switch self {
         case .compact(let primary, _): (primary, .compact)
-        case .peek(let activity): (activity, .compact)
+        case .peek(let activity, _): (activity, .compact)
         case .expanded(page: .activity, activity: let activity?): (activity, .expanded)
         default: nil
         }
