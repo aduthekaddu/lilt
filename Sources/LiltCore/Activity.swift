@@ -260,7 +260,8 @@ public struct PlayheadWatch: Equatable, Sendable {
             return quiet
         }
         if abs(elapsedDelta) < tolerance {
-            clockWalks = 0
+            // Too soon after the baseline, a playhead that walks looks the same as one that stands still.
+            if wall >= tolerance { clockWalks = 0 }
             return true
         }
         if elapsedDelta > 0, abs(elapsedDelta - wall) < tolerance {

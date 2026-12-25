@@ -405,6 +405,31 @@ struct ContentMathTests {
         ignored.sentSeek(to: -.infinity)
         #expect(ignored.awaitingSeek == nil)
     }
+
+    /// Some players report a paused playhead that walks on with the clock, several times a second.
+    @Test func aPausedPlayheadThatWalksIsQuietHoweverOftenItIsReported() {
+        for interval in [0.1, 0.5, 0.9, 1, 3] {
+            var watch = PlayheadWatch()
+            let published = stride(from: 0.0, through: 60, by: interval).filter { time in
+                let sample = PlayheadSample(playing: false, elapsed: 40 + time, timestamp: 1_000 + time, rate: 0)
+                return !quiet(&watch, sample)
+            }
+            // The pause itself, and the first step, which looks like a seek.
+            #expect(published.count == 2, "every \(interval) s: \(published)")
+        }
+    }
+
+    /// Once the playhead has stood still, a jump that happens to match the clock is a seek again.
+    @Test func aSeekAfterThePlayheadStoppedWalkingIsPublished() {
+        var watch = PlayheadWatch()
+        for time in stride(from: 0.0, through: 5, by: 0.5) {
+            _ = quiet(&watch, PlayheadSample(playing: false, elapsed: 40 + time, timestamp: 1_000 + time, rate: 0))
+        }
+        let stood = [6.0, 6.5, 7].map { quiet(&watch, PlayheadSample(playing: false, elapsed: 45, timestamp: 1_000 + $0, rate: 0)) }
+        #expect(stood == [true, true, true])
+        let sought = quiet(&watch, PlayheadSample(playing: false, elapsed: 49, timestamp: 1_009, rate: 0))
+        #expect(!sought)
+    }
 }
 
 @Suite("Shell animation")
