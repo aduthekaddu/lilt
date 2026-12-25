@@ -161,21 +161,32 @@ struct TimerText: View {
         Group {
             if timer.isFinished {
                 Text("Done")
-            } else if let paused = timer.pausedRemaining {
-                Text(Duration.seconds(paused), format: .time(pattern: paused >= 3600 ? .hourMinuteSecond : .minuteSecond))
+            } else if timer.showsMovingRemaining {
+                // Not `Text(timerInterval:)`, which changes about 30 ms after the second. When two
+                // ticks are that close, SwiftUI draws at the display's rate from one to the other.
+                TimelineView(.periodic(from: timer.beat, by: 1)) { context in
+                    time(timer.remaining(at: context.date).rounded())
+                }
             } else {
-                Text(timerInterval: .countdown(to: timer.endsAt), countsDown: true)
+                time(timer.remaining(at: .now).rounded(.up))
             }
         }
         .font(font)
         .lineLimit(1)
     }
+
+    private func time(_ seconds: TimeInterval) -> some View {
+        Text(Duration.seconds(seconds), format: .time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+            .accessibilityLabel(Text(Duration.seconds(seconds), format: .units(allowed: [.hours, .minutes, .seconds], width: .wide)))
+    }
 }
 
-struct ProgressRing: View {
+struct ProgressRing<Step: Equatable>: View {
     let progress: Double
     let color: Color
     var lineWidth: CGFloat = 3
+    /// The arc slides to its new place when this changes, and otherwise moves there at once.
+    let slidesWith: Step
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
@@ -188,7 +199,14 @@ struct ProgressRing: View {
         }
         // With Reduce Motion the arc jumps to each new value instead of sliding.
         .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) },
-                   value: progress)
+                   value: slidesWith)
+    }
+}
+
+extension ProgressRing where Step == Double {
+    /// A ring that slides to every new value.
+    init(progress: Double, color: Color, lineWidth: CGFloat = 3) {
+        self.init(progress: progress, color: color, lineWidth: lineWidth, slidesWith: progress)
     }
 }
 
