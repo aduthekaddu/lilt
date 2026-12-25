@@ -10,6 +10,9 @@ struct ActivityWings: View {
     let activity: Activity
     let notch: NotchMetrics
     let peeking: Bool
+    /// The pointer is on the island, so a peek offers its close button.
+    let hovered: Bool
+    let dismissPeek: () -> Void
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
@@ -29,7 +32,7 @@ struct ActivityWings: View {
                     .accessibilityHidden(peeking)
             }
             if peeking {
-                PeekDetail(activity: activity, notch: notch)
+                PeekDetail(activity: activity, notch: notch, hovered: hovered, dismiss: dismissPeek)
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
         }

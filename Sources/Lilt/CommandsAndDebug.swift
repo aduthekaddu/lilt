@@ -84,6 +84,7 @@ final class DebugInterface: NSObject {
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
         case .clicked: name = "clicked"
         case .clickedBubble: name = "clickedBubble"
+        case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
         case .escape: name = "escape"
@@ -117,6 +118,7 @@ final class DebugInterface: NSObject {
             case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
             case "clickBubble": controller.send(.clickedBubble)
+            case "dismissPeek": controller.send(.dismissPeek)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
             default: break

@@ -238,5 +238,16 @@ final class DrawnIsland {
             }
             return count
         }
+
+        /// Whether anything light is drawn in the rectangle.
+        func hasLight(x: Double, y: Double, width: Double, height: Double) -> Bool {
+            for row in Int(y * scale)..<Int((y + height) * scale) {
+                for column in Int(x * scale)..<Int((x + width) * scale) {
+                    let at = pixel(rep.pixelsWide / 2 + column, row)
+                    if min(at.red, at.green, at.blue) > 150 { return true }
+                }
+            }
+            return false
+        }
     }
 }

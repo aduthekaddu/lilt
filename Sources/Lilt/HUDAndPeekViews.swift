@@ -118,6 +118,9 @@ struct LevelBar: View {
 struct PeekDetail: View {
     let activity: Activity
     let notch: NotchMetrics
+    /// The pointer is on the peek, so the close button shows.
+    let hovered: Bool
+    let dismiss: () -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
 
@@ -145,6 +148,11 @@ struct PeekDetail: View {
         }
         .padding(.horizontal, IslandLayout.peekInset)
         .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekDetailHeight)
+        // In a fixed place too (`IslandLayout.peekDismissFrame`), for the same reason.
+        .overlay(alignment: .leading) {
+            PeekDismissButton(shows: hovered, dismiss: dismiss)
+                .frame(width: IslandLayout.peekInset)
+        }
     }
 
     private func text(_ lines: (String, String?), alignment: HorizontalAlignment) -> some View {
@@ -195,6 +203,28 @@ struct PeekDetail: View {
 
     private static func duration(_ minutes: Int) -> String {
         minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+    }
+}
+
+/// Sends a peek away before its time. It shows while the pointer is on the peek, and VoiceOver
+/// finds it whether it shows or not.
+private struct PeekDismissButton: View {
+    let shows: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        Button(action: dismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 7.5, weight: .heavy))
+                .foregroundStyle(LiltStyle.primary)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(Color.white.opacity(0.2)))
+                .opacity(shows ? 1 : 0)
+                .frame(width: IslandLayout.peekDismissSide, height: IslandLayout.peekDismissSide)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Close pop-up"))
     }
 }
 

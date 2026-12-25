@@ -10,6 +10,67 @@ import LiltCore
 @MainActor
 @Suite("Hovering a peek", .serialized)
 struct PeekHoverTests {
+    /// The close button takes its own press: the host view does not turn it into a click on the
+    /// island, and resting on it does not open the island first.
+    @Test func restingOnThePeeksCloseButtonLeavesItThereToPress() throws {
+        let rig = try PointerRig()
+        defer { rig.close() }
+        rig.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
+        let button = rig.controller.layout.peekDismissFrame()
+        let centre = NSPoint(x: rig.host.bounds.midX + button.x + button.width / 2,
+                             y: rig.host.bounds.maxY - button.y - button.height / 2)
+        rig.jump(to: centre)
+        rig.moveSlowly(for: 0.6, speed: 5)
+        #expect(rig.controller.state.presentation.kind == .peek)
+        #expect(rig.controller.state.hover == .inside)
+        #expect(rig.host.hitTest(rig.host.convert(centre, to: rig.host.superview)) !== rig.host)
+    }
+
+    @Test func theCloseButtonShowsWhileThePointerIsOnThePeek() async throws {
+        let island = DrawnIsland(MotionSystem())
+        defer { island.close() }
+        let button = island.controller.layout.peekDismissFrame()
+        func becomes(shown: Bool) async throws -> Bool {
+            let end = Date().addingTimeInterval(5)
+            while try island.picture().hasLight(x: button.x, y: button.y, width: button.width, height: button.height) != shown {
+                guard Date() < end else { return false }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            return true
+        }
+        island.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try await becomes(shown: false))
+        island.controller.send(.pointerEntered)
+        #expect(try await becomes(shown: true))
+        #expect(island.controller.state.presentation.kind == .peek)
+        island.controller.send(.pointerExited)
+        #expect(try await becomes(shown: false))
+        #expect(island.controller.state.presentation.kind == .peek)
+    }
+
+    @Test(arguments: [true, false])
+    func twoFingersUpSendThePeekAway(naturalScrolling: Bool) throws {
+        let rig = try PointerRig()
+        defer { rig.close() }
+        rig.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
+        var swipe = SwipeAccumulator()
+        // Fingers moving up scroll down with natural scrolling and up without it.
+        let step: Int32 = naturalScrolling ? -8 : 8
+        for index in 0..<6 {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: step, wheel2: 0, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(index == 0 ? 1 : 2))
+            // The field behind `isDirectionInvertedFromDevice`, which has no public name.
+            event.setIntegerValueField(CGEventField(rawValue: 137)!, value: naturalScrolling ? 1 : 0)
+            let scroll = try #require(NSEvent(cgEvent: event))
+            try #require(scroll.isDirectionInvertedFromDevice == naturalScrolling && scroll.hasPreciseScrollingDeltas)
+            if let direction = swipe.consume(scroll) { rig.controller.send(.swipe(direction)) }
+        }
+        #expect(rig.controller.state.presentation.kind == .compact)
+        #expect(rig.controller.model.activities[PointerRig.id] != nil)
+    }
+
     /// The peek grows under a pointer that sat just below the notch. It opens only once the pointer moves and rests.
     @Test func aPeekThatGrewUnderThePointerOpensOnceThePointerMovesAndRests() throws {
         let rig = try PointerRig(below: 20)

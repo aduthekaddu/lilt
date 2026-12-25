@@ -88,7 +88,9 @@ struct IslandContentView: View {
         ZStack(alignment: .top) {
             if let wings = presentation.wings {
                 // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
-                ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking)
+                ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking, hovered: state.hover == .inside) {
+                    send(.dismissPeek)
+                }
                     .id("activity.\(wings.activity.id)" + (motion.reduceMotion && wings.peeking ? ".peek" : ""))
                     .transition(.islandFade(motion))
             }

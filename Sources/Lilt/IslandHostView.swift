@@ -178,16 +178,16 @@ final class IslandHostView: NSView {
         window.map { convert($0.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
     }
 
-    private var isPointerOnPeekAction: Bool {
-        guard let rect = peekActionRect, let point = pointerLocation else { return false }
-        return rect.contains(point)
+    private var isPointerOnPeekButton: Bool {
+        guard let point = pointerLocation else { return false }
+        return peekButtonRects.contains { $0.contains(point) }
     }
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
-    /// A rest on a peek's action button is withdrawn: the user is about to press the button, and
+    /// A rest on one of a peek's buttons is withdrawn: the user is about to press the button, and
     /// opening the island would take it away. Moving off the button can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if event == .pointerRested, isPointerOnPeekAction {
+        if event == .pointerRested, isPointerOnPeekButton {
             tracker.withdrawRest()
         } else if let event {
             controller.send(event)
@@ -209,22 +209,24 @@ final class IslandHostView: NSView {
     }
 
     /// While the island is not open, a press anywhere on it or its bubble opens it immediately (on
-    /// mouse down, not up), except on a peek's action button. Once open, clicks go to the SwiftUI
+    /// mouse down, not up), except on a peek's buttons. Once open, clicks go to the SwiftUI
     /// controls inside.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if controller.state.presentation.kind != .expanded {
-            if peekActionRect?.contains(local) == true { return super.hitTest(point) }
+            if peekButtonRects.contains(where: { $0.contains(local) }) { return super.hitTest(point) }
             return islandRect.contains(local) || part(at: local) == .onBubble ? self : nil
         }
         return super.hitTest(point)
     }
 
-    /// The peek's action button in this view's coordinates, while a peek with one is on screen.
-    private var peekActionRect: NSRect? {
-        guard case .peek(let activity, _) = controller.state.presentation, activity.peekAction != nil else { return nil }
-        let frame = controller.layout.peekActionFrame()
-        return NSRect(x: bounds.midX + frame.x, y: bounds.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+    /// The peek's close button and, when it has one, its action button, in this view's
+    /// coordinates. Empty without a peek.
+    private var peekButtonRects: [NSRect] {
+        guard case .peek(let activity, _) = controller.state.presentation else { return [] }
+        let layout = controller.layout
+        let frames = [layout.peekDismissFrame()] + (activity.peekAction == nil ? [] : [layout.peekActionFrame()])
+        return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 
     override func mouseDown(with event: NSEvent) {

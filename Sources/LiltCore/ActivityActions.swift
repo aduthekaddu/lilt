@@ -67,4 +67,16 @@ extension IslandLayout {
                 notch.height + (Self.peekDetailHeight - size.height) / 2,
                 size.width, size.height)
     }
+
+    /// The side of the square the peek's close button takes a press in. It fits in the inset left
+    /// of the text, so it covers no words and moves none when it shows.
+    public static let peekDismissSide = 20.0
+
+    /// The peek's close button, placed as `peekActionFrame` is.
+    public func peekDismissFrame() -> (x: Double, y: Double, width: Double, height: Double) {
+        let side = Self.peekDismissSide
+        return (-(notch.width / 2 + Self.peekWing) + (Self.peekInset - side) / 2,
+                notch.height + (Self.peekDetailHeight - side) / 2,
+                side, side)
+    }
 }

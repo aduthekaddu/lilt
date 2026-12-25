@@ -156,6 +156,8 @@ public enum IslandEvent: Equatable, Sendable {
     /// A primary click or an accessibility press on the bubble. Opens the page of the activity in it.
     case clickedBubble
     case clickedOutside
+    /// The peek's close button. The activity stays, and its next alert peeks again.
+    case dismissPeek
     case swipe(SwipeDirection)
     case escape
     case upsert(Activity, alert: Bool)
@@ -212,8 +214,8 @@ public struct IslandModel: Equatable, Sendable {
     private var viewedPage: ExpandedPage?
     /// Activities that started or alerted while the island was closed and have not been opened since.
     private var newActivities: Set<ActivityID> = []
-    /// False after the island closes under the pointer, so resting there cannot reopen it
-    /// until the pointer leaves and comes back.
+    /// False after the island closes, or the user dismisses a peek, under the pointer, so resting
+    /// there cannot open it until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
     public private(set) var isMenuOpen = false
     /// True after a menu opened from the island closed with the pointer away from it (reaching a
@@ -305,6 +307,9 @@ public struct IslandModel: Equatable, Sendable {
 
         case .clickedBubble:
             if !isExpanded, !isSuppressed { expand(origin: .click, now: now, showing: bubblePage, &effects) }
+
+        case .dismissPeek:
+            dismissPeek(&effects)
 
         case .clickedOutside, .escape:
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
@@ -547,8 +552,8 @@ public struct IslandModel: Equatable, Sendable {
             } else if hud != nil {
                 hud = nil
                 cancel(.hud, &effects)
-            } else if peek != nil {
-                clearPeek(&effects)
+            } else {
+                dismissPeek(&effects)
             }
         case .left, .right:
             // Pages change with the header's page buttons; sideways swipes felt accidental.
@@ -564,6 +569,13 @@ public struct IslandModel: Equatable, Sendable {
         if case .expanded(.activity(id), let origin) = expansion {
             expansion = .expanded(page: topActivityPage ?? .home, origin: origin)
         }
+    }
+
+    /// The user sent the peek away. A pointer that was on it only for that does not open the island.
+    private mutating func dismissPeek(_ effects: inout [IslandEffect]) {
+        guard peek != nil else { return }
+        clearPeek(&effects)
+        if pointer != .outside { restCanOpen = false }
     }
 
     private mutating func clearPeek(_ effects: inout [IslandEffect]) {

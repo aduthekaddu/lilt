@@ -349,6 +349,33 @@ struct ActivityFlowTests {
         #expect(h.model.presentation.kind == .compact)
     }
 
+    @Test func dismissingAPeekLeavesTheActivityAndTheNextOneStillPeeks() {
+        for dismiss in [IslandEvent.swipe(.up), .dismissPeek] {
+            var h = Harness()
+            h.send(.upsert(activity("music"), alert: true))
+            h.send(.pointerEntered)
+            h.send(dismiss)
+            #expect(h.model.presentation.kind == .compact)
+            #expect(h.model.activities["music"] != nil)
+            #expect(h.pending[.peek] == nil)
+            // The pointer came to send the peek away, not to open the island.
+            h.send(.pointerRested)
+            #expect(!h.model.isExpanded)
+            h.send(.upsert(activity("music"), alert: true))
+            #expect(h.model.presentation.kind == .peek)
+        }
+    }
+
+    @Test func thePeeksCloseButtonWorksWithSwipesTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
+        h.send(.upsert(activity("music"), alert: true))
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .peek)
+        h.send(.dismissPeek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
     @Test func activityCountIsBounded() {
         var h = Harness()
         for i in 0..<(IslandModel.maximumActivities + 10) {
@@ -442,7 +469,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 26 {
+            switch rng.next() % 27 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -468,6 +495,7 @@ struct EventStormTests {
             case 18: event = .menuTracking(rng.next() % 2 == 0)
             case 19: event = .pointerEnteredBubble
             case 20: event = .clickedBubble
+            case 21: event = .dismissPeek
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
