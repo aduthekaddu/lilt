@@ -1,3 +1,4 @@
+import AppKit
 import LiltCore
 import ServiceManagement
 import SwiftUI
@@ -74,20 +75,30 @@ struct GeneralSettings: View {
                 LabeledContent("Open and close the island") {
                     ShortcutRecorder(shortcut: $preferences.shortcut, hotKey: hotKey)
                 }
+                if case .failed(let problem) = hotKey.status {
+                    Label(problem == .usedByAnotherApp ? "Used by another app" : "Not available", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
             } header: {
                 Text("Keyboard shortcut")
             } footer: {
                 Text(shortcutNote).foregroundStyle(.secondary)
             }
-            Section("About") {
+            Section {
                 LabeledContent("Version", value: AppVersion.display(short: Self.info("CFBundleShortVersionString"),
                                                                     build: Self.info("CFBundleVersion")))
                 LabeledContent("License", value: AppVersion.license)
-                LabeledContent("Project") {
-                    // Opens in the browser; Lilt itself never goes online.
-                    Link(AppVersion.projectURL.host().map { $0 + AppVersion.projectURL.path() } ?? AppVersion.projectURL.absoluteString,
-                         destination: AppVersion.projectURL)
+                HStack(spacing: 16) {
+                    // They open in the browser; Lilt itself never goes online.
+                    Link("Help", destination: AppVersion.helpURL)
+                    Link("Report a Bug", destination: AppVersion.reportBugURL)
+                    Link("What's New", destination: AppVersion.whatsNewURL)
+                    Spacer()
+                    Button("Quit Lilt") { NSApp.terminate(nil) }
                 }
+            } header: {
+                Text("About")
+            } footer: {
                 Text("A little motion. A lot of magic.").foregroundStyle(.secondary)
             }
         }
@@ -128,10 +139,6 @@ private struct ShortcutRecorder: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if case .failed(let problem) = hotKey.status {
-                Label(problem == .usedByAnotherApp ? "Used by another app" : "Not available", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
             Button(hotKey.isRecording ? "Press the keys…" : shortcut?.title ?? "Record Shortcut") {
                 if hotKey.isRecording {
                     hotKey.stopRecording()
