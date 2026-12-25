@@ -199,6 +199,18 @@ public struct TimerContent: Equatable, Sendable {
     /// A visible ring schedules a one-second tick only while the timer is running.
     /// Paused or finished, the caller draws `progress(at:)` once.
     public var showsMovingRemaining: Bool { !isFinished && pausedRemaining == nil }
+
+    /// A moment at which a running timer has whole seconds left. Everything that ticks with it
+    /// ticks every second from here, so the ring and the time share one wake-up.
+    public var beat: Date { endsAt.addingTimeInterval(-duration.rounded(.up)) }
+}
+
+extension ClosedRange where Bound == Date {
+    /// What the text of a countdown to `end` counts through; empty once `end` has passed. The
+    /// clock is read once: it may step back between two reads, and a backward range traps.
+    public static func countdown(to end: Date, from now: Date = Date()) -> Self {
+        now...Swift.max(now, end)
+    }
 }
 
 /// One Now Playing sample, enough to decide whether a later one repeats it.
