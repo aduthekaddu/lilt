@@ -136,13 +136,16 @@ public struct TimerLedger: Sendable {
                      content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase)),
                      startedAt: timer.startedAt, expiresAt: until)
         }
+
+        func stopped(at now: Date) -> Activity { activity(.stopped(remaining: timer.remaining(at: now))) }
     }
 
     /// A finished timer that is still on the island.
     private struct Finished: Sendable {
-        let id: ActivityID
-        let label: String
+        var entry: Entry
         let until: Date
+
+        var activity: Activity { entry.activity(.finished, until: until) }
     }
 
     /// Unfinished timers, oldest first.
@@ -157,11 +160,13 @@ public struct TimerLedger: Sendable {
 
     public init() {}
 
-    /// The timers on the island.
-    public var ids: [ActivityID] { (entries + offered).map(\.id) + finished.map(\.id) }
+    public var ids: [ActivityID] { timers.map(\.id) }
 
     /// The timer Undo would bring back.
     private var offered: [Entry] { undo.removed.map { [$0] } ?? [] }
+
+    /// The timers on the island: unfinished, stopped with Undo on offer, and finished.
+    private var timers: [Entry] { entries + offered + finished.map(\.entry) }
 
     private static func id(_ number: Int) -> ActivityID { ActivityID("timer.\(number)") }
 
@@ -185,8 +190,11 @@ public struct TimerLedger: Sendable {
             effects.append(.publish(entry.activity(entry.phase), alert: isNew && event.isStart))
         }
         let until = now.addingTimeInterval(Self.finishedLinger)
-        finished += ended.map { Finished(id: $0.id, label: $0.timer.label, until: until) }
-        for entry in ended { effects.append(.publish(entry.activity(.finished, until: until), alert: true)) }
+        for entry in ended {
+            let rung = Finished(entry: entry, until: until)
+            finished.append(rung)
+            effects.append(.publish(rung.activity, alert: true))
+        }
         if !ended.isEmpty { effects.append(.chime) }
 
         let nextEnd = entries.compactMap { if case .running(let endsAt) = $0.timer.clock { endsAt } else { nil } }.min()
@@ -235,19 +243,29 @@ public struct TimerLedger: Sendable {
 
         case .rename(let id, let typed):
             let name = String(typed.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.maximumNameLength))
-            guard !name.isEmpty, let index = entries.firstIndex(where: { $0.id == id }), entries[index].timer.label != name else { break }
-            entries[index].timer.label = freeName(name, for: id)
+            guard !name.isEmpty, let entry = timers.first(where: { $0.id == id }), entry.timer.label != name else { break }
+            let label = freeName(name, for: id)
+            // It can end, or be stopped, while its name is being typed.
+            if let index = entries.firstIndex(where: { $0.id == id }) {
+                entries[index].timer.label = label
+            } else if let index = finished.firstIndex(where: { $0.entry.id == id }) {
+                finished[index].entry.timer.label = label
+                return [.publish(finished[index].activity, alert: false)]
+            } else {
+                undo.removed?.timer.label = label
+                return offered.map { .publish($0.stopped(at: now), alert: false) }
+            }
 
         case .cancel(let id):
             if let index = entries.firstIndex(where: { $0.id == id }) {
                 let entry = entries.remove(at: index)
                 let replaced = endOffer()
                 undo.offer(entry)
-                return replaced + [.publish(entry.activity(.stopped(remaining: entry.timer.remaining(at: now))), alert: false),
+                return replaced + [.publish(entry.stopped(at: now), alert: false),
                                    .expireUndo(number: undo.number, after: undo.duration)]
             }
             // A finished one is dismissed. One already stopped stays on offer.
-            if let index = finished.firstIndex(where: { $0.id == id }) {
+            if let index = finished.firstIndex(where: { $0.entry.id == id }) {
                 finished.remove(at: index)
                 return [.end(id)]
             }
@@ -280,7 +298,7 @@ public struct TimerLedger: Sendable {
 
     /// `name`, with the first free number after it if a timer on the island other than `id` has it.
     private func freeName(_ name: String, for id: ActivityID? = nil) -> String {
-        let taken = Set((entries + offered).filter { $0.id != id }.map(\.timer.label) + finished.map(\.label))
+        let taken = Set(timers.filter { $0.id != id }.map(\.timer.label))
         guard taken.contains(name) else { return name }
         var number = 2
         while taken.contains("\(name) \(number)") { number += 1 }

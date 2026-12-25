@@ -337,6 +337,7 @@ public struct IslandModel: Equatable, Sendable {
             if !isExpanded, alert || (previous == nil && stored.priority > .background) {
                 newActivities.insert(stored.id)
             }
+            if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
             if alert, !isExpanded, !isSuppressed {
                 peek = stored.id
                 if !holdsTransients { schedule(.peek, after: behavior.peekDuration, &effects) }

@@ -349,6 +349,18 @@ struct ActivityFlowTests {
         #expect(h.model.presentation.kind == .compact)
     }
 
+    @Test func whatIsRemovedDuringItsPeekLeavesTheClosedIsland() {
+        var h = Harness()
+        var timer = activity("timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .running(endsAt: t0.addingTimeInterval(300))))
+        h.send(.upsert(timer, alert: true))
+        #expect(h.model.presentation.kind == .peek)
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .stopped(remaining: 299)))
+        h.send(.upsert(timer, alert: false))
+        #expect(h.model.presentation == .dormant)
+        #expect(h.pending[.peek] == nil)
+    }
+
     @Test func activityCountIsBounded() {
         var h = Harness()
         for i in 0..<(IslandModel.maximumActivities + 10) {

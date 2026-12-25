@@ -368,6 +368,34 @@ struct TimerLedgerTests {
         #expect(lilt.names == [String(repeating: "a", count: TimerLedger.maximumNameLength), "Tea"])
     }
 
+    /// It can end while its name is being typed.
+    @Test func aFinishedTimerCanBeRenamed() {
+        let lilt = Harness()
+        let id = lilt.start(300, "5 min")
+        lilt.wait(300)
+        let leaves = lilt.island[id]?.expiresAt
+        lilt.wait(5)
+        #expect(!lilt.send(.rename(id, "Eggs")).contains(.chime))
+        #expect(lilt.names == ["Eggs"])
+        #expect(lilt.timer(id)?.isFinished == true)
+        #expect(lilt.island[id]?.expiresAt == leaves)
+        #expect(lilt.saved.isEmpty)
+        _ = lilt.start(300, "Eggs")
+        #expect(lilt.names == ["Eggs", "Eggs 2"])
+    }
+
+    @Test func undoBringsBackAStoppedTimerWithTheNameItWasGivenMeanwhile() {
+        let lilt = Harness()
+        let id = lilt.start(300, "5 min")
+        lilt.send(.cancel(id))
+        lilt.send(.rename(id, "Eggs"))
+        #expect(lilt.names == ["Eggs"])
+        #expect(lilt.timer(id)?.isStopped == true)
+        lilt.send(.undo)
+        #expect(lilt.names == ["Eggs"])
+        #expect(lilt.saved.map(\.label) == ["Eggs"])
+    }
+
     @Test func anEmptyNameOrTheSameOneChangesNothing() {
         let lilt = Harness()
         let id = lilt.start(300, "Tea")

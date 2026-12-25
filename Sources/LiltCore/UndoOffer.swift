@@ -8,7 +8,7 @@ public struct UndoOffer<Removed: Sendable>: Sendable {
     public let duration: TimeInterval = 6
 
     /// What Undo would bring back now.
-    public private(set) var removed: Removed?
+    public internal(set) var removed: Removed?
     /// The latest offer's number. A deadline that names an older one ends nothing.
     public private(set) var number = 0
 
