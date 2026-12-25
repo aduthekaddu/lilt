@@ -185,6 +185,83 @@ struct AskCommandTests {
     }
 }
 
+@Suite("lilt run")
+struct RunCommandTests {
+    private func announce(_ arguments: [String], lookup: LiltLookup = .known([7]), answer: CommandReply.Outcome? = .accepted())
+        throws -> (request: ExternalActivityRequest?, warning: String?) {
+        let parsed = try CommandLineOptions.parse(["run"] + arguments)
+        try parsed.checkOptions()
+        var payload: String?
+        let warning = try LiltCommand.announceRun(parsed, process: 42, target: nil, lookup: { lookup }, now: now) { delivery, _ in
+            payload = delivery.userInfo[ExternalActivityRequest.payloadKey]
+            return answer
+        }
+        return (try payload.map(ExternalActivityRequest.decode), warning)
+    }
+
+    @Test func itNamesTheCommandAndTheProcess() throws {
+        let plain = try #require(try announce(["--", "/usr/bin/make", "test"]).request)
+        #expect(plain.action == .run)
+        #expect(plain.title == "make")
+        #expect(plain.process == 42)
+        let titled = try #require(try announce(["--title", "Tests", "--symbol", "hammer", "--", "make"]).request)
+        #expect(titled.title == "Tests")
+        #expect(titled.symbol == "hammer")
+    }
+
+    @Test func twoRunsAreTwoActivities() throws {
+        let ids = try (0..<2).map { _ in try announce(["--", "make"]).request?.activityID() }
+        #expect(ids[0] != ids[1])
+    }
+
+    @Test func everythingAfterTheDashesBelongsToTheCommand() throws {
+        let parsed = try CommandLineOptions.parse(["--pid", "7", "run", "--title", "T", "--", "git", "--pid", "x", "--", "--help", ""])
+        #expect(parsed.command == ["git", "--pid", "x", "--", "--help", ""])
+        #expect(parsed.pid == 7)
+        #expect(!parsed.wantsHelp)
+        // Other commands keep the word they always had.
+        #expect(try CommandLineOptions.parse(["timer", "5m", "--", "Tea"]).positional == ["timer", "5m", "--", "Tea"])
+    }
+
+    /// The command's own name never stops it, however odd.
+    @Test(arguments: [("", "Command"), (" ", "Command"), ("/", "/"), (String(repeating: "x", count: 200), String(repeating: "x", count: 80))])
+    func aNameThatIsNoTitleIsMadeToFit(name: String, title: String) throws {
+        #expect(try announce(["--", name]).request?.title == title)
+    }
+
+    @Test func nothingLiltDoesStopsTheCommand() throws {
+        #expect(try announce(["--", "make"], lookup: .known([])).request == nil)
+        #expect(try announce(["--", "make"], lookup: .known([])).warning?.contains("not running") == true)
+        #expect(try announce(["--", "make"], answer: nil).warning == nil)
+        #expect(try announce(["--", "make"], answer: .refused(reason: "full")).warning == "full")
+    }
+
+    @Test(arguments: [[], ["--"], ["make"], ["make", "--", "test"], ["--title", " ", "--", "make"]])
+    func aWrongCommandIsRefused(arguments: [String]) {
+        #expect(throws: LiltCommand.Refusal.self) { try announce(arguments) }
+    }
+
+    @Test(arguments: [
+        (ProcessEnd.exited(0), 12.0, "Done in 12 s", "checkmark.circle.fill"),
+        (.exited(3), 0.42, "Failed after 0.4 s (status 3)", "xmark.circle.fill"),
+        (.signaled(15), 185, "Stopped after 3 min 5 s (signal 15)", "xmark.circle.fill"),
+        (.exited(0), 7_800, "Done in 2 h 10 min", "checkmark.circle.fill"),
+        (.exited(0), 59.97, "Done in 1 min 0 s", "checkmark.circle.fill"),
+    ])
+    func theResultSaysHowItEndedAndLeaves(end: ProcessEnd, duration: TimeInterval, subtitle: String, symbol: String) throws {
+        let request = ExternalActivityRequest(action: .run, id: "a", client: "run", title: "make", subtitle: "Running", symbol: "terminal", process: 42)
+        let running = try request.activity(now: now)
+        #expect(running.expiresAt == nil)
+        let result = CommandRun.result(of: running, end: end, after: duration, now: now)
+        guard case .generic(let content) = result.content else { Issue.record("not generic"); return }
+        #expect(result.id == running.id)
+        #expect(content.title == "make")
+        #expect(content.subtitle == subtitle)
+        #expect(content.symbol == symbol)
+        #expect(result.expiresAt == now + CommandRun.resultDuration)
+    }
+}
+
 /// Real processes, none of them watched by its parent.
 @Suite("Watching a process", .timeLimit(.minutes(1)))
 struct ProcessWatchTests {

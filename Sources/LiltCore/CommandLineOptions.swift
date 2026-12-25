@@ -8,6 +8,8 @@ public struct CommandLineOptions: Equatable, Sendable {
     public var options: [String: String] = [:]
     /// Every `--button`, in order. `options` holds the last one, so that it is checked like the rest.
     public var buttons: [String] = []
+    /// What follows `--` in `lilt run -- <command>`, untouched. Nil without `--`.
+    public var command: [String]?
     public var pid: Int32?
 
     /// Options that take no value.
@@ -51,6 +53,7 @@ public struct CommandLineOptions: Equatable, Sendable {
         case ("activity", "end"): return ["client"]
         case ("timer", "list"): return ["json"]
         case ("ask", _): return ["button", "subtitle", "symbol", "accent", "timeout"]
+        case ("run", _): return ["title", "symbol"]
         default: return []
         }
     }
@@ -76,6 +79,11 @@ public struct CommandLineOptions: Equatable, Sendable {
         while i < arguments.count {
             let argument = arguments[i]
             i += 1
+            // Only `run` ends its options with `--`. Elsewhere it has always been a word like any other.
+            if argument == "--", result.positional.first == "run" {
+                result.command = Array(arguments[i...])
+                break
+            }
             guard argument.hasPrefix("--"), argument.count > 2 else {
                 result.positional.append(argument)
                 continue

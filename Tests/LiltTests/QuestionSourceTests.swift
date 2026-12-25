@@ -235,3 +235,73 @@ struct QuestionSourceTests {
         #expect(window.panel.onKey?(tab) == false)
     }
 }
+
+/// Commands shown by `lilt run`, against the island's model.
+@Suite("Commands on the island", .timeLimit(.minutes(1)))
+@MainActor
+struct CommandRunTests {
+    private let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
+                                              behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+    private let receiver = ExternalActivityReceiver()
+    private let id: ActivityID = "ext:run/a"
+
+    init() { receiver.start(ActivityHost(controller: controller)) }
+
+    /// A shell that runs `script` once `go` is called.
+    private struct Command {
+        let process = Process()
+        private let input = Pipe()
+
+        init(_ script: String) throws {
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "read line; \(script)"]
+            process.standardInput = input
+            try process.run()
+        }
+
+        func go() { input.fileHandleForWriting.write(Data("\n".utf8)) }
+    }
+
+    private func show(_ process: Int32) throws -> CommandReply.Outcome {
+        receiver.handle(try ExternalActivityRequest(action: .run, id: "a", client: "run", title: "make", subtitle: "Running",
+                                                    symbol: "terminal", process: process).encoded())
+    }
+
+    private var shown: GenericContent? {
+        if case .generic(let content) = controller.model.activities[id]?.content { content } else { nil }
+    }
+
+    @Test(arguments: [("exit 0", "Done in"), ("exit 3", "Failed after"), ("kill -INT $$", "Stopped after")])
+    func aCommandShowsWhileItRunsAndThenPeeksWithItsResult(script: String, result: String) async throws {
+        defer { receiver.stop() }
+        let command = try Command(script)
+        #expect(try show(command.process.processIdentifier) == .accepted())
+        // Whoever typed it needs no peek to know that it runs.
+        #expect(controller.state.presentation.kind == .compact)
+        #expect(shown?.subtitle == "Running")
+        #expect(controller.model.activities[id]?.expiresAt == nil)
+        command.go()
+        while shown?.subtitle == "Running" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(shown?.subtitle?.hasPrefix(result) == true)
+        #expect(controller.state.presentation.kind == .peek)
+        #expect(controller.model.activities[id]?.expiresAt != nil)
+    }
+
+    @Test func aCommandTheUserClosedStaysClosed() async throws {
+        defer { receiver.stop() }
+        let command = try Command("exit 0")
+        _ = try show(command.process.processIdentifier)
+        controller.send(.end(id))
+        command.go()
+        command.process.waitUntilExit()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(controller.model.activities.isEmpty)
+    }
+
+    @Test func aCommandThatIsNotRunningIsNotShown() throws {
+        defer { receiver.stop() }
+        guard case .refused = try show(Int32.max) else { Issue.record("shown"); return }
+        guard case .refused = receiver.handle(#"{"action":"run","id":"a","client":"run","title":"make"}"#) else { Issue.record("shown"); return }
+        #expect(controller.model.activities.isEmpty)
+    }
+}

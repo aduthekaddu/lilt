@@ -143,6 +143,36 @@ public enum LiltCommand {
         throw Refusal(message: reason, status: unansweredStatus)
     }
 
+    /// `lilt run`: tells Lilt about the command that this process is about to become. Throws only
+    /// for a wrong command. Whatever is the matter with Lilt, the command must run, so that comes
+    /// back as a warning. `send` waits for the answer, but not long (`CommandRun.replyTimeout`).
+    public static func announceRun(_ arguments: CommandLineOptions, process: Int32, target: Int32?, lookup: () -> LiltLookup, now: Date,
+                                   send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> String? {
+        guard arguments.positional.count == 1, let name = arguments.command?.first else {
+            throw Refusal(message: "run needs -- and then a command, such as lilt run -- make test", status: usageStatus)
+        }
+        // A title the script chose is checked. The command's own name is made to fit.
+        let ownName = String((name as NSString).lastPathComponent.prefix(ExternalActivityRequest.maximumTitleLength))
+        let title = arguments.options["title"] ?? (ownName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Command" : ownName)
+        let request = ExternalActivityRequest(action: .run, id: UUID().uuidString, client: "run", title: title, subtitle: "Running",
+                                              symbol: arguments.options["symbol"] ?? CommandRun.symbol, process: process)
+        let payload: String
+        do {
+            _ = try request.activity(now: now)
+            payload = try request.encoded()
+        } catch {
+            throw Refusal(message: String(describing: error), status: usageStatus)
+        }
+        let audience = LiltAudience.resolve(target: target, lookup: lookup())
+        if case .absent = audience { return "Lilt is not running, so it does not show this command" }
+        let delivery = Delivery(name: ExternalActivityRequest.notificationName, userInfo: [ExternalActivityRequest.payloadKey: payload])
+        switch send(delivery, audience.listeners) {
+        case .refused(let reason): return reason
+        case .accepted(let warning): return warning
+        default: return nil
+        }
+    }
+
     /// One line a timer: id, time left, state and label. Nil, and so no line at all, without timers.
     private static func text(_ timers: [CommandReply.Timer]) -> String? {
         guard !timers.isEmpty else { return nil }

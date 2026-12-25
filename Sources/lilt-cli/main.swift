@@ -19,6 +19,8 @@ usage:
                                          label they press; one to three buttons, OK without any
            [--subtitle <text>] [--symbol <sf-symbol>] [--accent #RRGGBB]
            [--timeout <duration>]        without it, waits as long as it takes
+  lilt run [--title <text>] [--symbol <sf-symbol>] -- <command> [argument]...
+                                         runs the command as it is and shows it, then its result
   lilt open | close | toggle | settings
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
@@ -35,6 +37,8 @@ Exit status:
   2   the command is wrong
 lilt ask exits with 0 for the first button, 1 for any other button and 3 without an answer: it was
 closed, the time ran out, or Lilt quit, is not running or refused the question.
+lilt run exits as its command does, whether Lilt is running or not. 127 means that the command was
+not found and 126 that it could not be started.
 Lilt answers at once. If no answer comes within a second, because Lilt is busy or older than
 this command, the command exits 0: the request was sent, but nothing confirms it. lilt timer
 list, lilt timer cancel and lilt state need the answer and fail without one.
@@ -47,6 +51,7 @@ Examples:
   lilt activity end build
   lilt timer 25m Focus
   lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
+  lilt run -- make test
 """
 
 func fail(_ message: String, status: Int32 = 2) -> Never {
@@ -76,12 +81,12 @@ func post(_ delivery: LiltCommand.Delivery, heard: @escaping (CommandReply.Outco
 
 /// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
 /// in time: a Lilt may be busy, or from before it answered.
-func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+func send(_ delivery: LiltCommand.Delivery, to listeners: Int, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
     var answers: [CommandReply.Outcome] = []
     let observer = post(delivery) { answers.append($0) }
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
 
-    let deadline = Date().addingTimeInterval(CommandReply.timeout)
+    let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if let outcome = CommandReply.settled(answers, listeners: listeners) { return outcome }
         RunLoop.current.run(mode: .default, before: deadline)
@@ -151,6 +156,18 @@ func wait(for question: LiltCommand.Question) -> QuestionWait.End {
     }
 }
 
+/// Turns this process into the command, which so has its process id, its terminal, its files and
+/// its signals, and hands its exit status to whoever waits for it. `count` arguments, from the
+/// last one back, are the command, and they are passed on byte for byte.
+func become(theLast count: Int) -> Never {
+    let command = CommandLine.unsafeArgv + (Int(CommandLine.argc) - count)
+    execvp(command[0]!, command)
+    let problem = errno
+    // As shells do.
+    fail("\(String(cString: command[0]!)): \(problem == ENOENT ? "command not found" : String(cString: strerror(problem)))",
+         status: problem == ENOENT ? 127 : 126)
+}
+
 // Global and command options in one pass (`CommandLineOptions`), so an option's value is
 // never mistaken for `--pid`.
 let parsed: CommandLineOptions
@@ -190,6 +207,10 @@ let process = ProcessInfo.processInfo.processIdentifier
 do {
     let report: LiltCommand.Report
     switch args[0] {
+    case "run":
+        if let warning = try LiltCommand.announceRun(parsed, process: process, target: target, lookup: lookup, now: Date(),
+                                                     send: { send($0, to: $1, timeout: CommandRun.replyTimeout) }) { warn(warning) }
+        become(theLast: parsed.command?.count ?? 0)
     case "ask":
         report = try LiltCommand.ask(parsed, process: process, target: target, lookup: lookup, now: Date(), wait: wait(for:))
     default:

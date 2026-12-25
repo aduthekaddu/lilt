@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import LiltCore
 
-/// `lilt ask` as a real child process. A stand-in process has the name the command
+/// `lilt ask` and `lilt run` as real child processes. A stand-in process has the name the command
 /// looks for, and this process answers what is addressed to it, so a real Lilt on this Mac ignores
 /// every request.
-@Suite("lilt ask as a process", .serialized, .timeLimit(.minutes(2)))
+@Suite("lilt ask and lilt run as processes", .serialized, .timeLimit(.minutes(2)))
 struct AskAndRunBoundaryTests {
     private struct Heard {
         var name: String
@@ -98,6 +98,81 @@ struct AskAndRunBoundaryTests {
             #expect(output.status == 3)
             #expect(output.standardOutput.isEmpty)
             #expect(output.errorText == "lilt: Lilt quit before the question was answered\n")
+        }
+    }
+
+    // MARK: run
+
+    private static let absent = "2147483646"
+    private static let warning = "lilt: warning: Lilt is not running, so it does not show this command\n"
+
+    @Test(arguments: [Int32(0), 3, 255])
+    func itEndsWithTheCommandsStatus(status: Int32) throws {
+        let output = try CommandBoundaryTests.run(["run", "--", "/bin/sh", "-c", "exit \(status)"], pid: Self.absent)
+        #expect(output.status == status)
+        #expect(output.standardOutput.isEmpty)
+        // One warning, and the command ran all the same.
+        #expect(output.errorText == Self.warning)
+    }
+
+    @Test func aCommandThatCannotStartHasTheStatusesOfAShell() throws {
+        let missing = try CommandBoundaryTests.run(["run", "--", "no-such-command-anywhere"], pid: Self.absent)
+        #expect(missing.status == 127)
+        #expect(missing.errorText == Self.warning + "lilt: no-such-command-anywhere: command not found\n")
+        for path in ["/", "/etc/hosts"] {
+            #expect(try CommandBoundaryTests.run(["run", "--", path], pid: Self.absent).status == 126)
+        }
+    }
+
+    /// Through a shell, which is who sees 128 + n, and with a pipe on every stream.
+    @Test func theStreamsTheArgumentsAndASignalPassThrough() throws {
+        func shell(_ script: String) throws -> BoundedProcess.Output {
+            try BoundedProcess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", script, "sh", CommandBoundaryTests.commandURL.path],
+                                   environment: ["LILT_PID": Self.absent, "PATH": "/usr/bin:/bin"], timeout: 10)
+        }
+        let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
+        #expect(try shell(#""$1" run -- /bin/sh -c 'kill -TERM $$' 2>/dev/null; echo $?"#).standardOutput == Data("143\n".utf8))
+        #expect(try text(shell(#"printf 'one\ntwo' | "$1" run -- cat 2>/dev/null"#).standardOutput) == "one\ntwo")
+        #expect(try text(shell(#""$1" run -- sh -c 'echo out; echo err >&2' 2>&1 >/dev/null"#).standardOutput) == Self.warning + "err\n")
+        // No shell reads them again, and bytes that are not text stay as they are.
+        let output = try shell(#""$1" run -- printf '[%s]' 'a  b' '$HOME;' '*' --title -- '' "$(printf '\377')" 2>/dev/null"#)
+        #expect(output.standardOutput == Data("[a  b][$HOME;][*][--title][--][][".utf8) + Data([0xff]) + Data("]".utf8))
+        // It leaves no files of its own open in the command.
+        let files = #"-c 'echo /dev/fd/*'"#
+        #expect(try shell("\"$1\" run -- /bin/sh \(files) 2>/dev/null").standardOutput == shell("/bin/sh \(files) 2>/dev/null").standardOutput)
+    }
+
+    /// What Lilt is told to watch is the command itself, so a signal to `lilt run` is one to it.
+    @Test func liltIsToldTheProcessOfTheCommand() throws {
+        var requests: [ExternalActivityRequest] = []
+        var output: BoundedProcess.Output?
+        try Self.withLilt({ heard in
+            if let request = try? ExternalActivityRequest.decode(heard.payload) { requests.append(request) }
+            heard.answer(.accepted())
+        }) { lilt in
+            output = try CommandBoundaryTests.run(["run", "--title", "Tests", "--", "/bin/sh", "-c", "echo $$"], pid: String(lilt.processIdentifier))
+            // Talking to Lilt first leaves no open file and no blocked signal behind.
+            let inherited = ["-c", "echo /dev/fd/*; ps -o sigmask= -p $$"]
+            #expect(try CommandBoundaryTests.run(["run", "--", "/bin/sh"] + inherited, pid: String(lilt.processIdentifier)).standardOutput
+                == BoundedProcess.run(URL(fileURLWithPath: "/bin/sh"), inherited, timeout: 10).standardOutput)
+            requests.removeLast()
+        }
+        #expect(requests.count == 1)
+        #expect(requests.first?.action == .run)
+        #expect(requests.first?.title == "Tests")
+        #expect(output?.status == 0)
+        #expect(output?.standardError.isEmpty == true)
+        #expect(requests.first?.process.map { "\($0)\n" } == String(decoding: output?.standardOutput ?? Data(), as: UTF8.self))
+    }
+
+    /// A Lilt that hangs costs the command a quarter of a second, once.
+    @Test func aLiltThatDoesNotAnswerHardlyDelaysTheCommand() throws {
+        try Self.withLilt({ _ in }) { lilt in
+            let start = ContinuousClock.now
+            let output = try CommandBoundaryTests.run(["run", "--", "/bin/sh", "-c", "exit 4"], pid: String(lilt.processIdentifier))
+            #expect(output.status == 4)
+            #expect(output.standardError.isEmpty)
+            #expect(ContinuousClock.now - start < .seconds(2))
         }
     }
 }

@@ -6,6 +6,8 @@ import Foundation
 public struct ExternalActivityRequest: Codable, Equatable, Sendable {
     public enum Action: String, Codable, Sendable {
         case upsert, end
+        /// Shows a command (`lilt run`) for as long as `process` runs, and then how it ended.
+        case run
     }
 
     public var action: Action
@@ -25,10 +27,13 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
     public var alert: Bool?
     /// The sender expects an `upsert` to find the activity, and is warned when it starts one.
     public var isUpdate: Bool?
+    /// The process id of the command, for `run`.
+    public var process: Int32?
 
     public init(action: Action, id: String, client: String? = nil, title: String? = nil, subtitle: String? = nil,
                 symbol: String? = nil, progress: Double? = nil, countdown: Double? = nil, accent: String? = nil,
-                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil, isUpdate: Bool? = nil) {
+                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil, isUpdate: Bool? = nil,
+                process: Int32? = nil) {
         self.action = action
         self.id = id
         self.client = client
@@ -42,6 +47,7 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         self.expiresIn = expiresIn
         self.alert = alert
         self.isUpdate = isUpdate
+        self.process = process
     }
 
     /// What an activity shows when it names no SF Symbol, or one macOS does not have.
@@ -109,7 +115,7 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         return try JSONDecoder().decode(type, from: Data(text.utf8))
     }
 
-    /// Builds the activity for an `upsert`, enforcing every limit.
+    /// Builds the activity for an `upsert` or a `run`, enforcing every limit.
     public func activity(now: Date) throws -> Activity {
         let id = try activityID()
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {

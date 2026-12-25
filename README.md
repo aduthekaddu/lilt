@@ -18,7 +18,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **A shelf for files.** Drag files towards the notch and the island opens as a drop zone before they get there; drop them anywhere in it. Drag them back out to use them: Finder copies a file under its own name. Dropped files stay on the shelf until you remove them or clear it, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. A file you rename or move keeps its place, under its new name. One that cannot be found, because it was deleted, is in the Trash or its drive is gone, stays too, dimmed and marked "Not found", until it is back or you remove it.
 - **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail or Compress.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
-- **Questions from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script.
+- **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
 - **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, the shake tray and its sensitivity, opening the shelf as a drag approaches, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
 
@@ -67,6 +67,7 @@ lilt timer list              # id, time left, state and label; --json for script
 lilt timer cancel timer.1
 lilt open | close | toggle | settings
 lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
+lilt run -- make test
 lilt version
 ```
 
@@ -74,7 +75,7 @@ When Lilt shows no activity with that id (a typo, one that expired, or one you c
 
 It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, and a symbol macOS does not have is replaced with a default and a warning. Progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
-Lilt answers each request, so the exit status can be trusted. `lilt ask` has statuses of its own, below; for the others:
+Lilt answers each request, so the exit status can be trusted. `lilt ask` and `lilt run` have statuses of their own, below; for the others:
 
 | Status | Meaning |
 | --- | --- |
@@ -108,6 +109,17 @@ So `lilt ask … && ./deploy` runs the second command only after the first butto
 The question stays below the notch until it is answered. Swipe up to put it away: it stays in the wings, and its page has the same buttons. The x on that page closes it without an answer. In an island opened with a click or the keyboard shortcut, Tab and the arrow keys move between the buttons and Return or Space presses one. If the asking command is stopped, the question goes too. Up to 8 questions can wait at once; the next one shows when the one before it is answered or put away.
 
 This is a convenience, not a security check. Any program that runs as the same user can show such a question or send an answer, so do not guard anything with it that such a program must not do.
+
+#### `lilt run`: a command and its result
+
+`lilt run -- <command> [arguments]` shows a command while it runs, and then whether it worked and how long it took.
+
+```sh
+lilt run -- make test
+lilt run --title "Nightly backup" --symbol externaldrive -- ./backup.sh /Volumes/Backup
+```
+
+The title is the command's name unless `--title` gives another. The command runs as if `lilt run --` were not there: same input and output, same terminal, same signals (Ctrl-C once stops it), and its own exit status, which a shell reports as 128 plus the number when a signal ended it. If it cannot be started, the status is 127 (not found) or 126 (anything else), and 2 if the `lilt` command itself is wrong. No shell reads the arguments, so for a pipe or `&&` write `lilt run -- sh -c 'make && make install'`. If Lilt is not running, the command runs all the same, with one warning on stderr.
 
 #### `lilt state`
 

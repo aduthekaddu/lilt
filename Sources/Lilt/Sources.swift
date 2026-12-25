@@ -154,6 +154,8 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     /// When each activity was last updated, in system uptime.
     private var lastAccepted: [ActivityID: TimeInterval] = [:]
     private var live: Set<ActivityID> = []
+    /// The commands of `lilt run` that are still going, and when each was announced.
+    private var commands: [ActivityID: (watch: ProcessWatch, since: ContinuousClock.Instant)] = [:]
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
     static let maximumLive = 16
 
@@ -189,6 +191,7 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             let request = try ExternalActivityRequest.decode(payload)
             let id = try request.activityID()
             live = live.filter { host?.activity($0) != nil }
+            commands = commands.filter { host?.activity($0.key) != nil }
             lastAccepted = lastAccepted.filter { uptime - $0.value < 1 }
             let isShown = host?.activity(id) != nil
             var warning: String?
@@ -200,7 +203,8 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             case .end:
                 host?.end(id)
                 live.remove(id)
-            case .upsert:
+                commands[id] = nil
+            case .upsert, .run:
                 if let last = lastAccepted[id], uptime - last < ExternalActivityRequest.minimumUpdateInterval {
                     return .refused(reason: "activity '\(request.id)' was updated less than \(ExternalActivityRequest.minimumUpdateInterval) s ago")
                 }
@@ -211,14 +215,29 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                 if let missing = activity.replaceMissingSymbol(with: ExternalActivityRequest.defaultSymbol) {
                     warning = (warning.map { $0 + ". " } ?? "") + missing
                 }
+                commands[id] = nil
+                if request.action == .run {
+                    guard let watch = ProcessWatch(request.process ?? 0, onEnd: { [weak self] end in
+                        MainActor.assumeIsolated { self?.commandEnded(id, end) }
+                    }) else { return .refused(reason: "the command is not running") }
+                    commands[id] = (watch, .now)
+                }
                 lastAccepted[id] = uptime
                 live.insert(id)
-                host?.upsert(activity, alert: request.alert ?? !isShown)
+                // A command that starts is no news to whoever started it. Its result is.
+                host?.upsert(activity, alert: request.action == .run ? false : request.alert ?? !isShown)
             }
             return .accepted(warning: warning)
         } catch {
             return .refused(reason: String(describing: error))
         }
+    }
+
+    /// Shows how the command of `lilt run` ended, unless the user has closed its activity.
+    private func commandEnded(_ id: ActivityID, _ end: ProcessEnd) {
+        guard let command = commands.removeValue(forKey: id), let running = host?.activity(id) else { return }
+        let duration = (ContinuousClock.now - command.since) / .seconds(1)
+        host?.upsert(CommandRun.result(of: running, end: end, after: duration, now: Date()), alert: true)
     }
 }
 
