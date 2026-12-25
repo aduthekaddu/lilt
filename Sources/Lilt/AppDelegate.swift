@@ -152,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
         // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
         tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
-        hudReplacement.setWanted(wantsHUDReplacement)
+        hudReplacement.setWanted(wantsHUDReplacement, mayAsk: false)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
     }
@@ -287,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
         controller.updateOpenSize(preferences.openSize)
         hotKey.set(preferences.shortcut)
-        if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement) }
+        if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
     }
 
     /// The tap runs only if it could take some key: with both HUD switches off there is nothing
@@ -334,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screensChanged() {
-        brightness.refreshAvailability()
+        brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return
