@@ -4,9 +4,10 @@ import Testing
 @testable import Lilt
 import LiltCore
 
-/// The settings window, never ordered front.
+/// The settings window, never ordered front. One test at a time: as in the app, only one live
+/// window can hold the name its place is saved under.
 @MainActor
-@Suite("Settings window")
+@Suite("Settings window", .serialized)
 struct SettingsWindowTests {
     @Test func everyPageHasItsTitleAndTheSameSize() async throws {
         let rig = SettingsRig()

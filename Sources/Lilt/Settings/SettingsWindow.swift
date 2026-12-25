@@ -50,8 +50,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
-        let window = SettingsWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                    backing: .buffered, defer: false)
+        window.contentViewController = hosting
         window.setContentSize(NSSize(width: SettingsView.width, height: Self.initialHeight))
         // An empty toolbar gives the title bar its unified height.
         let toolbar = NSToolbar()
