@@ -130,6 +130,68 @@ struct HoverAndClickTests {
         #expect(h.model.isExpanded)
     }
 
+    /// The pointer arrives, hover opens the island, and the click that was already on its way lands.
+    @Test func aClickJustAfterAHoverOpenKeepsItOpen() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.1
+        h.send(.clicked)
+        #expect(h.model.expansion == .expanded(page: .home, origin: .click))
+        // The second click of a double click means the same thing.
+        h.now += 0.2
+        h.send(.clicked)
+        #expect(h.model.isExpanded)
+        // Later, a click on empty space closes it, and resting there does not reopen it.
+        h.now += 0.5
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+        h.send(.pointerRested)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aClickWellAfterAHoverOpenCloses() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.71
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+    }
+
+    @Test func aClickAfterTheClockWentBackwardsCloses() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now -= 3_600
+        h.send(.clicked)
+        #expect(!h.model.isExpanded)
+    }
+
+    /// Only a hover open is confirmed by a click. After any other way in, a click closes at once.
+    @Test func aClickClosesAnIslandThatHoverDidNotOpen() {
+        for open in [IslandEvent.clicked, .command(.expand), .shortcut, .swipe(.down), .accessibilityPress] {
+            var h = Harness()
+            // An earlier hover open that has closed again leaves nothing behind.
+            h.send(.pointerEntered)
+            h.send(.pointerRested)
+            h.send(.escape)
+            h.send(open)
+            h.now += 0.1
+            h.send(.clicked)
+            #expect(!h.model.isExpanded, "\(open)")
+        }
+    }
+
+    @Test func aClickOutsideClosesJustAfterAHoverOpen() {
+        var h = Harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.now += 0.1
+        h.send(.clickedOutside)
+        #expect(!h.model.isExpanded)
+    }
+
     @Test func outsideClickAndEscapeCollapse() {
         var h = Harness()
         h.send(.command(.expand))
@@ -433,6 +495,13 @@ struct EventStormTests {
             if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
+            // However it got here, opening shows a page that exists, and a peek opens on its own page.
+            if !model.isExpanded, !model.isSuppressed {
+                var opened = model
+                _ = opened.reduce(.command(.expand), now: now)
+                #expect(opened.expansion.page.map(opened.pages.contains) == true)
+                if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
+            }
             if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
