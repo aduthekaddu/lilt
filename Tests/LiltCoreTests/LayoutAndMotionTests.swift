@@ -79,6 +79,18 @@ struct MotionTests {
         }
     }
 
+    /// Gentle's close is damped past critical. A clock read long after a change still finds it arrived.
+    @Test func aSpringStaysArrivedHoweverLate() {
+        for preset in MotionPreset.all {
+            for token in MotionToken.allCases {
+                let spring = MotionSystem(preset: preset).spring(token)
+                for late in [10.0, 180, 600, 86_400] {
+                    #expect(abs(spring.value(at: late) - 1) < 1e-9, "\(preset.name) \(token) after \(late) s")
+                }
+            }
+        }
+    }
+
     @Test func analyticOvershootMatchesTheCurve() {
         let spring = SpringSpec(response: 0.4, dampingRatio: 0.74)
         let peak = stride(from: 0.0, to: 1.5, by: 0.0005).map { spring.value(at: $0) }.max()! - 1
