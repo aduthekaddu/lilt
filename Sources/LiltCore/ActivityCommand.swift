@@ -32,8 +32,11 @@ public enum ActivityCommand {
             request.priority = options["priority"]
             request.expiresIn = options["expires"].map { CommandDuration.parse($0) ?? .nan }
             request.alert = options["quiet"] == nil ? (action == "start") : false
-            if action == "update", request.title == nil {
-                throw Failure("update needs --title as well (activities are replaced whole)")
+            if action == "update" {
+                guard request.title != nil else {
+                    throw Failure("update needs --title as well (activities are replaced whole)")
+                }
+                request.isUpdate = true
             }
         }
         let payload: String

@@ -23,10 +23,12 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
     public var expiresIn: Double?
     /// Briefly open the island to show this update.
     public var alert: Bool?
+    /// The sender expects an `upsert` to find the activity, and is warned when it starts one.
+    public var isUpdate: Bool?
 
     public init(action: Action, id: String, client: String? = nil, title: String? = nil, subtitle: String? = nil,
                 symbol: String? = nil, progress: Double? = nil, countdown: Double? = nil, accent: String? = nil,
-                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil) {
+                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil, isUpdate: Bool? = nil) {
         self.action = action
         self.id = id
         self.client = client
@@ -39,7 +41,11 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         self.priority = priority
         self.expiresIn = expiresIn
         self.alert = alert
+        self.isUpdate = isUpdate
     }
+
+    /// What an activity shows when it names no SF Symbol, or one macOS does not have.
+    public static let defaultSymbol = "sparkles"
 
     public static let notificationName = "dev.lilt.activity"
     public static let payloadKey = "payload"
@@ -68,10 +74,13 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
 
     /// The most UTF-8 bytes a serialized request may have. A request is checked against it
     /// where it is written (`encoded()`) and where it is read (`decode(_:)`), so the sender
-    /// refuses every payload the receiver would drop for its size. That is the only drop it
-    /// can predict: the receiver may still drop a valid request for its rate limits, its
+    /// refuses every payload the receiver would refuse for its size. That is the only refusal it
+    /// can predict: the receiver may still refuse a valid request for its rate limits, its
     /// per-activity throttling or its capacity of 16 activities.
     public static let maximumPayloadBytes = 4096
+
+    /// Lilt takes one update of an activity in this many seconds. More would only burn energy.
+    public static let minimumUpdateInterval: TimeInterval = 0.05
 
     private static func check(payload text: String) throws {
         guard text.utf8.count <= maximumPayloadBytes else {
@@ -103,7 +112,7 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         let subtitle = self.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let subtitle, subtitle.count > 120 { throw ValidationError.invalid(field: "subtitle", reason: "longer than 120 characters") }
 
-        let symbol = self.symbol ?? "sparkles"
+        let symbol = self.symbol ?? Self.defaultSymbol
         guard !symbol.isEmpty, symbol.count <= 64, symbol.unicodeScalars.allSatisfy(Self.symbolCharacters.contains) else {
             throw ValidationError.invalid(field: "symbol", reason: "not an SF Symbol name")
         }

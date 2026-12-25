@@ -63,18 +63,27 @@ lilt activity start build --title "Building" --symbol hammer.fill --progress 0.3
 lilt activity update build --title "Building" --symbol hammer.fill --progress 0.8 --subtitle "Linking"
 lilt activity end build
 lilt timer 25m Focus
+lilt timer list              # id, time left, state and label; --json for scripts
+lilt timer cancel timer.1
 lilt open | close | toggle | settings
+lilt version
 ```
 
-`lilt activity end` fails after Lilt quits. In a cleanup trap, keep the script's own status:
+When Lilt shows no activity with that id (a typo, one that expired, or one you closed on the island), `lilt activity update` starts it and `lilt activity end` has nothing to do. Both say so on stderr and exit 0.
 
-```sh
-trap 'lilt activity end build 2>/dev/null || true' EXIT
-```
+It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, and a symbol macOS does not have is replaced with a default and a warning. Progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
-It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
+Lilt answers each request, so the exit status can be trusted:
 
-The command finds Lilt by its executable name, `Lilt`. It exits 0 when the request was sent, either to a Lilt that was found running or because the lookup could not tell. Exit 0 does not confirm that Lilt showed the request. `lilt state` still waits for an answer and fails if none comes. Lilt shows up to 16 activities from scripts at once and ignores further ones until one ends.
+| Status | Meaning |
+| --- | --- |
+| 0 | Lilt took the request. The island may still be hidden, for example behind a full-screen app. |
+| 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
+| 2 | The command is wrong. Nothing was sent. |
+
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+
+`lilt state` prints what the island shows as JSON. It is for developing Lilt and works only with Lilt's diagnostics turned on: run `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`, then quit and reopen Lilt.
 
 ## Measured against Alcove and Droppy
 
