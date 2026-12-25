@@ -1,0 +1,89 @@
+import LiltCore
+import SwiftUI
+
+struct MediaSettings: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Visualizer", selection: $preferences.visualizer) {
+                    Text("Automatic").tag("auto")
+                    Text("Smooth").tag("smooth")
+                    Text("Efficient").tag("ticked")
+                    Text("Still").tag("still")
+                }
+            } footer: {
+                Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ActivitySettings: View {
+    @Bindable var preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
+
+    var body: some View {
+        Form {
+            Section("Moments") {
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                Toggle("Battery and charging changes", isOn: $preferences.batteryMoments)
+                Toggle("Drives you connect, with an Eject button", isOn: $preferences.drives)
+                Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
+                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+            }
+            Section {
+                Toggle("Volume", isOn: $preferences.volumeHUD)
+                Toggle("Brightness", isOn: $preferences.brightnessHUD)
+                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
+                if preferences.replaceSystemHUD {
+                    HUDReplacementStatus(replacement: hudReplacement)
+                }
+            } header: {
+                Text("HUDs")
+            } footer: {
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn a HUD off here, macOS keeps its keys.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
+                Toggle("Upcoming events", isOn: $preferences.upcomingEvents)
+                if let note = preferences.calendarNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("Calendar")
+            } footer: {
+                Text("Shows an event ten minutes before it starts, with a Join button for video calls. Lilt asks for access to your calendars when you turn this on. Nothing leaves your Mac.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Where the replacement stands. Lilt never grants the permission itself; it only opens the pane.
+private struct HUDReplacementStatus: View {
+    let replacement: SystemHUDReplacement
+
+    var body: some View {
+        switch replacement.status {
+        case .needsAccessibility:
+            LabeledContent {
+                Button("Open Accessibility Settings") { replacement.openAccessibilitySettings() }
+            } label: {
+                Label("Needs Accessibility", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        case .unavailable:
+            Text("Lilt could not answer the keys, so you see both HUDs.")
+                .foregroundStyle(.secondary)
+        case .active:
+            Label("On", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        case .off:
+            EmptyView()
+        }
+    }
+}

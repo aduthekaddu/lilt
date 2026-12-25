@@ -38,7 +38,7 @@ readback before
 run settings-lively lively
 sleep 0.5
 readback after-lively
-screencapture -x -o -l "$("$probe" windows --owner Lilt | grep 'Lilt Settings' | sed 's/.* id=\([0-9]*\) .*/\1/')" "$out/settings-lively.png"
+screencapture -x -o -l "$("$probe" windows --owner Lilt | grep 'layer=0 ' | sed 's/.* id=\([0-9]*\) .*/\1/')" "$out/settings-lively.png"
 run settings-balanced balanced
 sleep 0.5
 readback after-balanced

@@ -35,7 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
-    private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement)
+    private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
+                                                              hotKey: hotKey)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -100,13 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, !self.controller.model.isSuppressed else { return }
             self.controller.send(.shortcut)
         }
-        updateHotKey()
-    }
-
-    private func updateHotKey() {
         hotKey.set(preferences.shortcut)
-        let unavailable = preferences.shortcut != .none && !hotKey.isRegistered
-        if preferences.shortcutUnavailable != unavailable { preferences.shortcutUnavailable = unavailable }
     }
 
     /// Drags of files from other apps: a shake summons the tray, and coming near the notch
@@ -157,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
         // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
         tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
-        hudReplacement.setWanted(wantsHUDReplacement)
+        hudReplacement.setWanted(wantsHUDReplacement, mayAsk: false)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
     }
@@ -291,8 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !preferences.shakeForTray { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
         controller.updateOpenSize(preferences.openSize)
-        updateHotKey()
-        if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement) }
+        hotKey.set(preferences.shortcut)
+        if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
     }
 
     /// The tap runs only if it could take some key: with both HUD switches off there is nothing
@@ -339,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screensChanged() {
-        brightness.refreshAvailability()
+        brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return

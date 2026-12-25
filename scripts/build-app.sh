@@ -28,6 +28,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 cp "$bin/Lilt" "$app/Contents/MacOS/Lilt"
 cp "$bin/LiltCLI" "$app/Contents/Helpers/lilt"
 
+# SwiftPM with the Command Line Tools marks the app as built with the macOS 14 SDK, so newer
+# systems draw its windows in the old style. Mark it with the SDK it was built with.
+vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+    -output "$app/Contents/MacOS/Lilt" "$app/Contents/MacOS/Lilt"
+
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
