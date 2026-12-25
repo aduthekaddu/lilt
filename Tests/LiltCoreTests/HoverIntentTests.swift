@@ -4,8 +4,8 @@ import Testing
 
 private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-private func activity(_ id: String, startedAt: Date = t0) -> Activity {
-    Activity(id: ActivityID(id), source: "test", priority: .active,
+private func activity(_ id: String, _ priority: ActivityPriority = .active, startedAt: Date = t0) -> Activity {
+    Activity(id: ActivityID(id), source: "test", priority: priority,
              content: .generic(GenericContent(title: id, symbol: "star")), startedAt: startedAt)
 }
 
@@ -89,6 +89,30 @@ private struct HoverRig {
 
 @Suite("Hover intent")
 struct HoverIntentTests {
+    @Test func aWithdrawnRestLeavesRoomForAnotherInTheSameSlowMovement() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        var rests: [TimeInterval] = []
+        for i in 1...120 where intent.move(x: Double(i) * 40 / 120, y: 0, at: Double(i) / 120) {
+            rests.append(Double(i) / 120)
+            if rests.count == 1 { intent.withdrawRest() }
+        }
+        #expect(rests.count == 2)
+    }
+
+    /// A pointer that stopped where its rest was withdrawn does not rest again until it moves.
+    @Test func aWithdrawnRestDoesNotRepeatWithoutMovement() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 1, y: 0, at: 0.1)
+        let rested = intent.check(at: 0.5)
+        #expect(rested)
+        intent.withdrawRest()
+        #expect(intent.deadline == nil)
+        let restedAgain = intent.check(at: 5)
+        #expect(!restedAgain)
+    }
+
     @Test func slowMovementThenStillnessRests() {
         var intent = HoverIntent(restDuration: 0.35)
         var rested = false
@@ -229,6 +253,21 @@ struct DeliberateHoverTests {
         #expect(p.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
+    /// Arriving and clicking is one gesture. It opens the island and leaves it open whether the
+    /// click lands before, just after or well after the hover delay (0.35 s) has passed.
+    @Test(arguments: [0.2, 0.34, 0.36, 0.5, 0.9])
+    func arrivingAndClickingOpensTheIsland(pressedAfter: TimeInterval) {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.05)
+        p.wait(pressedAfter - 0.05)
+        p.send(.clicked)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .click))
+        // A hover delay that was still running when the click landed changes nothing.
+        p.wait(2)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .click))
+    }
+
     @Test func thePointerMovesFastAndTheIslandStaysClosed() {
         var p = HoverRig()
         p.enter()
@@ -275,23 +314,80 @@ struct DeliberateHoverTests {
         #expect(p.model.isExpanded)
     }
 
-    @Test func hoveringAPeekHoldsItAndLeavingRestartsItsTimer() {
+    @Test func movingThroughAPeekHoldsItAndLeavingRestartsItsTimer() {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
         #expect(p.pending[.peek] != nil)
         p.enter()
         #expect(p.pending[.peek] == nil)
-        p.move(speed: 40, for: 0.1)
-        p.wait(10)
+        p.move(speed: 400, for: 0.6)
         // Held, not opened.
         #expect(p.model.presentation.kind == .peek)
         #expect(!p.model.isExpanded)
-        p.time += 0.5
         p.exit()
         #expect(p.pending[.peek]?.delay == p.model.behavior.peekDuration)
         #expect(p.model.presentation.kind == .peek)
         p.fire(.peek)
         #expect(p.model.presentation.kind == .compact)
+    }
+
+    @Test func restingOnAPeekOpensThePageItCameFrom() {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        // Home was the last page and "b" ranks first; the peek is about "a".
+        p.send(.command(.expand))
+        p.send(.selectPage(.home))
+        p.send(.command(.collapse))
+        p.send(.upsert(activity("a"), alert: true))
+        p.enter()
+        p.move(speed: 400, for: 0.1)
+        p.move(speed: 40, for: 0.1)
+        #expect(p.model.presentation.kind == .peek)
+        p.wait(0.3)
+        #expect(p.model.expansion == .expanded(page: .activity("a"), origin: .hover))
+        #expect(p.model.peek == nil)
+        #expect(p.pending[.peek] == nil)
+    }
+
+    /// The pointer was on its way to rest when the peek appeared: it still came to rest there.
+    @Test func aPeekThatArrivesDuringTheHoverDelayOpensOnItsPage() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.send(.upsert(activity("music"), alert: true))
+        p.replaceArea(pointerInside: true)
+        #expect(p.model.presentation.kind == .peek)
+        p.wait(0.3)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
+    }
+
+    @Test func aHUDOverAPeekIsHeldAndNotOpened() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(3)
+        #expect(p.model.presentation.kind == .hud)
+        #expect(!p.model.isExpanded)
+    }
+
+    /// Closing the island under the pointer holds for a peek too, until the pointer comes back.
+    @Test func aPeekUnderAPointerThatJustClosedTheIslandStaysClosed() {
+        var p = HoverRig()
+        p.enter()
+        p.send(.clicked)
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        p.move(speed: 40, for: 0.1)
+        p.wait(3)
+        #expect(p.model.presentation.kind == .peek)
+        p.exit()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.wait(0.4)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
     }
 
     @Test func aClickStillOpensAHeldPeek() {
@@ -321,14 +417,15 @@ struct DeliberateHoverTests {
         #expect(p.model.presentation == .dormant)
     }
 
-    @Test func aRestRejectedForAPeekCanOpenAfterAPause() {
+    @Test func aRestRejectedForAHUDCanOpenAfterAPause() {
         var p = HoverRig()
-        p.send(.upsert(activity("music"), alert: true))
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.hud(HUDState(kind: .volume, level: 0.4)))
         p.enter()
         p.move(speed: 40, for: 0.1)
         p.wait(0.5)
-        // The rest fired, but a peek was showing, so it only held the peek.
-        #expect(p.model.presentation.kind == .peek)
+        // The rest fired, but a HUD was showing, so it only held the HUD.
+        #expect(p.model.presentation.kind == .hud)
         p.send(.swipe(.up))
         #expect(p.model.presentation.kind == .compact)
         p.wait(2)
@@ -438,13 +535,204 @@ struct PageMemoryTests {
     }
 }
 
+/// What is live beats page memory: an activity that started or alerted while the island was
+/// closed is what the next open shows.
+@Suite("Opening on what is new")
+struct OpeningPageTests {
+    /// "a" and "b" are live, "b" ranks first, and the user left the island on Home.
+    private func closedOnHome() -> HoverRig {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        return p
+    }
+
+    private func shelf(_ names: [String]) -> Activity {
+        Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                 content: .shelf(ShelfContent(items: names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) })),
+                 startedAt: t0)
+    }
+
+    /// The report: hover with nothing playing, start a player, let the peek end, hover again.
+    @Test func musicThatStartedSinceBeatsTheRememberedHome() {
+        var p = HoverRig()
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        p.fire(.peek)
+        p.time += 10
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func anAlertFromALiveActivityIsNew() {
+        // A new track, or a timer that finished, updates an activity that was already there.
+        var p = closedOnHome()
+        p.send(.upsert(activity("a"), alert: true))
+        p.fire(.peek)
+        p.send(.command(.expand))
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func aStartWithoutAPeekIsNew() {
+        // Track peeks can be off, and a script can ask for none.
+        var p = closedOnHome()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func aQuietUpdateIsNotNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func theUsualRankingPicksAmongSeveralNewOnes() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer", startedAt: t0.addingTimeInterval(2)), alert: true))
+        p.send(.upsert(activity("drive", startedAt: t0.addingTimeInterval(3)), alert: true))
+        p.send(.upsert(activity("battery", .ambient, startedAt: t0.addingTimeInterval(4)), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("drive"))
+    }
+
+    @Test func openingClearsWhatWasNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer"), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("timer"))
+        p.send(.selectPage(.activity("a")))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func aStartWhileTheIslandIsOpenIsNotNew() {
+        var p = closedOnHome()
+        p.send(.clicked)
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func somethingNewThatHasEndedLeavesPageMemoryInCharge() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("battery"), alert: true))
+        p.send(.end("battery"))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func whatHappenedInFullscreenIsNewAfterwards() {
+        var p = closedOnHome()
+        p.send(.suppress(.fullscreen, true))
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.suppress(.fullscreen, false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("timer"))
+    }
+
+    @Test func theShelfComingBackIsNotNew() {
+        // At launch, or when a file check finds the shelf's volume again, the shelf starts quietly.
+        var p = closedOnHome()
+        p.send(.upsert(shelf(["a.pdf"]), alert: false))
+        p.send(.upsert(shelf(["a.pdf", "b.pdf"]), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func aBackgroundScriptThatAsksForAPeekIsNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("backup", .background), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("backup"))
+    }
+
+    /// Music stops while its page is open, so the island goes Home by itself. Music comes back
+    /// before the island closes. The next open is music, not the Home nobody chose.
+    @Test func aPageTheIslandFellBackToIsNotRemembered() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        p.send(.end("music"))
+        #expect(p.model.expansion.page == .home)
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func homeShownBecauseNothingWasLiveIsNotRemembered() {
+        var p = HoverRig()
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        #expect(p.model.expansion.page == .home)
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func aFallbackThatTheUserThenPicksIsRemembered() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        p.send(.end("music"))
+        p.send(.selectPage(.home))
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func aDragThatDropsNothingChangesNeitherMemoryNorWhatIsNew() {
+        // A drag near the notch opens the drop zone by itself and then shows the shelf as it closes.
+        func passingDrag(_ p: inout HoverRig) {
+            p.send(.dragEntered)
+            p.send(.dragExited)
+            p.fire(.collapse)
+        }
+        var remembered = closedOnHome()
+        remembered.send(.upsert(shelf(["a.pdf"]), alert: false))
+        passingDrag(&remembered)
+        remembered.send(.clicked)
+        #expect(remembered.model.expansion.page == .home)
+
+        var new = closedOnHome()
+        new.send(.upsert(shelf(["a.pdf"]), alert: false))
+        new.send(.upsert(activity("timer"), alert: true))
+        passingDrag(&new)
+        new.send(.clicked)
+        #expect(new.model.expansion.page == .activity("timer"))
+    }
+
+    @Test func theShelfIsRememberedAfterADrop() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.dragEntered)
+        p.send(.upsert(shelf(["a.pdf"]), alert: false))
+        p.send(.dropped)
+        p.fire(.collapse)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity(IslandModel.shelfID))
+    }
+}
+
 @Suite("Tracking area replacement")
 struct TrackingAreaTests {
     @Test func aHeldPeekThatShrinksAwayReleasesThePointer() {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
         p.enter()
-        p.move(speed: 40, for: 0.1)
         p.wait(1)
         #expect(p.model.presentation.kind == .peek)
         // The activity ends; the island shrinks to dormant, away from the still pointer, and
@@ -498,12 +786,12 @@ struct TrackingAreaTests {
         #expect(p.tracker.deadline == nil)
         // AppKit's own "entered" for the new area changes nothing.
         p.enter()
-        p.send(.swipe(.up))
         p.wait(5)
-        #expect(!p.model.isExpanded)
+        #expect(p.model.presentation.kind == .peek)
+        // Once the pointer moves and rests, the peek opens.
         p.move(speed: 40, for: 0.05)
         p.wait(0.4)
-        #expect(p.model.isExpanded)
+        #expect(p.model.expansion == .expanded(page: .activity("music"), origin: .hover))
     }
 
     @Test func movementQueuedBeforeAReconcileIsDropped() {

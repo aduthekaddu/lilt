@@ -46,6 +46,20 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track?.title == "Notch")
     }
 
+    /// A live stream reports an endless duration. It shows like any other track, with nothing to seek within.
+    @Test func aLiveStreamShowsWithoutADuration() {
+        let island = Island()
+        var stream = Track.springConstant
+        stream.duration = .infinity
+        island.play(stream, elapsed: 40)
+        island.openNowPlaying()
+        island.expectUpToDate()
+        #expect(island.page.shown.kind == .expanded)
+        #expect(island.page.shown.track?.title == "Spring Constant")
+        #expect(island.page.shown.track?.elapsed == 40)
+        #expect(island.page.shown.track?.duration == nil)
+    }
+
     /// A player that changes tracks without reporting nothing in between.
     @Test(arguments: everyMotion)
     func nextWithoutAGap(motion: MotionSystem) {
@@ -155,6 +169,28 @@ struct NowPlayingPageTests {
         island.send(.command(.collapse))
         island.skip(to: .interruptible, after: 2)
         island.expectShowsLastReport(in: peeks ? .peek : .compact)
+    }
+
+    /// The island was left on Home. A player that starts, or changes track, while it is closed is
+    /// what the next open shows, long after its peek has gone.
+    @Test func aTrackThatStartedSinceTheIslandClosedIsWhatOpens() {
+        let island = Island()
+        func openAndClose(on page: ExpandedPage) {
+            island.send(.command(.expand))
+            #expect(island.model.expansion.page == page)
+            island.send(.selectPage(.home))
+            island.send(.command(.collapse))
+        }
+        openAndClose(on: .home)
+        island.play(.springConstant, after: 1)
+        island.send(.swipe(.up))
+        openAndClose(on: .activity(NowPlayingSource.activityID))
+        island.play(.springConstant, playing: false, elapsed: 8, after: 8)
+        openAndClose(on: .home)
+        island.skip(to: .interruptible, after: 2)
+        island.send(.swipe(.up))
+        island.send(.command(.expand))
+        island.expectShowsLastReport(in: .expanded)
     }
 
     /// Pausing, playing and seeking change the controls and the clock, not the track.

@@ -48,7 +48,9 @@ struct GlassSettleTests {
         #expect(controller.pendingWork == settles)
         #expect(controller.state.revision > revision)
 
-        let deadline = Date().addingTimeInterval(1)
+        // Other suites can hold the main thread for a second or more, so the limit is generous.
+        // The loop ends as soon as the glass is gone.
+        let deadline = Date().addingTimeInterval(10)
         while Date() < deadline, controller.state.glassMounted || controller.pendingWork > 0 {
             try? await Task.sleep(for: .milliseconds(20))
         }
