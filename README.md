@@ -106,7 +106,7 @@ It takes one to three `--button` labels of up to 24 characters, and shows one bu
 
 So `lilt ask … && ./deploy` runs the second command only after the first button.
 
-The question stays below the notch until it is answered. Swipe up to put it away: it stays in the wings, and its page has the same buttons. The x on that page closes it without an answer. In an island opened with a click or the keyboard shortcut, Tab and the arrow keys move between the buttons and Return or Space presses one. If the asking command is stopped, the question goes too. Up to 8 questions can wait at once; the next one shows when the one before it is answered or put away.
+The question stays below the notch until it is answered. Swipe up to put it away: it stays in the wings, and its page has the same buttons. The x on that page closes it without an answer. In an island opened with a click or the keyboard shortcut, Tab and the arrow keys move between the buttons and Return or Space presses one. If the asking command is stopped, the question goes too. Up to 8 questions can wait at once; the next one shows when the one before it is answered or put away. While the island is hidden, for example behind a full-screen app, a question waits and shows afterwards.
 
 This is a convenience, not a security check. Any program that runs as the same user can show such a question or send an answer, so do not guard anything with it that such a program must not do.
 
