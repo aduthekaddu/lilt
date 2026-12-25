@@ -1,0 +1,49 @@
+name: macOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # The rendered-page and recovery tests share tight wall-clock deadlines.
+      - name: Run tests serially
+        run: swift test --no-parallel
+
+      - name: Archive preview with executable permissions
+        env:
+          LILT_VERSION: 0.0.${{ github.run_number }}
+          LILT_BUILD: ${{ github.run_attempt }}
+        run: |
+          make app
+          ditto -c -k --keepParent build/Lilt.app build/Lilt.zip
+
+      - name: Verify and launch the extracted preview
+        timeout-minutes: 2
+        run: |
+          dir=$(mktemp -d)
+          ditto -x -k build/Lilt.zip "$dir"
+          app="$dir/Lilt.app"
+          codesign --verify --deep --strict --verbose "$app"
+          test -x "$app/Contents/Helpers/lilt"
+          test -x "$app/Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge"
+          swift scripts/check-launch.swift "$app"
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: Lilt-macOS-arm64-preview-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/Lilt.zip
+          if-no-files-found: error
