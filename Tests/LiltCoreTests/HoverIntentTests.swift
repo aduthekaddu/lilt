@@ -1062,3 +1062,47 @@ struct RightClickMenuTests {
         }
     }
 }
+
+/// AppKit can report a move that goes nowhere (a drag of zero points, a rebuilt tracking area).
+@Suite("Hover intent and moves that go nowhere")
+struct HoverIntentStillMoveTests {
+    /// A pointer that rested once and has stayed put since, with a move to the same point every 0.1 s.
+    private func rested(stillUntil end: TimeInterval) -> HoverIntent {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 1, y: 0, at: 0.05)
+        let fired = intent.check(at: 0.15)
+        #expect(fired)
+        for tenth in stride(from: 2, through: Int(end * 10), by: 1) {
+            let again = intent.move(x: 1, y: 0, at: Double(tenth) / 10)
+            #expect(!again)
+        }
+        return intent
+    }
+
+    /// The pause counts from the last real movement, so moving on starts a new rest.
+    @Test func theyDoNotHideAPause() {
+        var intent = rested(stillUntil: 3)
+        _ = intent.move(x: 2, y: 0, at: 3.05)
+        #expect(intent.deadline == 3.05 + 0.1)
+    }
+
+    /// They still notice that a pointer which stopped has rested.
+    @Test func theyCompleteARest() {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        let moved = intent.move(x: 1, y: 0, at: 0.05)
+        let still = intent.move(x: 1, y: 0, at: 0.16)
+        #expect(!moved)
+        #expect(still)
+    }
+
+    /// A position that is not a number is no movement, and the next real one counts.
+    @Test func aPositionThatIsNotANumberIsSkipped() {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: .nan, y: 0, at: 0.02)
+        _ = intent.move(x: 1, y: 0, at: 0.05)
+        #expect(intent.deadline == 0.05 + 0.1)
+    }
+}

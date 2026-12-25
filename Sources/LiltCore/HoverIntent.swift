@@ -73,9 +73,10 @@ public struct HoverIntent: Equatable, Sendable {
             enter(x: x, y: y, at: time)
             return false
         }
-        last = sample
         let step = ((x - previous.x) * (x - previous.x) + (y - previous.y) * (y - previous.y)).squareRoot()
+        // A sample that goes nowhere is no movement, so a pause still counts from the last one that did.
         guard step > 0 else { return check(at: time) }
+        last = sample
 
         if time - previous.time > Self.idleGap {
             // A long gap would make any jump read as slow, and a pointer that already rested
