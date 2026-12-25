@@ -144,15 +144,20 @@ public struct ShelfContent: Equatable, Sendable {
 }
 
 public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
+    /// Where the file is, or was last seen while it is not available.
     public var path: String
     public var name: String
     public var isDirectory: Bool
+    /// False while the file cannot be found: it was deleted, is in the Trash, or its volume is
+    /// gone. It keeps its place on the shelf, cannot be dragged out, and may come back.
+    public var isAvailable: Bool
     public var id: String { path }
 
-    public init(path: String, name: String, isDirectory: Bool) {
+    public init(path: String, name: String, isDirectory: Bool, isAvailable: Bool = true) {
         self.path = path
         self.name = name
         self.isDirectory = isDirectory
+        self.isAvailable = isAvailable
     }
 }
 

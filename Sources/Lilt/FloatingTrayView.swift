@@ -144,7 +144,7 @@ private struct TrayFileTile: View {
         .frame(height: 72)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
         .task(id: item.path) { icon = await FileIconCache.shared.icon(for: item.path) }
-        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) ?? NSItemProvider() }
+        .onDrag { ShelfDrag.provider(for: item) }
         .help(item.path)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(item.name))

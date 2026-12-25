@@ -14,6 +14,8 @@ enum LiltStyle {
     static let warning = Color(red: 1.0, green: 0.29, blue: 0.26)
     static let lowPower = Color(red: 1.0, green: 0.8, blue: 0.0)
     static let defaultAccent = Color(red: 0.36, green: 0.62, blue: 1.0)
+    /// The tint of a cover without colour, as bright as the darkest tint a coloured one gives.
+    static let neutralTint = Color(red: 0.82, green: 0.82, blue: 0.82)
 
     static func accent(_ rgb: ActivityColor?) -> Color {
         guard let rgb else { return defaultAccent }
@@ -151,8 +153,13 @@ final class ArtworkProvider {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
     }
 
-    /// A vivid colour from the artwork for bars and progress: the average of the 8×8
-    /// thumbnail, lifted in saturation and brightness so it reads on black.
+    /// How far apart a pixel's strongest and weakest channels are when it counts as coloured.
+    /// Below this the hue is a cast or compression noise, and lifting it would invent a colour.
+    private static let leastChroma = 0.08
+
+    /// A vivid colour from the artwork for bars and progress: the most vivid pixel of the 8×8
+    /// thumbnail, lifted in saturation and brightness so it reads on black. Neutral when no
+    /// pixel has a colour of its own, as in a black-and-white cover.
     static func tint(of image: NSImage) -> Color {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return LiltStyle.defaultAccent }
         let size = 8
@@ -162,14 +169,15 @@ final class ArtworkProvider {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return LiltStyle.defaultAccent }
         context.interpolationQuality = .medium
         context.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
-        var best: (score: Double, r: Double, g: Double, b: Double) = (-1, 0.36, 0.62, 1)
+        var best: (score: Double, r: Double, g: Double, b: Double)?
         for i in stride(from: 0, to: pixels.count, by: 4) {
             let r = Double(pixels[i]) / 255, g = Double(pixels[i + 1]) / 255, b = Double(pixels[i + 2]) / 255
             let maxC = max(r, g, b), minC = min(r, g, b)
-            let saturation = maxC == 0 ? 0 : (maxC - minC) / maxC
-            let score = saturation * 0.7 + maxC * 0.3
-            if score > best.score { best = (score, r, g, b) }
+            guard maxC - minC >= leastChroma else { continue }
+            let score = (maxC - minC) / maxC * 0.7 + maxC * 0.3
+            if score > best?.score ?? 0 { best = (score, r, g, b) }
         }
+        guard let best else { return LiltStyle.neutralTint }
         let ns = NSColor(srgbRed: best.r, green: best.g, blue: best.b, alpha: 1)
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         ns.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)

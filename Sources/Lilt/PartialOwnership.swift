@@ -539,11 +539,14 @@ final class PartialArchiveLedger: @unchecked Sendable {
         if let existing = reuseRoot(destinationFD: destinationFD, parentPath: parentPath, uuid: uuid) {
             return existing
         }
-        let namespace = openNamespace(appropriateFor: URL(fileURLWithPath: parentPath, isDirectory: true), uuid: uuid)
-        guard namespace >= 0 else { return nil }
-        defer { close(namespace) }
+        guard let namespace = openNamespace(
+            appropriateFor: URL(fileURLWithPath: parentPath, isDirectory: true), uuid: uuid) else { return nil }
+        defer {
+            removeNamespace(namespace)
+            close(namespace.fd)
+        }
         for _ in 0..<8 {
-            guard let placed = placeRoot(namespace: namespace, destinationFD: destinationFD, parentPath: parentPath, uuid: uuid) else {
+            guard let placed = placeRoot(namespace: namespace.fd, destinationFD: destinationFD, parentPath: parentPath, uuid: uuid) else {
                 continue
             }
             return placed
@@ -551,18 +554,37 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return nil
     }
 
-    private func openNamespace(appropriateFor destination: URL, uuid: String) -> Int32 {
+    /// Makes a new directory on the destination's volume. `create: true` never returns one that was there.
+    private func openNamespace(appropriateFor destination: URL, uuid: String) -> (fd: Int32, url: URL)? {
         guard let url = try? FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true) else {
-            return -1
+            return nil
         }
         let fd = open(url.path, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return -1 }
+        guard fd >= 0 else { return nil }
         guard privateDirectory(fd, uuid: uuid) else {
             close(fd)
-            return -1
+            return nil
         }
-        return fd
+        return (fd, url)
+    }
+
+    /// Takes away the directory `openNamespace` made, if it is empty and its path still leads to it.
+    /// The look inside comes first because `AT_REMOVEDIR` deletes `._` files along with a directory
+    /// that holds nothing else.
+    private func removeNamespace(_ namespace: (fd: Int32, url: URL)) {
+        // For looking up names only: macOS may refuse to let an app list the folder these are kept in.
+        let parent = open(namespace.url.deletingLastPathComponent().path, O_EXEC | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard parent >= 0 else { return }
+        defer { close(parent) }
+        let name = namespace.url.lastPathComponent
+        var opened = stat()
+        var entry = stat()
+        guard Self.singleComponent(name), fstat(namespace.fd, &opened) == 0,
+              fstatat(parent, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              entry.st_dev == opened.st_dev, entry.st_ino == opened.st_ino,
+              Self.directoryIsEmpty(namespace.fd) else { return }
+        _ = unlinkat(parent, name, AT_REMOVEDIR)
     }
 
     private func placeRoot(namespace: Int32, destinationFD: Int32, parentPath: String, uuid: String) -> (fd: Int32, record: OwnedRootRecord)? {
@@ -685,10 +707,10 @@ final class PartialArchiveLedger: @unchecked Sendable {
             } else if errno != ENOENT {
                 return false
             }
-        } else if !directoryIsEmpty(openedJob) {
+        } else if !Self.directoryIsEmpty(openedJob) {
             return false
         }
-        guard directoryIsEmpty(openedJob) else { return false }
+        guard Self.directoryIsEmpty(openedJob) else { return false }
         return unlinkat(openedRoot, record.jobName, AT_REMOVEDIR) == 0
     }
 
@@ -839,19 +861,22 @@ final class PartialArchiveLedger: @unchecked Sendable {
         return Array(buffer.prefix(count)) == expected
     }
 
-    private func directoryIsEmpty(_ fd: Int32) -> Bool {
-        let copy = dup(fd)
-        guard copy >= 0 else { return false }
-        guard let dir = fdopendir(copy) else {
-            close(copy)
+    /// True only when the whole directory was read and holds nothing. Opens it again, because a
+    /// `dup` shares its place in the listing with `fd` and would go on from where the last look ended.
+    static func directoryIsEmpty(_ fd: Int32) -> Bool {
+        let fresh = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fresh >= 0 else { return false }
+        guard let dir = fdopendir(fresh) else {
+            close(fresh)
             return false
         }
         defer { closedir(dir) }
-        while let entry = readdir(dir) {
-            let name = Self.entryName(entry)
+        while true {
+            errno = 0
+            guard let entry = readdir(dir) else { return errno == 0 }
+            let name = entryName(entry)
             if name != "." && name != ".." { return false }
         }
-        return true
     }
 
     private func component(_ kind: String) -> String {
@@ -871,11 +896,11 @@ final class PartialArchiveLedger: @unchecked Sendable {
             && !name.contains("/") && !name.contains("\0")
     }
 
-    private static func entryName(_ entry: UnsafeMutablePointer<dirent>) -> String {
-        withUnsafeBytes(of: entry.pointee.d_name) { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return "" }
-            return String(cString: base)
-        }
+    /// An entry is only as long as its name, not the 1024 bytes `d_name` is declared with, so
+    /// reading `d_name` as a value can run past the end of `readdir`'s buffer.
+    static func entryName(_ entry: UnsafeMutablePointer<dirent>) -> String {
+        let name = UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \.d_name)!
+        return String(decoding: UnsafeRawBufferPointer(start: name, count: Int(entry.pointee.d_namlen)), as: UTF8.self)
     }
 
     /// Volume UUID from the open directory. `st_dev` is not used: it changes when a volume is
@@ -883,7 +908,8 @@ final class PartialArchiveLedger: @unchecked Sendable {
     private static func volumeUUID(of fd: Int32) -> String? {
         var attr = attrlist()
         attr.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-        attr.volattr = attrgroup_t(ATTR_VOL_UUID)
+        // `getattrlist` requires `ATTR_VOL_INFO` with any volume attribute. It adds nothing to the buffer.
+        attr.volattr = attrgroup_t(ATTR_VOL_INFO) | attrgroup_t(ATTR_VOL_UUID)
         var buffer = [UInt8](repeating: 0, count: 20)
         let rc = buffer.withUnsafeMutableBytes { raw -> Int32 in
             guard let base = raw.baseAddress else { return -1 }
