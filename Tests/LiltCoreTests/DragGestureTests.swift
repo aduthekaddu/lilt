@@ -35,6 +35,24 @@ struct ShakeTests {
         #expect(shakes(samples) == 1)
     }
 
+    /// The drag starts in the middle of the shake: no leg goes far from where the button went down,
+    /// but every leg is long enough.
+    @Test(arguments: ShakeSensitivity.allCases)
+    func aShakeAroundTheStartIsDetected(_ sensitivity: ShakeSensitivity) {
+        let reach = sensitivity.legLength * 0.8
+        let samples = drag(for: 0.8) { t in (500 - reach + zigzag(t + 0.04, amplitude: 2 * reach, leg: 0.08), 400) }
+        #expect(abs(samples[0].x - 500) < 1)
+        #expect(shakes(samples, sensitivity) == 1)
+    }
+
+    /// A shake whose legs are all too short stays one, wherever it starts.
+    @Test(arguments: ShakeSensitivity.allCases)
+    func shortLegsAroundTheStartAreNotAShake(_ sensitivity: ShakeSensitivity) {
+        let reach = sensitivity.legLength * 0.45
+        let samples = drag(for: 0.8) { t in (500 - reach + zigzag(t + 0.04, amplitude: 2 * reach, leg: 0.08), 400) }
+        #expect(shakes(samples, sensitivity) == 0)
+    }
+
     @Test func straightDragIsNotAShake() {
         let samples = drag(for: 1.2) { t in (100 + 600 * t, 200 + 250 * t) }
         #expect(shakes(samples, .high) == 0)
