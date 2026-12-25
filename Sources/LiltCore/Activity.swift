@@ -179,25 +179,35 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
 }
 
 public struct TimerContent: Equatable, Sendable {
-    public var label: String
-    public var duration: TimeInterval
-    public var endsAt: Date
-    /// Remaining seconds while paused; nil while running.
-    public var pausedRemaining: TimeInterval?
-    public var isFinished: Bool
-
-    public init(label: String, duration: TimeInterval, endsAt: Date, pausedRemaining: TimeInterval? = nil, isFinished: Bool = false) {
-        self.label = label
-        self.duration = duration
-        self.endsAt = endsAt
-        self.pausedRemaining = pausedRemaining
-        self.isFinished = isFinished
+    public enum Phase: Equatable, Sendable {
+        case running(endsAt: Date)
+        case paused(remaining: TimeInterval)
+        case finished
     }
 
+    public var label: String
+    public var duration: TimeInterval
+    public var phase: Phase
+
+    public init(label: String, duration: TimeInterval, phase: Phase) {
+        self.label = label
+        self.duration = duration
+        self.phase = phase
+    }
+
+    /// A running timer.
+    public init(label: String, duration: TimeInterval, endsAt: Date) {
+        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt))
+    }
+
+    public var isFinished: Bool { phase == .finished }
+
     public func remaining(at date: Date) -> TimeInterval {
-        if isFinished { return 0 }
-        if let pausedRemaining { return pausedRemaining }
-        return max(0, endsAt.timeIntervalSince(date))
+        switch phase {
+        case .running(let endsAt): max(0, endsAt.timeIntervalSince(date))
+        case .paused(let remaining): remaining
+        case .finished: 0
+        }
     }
 
     public func progress(at date: Date) -> Double {
@@ -205,13 +215,13 @@ public struct TimerContent: Equatable, Sendable {
         return min(1, max(0, 1 - remaining(at: date) / duration))
     }
 
-    /// A visible ring schedules a one-second tick only while the timer is running.
-    /// Paused or finished, the caller draws `progress(at:)` once.
-    public var showsMovingRemaining: Bool { !isFinished && pausedRemaining == nil }
-
     /// A moment at which a running timer has whole seconds left. Everything that ticks with it
-    /// ticks every second from here, so the ring and the time share one wake-up.
-    public var beat: Date { endsAt.addingTimeInterval(-duration.rounded(.up)) }
+    /// ticks every second from here, so the ring and the time share one wake-up. Nil unless it
+    /// runs: the caller then draws the ring and the time once and schedules nothing.
+    public var beat: Date? {
+        guard case .running(let endsAt) = phase else { return nil }
+        return endsAt.addingTimeInterval(-duration.rounded(.up))
+    }
 }
 
 extension ClosedRange where Bound == Date {

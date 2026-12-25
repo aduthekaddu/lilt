@@ -253,7 +253,7 @@ struct MotionTests {
                              startedAt: Date(timeIntervalSinceReferenceDate: 0))
         var paused = timer
         if case .timer(var content) = paused.content {
-            content.pausedRemaining = 120
+            content.phase = .paused(remaining: 120)
             paused.content = .timer(content)
         }
         let home = Presentation.expanded(page: .home, activity: nil)
@@ -293,17 +293,18 @@ struct ContentMathTests {
         let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
         #expect(running.remaining(at: now) == 30)
         #expect(running.progress(at: now) == 0.5)
-        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
+        let paused = TimerContent(label: "Tea", duration: 60, phase: .paused(remaining: 45))
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
 
     @Test(arguments: [(300, 299.6), (300, 0.4), (90.5, 90.5), (0.2, 0.1)] as [(TimeInterval, TimeInterval)])
-    func aRunningTimerBeatsOnWholeSecondsLeft(duration: TimeInterval, remaining: TimeInterval) {
+    func aRunningTimerBeatsOnWholeSecondsLeft(duration: TimeInterval, remaining: TimeInterval) throws {
         let timer = TimerContent(label: "Tea", duration: duration, endsAt: now.addingTimeInterval(remaining))
-        let seconds = timer.remaining(at: timer.beat)
+        let beat = try #require(timer.beat)
+        let seconds = timer.remaining(at: beat)
         #expect(abs(seconds - seconds.rounded()) < 0.001)
         // A schedule that began later would show nothing until then.
-        #expect(timer.beat <= now)
+        #expect(beat <= now)
     }
 
     @Test func aCountdownIsEmptyOnceItsEndHasPassed() {
@@ -320,11 +321,11 @@ struct ContentMathTests {
         #expect(content.position(at: now.addingTimeInterval(30)) == 10)
 
         let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
-        #expect(running.showsMovingRemaining)
-        let paused = TimerContent(label: "Tea", duration: 60, endsAt: now, pausedRemaining: 45)
-        #expect(!paused.showsMovingRemaining)
-        let finished = TimerContent(label: "Tea", duration: 60, endsAt: now, isFinished: true)
-        #expect(!finished.showsMovingRemaining)
+        #expect(running.beat != nil)
+        let paused = TimerContent(label: "Tea", duration: 60, phase: .paused(remaining: 45))
+        #expect(paused.beat == nil)
+        let finished = TimerContent(label: "Tea", duration: 60, phase: .finished)
+        #expect(finished.beat == nil)
     }
 
     /// `isQuiet` changes the watch, so the call stays outside `#expect`.

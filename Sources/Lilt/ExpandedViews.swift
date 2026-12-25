@@ -426,7 +426,7 @@ struct TimerExpanded: View {
                     .buttonStyle(IslandButtonStyle(size: 32))
                     .help("Add a minute")
                 Button { actions?.toggleTimer(activity.id) } label: {
-                    Image(systemName: timer.pausedRemaining == nil ? "pause.fill" : "play.fill")
+                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
                 }
                 .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
             }
@@ -436,8 +436,10 @@ struct TimerExpanded: View {
         }
     }
 
+    private var isPaused: Bool { if case .paused = timer.phase { true } else { false } }
+
     private var status: String {
-        timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label)
+        timer.isFinished ? "Finished" : (isPaused ? "Paused" : timer.label)
     }
 }
 

@@ -136,9 +136,9 @@ struct TimerLedgerTests {
         #expect(lilt.peeked.isEmpty)
         #expect(lilt.wakeUp == nil)
         lilt.wait(1000)
-        #expect(lilt.timer(tea)?.pausedRemaining == 200)
+        #expect(lilt.timer(tea)?.phase == .paused(remaining: 200))
         lilt.send(.toggle(tea))
-        #expect(lilt.timer(tea)?.pausedRemaining == nil)
+        #expect(lilt.timer(tea)?.phase == .running(endsAt: lilt.now.addingTimeInterval(200)))
         #expect(lilt.wakeUp == lilt.now.addingTimeInterval(200))
         #expect(lilt.peeked.isEmpty)
     }
@@ -161,7 +161,7 @@ struct TimerLedgerTests {
         #expect(lilt.wakeUp == t0.addingTimeInterval(360))
         lilt.send(.toggle(tea))
         lilt.send(.extend(tea, by: 60))
-        #expect(lilt.timer(tea)?.pausedRemaining == 420)
+        #expect(lilt.timer(tea)?.phase == .paused(remaining: 420))
         #expect(lilt.timer(tea)?.duration == 420)
     }
 
@@ -344,7 +344,7 @@ struct TimerLedgerTests {
 
     /// What a person can tell apart. Timers started in the same moment have no order between them.
     private static func shown(_ timers: [TimerContent], at now: Date) -> [String] {
-        timers.map { "\($0.label) \($0.remaining(at: now)) of \($0.duration) \($0.pausedRemaining == nil ? "running" : "paused")" }.sorted()
+        timers.map { "\($0.label) \($0.remaining(at: now)) of \($0.duration) \($0.beat == nil ? "paused" : "running")" }.sorted()
     }
 }
 

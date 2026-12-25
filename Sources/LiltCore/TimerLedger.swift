@@ -107,14 +107,13 @@ public struct TimerLedger: Sendable {
 
         /// What the island shows; `finishedAt` is nil until the timer has finished.
         func activity(finishedAt: Date? = nil) -> Activity {
-            // A paused timer has no end; nothing reads this date until it runs again.
-            var content = TimerContent(label: timer.label, duration: timer.duration, endsAt: timer.startedAt,
-                                       isFinished: finishedAt != nil)
-            switch timer.clock {
-            case .running(let endsAt): content.endsAt = endsAt
-            case .paused(let remaining): content.pausedRemaining = remaining
+            let phase: TimerContent.Phase = switch timer.clock {
+            case _ where finishedAt != nil: .finished
+            case .running(let endsAt): .running(endsAt: endsAt)
+            case .paused(let remaining): .paused(remaining: remaining)
             }
-            return Activity(id: id, source: "timer", priority: finishedAt == nil ? .active : .urgent, content: .timer(content),
+            return Activity(id: id, source: "timer", priority: finishedAt == nil ? .active : .urgent,
+                            content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase)),
                             startedAt: timer.startedAt, expiresAt: finishedAt?.addingTimeInterval(finishedLinger))
         }
     }
