@@ -1,7 +1,13 @@
 import AppKit
 import LiltCore
 import SwiftUI
+import Testing
 @testable import Lilt
+
+/// The tests that click, one at a time: SwiftUI drops a press when a press in another window of
+/// the process comes between its down and its up.
+@Suite("Pointer", .serialized)
+enum PointerTests {}
 
 /// One of Lilt's views in the island's panel, with a pointer that exists only in this process.
 /// SwiftUI takes clicks only in a window that is on screen, so the panel is ordered in, but far
@@ -55,6 +61,7 @@ final class OffscreenPointer {
     }
 
     func click(_ point: CGPoint) async {
+        await move(to: point)
         if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
         await settle()
         if let up = event(.leftMouseUp, at: point) { panel.sendEvent(up) }
@@ -146,6 +153,12 @@ final class PointedIsland {
     func open() async {
         controller.send(.command(.expand))
         await pointer.settle(0.1)
+    }
+
+    /// Waits for `condition`, for a few seconds at most: other tests share the main thread.
+    func until(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { await pointer.settle(0.02) }
     }
 
     /// A point on the open page, from the top right corner of the room its body has.
