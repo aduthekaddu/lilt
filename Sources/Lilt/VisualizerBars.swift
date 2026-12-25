@@ -93,7 +93,7 @@ final class VisualizerView: NSView {
     override func layout() {
         super.layout()
         let gap: CGFloat = 2
-        let width = (bounds.width - gap * 3) / 4
+        let width = max(0, (bounds.width - gap * 3) / 4)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, bar) in bars.enumerated() {
