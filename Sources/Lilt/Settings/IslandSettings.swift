@@ -1,0 +1,57 @@
+import LiltCore
+import SwiftUI
+
+struct IslandSettings: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Form {
+            Section("Opening") {
+                Toggle("Open when the pointer rests on the notch", isOn: $preferences.expandOnHover)
+                DelaySlider(title: "Rest before opening", seconds: $preferences.hoverDelay, range: IslandBehavior.hoverDelayRange)
+                    .disabled(!preferences.expandOnHover)
+                DelaySlider(title: "Wait before closing", seconds: $preferences.collapseDelay, range: 0.1...1.5)
+                Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures)
+                Toggle("Haptic feedback when it opens", isOn: $preferences.haptics)
+            }
+            Section {
+                Toggle("Shake while dragging to open a tray", isOn: $preferences.shakeForTray)
+                Picker("Shake sensitivity", selection: $preferences.shakeSensitivity) {
+                    Text("Low").tag(ShakeSensitivity.low.rawValue)
+                    Text("Medium").tag(ShakeSensitivity.medium.rawValue)
+                    Text("High").tag(ShakeSensitivity.high.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!preferences.shakeForTray)
+                Toggle("Open the shelf when a drag comes near the notch", isOn: $preferences.openShelfOnApproach)
+            } header: {
+                Text("Dragging files")
+            } footer: {
+                Text("Lilt follows only drags of files, and only while the mouse button is held.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Fullscreen apps") {
+                Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen)
+                Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen)
+                    .disabled(!preferences.hideInFullscreen)
+            }
+        }
+    }
+}
+
+private struct DelaySlider: View {
+    let title: String
+    @Binding var seconds: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        LabeledContent(title) {
+            Slider(value: $seconds, in: range)
+                .frame(width: 200)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(String(format: "%.2f seconds", seconds)))
+            Text(String(format: "%.2f s", seconds)).monospacedDigit().frame(width: 52, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+    }
+}
