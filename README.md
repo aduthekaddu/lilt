@@ -63,6 +63,7 @@ lilt activity update build --title "Building" --symbol hammer.fill --progress 0.
 lilt activity end build
 lilt timer 25m Focus
 lilt open | close | toggle | settings
+lilt version
 ```
 
 `lilt activity update` and `lilt activity end` fail when Lilt shows no activity with that id: a typo, one that expired, or one you closed on the island. They also fail after Lilt quits. A script that stops at the first error should allow for that with `|| true`. In a cleanup trap, keep the script's own status:

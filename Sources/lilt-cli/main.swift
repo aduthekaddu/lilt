@@ -15,6 +15,7 @@ usage:
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
   lilt open | close | toggle | settings
   lilt state                              needs the LiltDebugInterface default
+  lilt version                            the version of this command
 
 Global option, anywhere in the arguments:
   --pid <pid>    address the command to the Lilt with this process id; other running
@@ -108,6 +109,12 @@ do {
 }
 if parsed.wantsHelp {
     print(usage)
+    exit(0)
+}
+if parsed.wantsVersion {
+    // The kernel's path for this process has any link on the PATH resolved.
+    let path = LiltProcesses.executablePath(ProcessInfo.processInfo.processIdentifier)
+    print("lilt \(AppVersion.display(commandAt: path ?? ""))")
     exit(0)
 }
 // Every option must belong to the command: a misspelt one fails rather than being ignored.

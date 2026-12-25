@@ -273,6 +273,40 @@ struct CommandBoundaryTests {
         #expect(text.contains("2   the command is wrong"))
     }
 
+    /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
+    @Test(arguments: ["version", "--version"])
+    func theVersionIsThatOfTheAppTheCommandShipsIn(argument: String) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-version-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Lilt.app/Contents")
+        let command = contents.appendingPathComponent("Helpers/lilt")
+        try FileManager.default.createDirectory(at: command.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.commandURL, to: command)
+        let info = ["CFBundleShortVersionString": "3.2.1", "CFBundleVersion": "7"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let link = root.appendingPathComponent("lilt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: command)
+
+        for executable in [command, link] {
+            // A malformed LILT_PID shows that no Lilt is looked for.
+            let output = try BoundedProcess.run(executable, [argument], environment: [CommandAddress.environmentVariable: "nope"],
+                                                timeout: Self.deadline)
+            #expect(output.status == 0)
+            #expect(String(decoding: output.standardOutput, as: UTF8.self) == "lilt 3.2.1 (7)\n")
+            #expect(output.standardError.isEmpty)
+        }
+        // Straight from the build folder there is no app around it.
+        #expect(String(decoding: try Self.run([argument], pid: nil).standardOutput, as: UTF8.self) == "lilt dev\n")
+    }
+
+    /// Asking for the version does not hide a request that was not carried out.
+    @Test func versionIsNotAnOptionOfOtherCommands() throws {
+        let output = try Self.run(["open", "--version"])
+        #expect(output.status == 2)
+        #expect(output.errorText.hasPrefix("lilt: unknown option --version\n"))
+    }
+
     @Test(arguments: ["start", "update"])
     func anOversizedActivityExitsWithTwoAndSaysWhyOnStderr(action: String) throws {
         let title = "a" + String(repeating: "\u{0301}", count: 5000)
