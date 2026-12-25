@@ -65,13 +65,13 @@ lilt timer 25m Focus
 lilt open | close | toggle | settings
 ```
 
-`lilt activity end` fails after Lilt quits. In a cleanup trap, keep the script's own status:
+`lilt activity update` and `lilt activity end` fail when Lilt shows no activity with that id: a typo, one that expired, or one you closed on the island. They also fail after Lilt quits. A script that stops at the first error should allow for that with `|| true`. In a cleanup trap, keep the script's own status:
 
 ```sh
 trap 'lilt activity end build 2>/dev/null || true' EXIT
 ```
 
-It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
+It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, and a symbol macOS does not have is replaced with a default and a warning. Progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
 Lilt answers each request, so the exit status can be trusted:
 

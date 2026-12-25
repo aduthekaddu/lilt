@@ -60,6 +60,57 @@ struct CommandAnswerTests {
         #expect(timers.count == TimerSource.maximumTimers)
     }
 
+    /// A typo in a script's id is an error, not a second activity.
+    @Test func updatingAnActivityThatIsNotThereIsRefused() throws {
+        _ = try activity("start", "build", "--title", "Building")
+        let answer = refusal(try activity("update", "biuld", "--title", "Linking"))
+        #expect(answer?.contains("no activity 'biuld'") == true)
+        #expect(controller.model.activities["ext:cli/biuld"] == nil)
+    }
+
+    @Test func updatingAnActivityReplacesIt() async throws {
+        _ = try activity("start", "build", "--title", "Building")
+        try await Task.sleep(for: .seconds(ExternalActivityRequest.minimumUpdateInterval))
+        #expect(try activity("update", "build", "--title", "Linking") == .accepted())
+        guard case .generic(let content) = controller.model.activities["ext:cli/build"]?.content else {
+            Issue.record("the activity is gone")
+            return
+        }
+        #expect(content.title == "Linking")
+    }
+
+    @Test func endingAnActivityThatIsNotThereIsRefused() throws {
+        _ = try activity("start", "build", "--title", "Building", "--client", "ci")
+        // The same id from another client is another activity.
+        #expect(refusal(try activity("end", "build"))?.contains("no activity 'build'") == true)
+        #expect(refusal(try activity("end", "build", "--client", "cd"))?.contains("from client 'cd'") == true)
+        #expect(controller.model.activities["ext:ci/build"] != nil)
+        #expect(try activity("end", "build", "--client", "ci") == .accepted())
+        #expect(refusal(try activity("end", "build", "--client", "ci")) != nil)
+    }
+
+    /// Lilt 1.0.0's command, and scripts that post the notification themselves, update an
+    /// activity into being. That keeps working.
+    @Test func anUpdateFromAnOlderCommandStillShowsTheActivity() {
+        #expect(external.handle(#"{"action":"upsert","alert":false,"id":"build","title":"Building"}"#) == .accepted())
+        #expect(controller.model.activities["ext:cli/build"] != nil)
+    }
+
+    @Test func anUnknownSymbolIsReplacedAndTheSenderWarned() throws {
+        guard case .accepted(let warning?) = try activity("start", "build", "--title", "Building", "--symbol", "hammer.fil") else {
+            Issue.record("no warning")
+            return
+        }
+        #expect(warning.contains("'hammer.fil'"))
+        guard case .generic(let content) = controller.model.activities["ext:cli/build"]?.content else {
+            Issue.record("the activity is not shown")
+            return
+        }
+        #expect(content.symbol == ExternalActivityRequest.defaultSymbol)
+        #expect(NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) != nil)
+        #expect(try activity("start", "test", "--title", "Testing", "--symbol", "hammer.fill") == .accepted())
+    }
+
     @Test func activitiesOverTheLimitAreRefused() throws {
         for n in 1...ExternalActivityReceiver.maximumLive {
             #expect(try activity("start", "a\(n)", "--title", "One") == .accepted())

@@ -23,10 +23,13 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
     public var expiresIn: Double?
     /// Briefly open the island to show this update.
     public var alert: Bool?
+    /// Refuse an `upsert` when there is no such activity yet. Unset shows it, as every request
+    /// from Lilt 1.0.0's command does.
+    public var mustExist: Bool?
 
     public init(action: Action, id: String, client: String? = nil, title: String? = nil, subtitle: String? = nil,
                 symbol: String? = nil, progress: Double? = nil, countdown: Double? = nil, accent: String? = nil,
-                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil) {
+                priority: String? = nil, expiresIn: Double? = nil, alert: Bool? = nil, mustExist: Bool? = nil) {
         self.action = action
         self.id = id
         self.client = client
@@ -39,7 +42,11 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         self.priority = priority
         self.expiresIn = expiresIn
         self.alert = alert
+        self.mustExist = mustExist
     }
+
+    /// What an activity shows when it names no SF Symbol, or one macOS does not have.
+    public static let defaultSymbol = "sparkles"
 
     public static let notificationName = "dev.lilt.activity"
     public static let payloadKey = "payload"
@@ -106,7 +113,7 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         let subtitle = self.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let subtitle, subtitle.count > 120 { throw ValidationError.invalid(field: "subtitle", reason: "longer than 120 characters") }
 
-        let symbol = self.symbol ?? "sparkles"
+        let symbol = self.symbol ?? Self.defaultSymbol
         guard !symbol.isEmpty, symbol.count <= 64, symbol.unicodeScalars.allSatisfy(Self.symbolCharacters.contains) else {
             throw ValidationError.invalid(field: "symbol", reason: "not an SF Symbol name")
         }

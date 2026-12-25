@@ -202,6 +202,11 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             let id = try request.activityID()
             live = live.filter { host?.activity($0) != nil }
             lastAccepted = lastAccepted.filter { now.timeIntervalSince($0.value) < 1 }
+            let isShown = host?.activity(id) != nil
+            if !isShown, request.action == .end || request.mustExist == true {
+                return .refused(reason: "there is no activity '\(request.id)'" + (request.client.map { " from client '\($0)'" } ?? ""))
+            }
+            var warning: String?
             switch request.action {
             case .end:
                 host?.end(id)
@@ -213,12 +218,18 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                 guard live.contains(id) || live.count < Self.maximumLive else {
                     return .refused(reason: "Lilt already shows \(Self.maximumLive) activities from scripts; end one first")
                 }
-                let activity = try request.activity(now: now)
+                var activity = try request.activity(now: now)
+                if case .generic(var content) = activity.content,
+                   NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) == nil {
+                    warning = "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
+                    content.symbol = ExternalActivityRequest.defaultSymbol
+                    activity.content = .generic(content)
+                }
                 lastAccepted[id] = now
                 live.insert(id)
-                host?.upsert(activity, alert: request.alert ?? (host?.activity(id) == nil))
+                host?.upsert(activity, alert: request.alert ?? !isShown)
             }
-            return .accepted()
+            return .accepted(warning: warning)
         } catch {
             return .refused(reason: String(describing: error))
         }

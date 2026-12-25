@@ -9,7 +9,8 @@ usage:
                            [--progress <0-1>] [--countdown <duration>] [--accent #RRGGBB]
                            [--priority background|ambient|active|urgent] [--expires <duration>]
                            [--client <name>] [--quiet]
-  lilt activity update <id> --title <text> [same options]   replaces the activity whole
+  lilt activity update <id> --title <text> [same options]   replaces the activity whole;
+                           fails if there is none with this id
   lilt activity end <id> [--client <name>]
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
   lilt open | close | toggle | settings
