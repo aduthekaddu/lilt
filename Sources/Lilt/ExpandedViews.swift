@@ -483,26 +483,21 @@ private struct EditableName: View {
     let name: String
     let rename: (String) -> Void
     let editing: (Bool) -> Void
-    /// What has been typed; nil while the name is only shown.
-    @LocalState private var draft: String?
+    @LocalState private var isEditing = false
     @LocalState private var hovering = false
-    @FocusState private var isFocused: Bool
 
     var body: some View {
-        if let draft {
-            TextField("Name", text: Binding(get: { draft }, set: { self.draft = $0 }))
-                .textFieldStyle(.plain)
-                .foregroundStyle(LiltStyle.primary)
-                .background(highlight.opacity(0.14))
-                .focused($isFocused)
-                .onSubmit { finish(keeping: true) }
-                .onExitCommand { finish(keeping: false) }
-                .onChange(of: isFocused) { _, focused in if !focused { finish(keeping: true) } }
-                .onAppear { isFocused = true }
-                .onDisappear { finish(keeping: true) }
+        if isEditing {
+            NameField(name: name) { typed in
+                isEditing = false
+                hovering = false
+                if let typed { rename(typed) }
+                editing(false)
+            }
+            .background(highlight.opacity(0.14))
         } else {
             Button {
-                draft = name
+                isEditing = true
                 editing(true)
             } label: {
                 Text(name)
@@ -518,13 +513,70 @@ private struct EditableName: View {
     private var highlight: some View {
         RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white).padding(.horizontal, -4).padding(.vertical, -1)
     }
+}
 
-    private func finish(keeping: Bool) {
-        guard let draft else { return }
-        self.draft = nil
-        hovering = false
-        if keeping { rename(draft) }
-        editing(false)
+/// A text field that takes the keyboard as it appears, with the name selected. SwiftUI's own field
+/// gets the keyboard only in the active app, and Lilt never is that.
+private struct NameField: NSViewRepresentable {
+    let name: String
+    /// Called once with what was typed, or with nil after Escape.
+    let done: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string: name)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 12, weight: .medium)
+        field.textColor = NSColor(LiltStyle.primary)
+        field.setAccessibilityLabel("Name")
+        field.delegate = context.coordinator
+        return field
+    }
+
+    /// `done` stays the one it began with: a redraw after Escape must not make the field's removal count as keeping.
+    func updateNSView(_ field: Field, context: Context) {}
+
+    /// The page is going away under the field.
+    static func dismantleNSView(_ field: Field, coordinator: Coordinator) {
+        coordinator.finish(keeping: field.stringValue)
+    }
+
+    final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        private var done: ((String?) -> Void)?
+
+        init(done: @escaping (String?) -> Void) {
+            self.done = done
+        }
+
+        func finish(keeping typed: String?) {
+            guard let done else { return }
+            self.done = nil
+            done(typed)
+        }
+
+        /// Return, Tab and a click elsewhere end the editing.
+        func controlTextDidEndEditing(_ notification: Notification) {
+            finish(keeping: (notification.object as? NSTextField)?.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            finish(keeping: nil)
+            return true
+        }
     }
 }
 
