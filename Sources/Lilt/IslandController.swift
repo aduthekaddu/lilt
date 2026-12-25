@@ -16,7 +16,8 @@ final class IslandViewState {
     var presentation: Presentation = .dormant
     var geometry: IslandGeometry
     var contentSize: CGSize
-    var isBreathing = false
+    /// The part of the closed island under the pointer.
+    var hover = Pointer.outside
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
     var pages: [PageLabel] = []
@@ -176,14 +177,14 @@ final class IslandController {
 
     private func render(force: Bool = false) {
         let presentation = model.presentation
-        let breathing = model.isBreathing
-        let target = layout.geometry(for: presentation, breathing: breathing)
+        let hover = model.hover
+        let target = layout.geometry(for: presentation, hover: hover)
         let presentationChanged = presentation != state.presentation
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
         if state.openHUD != openHUD { state.openHUD = openHUD }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
-        guard force || presentationChanged || breathing != state.isBreathing || target != state.geometry else {
+        guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
         }
@@ -192,12 +193,12 @@ final class IslandController {
         let token: MotionToken
         if oldKind != presentation.kind {
             token = MotionSystem.token(from: oldKind, to: presentation.kind)
-        } else if breathing != state.isBreathing {
+        } else if hover != state.hover {
             token = .micro
         } else {
             token = .shift
         }
-        let shapeMoves = breathing != state.isBreathing || target != state.geometry
+        let shapeMoves = hover != state.hover || target != state.geometry
 
         // Play, pause and a moving playhead leave the silhouette where it is. Putting that
         // assignment in the spring opens one with nowhere to go, and it keeps waking the process
@@ -230,7 +231,7 @@ final class IslandController {
         }
         withAnimation(state.animation(token)) {
             state.presentation = presentation
-            state.isBreathing = breathing
+            state.hover = hover
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         }

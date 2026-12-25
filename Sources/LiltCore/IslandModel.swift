@@ -35,8 +35,9 @@ public enum Suppression: String, Sendable, CaseIterable, Codable {
     case fullscreen, userHidden, noDisplay
 }
 
+/// Where the pointer is: off the island, on it, or on the bubble beside its right wing.
 public enum Pointer: String, Equatable, Sendable {
-    case outside, inside
+    case outside, inside, onBubble
 }
 
 public enum ExpandedPage: Hashable, Sendable {
@@ -139,6 +140,8 @@ public enum HapticKind: String, Sendable {
 
 public enum IslandEvent: Equatable, Sendable {
     case pointerEntered
+    /// The pointer came onto the bubble beside the right wing.
+    case pointerEnteredBubble
     case pointerExited
     /// The pointer moved onto the island and came to rest on it (`HoverIntent`).
     case pointerRested
@@ -154,7 +157,11 @@ public enum IslandEvent: Equatable, Sendable {
     /// A primary click on the island's own surface (not on a control inside it). Opens the closed
     /// island and closes the open one, except just after a hover opened it (`hoverConfirmDuration`).
     case clicked
+    /// A primary click or an accessibility press on the bubble. Opens the page of the activity in it.
+    case clickedBubble
     case clickedOutside
+    /// The peek's close button. The activity stays, and its next alert peeks again.
+    case dismissPeek
     case swipe(SwipeDirection)
     case escape
     case upsert(Activity, alert: Bool)
@@ -222,8 +229,8 @@ public struct IslandModel: Equatable, Sendable {
     private var heldPeeks: [ActivityID] = []
     /// The action button the keyboard is on, on the open page.
     public private(set) var selectedAction: String?
-    /// False after the island closes under the pointer, so resting there cannot reopen it
-    /// until the pointer leaves and comes back.
+    /// False after the island closes, or the user dismisses a peek, under the pointer, so resting
+    /// there cannot open it until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
     public private(set) var isMenuOpen = false
     /// True after a menu opened from the island closed with the pointer away from it (reaching a
@@ -278,19 +285,22 @@ public struct IslandModel: Equatable, Sendable {
             // AppKit re-sends "entered" when a tracking area is rebuilt under the pointer;
             // treating that as a new hover would reopen an island the user just closed.
             guard pointer != .inside else { return [] }
-            pointer = .inside
-            restCanOpen = true
-            // The pointer is back, so its next exit is a real one again.
-            isHeldAfterMenu = false
-            cancel(.collapse, &effects)
+            pointerArrived(on: .inside, &effects)
+
+        case .pointerEnteredBubble:
+            guard pointer != .onBubble else { return [] }
+            pointerArrived(on: .onBubble, &effects)
 
         case .pointerExited:
             guard pointer != .outside else { return [] }
+            let wasOnBubble = pointer == .onBubble
             pointer = .outside
             // A drop zone stays open until the drag itself ends, and the island until its menu
             // closes and the pointer has come back since, or until the user has finished typing.
             if isExpanded, !isDragging, !isMenuOpen, !isHeldAfterMenu, !isEditing {
-                schedule(.collapse, after: behavior.collapseDelay, &effects)
+                // The bubble goes into the island as it opens, and a narrow page may not reach the
+                // pointer that opened it. The pointer has not left the page, so it gets time to come.
+                schedule(.collapse, after: wasOnBubble ? behavior.peekDuration : behavior.collapseDelay, &effects)
             }
 
         case .menuTracking(let open):
@@ -316,8 +326,8 @@ public struct IslandModel: Equatable, Sendable {
 
         case .pointerRested:
             // A HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
-            if pointer == .inside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil {
-                expand(origin: .hover, now: now, &effects)
+            if pointer != .outside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil {
+                expand(origin: .hover, now: now, showing: pointedPage, &effects)
             }
 
         case .clicked:
@@ -328,6 +338,12 @@ public struct IslandModel: Equatable, Sendable {
             } else if !isSuppressed {
                 expand(origin: .click, now: now, &effects)
             }
+
+        case .clickedBubble:
+            if !isExpanded, !isSuppressed { expand(origin: .click, now: now, showing: bubblePage, &effects) }
+
+        case .dismissPeek:
+            dismissPeek(&effects)
 
         case .clickedOutside, .escape:
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
@@ -389,7 +405,7 @@ public struct IslandModel: Equatable, Sendable {
                 suppressions.insert(reason)
                 isDragging = false
                 if isExpanded { collapse(now: now, &effects) }
-                clearPeek(untilShown: true, &effects)
+                clearPeek(&effects)
             } else {
                 suppressions.remove(reason)
             }
@@ -436,7 +452,7 @@ public struct IslandModel: Equatable, Sendable {
             // A drag over the island brings the pointer back to it.
             isHeldAfterMenu = false
             cancel(.collapse, &effects)
-            clearPeek(untilShown: true, &effects)
+            clearPeek(&effects)
             let origin: ExpansionOrigin
             if case .expanded(_, let current) = expansion { origin = current } else { origin = .drag }
             expansion = .expanded(page: .dropZone, origin: origin)
@@ -513,6 +529,13 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
+    /// The page of the activity in the bubble.
+    private var bubblePage: ExpandedPage? { presentation.bubble.map { .activity($0.id) } }
+
+    /// The page the pointer asks for by where it is: the bubble's while on the bubble. Elsewhere
+    /// on the island it asks for none in particular.
+    private var pointedPage: ExpandedPage? { pointer == .onBubble ? bubblePage : nil }
+
     /// What the closed island opens on (docs/architecture.md, "Opening the island"), or nil for
     /// Home when nothing is live.
     private func openingPage(now: Date) -> ExpandedPage? {
@@ -535,9 +558,22 @@ public struct IslandModel: Equatable, Sendable {
         return (0..<Self.hoverConfirmDuration).contains(now.timeIntervalSince(hoverOpenedAt))
     }
 
-    private mutating func expand(origin: ExpansionOrigin, now: Date, _ effects: inout [IslandEffect]) {
+    /// The pointer came onto a part of the island.
+    private mutating func pointerArrived(on part: Pointer, _ effects: inout [IslandEffect]) {
+        // The space between the island and its bubble is not part of either, so a pointer that
+        // crosses it leaves first. One that did not leave had the other part grow or move under it.
+        if pointer == .outside { restCanOpen = true }
+        pointer = part
+        // The pointer is back, so its next exit is a real one again.
+        isHeldAfterMenu = false
         cancel(.collapse, &effects)
-        if let page = openingPage(now: now) {
+    }
+
+    /// `asked` is the page the user pointed at, if they pointed at one.
+    private mutating func expand(origin: ExpansionOrigin, now: Date, showing asked: ExpandedPage? = nil,
+                                 _ effects: inout [IslandEffect]) {
+        cancel(.collapse, &effects)
+        if let page = asked ?? openingPage(now: now) {
             view(page, origin: origin)
         } else {
             expansion = .expanded(page: .home, origin: origin)
@@ -560,7 +596,7 @@ public struct IslandModel: Equatable, Sendable {
         cancel(.collapse, &effects)
         if let viewedPage { lastPage = PageMemory(page: viewedPage, closedAt: now) }
         viewedPage = nil
-        if pointer == .inside { restCanOpen = false }
+        if pointer != .outside { restCanOpen = false }
         isDragging = false
         isHeldAfterMenu = false
         hoverOpenedAt = nil
@@ -571,7 +607,7 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func handleSwipe(_ direction: SwipeDirection, now: Date, _ effects: inout [IslandEffect]) {
         switch direction {
         case .down:
-            if !isExpanded, !isSuppressed { expand(origin: .swipe, now: now, &effects) }
+            if !isExpanded, !isSuppressed { expand(origin: .swipe, now: now, showing: pointedPage, &effects) }
         case .up:
             // Dismiss whatever is on top, in presentation order.
             if isExpanded {
@@ -579,8 +615,8 @@ public struct IslandModel: Equatable, Sendable {
             } else if hud != nil {
                 hud = nil
                 cancel(.hud, &effects)
-            } else if peek != nil {
-                clearPeek(&effects)
+            } else {
+                dismissPeek(&effects)
             }
         case .left, .right:
             // Pages change with the header's page buttons; sideways swipes felt accidental.
@@ -599,11 +635,18 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
-    /// `untilShown` is for an island that hides or takes a drag: a held peek is back afterwards.
-    private mutating func clearPeek(untilShown: Bool = false, _ effects: inout [IslandEffect]) {
+    /// The user sent the peek away. A pointer that was on it only for that does not open the island.
+    private mutating func dismissPeek(_ effects: inout [IslandEffect]) {
         guard let peek else { return }
-        if !untilShown { heldPeeks.removeAll { $0 == peek } }
-        self.peek = nil
+        heldPeeks.removeAll { $0 == peek }
+        clearPeek(&effects)
+        if pointer != .outside { restCanOpen = false }
+    }
+
+    /// Takes the peek off the island. One that waits for the user is back once there is room.
+    private mutating func clearPeek(_ effects: inout [IslandEffect]) {
+        guard peek != nil else { return }
+        peek = nil
         cancel(.peek, &effects)
     }
 

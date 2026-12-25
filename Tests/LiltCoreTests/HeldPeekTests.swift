@@ -40,7 +40,7 @@ private struct Island {
     }
 
     var peeking: ActivityID? {
-        if case .peek(let activity) = model.presentation { activity.id } else { nil }
+        if case .peek(let activity, _) = model.presentation { activity.id } else { nil }
     }
 
     var page: ActivityID? {
@@ -80,6 +80,23 @@ struct HeldPeekTests {
         #expect(island.model.presentation.kind == .compact)
         island.send(.clicked)
         #expect(island.model.isExpanded)
+    }
+
+    /// The peek's close button is for the peek. The question itself is closed on its page.
+    @Test func itsCloseButtonLeavesTheQuestion() {
+        var island = Island()
+        island.send(.upsert(track("music"), alert: false), .upsert(question("deploy"), alert: true), .pointerEntered, .dismissPeek)
+        #expect(island.model.presentation == .compact(primary: question("deploy"), secondary: track("music")))
+        #expect(island.pending.isEmpty)
+    }
+
+    /// The music in the bubble beside it is another matter.
+    @Test func openingAnotherActivityDoesNotPutItAway() {
+        var island = Island()
+        island.send(.upsert(track("music"), alert: false), .upsert(question("deploy"), alert: true), .clickedBubble)
+        #expect(island.page == "music")
+        island.send(.clickedOutside)
+        #expect(island.peeking == "deploy")
     }
 
     /// Its buttons must not change under the pointer.

@@ -64,7 +64,7 @@ struct QuestionSourceTests {
     }
 
     private var peeking: ActivityID? {
-        if case .peek(let activity) = controller.state.presentation { activity.id } else { nil }
+        if case .peek(let activity, _) = controller.state.presentation { activity.id } else { nil }
     }
 
     @Test func aPressAnswersOnce() throws {

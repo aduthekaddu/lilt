@@ -9,10 +9,16 @@ import Foundation
 /// area are ignored, and after every replacement the host reports where the pointer really
 /// is (`reconcile`). Reconciling never counts as movement: an island that grows under a still
 /// pointer still never opens on its own.
+///
+/// The island and the bubble beside it are two areas that share an id and are replaced together.
+/// AppKit gives no order between leaving one and entering the other either, so the tracker knows
+/// which part the pointer is on and ignores an exit from the other. A rest is a rest on one part.
 public struct PointerTracker: Equatable, Sendable {
     public private(set) var intent: HoverIntent
-    /// The current tracking area's id.
+    /// The current tracking areas' id.
     public private(set) var area: UInt64 = 0
+    /// The part the pointer is on, as far as this tracker knows.
+    public private(set) var part = Pointer.outside
     /// When the pointer was last measured directly. Enter, exit and movement callbacks queued
     /// before then describe states the measurement already superseded, so they are dropped.
     public private(set) var reconciledAt: TimeInterval = -.infinity
@@ -27,38 +33,52 @@ public struct PointerTracker: Equatable, Sendable {
         intent.restDuration = duration
     }
 
-    /// Call when installing a new tracking area; tag the area with the returned id.
+    /// Call when installing new tracking areas; tag each with the returned id.
     public mutating func newArea() -> UInt64 {
         area &+= 1
         return area
     }
 
-    /// Brings the intent and the reducer in line with where the pointer actually is.
+    /// Brings the intent and the reducer in line with the part the pointer is actually on.
     /// `reducer` is the model's current pointer; returns the event that corrects it, if any.
-    public mutating func reconcile(pointerInside: Bool, x: Double, y: Double, at time: TimeInterval,
+    public mutating func reconcile(on measured: Pointer, x: Double, y: Double, at time: TimeInterval,
                                    reducer: Pointer) -> IslandEvent? {
         reconciledAt = max(reconciledAt, time)
-        if pointerInside {
-            if !intent.isTracking { intent.enter(x: x, y: y, at: time) }
-            return reducer == .outside ? .pointerEntered : nil
+        arrive(on: measured, x: x, y: y, at: time)
+        return reducer == measured ? nil : Self.event(for: measured)
+    }
+
+    private static func event(for part: Pointer) -> IslandEvent {
+        switch part {
+        case .outside: .pointerExited
+        case .inside: .pointerEntered
+        case .onBubble: .pointerEnteredBubble
         }
-        if intent.isTracking { intent.exit() }
-        return reducer == .inside ? .pointerExited : nil
+    }
+
+    private mutating func arrive(on part: Pointer, x: Double, y: Double, at time: TimeInterval) {
+        if part == .outside {
+            intent.exit()
+        } else if !intent.isTracking || (self.part != .outside && self.part != part) {
+            intent.enter(x: x, y: y, at: time)
+        }
+        self.part = part
     }
 
     // Enter, exit and movement callbacks stamped before the last reconciliation were queued
     // before it measured the pointer, so they are dropped rather than undo it.
-    public mutating func entered(area id: UInt64, x: Double, y: Double, at time: TimeInterval) -> IslandEvent? {
+    public mutating func entered(area id: UInt64, on part: Pointer = .inside, x: Double, y: Double,
+                                 at time: TimeInterval) -> IslandEvent? {
         guard id == area, time >= reconciledAt else { return nil }
         // A rebuilt area re-sends "entered" while the pointer never left; restarting the
         // intent then would lose the movement seen so far.
-        if !intent.isTracking { intent.enter(x: x, y: y, at: time) }
-        return .pointerEntered
+        arrive(on: part, x: x, y: y, at: time)
+        return Self.event(for: part)
     }
 
-    public mutating func exited(area id: UInt64, at time: TimeInterval) -> IslandEvent? {
-        guard id == area, time >= reconciledAt else { return nil }
-        intent.exit()
+    public mutating func exited(area id: UInt64, from part: Pointer = .inside, at time: TimeInterval) -> IslandEvent? {
+        guard id == area, time >= reconciledAt, self.part == part || self.part == .outside else { return nil }
+        arrive(on: .outside, x: 0, y: 0, at: time)
         return .pointerExited
     }
 
