@@ -56,6 +56,9 @@ struct AppVersionTests {
     @Test func aboutNamesTheLicenseAndTheProject() throws {
         #expect(AppVersion.license == "Apache License 2.0")
         #expect(AppVersion.projectURL.absoluteString == "https://github.com/aduthekaddu/lilt")
+        #expect(AppVersion.helpURL.absoluteString == "https://github.com/aduthekaddu/lilt#readme")
+        #expect(AppVersion.reportBugURL.absoluteString == "https://github.com/aduthekaddu/lilt/issues/new")
+        #expect(AppVersion.whatsNewURL.absoluteString == "https://github.com/aduthekaddu/lilt/releases")
         // The license the About section names is the one that ships.
         let license = try String(contentsOf: Self.root.appendingPathComponent("LICENSE"), encoding: .utf8)
         #expect(license.contains("Apache License") && license.contains("Version 2.0"))
