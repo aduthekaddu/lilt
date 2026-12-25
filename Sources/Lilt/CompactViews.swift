@@ -111,8 +111,8 @@ struct ActivityBubble: View {
             // What arrives in or leaves a moving bubble moves with it.
             .geometryGroup()
             .offset(x: geometry.x, y: geometry.y - geometry.diameter / 2)
-            // The host view takes the clicks while the island is closed.
-            .allowsHitTesting(false)
+        // Not `allowsHitTesting(false)`: the window server then gives a press here to the menu bar.
+        // The host view takes the clicks while the island is closed.
     }
 }
 
