@@ -207,8 +207,7 @@ final class MediaKeyTap: @unchecked Sendable {
     /// Marks the session stopping and tears it down on its own run loop, after any callback in
     /// progress. Keys reaching it meanwhile pass unchanged, in order.
     @MainActor func stop() {
-        guard let session = running?.session else { return }
-        setRunning(nil)
+        guard let session = setRunning(nil) else { return }
         stopping = session
         observations?.setCollecting(false)
         session.beginStopping { [weak self] in
@@ -223,10 +222,14 @@ final class MediaKeyTap: @unchecked Sendable {
         return running != nil
     }
 
-    private func setRunning(_ next: (session: TapSession, ownership: KeyOwnership)?) {
+    /// Returns the session that ran until now.
+    @discardableResult
+    private func setRunning(_ next: (session: TapSession, ownership: KeyOwnership)?) -> TapSession? {
         lock.lock()
         defer { lock.unlock() }
+        let last = running?.session
         running = next
+        return last
     }
 }
 
