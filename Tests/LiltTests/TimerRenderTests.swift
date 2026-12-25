@@ -1,0 +1,169 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Lilt
+import LiltCore
+
+/// A running timer's ring and time, drawn by Lilt's views in a window that is never ordered
+/// front. Animations run there, so what a person would see is read from the pixels.
+@MainActor
+@Suite("Running timer on screen", .serialized)
+struct TimerRenderTests {
+    /// Each second the arc of a long timer moves by less than a pixel. Sliding it there kept the
+    /// screen redrawing at the display's rate for most of every second.
+    @Test func aTickMovesTheRingAtOnce() async {
+        let shown = OffscreenTimer(.ring, duration: 8)
+        defer { shown.close() }
+        let ticks = await shown.watch(for: 2.6)
+        #expect(ticks.count >= 2, "The ring did not move: \(ticks)")
+        #expect(ticks.count <= 4, "The ring slid between ticks: \(ticks)")
+    }
+
+    @Test func addedTimeSlidesTheRing() async throws {
+        let shown = OffscreenTimer(.ring, duration: 60, elapsed: 30)
+        defer { shown.close() }
+        let before = try #require(await shown.watch(for: 0.1).last)
+        shown.extend(by: 60)
+        let slide = await shown.watch(for: 0.8)
+        let after = try #require(slide.last)
+        #expect(after < before)
+        #expect(slide.contains { $0 < before && $0 > after }, "The ring jumped from \(before): \(slide)")
+    }
+
+    @Test func withReduceMotionAddedTimeSetsTheRingAtOnce() async throws {
+        let shown = OffscreenTimer(.ring, duration: 60, elapsed: 30, motion: MotionSystem(reduceMotion: true))
+        defer { shown.close() }
+        let before = try #require(await shown.watch(for: 0.1).last)
+        shown.extend(by: 60)
+        let steps = await shown.watch(for: 0.8)
+        #expect(try #require(steps.last) < before)
+        #expect(steps.count <= 3, "The ring slid from \(before): \(steps)")
+    }
+
+    /// Between the wings and the open island the time grows while its orange gives way to white.
+    @Test func theTimeCrossFadesAsTheIslandOpensAndCloses() async throws {
+        let shown = OffscreenTimer(.remaining, duration: 300)
+        defer { shown.close() }
+        _ = await shown.watch(for: 0.1)
+        #expect(shown.ink.orange > shown.ink.white)
+        for stage in [MorphStage.expanded, .compact] {
+            withAnimation(.linear(duration: 0.5)) { shown.model.stage = stage }
+            // The wings' small orange time has little white in it; the open island's has no orange.
+            var both = false
+            let end = Date().addingTimeInterval(0.8)
+            while Date() < end {
+                try await Task.sleep(for: .milliseconds(30))
+                let ink = shown.ink
+                if ink.orange > 60, ink.white > 300 { both = true }
+            }
+            #expect(both, "The colours did not cross on the way to \(stage).")
+        }
+        #expect(shown.ink.orange > shown.ink.white)
+    }
+
+    /// The time is centred on its slot, so the slot loses a digit when the time does.
+    @Test func theSlotNarrowsWithTheCountdown() async throws {
+        let shown = OffscreenTimer(.remaining, duration: 600, elapsed: 0.6, slot: true)
+        defer { shown.close() }
+        #expect(abs(shown.width - Self.width(of: "10:00")) < 1)
+        try await Task.sleep(for: .seconds(0.8))
+        #expect(abs(shown.width - Self.width(of: "9:59")) < 1)
+    }
+
+    @Test(arguments: [(TimeInterval(5), "0:05"), (90, "1:30"), (900, "15:00"), (5400, "1:30:00"), (43_200, "12:00:00")])
+    func theSlotIsAsWideAsTheTime(remaining: TimeInterval, text: String) {
+        let shown = OffscreenTimer(.remaining, duration: remaining, slot: true)
+        defer { shown.close() }
+        #expect(abs(shown.width - Self.width(of: text)) < 1)
+    }
+
+    private static func width(of text: String) -> CGFloat {
+        NSHostingView(rootView: Text(text).font(MorphMetrics.timerFont(.compact)).fixedSize()).fittingSize.width
+    }
+}
+
+@MainActor
+private final class OffscreenTimer {
+    @MainActor @Observable final class Model {
+        var timer: TimerContent
+        var stage = MorphStage.compact
+        init(_ timer: TimerContent) { self.timer = timer }
+    }
+
+    struct Content: View {
+        let model: Model
+        let role: MorphRole
+        let motion: MotionSystem
+        let slot: Bool
+        @Namespace private var namespace
+
+        var body: some View {
+            let activity = Activity(id: "timer.1", source: "timer", priority: .active, content: .timer(model.timer),
+                                    startedAt: model.timer.endsAt)
+            if slot {
+                SharedSlot(activity: activity, role: role, stage: model.stage).environment(\.morphNamespace, namespace)
+            } else {
+                SharedElement(activity: activity, role: role, stage: model.stage)
+                    .environment(\.islandMotion, motion)
+                    .frame(width: 160, height: 60)
+                    .background(Color.black)
+            }
+        }
+    }
+
+    let model: Model
+    private let window: NSWindow
+    private let hosting: NSHostingView<Content>
+
+    init(_ role: MorphRole, duration: TimeInterval, elapsed: TimeInterval = 0, motion: MotionSystem = MotionSystem(), slot: Bool = false) {
+        _ = NSApplication.shared
+        model = Model(TimerContent(label: "Tea", duration: duration, endsAt: Date().addingTimeInterval(duration - elapsed)))
+        hosting = NSHostingView(rootView: Content(model: model, role: role, motion: motion, slot: slot))
+        window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 160, height: 60),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        window.contentView = nil
+        window.close()
+    }
+
+    func extend(by seconds: TimeInterval) {
+        var timer = model.timer
+        timer.duration += seconds
+        timer.endsAt += seconds
+        model.timer = timer
+    }
+
+    var width: CGFloat { hosting.fittingSize.width }
+
+    /// How much orange and how much white is drawn.
+    var ink: (orange: Double, white: Double) {
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return (0, 0) }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        // Read straight from memory: other tests share the main thread and wait on the clock.
+        let pixels = UnsafeRawBufferPointer(start: rep.bitmapData, count: rep.bytesPerRow * rep.pixelsHigh)
+        var orange = 0, white = 0
+        for pixel in stride(from: 0, to: pixels.count, by: 4) {
+            let red = Int(pixels[pixel]), green = Int(pixels[pixel + 1]), blue = Int(pixels[pixel + 2])
+            orange += max(0, red - blue)
+            white += min(red, green, blue)
+        }
+        return (Double(orange) / 255, Double(white) / 255)
+    }
+
+    /// The amounts of orange drawn over `seconds`, without repeats: one for each place the arc was seen.
+    func watch(for seconds: TimeInterval) async -> [Int] {
+        var seen: [Int] = []
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            try? await Task.sleep(for: .milliseconds(30))
+            let orange = Int(ink.orange.rounded())
+            if seen.last != orange { seen.append(orange) }
+        } while Date() < end
+        return seen
+    }
+}
