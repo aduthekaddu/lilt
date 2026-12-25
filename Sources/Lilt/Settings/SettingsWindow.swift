@@ -70,8 +70,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        state.isOnScreen = window?.occlusionState.contains(.visible) == true
+    }
+
     func windowWillClose(_ notification: Notification) {
+        // Only one live window may hold the name, and AppKit can keep this one a moment longer.
+        window?.setFrameAutosaveName("")
         window?.contentViewController = nil
+        state.isOnScreen = false
         window = nil
     }
 }

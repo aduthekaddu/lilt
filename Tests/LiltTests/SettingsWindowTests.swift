@@ -46,6 +46,99 @@ struct SettingsWindowTests {
         await settle { again.title == SettingsPage.motion.title }
         #expect(again.title == SettingsPage.motion.title)
     }
+
+    @Test func theWindowOpensWhereItWasClosed() {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        // Held after it closes, as AppKit may do for a moment.
+        let first = rig.controller.makeWindow()
+        first.setFrame(NSRect(x: 60, y: 70, width: first.frame.width, height: 500), display: false)
+        first.close()
+        let second = rig.controller.makeWindow()
+        #expect(second !== first)
+        #expect(second.frame == NSRect(x: 60, y: 70, width: first.frame.width, height: 500))
+        second.setFrame(NSRect(x: 80, y: 90, width: second.frame.width, height: 520), display: false)
+        second.close()
+        #expect(rig.controller.makeWindow().frame == NSRect(x: 80, y: 90, width: second.frame.width, height: 520))
+    }
+}
+
+/// The Motion page's preview plays only while someone can see it and wants motion.
+@MainActor
+@Suite("Motion preview")
+struct MotionPreviewTests {
+    /// Long enough for two turns of the preview, which opens or closes every 1.4 seconds.
+    private static let twoTurns: TimeInterval = 3.2
+
+    @Test func itPlaysOnScreenAndStopsWhenTheWindowIsHidden() async throws {
+        let page = MotionPage()
+        defer { page.close() }
+        page.state.isOnScreen = true
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview >= 1)
+
+        page.state.isOnScreen = false
+        try await Task.sleep(for: .seconds(0.2))
+        page.meter.zero()
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview == 0)
+    }
+
+    @Test func itStopsWhenAnotherPageIsChosen() async throws {
+        let page = MotionPage()
+        defer { page.close() }
+        page.state.isOnScreen = true
+        await settle { page.meter.preview > 0 }
+        #expect(page.meter.preview > 0)
+        page.state.page = .general
+        try await Task.sleep(for: .seconds(0.2))
+        page.meter.zero()
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview == 0)
+    }
+
+    @Test func itStaysStillWithReduceMotion() async throws {
+        let page = MotionPage()
+        defer { page.close() }
+        page.preferences.reduceMotion = true
+        page.state.isOnScreen = true
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview == 0)
+        page.preferences.reduceMotion = false
+        await settle { page.meter.preview > 0 }
+        #expect(page.meter.preview > 0)
+    }
+}
+
+/// The settings view on the Motion page, in a window that is never shown.
+@MainActor
+private final class MotionPage {
+    let state = SettingsState()
+    let meter = RenderMeter()
+    let preferences: Preferences
+    private let window: NSWindow
+    private let suite = "lilt-motion-page-tests-\(UUID().uuidString)"
+    private let defaults: UserDefaults
+
+    init() {
+        _ = NSApplication.shared
+        defaults = UserDefaults(suiteName: suite)!
+        preferences = Preferences(defaults: defaults)
+        state.page = .motion
+        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(), state: state,
+                                loginItems: .live(debugInterface: false))
+        window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: SettingsView.width, height: 500),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.environment(\.renderMeter, meter))
+        window.layoutIfNeeded()
+    }
+
+    func close() {
+        window.contentView = nil
+        window.close()
+        defaults.removePersistentDomain(forName: suite)
+    }
 }
 
 /// Waits until `done`, or gives up after two seconds.
@@ -72,6 +165,7 @@ private final class SettingsRig {
 
     func close() {
         controller.window?.close()
+        UserDefaults.standard.removeObject(forKey: "NSWindow Frame Settings")
         defaults.removePersistentDomain(forName: suite)
     }
 }

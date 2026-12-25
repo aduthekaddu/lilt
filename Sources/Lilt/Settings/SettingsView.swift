@@ -28,7 +28,7 @@ struct SettingsView: View {
     @ViewBuilder private var page: some View {
         switch state.page {
         case .island: IslandSettings(preferences: preferences)
-        case .motion: MotionSettings(preferences: preferences)
+        case .motion: MotionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .appearance: AppearanceSettings(preferences: preferences)
         case .nowPlaying: MediaSettings(preferences: preferences)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
@@ -43,6 +43,8 @@ struct SettingsView: View {
 @MainActor @Observable
 final class SettingsState {
     var page = SettingsPage.island
+    /// Some part of the window can be seen: false while it is closed, minimised or covered.
+    var isOnScreen = false
     /// The "Open Lilt at login" switch: the login item's last read, and why its last change failed.
     var login = LaunchAtLogin(status: .notRegistered)
 }

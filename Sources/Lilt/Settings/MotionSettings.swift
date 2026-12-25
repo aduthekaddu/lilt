@@ -3,6 +3,9 @@ import SwiftUI
 
 struct MotionSettings: View {
     @Bindable var preferences: Preferences
+    /// The preview plays only while someone can see it.
+    let isOnScreen: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var motion: MotionSystem { preferences.motion }
 
@@ -20,7 +23,7 @@ struct MotionSettings: View {
             }
             Section("Preview") {
                 HStack(alignment: .center, spacing: 18) {
-                    MotionPreview(motion: motion)
+                    MotionPreview(playing: isOnScreen && !motion.reduceMotion && !systemReduceMotion ? motion : nil)
                         .frame(width: 230, height: 110)
                     VStack(alignment: .leading, spacing: 10) {
                         SpringReadout(name: "Open", spring: motion.spring(.open))
@@ -34,10 +37,11 @@ struct MotionSettings: View {
     }
 }
 
-/// A miniature island that keeps opening and closing with the chosen springs.
+/// A miniature island that opens and closes with the springs it plays. With none it rests open.
 private struct MotionPreview: View {
-    let motion: MotionSystem
-    @LocalState private var open = false
+    let playing: MotionSystem?
+    @LocalState private var open = true
+    @Environment(\.renderMeter) private var meter
 
     var body: some View {
         let notch = NotchMetrics(width: 64, height: 12, hasNotch: true)
@@ -52,14 +56,21 @@ private struct MotionPreview: View {
             Rectangle().fill(Color.black).frame(width: notch.width, height: notch.height)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .task(id: motion) {
-            while !Task.isCancelled {
-                // A cancelled sleep throws; stop there rather than toggle once more.
+        .task(id: playing) {
+            guard let playing else {
+                open = true
+                return
+            }
+            while true {
+                // Changing the springs, leaving the page and hiding the window cancel the sleep.
                 do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
-                let spring = motion.spring(open ? .close : .open)
+                let spring = playing.spring(open ? .close : .open)
                 withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) { open.toggle() }
+                meter?.previewTurn()
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Preview of the island opening and closing"))
     }
 }
 

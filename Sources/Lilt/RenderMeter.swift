@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Counts body evaluations and scrubber clock callbacks in one hosted view tree.
+/// Counts body evaluations, scrubber clock callbacks and turns of the motion preview in one
+/// hosted view tree.
 ///
 /// A test passes an instance down the environment. Production never sets it, so each call
 /// is a nil check and nothing is recorded. The instance is a class so a count made while
@@ -14,6 +15,7 @@ final class RenderMeter: Equatable {
     var clock = 0
     var cover = 0
     var bars = 0
+    var preview = 0
 
     func zero() {
         page = 0
@@ -23,6 +25,7 @@ final class RenderMeter: Equatable {
         clock = 0
         cover = 0
         bars = 0
+        preview = 0
     }
 
     func pageBody() { page += 1 }
@@ -32,6 +35,7 @@ final class RenderMeter: Equatable {
     func clockTick() { clock += 1 }
     func coverBody() { cover += 1 }
     func barsUpdate() { bars += 1 }
+    func previewTurn() { preview += 1 }
 
     static func == (lhs: RenderMeter, rhs: RenderMeter) -> Bool { lhs === rhs }
 }
