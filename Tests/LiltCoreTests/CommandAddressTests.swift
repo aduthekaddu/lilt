@@ -29,6 +29,13 @@ struct CommandAddressTests {
         }
     }
 
+    @Test func trueIsNotProcessOne() {
+        for value: Any in [true, NSNumber(value: true), kCFBooleanTrue as Any] {
+            #expect(!CommandAddress.isFor(1, userInfo: ["pid": value]), "\(value)")
+        }
+        #expect(CommandAddress.isFor(1, userInfo: ["pid": 1]))
+    }
+
     @Test func parsingAcceptsOnlyPositiveProcessIDs() {
         #expect(CommandAddress.parse("4242") == 4242)
         #expect(CommandAddress.parse(" 17 ") == 17)
