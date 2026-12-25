@@ -64,7 +64,8 @@ extension HUDState {
 }
 
 /// A HUD's level bar. A press against the limit changed nothing: the bar reaches past the
-/// pressed end and springs back (`HUDStretch`), keeping its far end.
+/// pressed end, keeping its far end, stays there while a held key repeats, and springs back
+/// (`HUDStretch`). With Reduce Motion it does not reach.
 struct StretchingLevelBar: View {
     let hud: HUDState
     let width: CGFloat
@@ -74,24 +75,23 @@ struct StretchingLevelBar: View {
     @LocalState private var reach: CGFloat = 0
 
     var body: some View {
+        let spring = (motion ?? MotionSystem()).spring(.hud)
         LevelBar(level: hud.shownLevel)
             .frame(width: width + abs(reach), height: height)
             .offset(x: reach / 2)
             .frame(width: width, height: height)
-            .animation(motion.map { Animation.spring(response: $0.spring(.hud).response, dampingFraction: 0.86) } ?? .default, value: hud.level)
-            .onAppear { if let stretch = hud.stretch { stretchBar(stretch) } }
-            .onChange(of: hud.stretch) { _, stretch in
-                if let stretch { stretchBar(stretch) }
+            .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: hud.shownLevel)
+            .onChange(of: hud.stretch, initial: true) { _, stretch in
+                guard let stretch, motion?.reduceMotion != true else { return }
+                withAnimation(.easeOut(duration: HUDStretch.reach)) { reach = stretch.offset }
             }
-    }
-
-    private func stretchBar(_ stretch: HUDStretch) {
-        let back = (motion ?? MotionSystem()).stretchReturn
-        withAnimation(.easeOut(duration: HUDStretch.reach)) {
-            reach = stretch.offset
-        } completion: {
-            withAnimation(.spring(response: back.response, dampingFraction: back.dampingRatio)) { reach = 0 }
-        }
+            // Every press starts this again, so only the last one of a held key lets the bar go.
+            .task(id: hud.stretch) {
+                if hud.stretch != nil { try? await Task.sleep(for: .seconds(HUDStretch.hold)) }
+                guard !Task.isCancelled, reach != 0 else { return }
+                let back = (motion ?? MotionSystem()).stretchReturn
+                withAnimation(.spring(response: back.response, dampingFraction: back.dampingRatio)) { reach = 0 }
+            }
     }
 }
 
@@ -99,13 +99,32 @@ struct LevelBar: View {
     let level: Double
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(LiltStyle.track)
-                Capsule().fill(LiltStyle.primary).frame(width: max(proxy.size.height, proxy.size.width * level))
-                    .opacity(level > 0 ? 1 : 0)
-            }
+        ZStack {
+            Capsule().fill(LiltStyle.track)
+            LevelFill(level: level).fill(LiltStyle.primary)
         }
+    }
+}
+
+/// The filled part of a level bar. Its length is cut to the track in every frame, not only at
+/// rest, so a spring passing its target never draws outside.
+private struct LevelFill: Shape {
+    var level: Double
+
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    func path(in track: CGRect) -> Path {
+        // The smallest step a key takes still shows a whole dot. Below that the dot slides out
+        // of sight at the left end, so a bar on its way to 0 empties without a jump.
+        let dot = track.height * min(1, level * Double(LevelStep.fine))
+        let length = min(track.width, max(dot, track.width * level))
+        guard length > 0 else { return Path() }
+        let capsule = max(length, track.height)
+        let fill = Capsule().path(in: CGRect(x: track.minX + length - capsule, y: track.minY, width: capsule, height: track.height))
+        return length < capsule ? fill.intersection(Capsule().path(in: track)) : fill
     }
 }
 
