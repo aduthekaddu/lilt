@@ -33,7 +33,7 @@ struct PartialArchiveRecoveryTests {
             let prior = PriorManager()
             func firstPass() async {
                 let first = fixture.ledger()
-                prior.observe(first)
+                prior.observe(first, lease: fixture.leaseURL)
                 first.removeLive()
                 #expect(first.legacyPaths() == [partial])
                 await first.removeLeftovers()
@@ -75,7 +75,7 @@ struct PartialArchiveRecoveryTests {
             let priorFirst = PriorManager()
             func migratedFirst() async throws {
                 let first = fixture.ledger()
-                priorFirst.observe(first)
+                priorFirst.observe(first, lease: fixture.leaseURL)
                 await first.removeLeftovers()
                 #expect(first.legacyPaths() == firstWave)
                 #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
@@ -93,7 +93,7 @@ struct PartialArchiveRecoveryTests {
             let priorSecond = PriorManager()
             func migratedSecond() async throws {
                 let second = fixture.ledger()
-                priorSecond.observe(second)
+                priorSecond.observe(second, lease: fixture.leaseURL)
                 await second.removeLeftovers()
                 #expect(second.legacyPaths() == union)
                 #expect(fixture.defaults.stringArray(forKey: PartialArchiveLedger.legacyKey) == nil)
@@ -700,7 +700,7 @@ struct PartialArchiveRecoveryTests {
             let prior = PriorManager()
             func failedRemoval() async {
                 let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
-                prior.observe(ledger)
+                prior.observe(ledger, lease: lease)
                 await ledger.removeLeftovers()
                 ledger.removeLive()
             }
@@ -1012,7 +1012,7 @@ struct PartialArchiveRecoveryTests {
             let prior = PriorManager()
             func claimed() -> ino_t? {
                 let ledger = fixture.ledger()
-                prior.observe(ledger)
+                prior.observe(ledger, lease: fixture.leaseURL)
                 guard let job = ledger.copy(source, into: dest) else { return nil }
                 job.finish()
                 var info = stat()
@@ -1553,26 +1553,33 @@ struct PartialArchiveRecoveryTests {
     }
 }
 
+/// Preferences kept in memory. A real suite for each test leaves a file in ~/Library/Preferences
+/// and an open folder in macOS's preferences service, and a few hundred of those stop every app
+/// on the Mac from saving its settings.
+private final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Any] = [:]
+
+    override func object(forKey key: String) -> Any? { lock.withLock { values[key] } }
+    override func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
+    override func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
+    override func set(_ value: Any?, forKey key: String) { lock.withLock { values[key] = value } }
+    override func removeObject(forKey key: String) { lock.withLock { values[key] = nil } }
+    override func synchronize() -> Bool { true }
+}
+
 private struct RecoveryFixture {
-    let suite: String
     let defaults: UserDefaults
     let directory: URL
 
     static func make() throws -> RecoveryFixture {
-        let suite = "dev.lilt.partial-archive-recovery.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            struct SuiteUnavailable: Error {}
-            throw SuiteUnavailable()
-        }
-        defaults.removePersistentDomain(forName: suite)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("lilt-partial-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return RecoveryFixture(suite: suite, defaults: defaults, directory: directory)
+        return RecoveryFixture(defaults: MemoryDefaults(), directory: directory)
     }
 
     func close() {
-        defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -1644,8 +1651,18 @@ private final class MemoryJournal: ArchiveJournal, @unchecked Sendable {
     private var rejectLaterWrites = false
     private var rejectedRecord: OwnedJobRecord?
     private var preservedNilPayloadIDStore: Data?
-    var failWrites = false
-    var failRemoves = false
+    private var writesFail = false
+    private var removesFail = false
+
+    var failWrites: Bool {
+        get { lock.withLock { writesFail } }
+        set { lock.withLock { writesFail = newValue } }
+    }
+
+    var failRemoves: Bool {
+        get { lock.withLock { removesFail } }
+        set { lock.withLock { removesFail = newValue } }
+    }
 
     func rejectPayloadIDWrite(andFollowing: Bool) {
         lock.lock()
@@ -1763,18 +1780,33 @@ private final class JobBox: @unchecked Sendable {
 }
 
 private final class PriorManager {
-    weak var ledger: PartialArchiveLedger?
-    func observe(_ ledger: PartialArchiveLedger) { self.ledger = ledger }
+    private weak var ledger: PartialArchiveLedger?
+    private var lease: URL?
+
+    func observe(_ ledger: PartialArchiveLedger, lease: URL) {
+        self.ledger = ledger
+        self.lease = lease
+    }
+
+    /// A weak reference empties before `deinit` closes the lease, so the lease must be free too.
+    var isRetired: Bool {
+        guard ledger == nil else { return false }
+        guard let lease else { return true }
+        let fd = open(lease.path, O_RDWR | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT }
+        defer { close(fd) }
+        return flock(fd, LOCK_EX | LOCK_NB) == 0
+    }
 }
 
 private func requireRetired(_ prior: PriorManager) async throws {
     let deadline = Date().addingTimeInterval(2)
-    while prior.ledger != nil && Date() < deadline {
+    while Date() < deadline {
         await Task.yield()
-        if prior.ledger == nil { break }
-        try await Task.sleep(nanoseconds: 10_000_000)
+        if prior.isRetired { return }
+        try await Task.sleep(for: .milliseconds(10))
     }
-    try #require(prior.ledger == nil, "prior manager was still alive; retirement was not observed")
+    try #require(prior.isRetired, "prior manager was still alive; retirement was not observed")
 }
 
 private struct PayloadRejectionProbe {
@@ -1806,7 +1838,7 @@ private func rejectPayloadCopy(
     let prior = PriorManager()
     func attempt() -> OwnedArchiveJob? {
         let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
-        prior.observe(ledger)
+        prior.observe(ledger, lease: lease)
         return ledger.copy(source, into: destination)
     }
     try #require(attempt() == nil)
@@ -1822,7 +1854,7 @@ private func abandonedRecord(
     in fixture: RecoveryFixture, source: URL, destination: URL, prior: PriorManager
 ) -> OwnedJobRecord? {
     let ledger = fixture.ledger()
-    prior.observe(ledger)
+    prior.observe(ledger, lease: fixture.leaseURL)
     guard ledger.copy(source, into: destination) != nil else { return nil }
     return ledger.ownedJobs().first
 }
@@ -1844,7 +1876,7 @@ private func startBlockedRecovery(
     journal: MemoryJournal, lease: URL, prior: PriorManager
 ) -> Task<Void, Never> {
     let ledger = PartialArchiveLedger(journal: journal, leaseURL: lease)
-    prior.observe(ledger)
+    prior.observe(ledger, lease: lease)
     return Task { await ledger.removeLeftovers() }
 }
 
