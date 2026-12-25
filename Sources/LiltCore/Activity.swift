@@ -146,7 +146,7 @@ public struct ShelfContent: Equatable, Sendable {
             if seen.insert(item.path).inserted { fresh.append(item) }
         }
         let others = items.filter { !seen.contains($0.path) }
-        return ShelfContent(items: Array((others + fresh.reversed()).suffix(limit)))
+        return ShelfContent(items: Array((others + fresh.reversed()).suffix(max(0, limit))))
     }
 
     /// Saved paths worth checking on launch: the newest `limit` distinct ones, oldest first.
@@ -303,7 +303,9 @@ public struct PlayheadWatch: Equatable, Sendable {
             return quiet
         }
         if abs(elapsedDelta) < tolerance {
-            clockWalks = 0
+            // Over a short time, a playhead that walks looks the same as one that stands still. It
+            // stands once it has fallen well behind the clock.
+            if wall >= tolerance, elapsedDelta < wall / 2 { clockWalks = 0 }
             return true
         }
         if elapsedDelta > 0, abs(elapsedDelta - wall) < tolerance {

@@ -79,6 +79,18 @@ struct MotionTests {
         }
     }
 
+    /// Gentle's close is damped past critical. A clock read long after a change still finds it arrived.
+    @Test func aSpringStaysArrivedHoweverLate() {
+        for preset in MotionPreset.all {
+            for token in MotionToken.allCases {
+                let spring = MotionSystem(preset: preset).spring(token)
+                for late in [10.0, 180, 600, 86_400] {
+                    #expect(abs(spring.value(at: late) - 1) < 1e-9, "\(preset.name) \(token) after \(late) s")
+                }
+            }
+        }
+    }
+
     @Test func analyticOvershootMatchesTheCurve() {
         let spring = SpringSpec(response: 0.4, dampingRatio: 0.74)
         let peak = stride(from: 0.0, to: 1.5, by: 0.0005).map { spring.value(at: $0) }.max()! - 1
@@ -408,6 +420,41 @@ struct ContentMathTests {
         var ignored = PlayheadWatch()
         ignored.sentSeek(to: -.infinity)
         #expect(ignored.awaitingSeek == nil)
+    }
+
+    /// Some players report a paused playhead that walks on with the clock, several times a second.
+    @Test func aPausedPlayheadThatWalksIsQuietHoweverOftenItIsReported() {
+        for interval in [0.1, 0.5, 0.9, 1, 3] {
+            var watch = PlayheadWatch()
+            let published = stride(from: 0.0, through: 60, by: interval).filter { time in
+                let sample = PlayheadSample(playing: false, elapsed: 40 + time, timestamp: 1_000 + time, rate: 0)
+                return !quiet(&watch, sample)
+            }
+            // The pause itself, and the first step, which looks like a seek.
+            #expect(published.count == 2, "every \(interval) s: \(published)")
+        }
+    }
+
+    /// Reports come a little early or late, so a step of a second can read as a little less than one.
+    @Test func aPausedPlayheadThatWalksUnevenlyIsQuiet() {
+        var watch = PlayheadWatch()
+        let published = (0...60).filter { step in
+            let elapsed = 40 + Double(step) * 0.98
+            return !quiet(&watch, PlayheadSample(playing: false, elapsed: elapsed, timestamp: 1_000 + Double(step), rate: 0))
+        }
+        #expect(published.count == 2, "\(published)")
+    }
+
+    /// Once the playhead has stood still, a jump that happens to match the clock is a seek again.
+    @Test func aSeekAfterThePlayheadStoppedWalkingIsPublished() {
+        var watch = PlayheadWatch()
+        for time in stride(from: 0.0, through: 5, by: 0.5) {
+            _ = quiet(&watch, PlayheadSample(playing: false, elapsed: 40 + time, timestamp: 1_000 + time, rate: 0))
+        }
+        let stood = [6.0, 6.5, 7].map { quiet(&watch, PlayheadSample(playing: false, elapsed: 45, timestamp: 1_000 + $0, rate: 0)) }
+        #expect(stood == [true, true, true])
+        let sought = quiet(&watch, PlayheadSample(playing: false, elapsed: 49, timestamp: 1_009, rate: 0))
+        #expect(!sought)
     }
 }
 

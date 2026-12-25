@@ -10,6 +10,7 @@ import MediaPlayer
 /// `--gap <seconds>` clears the now-playing info for that long on every track change, the way
 /// real players briefly report nothing between tracks. `--log <file>` appends every printed line.
 /// `--live` reports every track with an endless duration, the way live streams do.
+/// `--omit title,artist,album` leaves those words out of every track, the way some radios do.
 /// A notification whose userInfo names another process in "pid" is ignored.
 final class TestPlayer: NSObject, NSApplicationDelegate {
     struct Track {
@@ -36,6 +37,7 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
     var anchor = Date()
     var gap: Double = 0
     var live = false
+    var omitted: Set<String> = []
     var skipGeneration = 0
     var log: URL?
     let engine = AVAudioEngine()
@@ -52,6 +54,7 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
         if args.contains("--silent") { volume = 0 }
         if let i = args.firstIndex(of: "--gap"), i + 1 < args.count, let g = Double(args[i + 1]), g > 0, g < 5 { gap = g }
         live = args.contains("--live")
+        if let i = args.firstIndex(of: "--omit"), i + 1 < args.count { omitted = Set(args[i + 1].split(separator: ",").map(String.init)) }
         if let i = args.firstIndex(of: "--log"), i + 1 < args.count { log = URL(fileURLWithPath: args[i + 1]) }
         setUpAudio()
         setUpRemoteCommands()
@@ -213,7 +216,7 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
     func publish() {
         let track = tracks[index]
         let art = artwork(for: track)
-        let info: [String: Any] = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyAlbumTitle: track.album,
@@ -222,6 +225,8 @@ final class TestPlayer: NSObject, NSApplicationDelegate {
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
             MPMediaItemPropertyArtwork: MPMediaItemArtwork(boundsSize: art.size) { _ in art },
         ]
+        for (word, key) in ["title": MPMediaItemPropertyTitle, "artist": MPMediaItemPropertyArtist, "album": MPMediaItemPropertyAlbumTitle]
+        where omitted.contains(word) { info[key] = nil }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         say("now playing: \(track.title) playing=\(playing) elapsed=\(Int(elapsed))")

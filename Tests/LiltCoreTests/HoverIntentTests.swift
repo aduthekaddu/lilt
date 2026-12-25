@@ -213,6 +213,17 @@ struct HoverIntentTests {
         #expect(rested)
     }
 
+    /// A finger that lies on the trackpad moves the pointer a point now and then. That is a rest.
+    @Test func aPointerThatCreepsRests() {
+        for interval in [0.05, 0.2, 0.3] {
+            var intent = HoverIntent(restDuration: 0.35)
+            intent.enter(x: 0, y: 0, at: 0)
+            // The first point starts the rest, and it is seen at the latest one point after it is over.
+            let seen = (1...20).first { intent.move(x: Double($0), y: 0, at: Double($0) * interval) }
+            #expect(Double(seen ?? .max) * interval <= interval + 0.35 + interval, "a point every \(interval) s")
+        }
+    }
+
     @Test func aJumpAfterAPauseRestartsTheSpeedSegment() {
         var intent = HoverIntent(restDuration: 0.35)
         intent.enter(x: 0, y: 0, at: 0)
@@ -1060,5 +1071,49 @@ struct RightClickMenuTests {
             #expect(!p.model.isExpanded, "\(close)")
             #expect(!p.model.isHeldAfterMenu, "\(close)")
         }
+    }
+}
+
+/// AppKit can report a move that goes nowhere (a drag of zero points, a rebuilt tracking area).
+@Suite("Hover intent and moves that go nowhere")
+struct HoverIntentStillMoveTests {
+    /// A pointer that rested once and has stayed put since, with a move to the same point every 0.1 s.
+    private func rested(stillUntil end: TimeInterval) -> HoverIntent {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 1, y: 0, at: 0.05)
+        let fired = intent.check(at: 0.15)
+        #expect(fired)
+        for tenth in stride(from: 2, through: Int(end * 10), by: 1) {
+            let again = intent.move(x: 1, y: 0, at: Double(tenth) / 10)
+            #expect(!again)
+        }
+        return intent
+    }
+
+    /// The pause counts from the last real movement, so moving on starts a new rest.
+    @Test func theyDoNotHideAPause() {
+        var intent = rested(stillUntil: 3)
+        _ = intent.move(x: 2, y: 0, at: 3.05)
+        #expect(intent.deadline == 3.05 + 0.1)
+    }
+
+    /// They still notice that a pointer which stopped has rested.
+    @Test func theyCompleteARest() {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        let moved = intent.move(x: 1, y: 0, at: 0.05)
+        let still = intent.move(x: 1, y: 0, at: 0.16)
+        #expect(!moved)
+        #expect(still)
+    }
+
+    /// A position that is not a number is no movement, and the next real one counts.
+    @Test func aPositionThatIsNotANumberIsSkipped() {
+        var intent = HoverIntent(restDuration: 0.1)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: .nan, y: 0, at: 0.02)
+        _ = intent.move(x: 1, y: 0, at: 0.05)
+        #expect(intent.deadline == 0.05 + 0.1)
     }
 }

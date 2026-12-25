@@ -772,6 +772,16 @@ struct ShelfLedgerTests {
         #expect(h.savedRecords == [record("c"), record("d"), record("b", bookmark: bookmark("b")), record("x"), record("a")])
     }
 
+    @Test func droppingTheOldestFileAgainOnAFullShelfKeepsIt() {
+        let h = Harness()
+        h.send(.drop((0..<ShelfContent.maximumItems).map { item("f\($0)") }))
+        h.send(.drop([item("f0"), item("new")]))
+        #expect(h.ledger.shelf.items.count == ShelfContent.maximumItems)
+        #expect(h.names.prefix(2) == ["f2", "f3"])
+        #expect(h.names.suffix(2) == ["f0", "new"])
+        #expect(h.ledger.savedRecords.map(\.path) == h.ledger.shelf.items.map(\.path))
+    }
+
     @Test func anEmptyShelfEndsTheActivityOnceItCannotBeUndone() {
         let h = Harness()
         let dropped = h.send(.drop([item("a")]))
