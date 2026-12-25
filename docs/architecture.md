@@ -58,6 +58,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow)
+  IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
   MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
