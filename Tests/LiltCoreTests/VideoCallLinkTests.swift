@@ -56,6 +56,24 @@ struct VideoCallLinkTests {
         #expect(provider("Join: \(wrapped)") == .teams)
     }
 
+    /// A forwarded invitation can be wrapped again on its way through another organisation.
+    @Test func aLinkWrappedMoreThanOnceIsUnwrapped() {
+        var link = "https://zoom.us/j/81234567890"
+        for _ in 0..<3 {
+            let encoded = link.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+            link = "https://nam12.safelinks.protection.outlook.com/?url=\(encoded)&data=05"
+        }
+        #expect(VideoCallLink.find(in: ["Join: \(link)"])?.url.absoluteString == "https://zoom.us/j/81234567890")
+    }
+
+    /// Whoever sends an invitation chooses how deeply its links are wrapped.
+    @Test func endlessWrappingIsNotFollowed() {
+        let wrapped = String(repeating: "https://safelinks.protection.outlook.com/?url=", count: 5_000) + "https://zoom.us/j/1"
+        #expect(VideoCallLink.find(in: [wrapped]) == nil)
+        // The next link in the same notes is still found.
+        #expect(VideoCallLink.find(in: ["\(wrapped) https://meet.google.com/abc-defg-hij"])?.provider == .googleMeet)
+    }
+
     @Test func theEventURLComesFirstThenLocationThenNotes() {
         let link = VideoCallLink.find(in: ["https://meet.google.com/abc-defg-hij", "https://zoom.us/j/1", "https://acme.webex.com/meet/x"])
         #expect(link?.provider == .googleMeet)
