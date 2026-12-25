@@ -10,6 +10,13 @@ private func item(_ name: String) -> ShelfItem {
 
 private func path(_ name: String) -> String { "/tmp/\(name)" }
 
+private func record(_ name: String, bookmark: Data? = nil) -> ShelfRecord {
+    ShelfRecord(path: path(name), bookmark: bookmark)
+}
+
+/// Stands for the bookmark a check made of the file now called `name`.
+private func bookmark(_ name: String) -> Data { Data(name.utf8) }
+
 private struct Missing: Error {}
 
 /// Drives a ledger and records what it asked for, the way `ShelfSource` does. Checks are kept
@@ -20,24 +27,31 @@ private final class Harness {
     var effects: [ShelfEffect] = []
     /// Generations of the checks the ledger asked for and the test has not answered.
     var pending: [String: Int] = [:]
+    /// The bookmark each check in flight was given.
+    var bookmarks: [String: Data] = [:]
 
     @discardableResult
     func send(_ event: ShelfEvent) -> [ShelfEffect] {
         let produced = ledger.reduce(event, now: now)
         effects += produced
-        for case .check(let path, let generation) in produced {
+        for case .check(let path, let bookmark, let generation) in produced {
             if pending[path] != nil { Issue.record("a second check of \(path) while one is in flight") }
             pending[path] = generation
+            bookmarks[path] = bookmark
         }
         return produced
     }
 
-    /// The last paths saved, or nil if nothing was saved.
-    var saved: [String]? {
-        effects.reversed().lazy.compactMap { if case .save(let paths) = $0 { paths } else { nil } }.first
+    /// The last files saved, or nil if nothing was saved.
+    var savedRecords: [ShelfRecord]? {
+        effects.reversed().lazy.compactMap { if case .save(let records) = $0 { records } else { nil } }.first
     }
 
+    var saved: [String]? { savedRecords?.map(\.path) }
+
     var names: [String] { ledger.shelf.items.map(\.name) }
+    /// The names of the files on the shelf that can be dragged out.
+    var available: [String] { ledger.shelf.items.filter(\.isAvailable).map(\.name) }
 
     /// Asks for a revalidation and returns the names of the files it started checking.
     func revalidate() -> [String] {
@@ -47,18 +61,29 @@ private final class Harness {
     /// The names of the files whose checks `effects` started.
     static func started(_ effects: [ShelfEffect]) -> [String] {
         effects.compactMap {
-            if case .check(let path, _) = $0 { (path as NSString).lastPathComponent } else { nil }
+            if case .check(let path, _, _) = $0 { (path as NSString).lastPathComponent } else { nil }
         }
     }
 
     /// Answers the check in flight for `name`: the file exists or it does not.
     @discardableResult
     func answer(_ name: String, exists: Bool) throws -> [ShelfEffect] {
+        try answer(name, found: exists ? ShelfFinding(item: item(name), bookmark: nil) : nil)
+    }
+
+    /// Answers the check in flight for `name`: the file is now called `newName`.
+    @discardableResult
+    func answer(_ name: String, nowCalled newName: String) throws -> [ShelfEffect] {
+        try answer(name, found: ShelfFinding(item: item(newName), bookmark: bookmark(newName)))
+    }
+
+    @discardableResult
+    func answer(_ name: String, found: ShelfFinding?) throws -> [ShelfEffect] {
         guard let generation = pending.removeValue(forKey: path(name)) else {
             Issue.record("no check of \(name) in flight")
             throw Missing()
         }
-        return send(.checkReturned(path: path(name), generation: generation, found: exists ? item(name) : nil))
+        return send(.checkReturned(path: path(name), generation: generation, found: found))
     }
 
     /// Fires the watchdog of the check in flight for `name`.
@@ -72,7 +97,7 @@ private final class Harness {
     }
 
     func launch(_ names: [String]) {
-        send(.launch(saved: names.map(path)))
+        send(.launch(saved: names.map { record($0) }))
     }
 }
 
@@ -99,14 +124,15 @@ struct ShelfLedgerTests {
         #expect(!h.ledger.isRestoring)
     }
 
-    @Test func aRestoreForgetsSavedFilesThatAreGone() throws {
+    @Test func aRestoreKeepsSavedFilesThatAreGone() throws {
         let h = Harness()
         h.launch(["a", "b"])
         try h.answer("a", exists: false)
-        #expect(h.saved == [path("b")])
         try h.answer("b", exists: true)
-        #expect(h.names == ["b"])
-        #expect(h.saved == [path("b")])
+        #expect(h.names == ["a", "b"])
+        #expect(h.available == ["b"])
+        #expect(h.ledger.savedRecords == [record("a"), record("b")])
+        #expect(!h.ledger.isRestoring)
     }
 
     @Test func clearDuringARestoreSavesAtOnceAndIgnoresTheRestore() throws {
@@ -133,17 +159,18 @@ struct ShelfLedgerTests {
         #expect(h.names == ["b"])
     }
 
-    @Test func aFileRevalidationRemovesDuringARestoreStaysGone() throws {
+    @Test func aFileThatGoesMissingDuringARestoreKeepsItsPlace() throws {
         let h = Harness()
         h.launch(["a", "b"])
         try h.answer("a", exists: true)
         // "b" is still being restored; "a" is checked again and has gone.
         #expect(h.revalidate() == ["a"])
         try h.answer("a", exists: false)
-        #expect(h.names.isEmpty)
+        #expect(h.names == ["a"])
+        #expect(h.available.isEmpty)
         try h.answer("b", exists: true)
-        #expect(h.names == ["b"])
-        #expect(h.saved == [path("b")])
+        #expect(h.names == ["a", "b"])
+        #expect(h.available == ["b"])
     }
 
     @Test func aFileDroppedAgainDuringARestoreIsKept() throws {
@@ -154,32 +181,32 @@ struct ShelfLedgerTests {
         h.send(.drop([item("a")]))
         // The restore's check started before the drop that confirmed "a".
         try h.answer("a", exists: false)
-        #expect(h.names == ["a"])
+        #expect(h.available == ["a"])
         #expect(h.saved == [path("a")])
     }
 
     /// Review finding 3: a hung restore must not swallow edits, nor drop saved files it has not
-    /// been able to check.
+    /// been able to check. A file whose check hangs takes its place, not available until then.
     @Test func editsDuringAHungRestoreAreSavedWithTheUnconfirmedSavedPaths() throws {
         let h = Harness()
         h.launch(["a", "dead", "b"])
         try h.answer("a", exists: true)
         try h.answer("b", exists: true)
+        #expect(h.names == ["a", "b"])
         try h.timeOut("dead")
-        #expect(h.ledger.isRestoring)
+        #expect(!h.ledger.isRestoring)
+        #expect(h.names == ["a", "dead", "b"])
+        #expect(h.available == ["a", "b"])
         h.send(.drop([item("c")]))
-        // The unconfirmed saved path keeps its saved place.
         #expect(h.saved == ["a", "dead", "b", "c"].map(path))
         h.send(.remove(path: path("b")))
         #expect(h.saved == ["a", "dead", "c"].map(path))
-        #expect(h.names == ["a", "c"])
-        // The next launch still has "dead" to try.
-        try h.answer("dead", exists: true)
         #expect(h.names == ["a", "dead", "c"])
-        #expect(!h.ledger.isRestoring)
+        try h.answer("dead", exists: true)
+        #expect(h.available == ["a", "dead", "c"])
     }
 
-    /// Review finding 2: a check that saw "a" missing, then stalled on another path, removed "a"
+    /// Review finding 2: a check that saw "a" missing, then stalled on another path, took "a" away
     /// after the restore had found it. Checks now cover one path each and the restore's checks
     /// share the in-flight registry, so the restore's answer is the only one about "a", and the
     /// stalled neighbour's late answer affects only itself.
@@ -192,24 +219,136 @@ struct ShelfLedgerTests {
         try h.answer("x", exists: true)
         try h.timeOut("dead")
         try h.answer("a", exists: true)
-        #expect(h.names == ["a", "x"])
+        #expect(h.available == ["a", "x"])
         // The stalled neighbour returns at last, missing.
         try h.answer("dead", exists: false)
-        #expect(h.names == ["a", "x"])
-        #expect(h.saved == ["a", "x"].map(path))
+        #expect(h.available == ["a", "x"])
+        #expect(h.names == ["a", "dead", "x"])
+        #expect(h.saved == ["a", "dead", "x"].map(path))
     }
 
     // MARK: Checks
 
-    @Test func aCheckRemovesMissingFiles() throws {
+    @Test func aMissingFileStaysMarkedUntilItIsFoundAgain() throws {
         let h = Harness()
         h.send(.drop([item("a"), item("b")]))
         #expect(h.revalidate() == ["a", "b"])
-        let effects = try h.answer("a", exists: false)
+        let gone = ShelfItem(path: path("a"), name: "a", isDirectory: false, isAvailable: false)
+        // What is saved does not change: the file is still on the shelf.
+        #expect(try h.answer("a", exists: false) == [.publish(ShelfContent(items: [gone, item("b")]))])
         try h.answer("b", exists: true)
-        #expect(h.names == ["b"])
-        #expect(effects.contains(.save([path("b")])))
+        // Still missing: nothing to say again.
+        #expect(h.revalidate() == ["a", "b"])
+        #expect(try h.answer("a", exists: false).isEmpty)
+        try h.answer("b", exists: true)
+        #expect(h.revalidate() == ["a", "b"])
+        #expect(try h.answer("a", exists: true) == [.publish(ShelfContent(items: [item("a"), item("b")]))])
     }
+
+    @Test func aMissingFileCanBeRemovedOrDroppedAgain() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("b")]))
+        _ = h.revalidate()
+        try h.answer("a", exists: false)
+        try h.answer("b", exists: false)
+        #expect(h.available.isEmpty)
+        h.send(.remove(path: path("b")))
+        #expect(h.names == ["a"])
+        // The drag source vouches for the file, so it is there again without waiting for a check.
+        h.send(.drop([item("a")]))
+        #expect(h.available == ["a"])
+    }
+
+    // MARK: Following
+
+    @Test func aRenamedFileKeepsItsPlaceUnderItsNewName() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("b"), item("c")]))
+        _ = h.revalidate()
+        let effects = try h.answer("b", nowCalled: "b2")
+        #expect(effects == [.save([record("a"), record("b2", bookmark: bookmark("b2")), record("c")]),
+                            .publish(ShelfContent(items: [item("a"), item("b2"), item("c")]))])
+        try h.answer("a", exists: true)
+        try h.answer("c", exists: true)
+        // The next check looks at the new path, with the bookmark the last one made.
+        #expect(h.revalidate() == ["a", "b2", "c"])
+        #expect(h.bookmarks[path("b2")] == bookmark("b2"))
+        // The old path is free: another file dropped from there is a new entry.
+        h.send(.drop([item("b")]))
+        #expect(h.names == ["a", "b2", "c", "b"])
+    }
+
+    @Test func aMissingFileThatTurnsUpElsewhereIsFollowed() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("b")]))
+        _ = h.revalidate()
+        try h.answer("a", exists: false)
+        try h.answer("b", exists: true)
+        _ = h.revalidate()
+        try h.answer("a", nowCalled: "a2")
+        #expect(h.available == ["a2", "b"])
+    }
+
+    @Test func aFileRenamedOverAnotherShelvedOneBecomesThatEntry() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("b"), item("c")]))
+        _ = h.revalidate()
+        try h.answer("a", exists: true)
+        try h.answer("b", exists: false)
+        try h.answer("c", nowCalled: "b")
+        #expect(h.names == ["a", "b"])
+        #expect(h.available == ["a", "b"])
+        #expect(h.savedRecords == [record("a"), record("b", bookmark: bookmark("b"))])
+    }
+
+    @Test func aFileRenamedOntoAPathARestoreIsStillWaitingForBecomesThatEntry() throws {
+        let h = Harness()
+        h.launch(["a", "b", "c"])
+        try h.answer("c", nowCalled: "a")
+        #expect(h.names == ["a"])
+        #expect(h.saved == ["a", "b"].map(path))
+        // The check of "a" that started earlier saw it missing; the finding is newer.
+        try h.answer("a", exists: false)
+        try h.answer("b", exists: true)
+        #expect(h.available == ["a", "b"])
+    }
+
+    @Test func aFileRenamedWhileLiltWasNotRunningKeepsItsSavedPlace() throws {
+        let h = Harness()
+        h.send(.launch(saved: [record("a", bookmark: bookmark("a")), record("b"), record("c")]))
+        #expect(h.bookmarks[path("a")] == bookmark("a"))
+        #expect(h.savedRecords == nil)
+        try h.answer("c", exists: true)
+        try h.answer("a", nowCalled: "a2")
+        h.send(.drop([item("x")]))
+        try h.answer("b", nowCalled: "b2")
+        #expect(h.names == ["a2", "b2", "c", "x"])
+        // A restored file dropped again under its new name is still a restored file.
+        h.send(.drop([item("a2")]))
+        #expect(h.names == ["b2", "c", "x", "a2"])
+    }
+
+    @Test func aFileDroppedAgainDuringACheckIsNotFollowedAway() throws {
+        let h = Harness()
+        h.send(.drop([item("a")]))
+        _ = h.revalidate()
+        // The check found the first "a" under another name; the user then dropped a new "a".
+        h.send(.drop([item("a")]))
+        try h.answer("a", nowCalled: "old")
+        #expect(h.names == ["a"])
+    }
+
+    @Test func aFileRemovedDuringACheckIsNotBroughtBackUnderItsNewName() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("b")]))
+        _ = h.revalidate()
+        h.send(.remove(path: path("a")))
+        try h.answer("a", nowCalled: "a2")
+        #expect(h.names == ["b"])
+        #expect(h.saved == [path("b")])
+    }
+
+    // MARK: Checks in flight
 
     @Test func aPathNeverHasTwoChecksInFlight() throws {
         let h = Harness()
@@ -222,30 +361,30 @@ struct ShelfLedgerTests {
         #expect(h.revalidate() == ["a"])
     }
 
-    @Test func aFileDroppedAgainDuringACheckSurvivesItsResult() throws {
+    @Test func aFileDroppedAgainDuringACheckIsNotMarkedMissingByItsResult() throws {
         let h = Harness()
         h.send(.drop([item("a")]))
         #expect(h.revalidate() == ["a"])
         // Nothing on the shelf changes, but the drop confirms "a" after the check started.
         #expect(h.send(.drop([item("a")])).isEmpty)
         try h.answer("a", exists: false)
-        #expect(h.names == ["a"])
+        #expect(h.available == ["a"])
     }
 
-    @Test func aFileRemovedAndDroppedAgainDuringACheckSurvivesItsResult() throws {
+    @Test func aFileRemovedAndDroppedAgainDuringACheckIsNotMarkedMissingByItsResult() throws {
         let h = Harness()
         h.send(.drop([item("a")]))
         #expect(h.revalidate() == ["a"])
         h.send(.remove(path: path("a")))
         h.send(.drop([item("a")]))
         try h.answer("a", exists: false)
-        #expect(h.names == ["a"])
+        #expect(h.available == ["a"])
     }
 
     // MARK: Hung paths
 
     /// Review finding 4: a hung file must not stop a healthy one beside it from being checked.
-    @Test func aHealthyFileCheckedNextToAHungOneIsStillRemovedWhenItGoesMissing() throws {
+    @Test func aHealthyFileCheckedNextToAHungOneIsStillMarkedWhenItGoesMissing() throws {
         let h = Harness()
         h.send(.drop([item("a"), item("dead")]))
         #expect(h.revalidate() == ["a", "dead"])
@@ -255,7 +394,8 @@ struct ShelfLedgerTests {
         // "a" is checked again and has gone; "dead" is still in flight and not asked again.
         #expect(h.revalidate() == ["a"])
         try h.answer("a", exists: false)
-        #expect(h.names == ["dead"])
+        #expect(h.names == ["a", "dead"])
+        #expect(h.available == ["dead"])
     }
 
     /// Review finding 1: removing a hung path does not end its check.
@@ -284,7 +424,7 @@ struct ShelfLedgerTests {
         #expect(h.ledger.checking == [path("dead"), path("b")])
     }
 
-    @Test func anUnreachablePathStaysUntilItsCheckReturns() throws {
+    @Test func anUnreachablePathIsNotCheckedAgainUntilItsCheckReturns() throws {
         let h = Harness()
         h.send(.drop([item("dead")]))
         #expect(h.revalidate() == ["dead"])
@@ -297,7 +437,7 @@ struct ShelfLedgerTests {
         #expect(h.ledger.unreachable.isEmpty)
         #expect(h.revalidate() == ["dead"])
         try h.answer("dead", exists: false)
-        #expect(h.names.isEmpty)
+        #expect(h.available.isEmpty)
     }
 
     @Test func anOverdueCheckIsUnreachableWithoutItsWatchdog() {
@@ -363,8 +503,9 @@ struct ShelfLedgerTests {
             try h.answer(name, exists: name != "s5")
             #expect(h.ledger.checking.count <= ShelfLedger.maximumChecksInFlight)
         }
-        #expect(h.names == names.filter { $0 != "s5" } + ["x"])
-        #expect(h.saved == (names.filter { $0 != "s5" } + ["x"]).map(path))
+        #expect(h.names == names + ["x"])
+        #expect(h.available == names.filter { $0 != "s5" } + ["x"])
+        #expect(h.saved == (names + ["x"]).map(path))
         #expect(!h.ledger.isRestoring)
     }
 
@@ -375,7 +516,7 @@ struct ShelfLedgerTests {
         #expect(h.revalidate() == dead)
         for name in dead { try h.timeOut(name) }
         let dropped = h.send(.drop([item("new")]))
-        #expect(dropped.contains(.save((dead + ["new"]).map(path))))
+        #expect(dropped.contains(.save((dead + ["new"]).map { record($0) })))
         #expect(h.revalidate().isEmpty)
         h.send(.remove(path: path("dead0")))
         #expect(h.saved == (dead.dropFirst() + ["new"]).map(path))
@@ -396,7 +537,7 @@ struct ShelfLedgerTests {
         // The restore's older "missing" answer about "a" does not undo the drop.
         try h.answer("a", exists: false)
         try h.answer("b", exists: true)
-        #expect(h.names == ["a"] + fresh)
+        #expect(h.available == ["a"] + fresh)
         #expect(h.saved == (["a"] + fresh).map(path))
     }
 
@@ -479,7 +620,7 @@ struct ShelfLedgerTests {
         }
         #expect(relaunched.names == expected)
         // The saved list already matches, so the relaunch has nothing to write.
-        #expect(relaunched.ledger.savedPaths == expected.map(path))
+        #expect(relaunched.ledger.savedRecords.map(\.path) == expected.map(path))
         #expect(relaunched.saved == nil)
     }
 
@@ -491,7 +632,7 @@ struct ShelfLedgerTests {
         try h.answer("a", exists: true)
         let redropped = h.send(.drop([item("a")]))
         // The shelf is unchanged, so nothing is published; the saved list is.
-        #expect(redropped == [.save(["b", "a"].map(path))])
+        #expect(redropped == [.save([record("b"), record("a")])])
         #expect(h.names == ["a"])
     }
 
@@ -529,7 +670,7 @@ struct ShelfLedgerTests {
         #expect(Harness.started(next) == ["e"])
         for name in ["b", "c", "d"] { try h.answer(name, exists: true) }
         try h.answer("e", exists: false)
-        #expect(h.names == ["a", "b", "c", "d"])
+        #expect(h.available == ["a", "b", "c", "d"])
         // Later rounds reach every file too.
         #expect(h.revalidate() == ["a", "b", "c", "d"])
         #expect(h.ledger.checking.count == ShelfLedger.maximumChecksInFlight)
@@ -583,8 +724,22 @@ struct ShelfLedgerTests {
     @Test func anEmptyShelfEndsTheActivity() {
         let h = Harness()
         let dropped = h.send(.drop([item("a")]))
-        #expect(dropped == [.save([path("a")]), .publish(ShelfContent(items: [item("a")]))])
+        #expect(dropped == [.save([record("a")]), .publish(ShelfContent(items: [item("a")]))])
         let removed = h.send(.remove(path: path("a")))
         #expect(removed == [.save([]), .end])
+    }
+
+    // MARK: Saved files
+
+    @Test func theSavedPathsDecideTheShelfAndTheRecordsAddWhatIsKnown() {
+        let a = record("a", bookmark: bookmark("a"))
+        let b = ShelfRecord(path: path("b"), isDirectory: true, bookmark: bookmark("b"))
+        #expect(ShelfRecord.saved(paths: ["a", "b"].map(path), records: [a, b]) == [a, b])
+        // Lilt 1.0.0 saved only paths.
+        #expect(ShelfRecord.saved(paths: ["a", "b"].map(path), records: []) == [record("a"), record("b")])
+        // Lilt 1.0.0 ran in between: it removed "a", added "c" and left the records alone.
+        #expect(ShelfRecord.saved(paths: ["b", "c"].map(path), records: [a, b]) == [b, record("c")])
+        // Not a file's path.
+        #expect(ShelfRecord.saved(paths: ["", "a"], records: []).isEmpty)
     }
 }
