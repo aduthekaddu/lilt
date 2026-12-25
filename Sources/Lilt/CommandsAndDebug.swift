@@ -19,7 +19,6 @@ extension Notification {
 /// These are harmless, so they are always on.
 @MainActor
 final class CommandReceiver: NSObject {
-    static let notificationName = "dev.lilt.command"
     private let controller: IslandController
     private let timers: TimerSource
     var openSettings: () -> Void = {}
@@ -29,7 +28,7 @@ final class CommandReceiver: NSObject {
         self.timers = timers
         super.init()
         DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            self, selector: #selector(received(_:)), name: Notification.Name(LiltCommand.notificationName), object: nil,
             suspensionBehavior: .deliverImmediately)
     }
 
@@ -72,16 +71,17 @@ final class CommandReceiver: NSObject {
 }
 
 /// Diagnostics for development and proof runs, enabled only with the `LiltDebugInterface`
-/// default. It dumps the island state to a fixed file and can inject events.
+/// default. It answers `lilt state`, dumps the same state to a fixed file, which the drive
+/// scripts read, and can inject events.
 @MainActor
 final class DebugInterface: NSObject {
-    static let notificationName = "dev.lilt.debug"
-    static var stateURL: URL {
+    nonisolated static var stateURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
             .appendingPathComponent("debug-state.json")
     }
 
+    private let stateURL: URL
     private let controller: IslandController
     private weak var window: IslandWindow?
     private(set) var eventCounts: [String: Int] = [:]
@@ -93,12 +93,13 @@ final class DebugInterface: NSObject {
     var hudReplacement: (() -> (status: String, owners: [KeyControl: KeyOwner]?))?
     private let launched = Date()
 
-    init(controller: IslandController, window: IslandWindow) {
+    init(controller: IslandController, window: IslandWindow, stateURL: URL = stateURL) {
         self.controller = controller
         self.window = window
+        self.stateURL = stateURL
         super.init()
         DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            self, selector: #selector(received(_:)), name: Notification.Name(LiltCommand.debugNotificationName), object: nil,
             suspensionBehavior: .deliverImmediately)
     }
 
@@ -167,10 +168,12 @@ final class DebugInterface: NSObject {
         default:
             break
         }
-        writeState()
+        notification.answer(writeState().map { .state($0) } ?? .refused(reason: "Lilt could not describe its state"))
     }
 
-    func writeState() {
+    /// Writes the state to the file and returns it.
+    @discardableResult
+    func writeState() -> String? {
         let model = controller.model
         let state = controller.state
         let g = state.geometry
@@ -228,10 +231,9 @@ final class DebugInterface: NSObject {
                 })
             }
         }
-        let url = Self.stateURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: url, options: .atomic)
-        }
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return nil }
+        try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: stateURL, options: .atomic)
+        return String(decoding: data, as: UTF8.self)
     }
 }

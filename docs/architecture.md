@@ -24,7 +24,7 @@ lilt activity end build
 lilt timer 10m "Tea"
 lilt timer list       # id, time left, state and label; --json for scripts
 lilt timer cancel timer.1
-lilt state            # current island state as JSON
+lilt state            # current island state as JSON; needs the LiltDebugInterface default
 lilt --pid 4242 close # address one instance; LILT_PID works too
 ```
 
@@ -77,7 +77,7 @@ LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
 lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --pid (or LILT_PID)
             every notification carries "pid" in its userInfo, and other Lilt processes ignore it.
             Each request also carries a one-time id ("reply"). Lilt posts a CommandReply (LiltCore,
-            versioned JSON: accepted, refused with a reason, or the timers asked for) as
+            versioned JSON: accepted, refused with a reason, or the timers or state asked for) as
             `dev.lilt.reply` with that id as the object. The command waits up to 1 s. Silence, which
             is all Lilt 1.0.0 gives, fails only a request that needs the answer, such as `timer list`.
 ```

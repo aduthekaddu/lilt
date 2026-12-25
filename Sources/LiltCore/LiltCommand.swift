@@ -13,6 +13,9 @@ public enum LiltCommand {
     /// No Lilt is running, or Lilt refused the request. Different from `usageStatus`, so a script
     /// can tell a wrong command from one Lilt could not carry out.
     public static let failureStatus: Int32 = 1
+    /// The notifications Lilt listens for, besides `ExternalActivityRequest.notificationName`.
+    public static let notificationName = "dev.lilt.command"
+    public static let debugNotificationName = "dev.lilt.debug"
 
     /// The notification to post. `userInfo` does not carry a pid. The command adds that, when
     /// one was named, in the same place it always has.
@@ -20,18 +23,14 @@ public enum LiltCommand {
         public var name: String
         public var object: String?
         public var userInfo: [String: String]
-        /// `lilt state` posts, then waits for the debug file. Nothing else does.
-        public var waitsForDebugState: Bool
         /// Why the command fails when no answer comes. Nil for a request that Lilt 1.0.0, which
         /// never answers, carries out all the same.
         public var unanswered: String?
 
-        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], waitsForDebugState: Bool = false,
-                    unanswered: String? = nil) {
+        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], unanswered: String? = nil) {
             self.name = name
             self.object = object
             self.userInfo = userInfo
-            self.waitsForDebugState = waitsForDebugState
             self.unanswered = unanswered
         }
     }
@@ -79,6 +78,7 @@ public enum LiltCommand {
         case .refused(let reason): throw Refusal(message: reason, status: failureStatus)
         case .accepted(let warning): return Report(warning: warning)
         case .timers(let timers): return Report(output: options["json"] == nil ? text(timers) : json(timers))
+        case .state(let text): return Report(output: text)
         case nil:
             if let message = delivery.unanswered { throw Refusal(message: message, status: failureStatus) }
             return Report()
@@ -143,13 +143,13 @@ public enum LiltCommand {
             guard positional.count == 2 else {
                 throw Refusal(message: "unexpected argument '\(positional[2])'", status: usageStatus)
             }
-            return Delivery(name: "dev.lilt.command", object: "timers", unanswered: tooOldToAnswer)
+            return Delivery(name: notificationName, object: "timers", unanswered: tooOldToAnswer)
 
         case "timer" where positional.dropFirst().first == "cancel":
             guard positional.count == 3 else {
                 throw Refusal(message: "timer cancel needs one id, as lilt timer list shows it", status: usageStatus)
             }
-            return Delivery(name: "dev.lilt.command", object: "cancel-timer:\(positional[2])", unanswered: tooOldToAnswer)
+            return Delivery(name: notificationName, object: "cancel-timer:\(positional[2])", unanswered: tooOldToAnswer)
 
         case "timer":
             guard positional.count >= 2, let seconds = CommandDuration.parse(positional[1]), seconds.isFinite, seconds >= 1,
@@ -157,18 +157,20 @@ public enum LiltCommand {
                 throw Refusal(message: "timer needs a duration from 1s to 24h, such as 5m", status: usageStatus)
             }
             let label = positional.count > 2 ? positional[2...].joined(separator: " ") : "Timer"
-            return Delivery(name: "dev.lilt.command", object: "timer:\(Int(seconds.rounded())):\(label)")
+            return Delivery(name: notificationName, object: "timer:\(Int(seconds.rounded())):\(label)")
 
         case "open", "expand":
-            return Delivery(name: "dev.lilt.command", object: "expand")
+            return Delivery(name: notificationName, object: "expand")
         case "close", "collapse":
-            return Delivery(name: "dev.lilt.command", object: "collapse")
+            return Delivery(name: notificationName, object: "collapse")
         case "toggle":
-            return Delivery(name: "dev.lilt.command", object: "toggle")
+            return Delivery(name: notificationName, object: "toggle")
         case "settings":
-            return Delivery(name: "dev.lilt.command", object: "settings")
+            return Delivery(name: notificationName, object: "settings")
         case "state":
-            return Delivery(name: "dev.lilt.debug", object: "state", waitsForDebugState: true)
+            return Delivery(name: debugNotificationName, object: "state",
+                            unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "
+                                + "turned on; the README says how.")
 
         default:
             throw Refusal(message: "unknown command '\(command)'\n\n\(usage)", status: usageStatus)

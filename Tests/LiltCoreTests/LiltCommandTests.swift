@@ -53,7 +53,6 @@ struct LiltCommandTests {
         var name: String
         var arguments: [String]
         var object: String?
-        var waitsForDebugState = false
         /// Silence is a failure: the command is nothing without its answer, or no Lilt that
         /// stays silent knows it.
         var needsAnswer = false
@@ -75,7 +74,7 @@ struct LiltCommandTests {
         Script(name: "collapse", arguments: ["collapse"], object: "collapse"),
         Script(name: "toggle", arguments: ["toggle"], object: "toggle"),
         Script(name: "settings", arguments: ["settings"], object: "settings"),
-        Script(name: "state", arguments: ["state"], object: "state", waitsForDebugState: true),
+        Script(name: "state", arguments: ["state"], object: "state", needsAnswer: true),
     ]
 
     @Test func theTwoFailuresUseDifferentStatuses() {
@@ -145,7 +144,6 @@ struct LiltCommandTests {
         #expect(broadcast.sent.count == 1)
         #expect(addressed.sent == [delivery])
         #expect(delivery.object == script.object)
-        #expect(delivery.waitsForDebugState == script.waitsForDebugState)
         #expect(delivery.userInfo[CommandAddress.key] == nil)
 
         if script.arguments.first == "activity" {
@@ -186,6 +184,11 @@ struct LiltCommandTests {
         let outcome = Self.run(script.arguments, lookup: .known([8]), answer: nil)
         #expect(outcome.refusal?.status == (script.needsAnswer ? 1 : nil))
         #expect((outcome.refusal?.message.contains("did not answer") == true) == script.needsAnswer)
+    }
+
+    @Test func theStateIsPrintedAsItCame() {
+        let outcome = Self.run(["state"], lookup: .known([8]), answer: .state("{\n  \"pid\" : 8\n}"))
+        #expect(outcome.report == LiltCommand.Report(output: "{\n  \"pid\" : 8\n}"))
     }
 
     private static let running: [CommandReply.Timer] = [

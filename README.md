@@ -86,6 +86,8 @@ Lilt answers each request, so the exit status can be trusted:
 
 If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
 
+`lilt state` prints what the island shows as JSON. It is for developing Lilt and works only with Lilt's diagnostics turned on: run `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`, then quit and reopen Lilt.
+
 ## Measured against Alcove and Droppy
 
 All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display) with the same tools (`tools/`) and scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).

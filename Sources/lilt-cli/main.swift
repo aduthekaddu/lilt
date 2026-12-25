@@ -16,7 +16,8 @@ usage:
   lilt timer list [--json]                each timer's id, time left, state and label
   lilt timer cancel <id>
   lilt open | close | toggle | settings
-  lilt state                              needs the LiltDebugInterface default
+  lilt state                              what the island shows, as JSON; for developing Lilt,
+                                         needs its diagnostics turned on (see the README)
   lilt version                            the version of this command
 
 Global option, anywhere in the arguments:
@@ -77,29 +78,21 @@ func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.O
     return answers.first
 }
 
+/// Lilt 1.0.0 writes its state to a file instead of answering. Nil unless a Lilt this command is
+/// for wrote it since `sent`.
+func writtenState(since sent: Date) -> CommandReply.Outcome? {
+    let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("dev.lilt.Lilt/debug-state.json")
+    guard let modified = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, modified >= sent,
+          let data = try? Data(contentsOf: url),
+          let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          target == nil || state["pid"] as? Int == target.map(Int.init) else { return nil }
+    return .state(String(decoding: data, as: UTF8.self))
+}
+
 func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
-    // `lilt state` remembers the file's date before posting, then waits for a newer answer.
-    let watched: (url: URL, before: Date)?
-    if delivery.waitsForDebugState {
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("dev.lilt.Lilt/debug-state.json")
-        let before = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-        watched = (url, before)
-    } else {
-        watched = nil
-    }
-    let outcome = send(delivery, to: listeners)
-    guard let watched else { return outcome }
-    let deadline = Date().addingTimeInterval(2)
-    while Date() < deadline {
-        if let modified = try? FileManager.default.attributesOfItem(atPath: watched.url.path)[.modificationDate] as? Date,
-           modified > watched.before, let text = try? String(contentsOf: watched.url, encoding: .utf8) {
-            print(text)
-            exit(0)
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-    }
-    fail("no answer; is Lilt running with `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`?")
+    let sent = Date()
+    return send(delivery, to: listeners) ?? (delivery.name == LiltCommand.debugNotificationName ? writtenState(since: sent) : nil)
 }
 
 // Global and command options in one pass (`CommandLineOptions`), so an option's value is

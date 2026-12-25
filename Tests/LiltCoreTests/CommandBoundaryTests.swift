@@ -188,12 +188,14 @@ struct CommandBoundaryTests {
 
     /// Runs `lilt` with `arguments`. `pid` is passed as `--pid` when set. `environmentPID` is
     /// `LILT_PID` when set, and the variable is removed otherwise.
-    static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil) throws -> BoundedProcess.Output {
+    static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil,
+                    home: URL? = nil) throws -> BoundedProcess.Output {
         guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
             throw CommandMissing(path: commandURL.path)
         }
         var environment = ProcessInfo.processInfo.environment
         environment[CommandAddress.environmentVariable] = environmentPID
+        if let home { environment["CFFIXED_USER_HOME"] = home.path }
         var commandArguments = arguments
         if let pid { commandArguments = ["--pid", pid] + arguments }
         return try BoundedProcess.run(commandURL, commandArguments, environment: environment, timeout: deadline)
@@ -332,21 +334,27 @@ struct CommandBoundaryTests {
 @Suite("lilt command answers", .serialized)
 struct CommandAnswerBoundaryTests {
     private static func run(_ arguments: [String], answering outcome: CommandReply.Outcome?) throws -> BoundedProcess.Output {
+        try run(arguments) { _ in outcome }
+    }
+
+    /// `answer` is given the pid it answers for. `home` replaces the command's home folder.
+    private static func run(_ arguments: [String], home: URL? = nil,
+                            answer: @escaping (Int32) -> CommandReply.Outcome?) throws -> BoundedProcess.Output {
         var output: BoundedProcess.Output?
         try StandInProcess.run(named: LiltProcesses.executableName) { process in
             let pid = process.processIdentifier
             let center = DistributedNotificationCenter.default()
-            let observers = ["dev.lilt.command", ExternalActivityRequest.notificationName].map { name in
+            let observers = ["dev.lilt.command", "dev.lilt.debug", ExternalActivityRequest.notificationName].map { name in
                 center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { request in
-                    guard request.userInfo?[CommandAddress.key] != nil, CommandAddress.isFor(pid, userInfo: request.userInfo), let outcome,
-                          let id = CommandReply.requestID(in: request.userInfo) else { return }
+                    guard request.userInfo?[CommandAddress.key] != nil, CommandAddress.isFor(pid, userInfo: request.userInfo),
+                          let outcome = answer(pid), let id = CommandReply.requestID(in: request.userInfo) else { return }
                     DistributedNotificationCenter.default().postNotificationName(
                         Notification.Name(CommandReply.notificationName), object: id,
                         userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
                 }
             }
             defer { observers.forEach(center.removeObserver) }
-            output = try CommandBoundaryTests.run(arguments, pid: String(pid))
+            output = try CommandBoundaryTests.run(arguments, pid: String(pid), home: home)
         }
         return try #require(output)
     }
@@ -378,6 +386,42 @@ struct CommandAnswerBoundaryTests {
         #expect(output.status == 0)
         #expect(String(decoding: output.standardOutput, as: UTF8.self) == "timer.1  1:30  running   Tea\n")
         #expect(output.standardError.isEmpty)
+    }
+
+    /// Two calls in a row each get their own answer.
+    @Test func theStateIsOnStandardOutputEveryTime() throws {
+        for state in [#"{"pointer":"outside"}"#, #"{"pointer":"inside"}"#] {
+            let output = try Self.run(["state"], answering: .state(state))
+            #expect(output.status == 0)
+            #expect(String(decoding: output.standardOutput, as: UTF8.self) == state + "\n")
+            #expect(output.standardError.isEmpty)
+        }
+    }
+
+    /// Lilt 1.0.0 writes its state to a file and never answers. Every Lilt writes the same file,
+    /// so one written by another is not the answer.
+    @Test(arguments: [0, 1])
+    func aStateWrittenToTheFileCountsForTheLiltThatWasAsked(pidOffset: Int32) throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appendingPathComponent("Library/Caches/dev.lilt.Lilt")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let output = try Self.run(["state"], home: home) { pid in
+            try? Data("{\"pid\":\(pid + pidOffset)}".utf8).write(to: folder.appendingPathComponent("debug-state.json"))
+            return nil
+        }
+        let text = String(decoding: output.standardOutput, as: UTF8.self)
+        #expect(output.status == (pidOffset == 0 ? 0 : 1))
+        #expect(text.hasPrefix("{\"pid\":") == (pidOffset == 0))
+    }
+
+    @Test func aStateThatNeverComesSaysWhyInPlainWords() throws {
+        let output = try Self.run(["state"], answering: nil)
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
+        #expect(output.errorText.contains("diagnostics"))
+        #expect(!output.errorText.contains("defaults write"))
     }
 
     /// Lilt 1.0.0 has no list to give. Printing nothing would read as "no timers".

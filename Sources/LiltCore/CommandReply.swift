@@ -13,6 +13,8 @@ public struct CommandReply: Codable, Equatable, Sendable {
         case refused(reason: String)
         /// The answer to `lilt timer list`, oldest first.
         case timers([Timer])
+        /// The answer to `lilt state`: what the island shows, as JSON text.
+        case state(String)
     }
 
     /// One timer, as `lilt timer list` shows it. `--json` prints these fields.

@@ -162,8 +162,8 @@ struct CommandAnswerTests {
         #expect(answers.contains { refusal($0)?.contains("too many requests") == true })
     }
 
-    /// The whole way round: a request posted as the command posts it, and the reply it hears.
-    @Test func aRequestWithAnIdIsAnsweredUnderThatId() async throws {
+    /// The whole way round: posts a request as the command posts it and returns the reply it hears.
+    private func ask(_ name: String, _ object: String) async throws -> CommandReply.Outcome? {
         let request = UUID().uuidString
         let pid = Int(ProcessInfo.processInfo.processIdentifier)
         let reply = Task { @MainActor in
@@ -174,9 +174,36 @@ struct CommandAnswerTests {
         }
         try await Task.sleep(for: .milliseconds(50))
         DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name(CommandReceiver.notificationName), object: "timer:300:Tea",
+            Notification.Name(name), object: object,
             userInfo: [CommandAddress.key: pid, CommandReply.requestKey: request], deliverImmediately: true)
-        #expect(await reply.value == .accepted())
+        return await reply.value
+    }
+
+    @Test func aRequestWithAnIdIsAnsweredUnderThatId() async throws {
+        #expect(try await ask(LiltCommand.notificationName, "timer:300:Tea") == .accepted())
         #expect(timers.count == 1)
+    }
+
+    /// Two calls in the same moment each get the state of their moment, and the file that the
+    /// drive scripts read is still written.
+    @Test func theStateIsAnsweredEachTimeItIsAskedFor() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-state-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("debug-state.json")
+        _ = NSApplication.shared
+        let window = IslandWindow(controller: controller, actions: IslandActions(), artwork: ArtworkProvider())
+        let debug = DebugInterface(controller: controller, window: window, stateURL: file)
+        for expanded in [false, true] {
+            controller.send(.command(expanded ? .expand : .collapse))
+            guard case .state(let text) = try await ask(LiltCommand.debugNotificationName, "state") else {
+                Issue.record("no state")
+                return
+            }
+            let state = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            #expect(state["expanded"] as? Bool == expanded)
+            #expect(state["pid"] as? Int == Int(ProcessInfo.processInfo.processIdentifier))
+            #expect(try String(contentsOf: file, encoding: .utf8) == text)
+        }
+        withExtendedLifetime(debug) {}
     }
 }
