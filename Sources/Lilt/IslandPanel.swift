@@ -47,6 +47,8 @@ final class IslandPanel: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
         acceptsMouseMovedEvents = true
+        // Lilt is never the active app, and AppKit keeps an inactive app's tooltips to itself.
+        allowsToolTipsWhenApplicationIsInactive = true
         isExcludedFromWindowsMenu = true
     }
 
