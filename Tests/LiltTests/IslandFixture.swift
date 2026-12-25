@@ -113,28 +113,22 @@ struct Track {
     }
 }
 
-/// Writes what LiltMediaBridge writes: a state line per report, with the cover's bytes only when
+/// Writes the lines LiltMediaBridge writes: a state line per report, with the cover's bytes only when
 /// its artwork id differs from the one it sent last, and an empty line when nothing plays.
 struct Bridge {
     private var sentArtworkID: String?
 
     mutating func state(_ track: Track, playing: Bool, elapsed: Double, at time: Date) -> Data {
-        var message: [String: Any] = ["type": "state", "playing": playing, "title": track.title, "artist": track.artist,
-                                      "album": track.album, "elapsed": elapsed, "timestamp": time.timeIntervalSince1970,
-                                      "rate": playing ? 1.0 : 0.0]
-        if let bundle = track.bundle { message["bundle"] = bundle }
-        if let duration = track.duration { message["duration"] = duration }
-        if let id = track.artworkID {
-            message["artworkId"] = id
-            if id != sentArtworkID, let cover = track.cover {
-                message["artwork"] = cover.base64EncodedString()
-                sentArtworkID = id
-            }
-        }
-        return try! JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
+        let report = PlayerReport(playing: playing, bundle: track.bundle, title: track.title, artist: track.artist,
+                                  album: track.album, duration: track.duration, elapsed: elapsed,
+                                  timestamp: time.timeIntervalSince1970, rate: playing ? 1 : 0, artworkID: track.artworkID,
+                                  now: time.timeIntervalSince1970)
+        let cover = track.artworkID == sentArtworkID ? nil : track.cover
+        if cover != nil { sentArtworkID = track.artworkID }
+        return try! MediaBridgeMessage.state(report, artwork: cover?.base64EncodedString()).line()
     }
 
-    func empty() -> Data { Data(#"{"type":"empty"}"#.utf8) }
+    func empty() -> Data { try! MediaBridgeMessage.empty.line() }
 }
 
 /// Every motion setting: each preset, with and without Reduce Motion.
