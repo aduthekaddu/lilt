@@ -57,10 +57,8 @@ final class Preferences {
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
-    /// An `IslandShortcut` raw value.
-    var shortcutName: String { didSet { save(.shortcut, shortcutName) } }
-    /// Set by the app when the chosen shortcut could not be registered. Not stored.
-    var shortcutUnavailable = false
+    /// Opens and closes the island from any app; nil for none.
+    var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
     let debugInterface: Bool
 
     init(defaults: UserDefaults = .standard) {
@@ -93,7 +91,6 @@ final class Preferences {
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
-            Key.shortcut.rawValue: IslandShortcut.none.rawValue,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -125,7 +122,7 @@ final class Preferences {
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
-        shortcutName = defaults.string(forKey: Key.shortcut.rawValue) ?? IslandShortcut.none.rawValue
+        shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -144,8 +141,6 @@ final class Preferences {
     }
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
-
-    var shortcut: IslandShortcut { IslandShortcut(rawValue: shortcutName) ?? .none }
 
     var behavior: IslandBehavior {
         let range = IslandBehavior.hoverDelayRange
