@@ -833,13 +833,15 @@ struct ShelfItemView: View {
         .frame(width: Self.tileSize.width, height: Self.tileSize.height, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
         .overlay(alignment: .topTrailing) {
+            // Inside the tile: the pointer has to stay on the tile to keep the button there.
             if hovering {
                 Button { actions?.removeShelfItem(item.path) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.85))
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .offset(x: 4, y: -4)
-                .help("Remove from the shelf")
+                .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
             }
         }
         .onHover { hovering = $0 }

@@ -32,6 +32,9 @@ public enum ShelfFile {
     /// What a tile says in place of the name's second line when its file is not available.
     public static let notFound = "Not found"
 
+    /// What becomes of a file taken off the shelf.
+    public static let staysInPlace = "The file stays where it is"
+
     /// Whether a path is in a Trash: the user's, iCloud Drive's or another volume's.
     public static func isInTrash(_ path: String) -> Bool {
         (path as NSString).pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
