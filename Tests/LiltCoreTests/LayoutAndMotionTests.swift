@@ -491,6 +491,22 @@ struct PageButtonLayoutTests {
         }
     }
 
+    /// The island is centred on the notch, so a button's place on screen is its distance from the
+    /// page's middle. A second click must not land on the button's neighbour.
+    @Test(arguments: OpenSize.allCases)
+    func buttonsStayInPlaceWhenThePageChanges(openSize: OpenSize) {
+        for metrics in [notch, .simulated(menuBarHeight: 24), NotchMetrics(width: 300, height: 32, hasNotch: true)] {
+            for pages in 2...6 {
+                let places = Set(templates.map { template in
+                    let width = IslandLayout.expandedSize(for: template, notch: metrics, openSize: openSize).width
+                    let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: pages, notch: metrics, openSize: openSize)
+                    return [row.lowerBound - width / 2, row.upperBound - width / 2]
+                })
+                #expect(places.count == 1, "\(pages) pages beside a \(metrics.width) pt notch: \(places)")
+            }
+        }
+    }
+
     @Test func splitFoldsTheRestIntoTheLastSlot() {
         #expect(IslandLayout.pageButtonSplit(pageCount: 1, slots: 5) == (0, false))
         #expect(IslandLayout.pageButtonSplit(pageCount: 5, slots: 5) == (5, false))

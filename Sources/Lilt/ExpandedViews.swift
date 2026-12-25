@@ -69,6 +69,7 @@ struct ExpandedView: View {
         let buttonCount = page == .dropZone ? 0 : pages.count
         let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
                                                        openSize: openSize, inset: inset)
+        let buttonInset = IslandLayout.pageButtonTrailingInset(pageWidth: width, notch: notch, openSize: openSize)
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
@@ -109,8 +110,8 @@ struct ExpandedView: View {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
-            .frame(width: max(0, wing - IslandLayout.pageButtonEdgeInset), alignment: .trailing)
-            .padding(.trailing, IslandLayout.pageButtonEdgeInset)
+            .frame(width: max(0, wing - buttonInset), alignment: .trailing)
+            .padding(.trailing, buttonInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(width: width, height: notch.height)
