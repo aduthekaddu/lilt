@@ -24,6 +24,7 @@ lilt activity end build
 lilt timer 10m "Tea"
 lilt timer list       # id, time left, state and label; --json for scripts
 lilt timer cancel timer.1
+lilt ask "Deploy to production?" --button Yes --button No   # prints the pressed button's label
 lilt state            # current island state as JSON; needs the LiltDebugInterface default
 lilt --pid 4242 close # address one instance; LILT_PID works too
 ```
@@ -63,6 +64,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
+  QuestionRequest, QuestionWait  what `lilt ask` sends, and when its wait is over
+  ProcessWatch                   tells once when a process ends, and how; the kernel wakes it
   MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
 
 Lilt (app)
@@ -70,7 +73,7 @@ Lilt (app)
   IslandPanel + IslandHostView   one non-activating panel per island; tracking area on the island's own pixels
   Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
-                                 Drives, AudioOutput, Calendar (opt-in)
+                                 Drives, AudioOutput, Calendar (opt-in), Question
   Settings window, status item, debug interface
 
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
@@ -82,6 +85,8 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
             versioned JSON: accepted, refused with a reason, or the timers or state asked for) as
             `dev.lilt.reply` with that id as the object. The command waits up to 1 s. Silence, which
             is all Lilt 1.0.0 gives, fails only a request that needs the answer, such as `timer list`.
+            `lilt ask` posts a QuestionRequest as `dev.lilt.question` and hears twice under its id:
+            `asking` with Lilt's process id, then `pressed` with the button's place or `dismissed`.
 ```
 
 ### State lives in one place
@@ -166,7 +171,7 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 
 - Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`) that the app knows how to render at fixed sizes.
 - External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
-- Built-in generic activities may carry actions (`ActivityAction`: id, title, optional symbol, role): pills in the open island, the first as a button in the peek (all of them in [a peek that stays](#a-peek-that-stays)). A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions. The peek's buttons have fixed frames (`IslandLayout.peekActionFrames`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page with actions is taller by `IslandLayout.actionRowHeight`, scaled with the open size like the rest of the page, and the canvas is measured to fit it at Large.
+- Built-in generic activities may carry actions (`ActivityAction`: id, title, optional symbol, role): pills in the open island, the first as a button in the peek (all of them in [a peek that stays](#a-peek-that-stays)). A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions, except the answers of a question, which go through the same routing to `QuestionSource`. The peek's buttons have fixed frames (`IslandLayout.peekActionFrames`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page with actions is taller by `IslandLayout.actionRowHeight`, scaled with the open size like the rest of the page, and the canvas is measured to fit it at Large.
 - System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Upcoming events is the one source with a timer, and only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
 - No third-party code ever runs inside Lilt.
 
@@ -197,6 +202,7 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 - **Pointer events are idempotent.** AppKit re-sends "entered" whenever a tracking area is rebuilt under the pointer, which could reopen an island the user had just closed. The reducer now ignores an enter while the pointer is already inside, and an exit while it is already outside.
 - **The visualizer is driven by the app at ~15 fps.** Render-server animation cost the app nothing but cost WindowServer about 6 points of CPU. Updating four small layers from a display link costs the app 0.37 mW and WindowServer 2.3 points. See [performance.md](performance.md) for the experiments that did not help.
 - **Limits on everything a local process can send.** External activities have a global token bucket (burst 40, 20 per second), a per-activity limit of 20 updates a second, and at most 16 live per client set. Command timers are capped at 8. The island itself holds at most 64 activities.
+- **A question lives as long as both of its processes.** Lilt watches the process that asks and the asking command watches Lilt, each with a `kqueue` process event (`ProcessWatch`). Ctrl-C, `kill -9`, a timeout and a crash are then one case, the command ended, and no message has to be sent on the way out. Only the command keeps the timeout: it exits, and the question leaves. A question has one answer. It leaves the island before the answer is posted, and a press within half a second of a question appearing or following another is ignored, because it was aimed at what was there before. Lilt takes 8 questions at once.
 - **The bridge waits briefly for artwork.** MediaRemote sends a new track's metadata about 50 ms before its cover. The bridge checks every 25 ms for up to 100 ms, so the peek shows the new cover, and track changes reach the island in about 150 ms.
 - **A track needs a name, not a title.** Some radios give only an artist or an album, and some players give no words at all. The title line takes the first there is of the title, the artist, the album and the app's name (`TrackNames`), and a line that moved up is not repeated below. Players also clear the words for a moment between tracks, so an item without any is shown under its app's name only after it has played for a second (`UnnamedItem`); until then the bridge reports nothing, as it does for a cleared player.
 - **The bridge can die without consequences.** The app detaches the pipe reader at EOF, ignores SIGPIPE, writes with the throwing API, and restarts the helper with backoff. Killing the helper mid-playback was tested: Lilt kept running, did not spin, and a new helper took over about a second later.

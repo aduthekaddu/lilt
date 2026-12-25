@@ -79,6 +79,8 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
     /// per-activity throttling or its capacity of 16 activities.
     public static let maximumPayloadBytes = 4096
 
+    public static let maximumTitleLength = 80
+
     /// Lilt takes one update of an activity in this many seconds. More would only burn energy.
     public static let minimumUpdateInterval: TimeInterval = 0.05
 
@@ -89,17 +91,22 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         }
     }
 
-    public func encoded() throws -> String {
+    public func encoded() throws -> String { try Self.encode(self) }
+
+    public static func decode(_ text: String) throws -> ExternalActivityRequest { try decode(ExternalActivityRequest.self, text) }
+
+    /// The JSON a request travels as. `QuestionRequest` travels the same way.
+    static func encode(_ request: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let text = String(decoding: try encoder.encode(self), as: UTF8.self)
-        try Self.check(payload: text)
+        let text = String(decoding: try encoder.encode(request), as: UTF8.self)
+        try check(payload: text)
         return text
     }
 
-    public static func decode(_ text: String) throws -> ExternalActivityRequest {
+    static func decode<Request: Decodable>(_ type: Request.Type, _ text: String) throws -> Request {
         try check(payload: text)
-        return try JSONDecoder().decode(ExternalActivityRequest.self, from: Data(text.utf8))
+        return try JSONDecoder().decode(type, from: Data(text.utf8))
     }
 
     /// Builds the activity for an `upsert`, enforcing every limit.
@@ -108,7 +115,9 @@ public struct ExternalActivityRequest: Codable, Equatable, Sendable {
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
             throw ValidationError.invalid(field: "title", reason: "required")
         }
-        guard title.count <= 80 else { throw ValidationError.invalid(field: "title", reason: "longer than 80 characters") }
+        guard title.count <= Self.maximumTitleLength else {
+            throw ValidationError.invalid(field: "title", reason: "longer than \(Self.maximumTitleLength) characters")
+        }
         let subtitle = self.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let subtitle, subtitle.count > 120 { throw ValidationError.invalid(field: "subtitle", reason: "longer than 120 characters") }
 

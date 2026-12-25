@@ -18,6 +18,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **A shelf for files.** Drag files towards the notch and the island opens as a drop zone before they get there; drop them anywhere in it. Drag them back out to use them: Finder copies a file under its own name. Dropped files stay on the shelf until you remove them or clear it, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. A file you rename or move keeps its place, under its new name. One that cannot be found, because it was deleted, is in the Trash or its drive is gone, stays too, dimmed and marked "Not found", until it is back or you remove it.
 - **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail or Compress.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
+- **Questions from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script.
 - **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, the shake tray and its sensitivity, opening the shelf as a drag approaches, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
 
@@ -65,6 +66,7 @@ lilt timer 25m Focus
 lilt timer list              # id, time left, state and label; --json for scripts
 lilt timer cancel timer.1
 lilt open | close | toggle | settings
+lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
 lilt version
 ```
 
@@ -72,7 +74,7 @@ When Lilt shows no activity with that id (a typo, one that expired, or one you c
 
 It ships inside the app at `Lilt.app/Contents/Helpers/lilt`; link it onto your `PATH` to use it from anywhere. An update replaces the whole activity, so repeat every option you want to keep. The command checks every option before sending. Ids and symbols have fixed character sets, and a symbol macOS does not have is replaced with a default and a warning. Progress runs from 0 to 1, and countdowns and expiries run from 1 second to 24 hours.
 
-Lilt answers each request, so the exit status can be trusted:
+Lilt answers each request, so the exit status can be trusted. `lilt ask` has statuses of its own, below; for the others:
 
 | Status | Meaning |
 | --- | --- |
@@ -81,6 +83,33 @@ Lilt answers each request, so the exit status can be trusted:
 | 2 | The command is wrong. Nothing was sent. |
 
 If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+
+#### `lilt ask`: a question with buttons
+
+`lilt ask` shows a question in the notch, waits, and prints the label of the button that is pressed.
+
+```sh
+lilt ask "Deploy to production?" --button Yes --button No
+lilt ask "Tests are done" --subtitle "All 214 passed" --symbol checkmark.circle.fill
+case $(lilt ask "Which one?" --button Staging --button Production) in …
+```
+
+It takes one to three `--button` labels of up to 24 characters, and shows one button, OK, without any. With three buttons, labels longer than about 14 characters may be cut. `--subtitle`, `--symbol` and `--accent` work as for an activity. `--timeout` takes a duration from 1 second to 24 hours; without it the question waits as long as it takes.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The first button was pressed. |
+| 1 | Another button was pressed. |
+| 2 | The command is wrong. Nothing was asked. |
+| 3 | There is no answer: the question was closed, the time ran out, or Lilt quit, is not running or refused the question. The reason is on stderr. |
+
+So `lilt ask … && ./deploy` runs the second command only after the first button.
+
+The question stays below the notch until it is answered. Swipe up to put it away: it stays in the wings, and its page has the same buttons. The x on that page closes it without an answer. In an island opened with a click or the keyboard shortcut, Tab and the arrow keys move between the buttons and Return or Space presses one. If the asking command is stopped, the question goes too. Up to 8 questions can wait at once; the next one shows when the one before it is answered or put away.
+
+This is a convenience, not a security check. Any program that runs as the same user can show such a question or send an answer, so do not guard anything with it that such a program must not do.
+
+#### `lilt state`
 
 `lilt state` prints what the island shows as JSON. It is for developing Lilt and works only with Lilt's diagnostics turned on: run `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`, then quit and reopen Lilt.
 

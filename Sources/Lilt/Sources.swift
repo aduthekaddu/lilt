@@ -208,11 +208,8 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                     return .refused(reason: "Lilt already shows \(Self.maximumLive) activities from scripts; end one first")
                 }
                 var activity = try request.activity(now: now)
-                if case .generic(var content) = activity.content,
-                   NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) == nil {
-                    warning = (warning.map { $0 + ". " } ?? "") + "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
-                    content.symbol = ExternalActivityRequest.defaultSymbol
-                    activity.content = .generic(content)
+                if let missing = activity.replaceMissingSymbol(with: ExternalActivityRequest.defaultSymbol) {
+                    warning = (warning.map { $0 + ". " } ?? "") + missing
                 }
                 lastAccepted[id] = uptime
                 live.insert(id)
@@ -222,6 +219,20 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
         } catch {
             return .refused(reason: String(describing: error))
         }
+    }
+}
+
+extension Activity {
+    /// Shows `symbol` when macOS does not have the one a script named, and returns the words that
+    /// tell the script so.
+    mutating func replaceMissingSymbol(with symbol: String) -> String? {
+        guard case .generic(var generic) = content,
+              NSImage(systemSymbolName: generic.symbol, accessibilityDescription: nil) == nil else { return nil }
+        defer {
+            generic.symbol = symbol
+            content = .generic(generic)
+        }
+        return "macOS has no symbol '\(generic.symbol)'; the activity shows '\(symbol)'"
     }
 }
 

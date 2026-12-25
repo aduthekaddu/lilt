@@ -6,6 +6,8 @@ import Foundation
 public struct CommandLineOptions: Equatable, Sendable {
     public var positional: [String] = []
     public var options: [String: String] = [:]
+    /// Every `--button`, in order. `options` holds the last one, so that it is checked like the rest.
+    public var buttons: [String] = []
     public var pid: Int32?
 
     /// Options that take no value.
@@ -48,6 +50,7 @@ public struct CommandLineOptions: Equatable, Sendable {
         case ("activity", "start"), ("activity", "update"): return activityOptions
         case ("activity", "end"): return ["client"]
         case ("timer", "list"): return ["json"]
+        case ("ask", _): return ["button", "subtitle", "symbol", "accent", "timeout"]
         default: return []
         }
     }
@@ -89,6 +92,7 @@ public struct CommandLineOptions: Equatable, Sendable {
                 guard let pid = CommandAddress.parse(value) else { throw .notAProcessID(value) }
                 result.pid = pid
             } else {
+                if name == "button" { result.buttons.append(value) }
                 result.options[name] = value
             }
         }

@@ -15,6 +15,10 @@ usage:
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
   lilt timer list [--json]                each timer's id, time left, state and label
   lilt timer cancel <id>
+  lilt ask <question> [--button <label>]...  asks the person at the Mac, waits, and prints the
+                                         label they press; one to three buttons, OK without any
+           [--subtitle <text>] [--symbol <sf-symbol>] [--accent #RRGGBB]
+           [--timeout <duration>]        without it, waits as long as it takes
   lilt open | close | toggle | settings
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
@@ -29,6 +33,8 @@ Exit status:
   0   Lilt took the request
   1   Lilt is not running, or it refused the request; the reason is on stderr
   2   the command is wrong
+lilt ask exits with 0 for the first button, 1 for any other button and 3 without an answer: it was
+closed, the time ran out, or Lilt quit, is not running or refused the question.
 Lilt answers at once. If no answer comes within a second, because Lilt is busy or older than
 this command, the command exits 0: the request was sent, but nothing confirms it. lilt timer
 list, lilt timer cancel and lilt state need the answer and fail without one.
@@ -40,6 +46,7 @@ Examples:
   lilt activity update build --title "Building" --symbol hammer.fill --progress 0.8 --subtitle "Linking"
   lilt activity end build
   lilt timer 25m Focus
+  lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
 """
 
 func fail(_ message: String, status: Int32 = 2) -> Never {
@@ -47,32 +54,36 @@ func fail(_ message: String, status: Int32 = 2) -> Never {
     exit(status)
 }
 
-/// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
-/// in time: a Lilt may be busy, or from before it answered.
-func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+func warn(_ message: String) {
+    FileHandle.standardError.write(Data("lilt: warning: \(message)\n".utf8))
+}
+
+/// Posts the request under a new one-time id and gives `heard` what is answered under that id,
+/// until the returned observer is removed.
+func post(_ delivery: LiltCommand.Delivery, heard: @escaping (CommandReply.Outcome) -> Void) -> NSObjectProtocol {
     let request = UUID().uuidString
     var info: [String: Any] = delivery.userInfo
     info[CommandReply.requestKey] = request
     if let target { info[CommandAddress.key] = Int(target) }
 
     let center = DistributedNotificationCenter.default()
-    var answers: [CommandReply.Outcome] = []
     let observer = center.addObserver(forName: Notification.Name(CommandReply.notificationName), object: request, queue: nil) { reply in
-        if let outcome = CommandReply.outcome(in: reply.userInfo) { answers.append(outcome) }
+        if let outcome = CommandReply.outcome(in: reply.userInfo) { heard(outcome) }
     }
-    defer { center.removeObserver(observer) }
     center.postNotificationName(Notification.Name(delivery.name), object: delivery.object, userInfo: info, deliverImmediately: true)
+    return observer
+}
+
+/// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
+/// in time: a Lilt may be busy, or from before it answered.
+func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+    var answers: [CommandReply.Outcome] = []
+    let observer = post(delivery) { answers.append($0) }
+    defer { DistributedNotificationCenter.default().removeObserver(observer) }
 
     let deadline = Date().addingTimeInterval(CommandReply.timeout)
     while Date() < deadline {
-        if let outcome = CommandReply.settled(answers, listeners: listeners) {
-            // The next command in a script may update the same activity. Leaving any earlier
-            // would have Lilt refuse it.
-            if delivery.name == ExternalActivityRequest.notificationName {
-                Thread.sleep(forTimeInterval: ExternalActivityRequest.minimumUpdateInterval)
-            }
-            return outcome
-        }
+        if let outcome = CommandReply.settled(answers, listeners: listeners) { return outcome }
         RunLoop.current.run(mode: .default, before: deadline)
     }
     // Not every Lilt answered, and the silent one may have taken the request: nothing is certain.
@@ -93,7 +104,51 @@ func writtenState(since sent: Date) -> CommandReply.Outcome? {
 
 func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
     let sent = Date()
-    return send(delivery, to: listeners) ?? (delivery.name == LiltCommand.debugNotificationName ? writtenState(since: sent) : nil)
+    if let outcome = send(delivery, to: listeners) {
+        // The next command in a script may update the same activity. Leaving any earlier
+        // would have Lilt refuse it.
+        if delivery.name == ExternalActivityRequest.notificationName {
+            Thread.sleep(forTimeInterval: ExternalActivityRequest.minimumUpdateInterval)
+        }
+        return outcome
+    }
+    return delivery.name == LiltCommand.debugNotificationName ? writtenState(since: sent) : nil
+}
+
+/// Posts the question and waits until there is an answer or can be none. Nothing here polls: a
+/// reply, the end of a Lilt that asks and each deadline wake the run loop. When this process ends
+/// first, however it does, Lilt sees that and takes the question away.
+func wait(for question: LiltCommand.Question) -> QuestionWait.End {
+    var wait = QuestionWait(buttons: question.buttons, listeners: question.listeners)
+    var end: QuestionWait.End?
+    var lilts: [ProcessWatch] = []
+    func hear(_ event: QuestionWait.Event) {
+        if end == nil { end = wait.hear(event) }
+    }
+    let observer = post(question.delivery) { outcome in
+        hear(.reply(outcome))
+        guard case .asking(let lilt, let warning) = outcome else { return }
+        if let warning { warn(warning) }
+        if let watch = ProcessWatch(lilt, onEnd: { _ in hear(.liltEnded(lilt)) }) {
+            lilts.append(watch)
+        } else {
+            hear(.liltEnded(lilt))
+        }
+    }
+    defer { DistributedNotificationCenter.default().removeObserver(observer) }
+    // In system uptime, which setting the clock does not move.
+    let asked = ProcessInfo.processInfo.systemUptime
+    var deadlines = [(at: asked + CommandReply.timeout, event: QuestionWait.Event.replyOverdue)]
+    if let timeout = question.timeout { deadlines.append((asked + timeout, .timedOut)) }
+    while true {
+        if let end { return end }
+        let left = deadlines.first.map { $0.at - ProcessInfo.processInfo.systemUptime }
+        if let left, left <= 0 {
+            hear(deadlines.removeFirst().event)
+        } else {
+            RunLoop.main.run(mode: .default, before: left.map { Date(timeIntervalSinceNow: $0) } ?? .distantFuture)
+        }
+    }
 }
 
 // Global and command options in one pass (`CommandLineOptions`), so an option's value is
@@ -130,11 +185,19 @@ if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.
 guard !args.isEmpty else { print(usage); exit(0) }
 
 // A wrong command is refused inside `LiltCommand` before it looks for a running Lilt.
+let lookup = { LiltProcesses.lookup(matching: target) }
+let process = ProcessInfo.processInfo.processIdentifier
 do {
-    let report = try LiltCommand.run(positional: args, options: opts, target: target,
-                                     lookup: { LiltProcesses.lookup(matching: target) }, now: Date(), usage: usage, send: deliver)
+    let report: LiltCommand.Report
+    switch args[0] {
+    case "ask":
+        report = try LiltCommand.ask(parsed, process: process, target: target, lookup: lookup, now: Date(), wait: wait(for:))
+    default:
+        report = try LiltCommand.run(positional: args, options: opts, target: target, lookup: lookup, now: Date(), usage: usage, send: deliver)
+    }
     if let output = report.output { print(output) }
-    if let warning = report.warning { FileHandle.standardError.write(Data("lilt: warning: \(warning)\n".utf8)) }
+    if let warning = report.warning { warn(warning) }
+    exit(report.status)
 } catch let refusal {
     fail(refusal.message, status: refusal.status)
 }
