@@ -16,10 +16,10 @@ public struct CommandLineOptions: Equatable, Sendable {
         options["help"] != nil || positional.first == "help" || positional.first == "-h"
     }
 
-    /// `version`, or `--version` on its own. With a command it is an unknown option, so it never
-    /// hides that the command was not carried out.
+    /// `version` or `--version`, on its own. With anything else it is a wrong command, so it never
+    /// hides that something was not carried out.
     public var wantsVersion: Bool {
-        positional.first == "version" || (positional.isEmpty && options["version"] != nil)
+        (positional == ["version"] && options.isEmpty) || (positional.isEmpty && Array(options.keys) == ["version"])
     }
 
     public enum Problem: Error, Equatable, CustomStringConvertible {

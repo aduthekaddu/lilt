@@ -173,7 +173,7 @@ public enum LiltCommand {
                                 + "turned on; the README says how.")
 
         default:
-            throw Refusal(message: "unknown command '\(command)'\n\n\(usage)", status: usageStatus)
+            throw Refusal(message: "unknown command '\(positional.joined(separator: " "))'\n\n\(usage)", status: usageStatus)
         }
     }
 }

@@ -278,6 +278,13 @@ struct CommandBoundaryTests {
     }
 
     /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
+    @Test(arguments: [["version", "extra"], ["version", "--bogus", "x"], ["--version", "--title", "x"]])
+    func aVersionRequestWithAnythingElseIsWrong(arguments: [String]) throws {
+        let output = try Self.run(arguments)
+        #expect(output.status == 2)
+        #expect(output.standardOutput.isEmpty)
+    }
+
     @Test(arguments: ["version", "--version"])
     func theVersionIsThatOfTheAppTheCommandShipsIn(argument: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-version-\(UUID().uuidString)")
