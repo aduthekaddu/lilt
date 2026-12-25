@@ -54,6 +54,38 @@ struct CommandAnswerTests {
         #expect(timers.count == 0)
     }
 
+    @Test func timersAreListedWithTheirTimeAndState() throws {
+        #expect(commands.handle("timers") == .timers([]))
+        _ = commands.handle("timer:300:Tea")
+        _ = commands.handle("timer:5400:Deep work")
+        _ = try activity("start", "build", "--title", "Building")
+        timers.toggle("timer.2")
+        #expect(commands.handle("timers") == .timers([
+            .init(id: "timer.1", label: "Tea", remainingSeconds: 300, state: .running),
+            .init(id: "timer.2", label: "Deep work", remainingSeconds: 5400, state: .paused),
+        ]))
+    }
+
+    @Test func aFinishedTimerIsListedAsFinished() async throws {
+        timers.playsSound = false
+        _ = commands.handle("timer:0.05:Tea")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(commands.handle("timers") == .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 0, state: .finished)]))
+    }
+
+    @Test func cancelStopsTheNamedTimerOnly() throws {
+        _ = commands.handle("timer:300:Tea")
+        _ = commands.handle("timer:300:Eggs")
+        #expect(commands.handle("cancel-timer:timer.1") == .accepted())
+        #expect(controller.model.activities["timer.1"] == nil)
+        #expect(controller.model.activities["timer.2"] != nil)
+        #expect(refusal(commands.handle("cancel-timer:timer.1"))?.contains("no timer 'timer.1'") == true)
+        // Only timers can be canceled this way.
+        _ = try activity("start", "build", "--title", "Building")
+        #expect(refusal(commands.handle("cancel-timer:ext:cli/build"))?.contains("no timer 'ext:cli/build'") == true)
+        #expect(controller.model.activities["ext:cli/build"] != nil)
+    }
+
     @Test func aTimerOverTheLimitIsRefused() {
         for n in 1...TimerSource.maximumTimers { #expect(commands.handle("timer:300:Tea \(n)") == .accepted()) }
         #expect(refusal(commands.handle("timer:300:One more"))?.contains("8 timers") == true)

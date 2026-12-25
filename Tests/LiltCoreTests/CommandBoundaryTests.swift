@@ -204,6 +204,8 @@ struct CommandBoundaryTests {
         ["activity", "update", "build", "--title", "Building"],
         ["activity", "end", "build"],
         ["timer", "5m", "Tea"],
+        ["timer", "list"],
+        ["timer", "cancel", "timer.1"],
         ["open"],
         ["expand"],
         ["close"],
@@ -368,6 +370,22 @@ struct CommandAnswerBoundaryTests {
         #expect(output.status == 0)
         #expect(output.standardOutput.isEmpty)
         #expect(output.standardError.isEmpty)
+    }
+
+    @Test func theTimersAreOnStandardOutput() throws {
+        let timers = [CommandReply.Timer(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .running)]
+        let output = try Self.run(["timer", "list"], answering: .timers(timers))
+        #expect(output.status == 0)
+        #expect(String(decoding: output.standardOutput, as: UTF8.self) == "timer.1  1:30  running   Tea\n")
+        #expect(output.standardError.isEmpty)
+    }
+
+    /// Lilt 1.0.0 has no list to give. Printing nothing would read as "no timers".
+    @Test func aListThatNeverComesExitsWithOne() throws {
+        let output = try Self.run(["timer", "list"], answering: nil)
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
     }
 
     /// Lilt 1.0.0 does not answer. The command then does what it did before.

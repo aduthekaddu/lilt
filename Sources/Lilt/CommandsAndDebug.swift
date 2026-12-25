@@ -15,7 +15,7 @@ extension Notification {
     }
 }
 
-/// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
+/// User-level commands from the `lilt` CLI: open, close, toggle, and start, list and cancel timers.
 /// These are harmless, so they are always on.
 @MainActor
 final class CommandReceiver: NSObject {
@@ -51,8 +51,19 @@ final class CommandReceiver: NSObject {
             }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
             guard timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label) != nil else {
-                return .refused(reason: "Lilt already has \(TimerSource.maximumTimers) timers, the most it keeps at once")
+                return .refused(reason: "Lilt already has \(TimerSource.maximumTimers) timers, the most it keeps at once; "
+                    + "cancel one with lilt timer cancel <id>")
             }
+        case "timers":
+            let now = Date()
+            let activities = controller.model.activities.ranked.sorted { $0.startedAt < $1.startedAt }
+            return .timers(activities.compactMap { CommandReply.Timer($0, now: now) })
+        case "cancel-timer":
+            let id = ActivityID(String(command.dropFirst("cancel-timer:".count)))
+            guard timers.owns(id) else {
+                return .refused(reason: "there is no timer '\(id.rawValue)'; lilt timer list shows them")
+            }
+            timers.cancel(id)
         default:
             return .refused(reason: "this Lilt does not know that command; it may be older than the lilt command")
         }

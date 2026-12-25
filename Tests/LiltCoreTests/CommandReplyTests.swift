@@ -8,6 +8,7 @@ struct CommandReplyTests {
         CommandReply.Outcome.accepted(),
         .accepted(warning: "the symbol is \"unknown\"\n"),
         .refused(reason: "no such activity"),
+        .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .paused)]),
     ])
     func aReplyArrivesAsItWasSent(outcome: CommandReply.Outcome) throws {
         #expect(CommandReply.outcome(in: try CommandReply(outcome).userInfo()) == outcome)

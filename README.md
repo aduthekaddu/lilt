@@ -62,6 +62,8 @@ lilt activity start build --title "Building" --symbol hammer.fill --progress 0.3
 lilt activity update build --title "Building" --symbol hammer.fill --progress 0.8 --subtitle "Linking"
 lilt activity end build
 lilt timer 25m Focus
+lilt timer list              # id, time left, state and label; --json for scripts
+lilt timer cancel timer.1
 lilt open | close | toggle | settings
 lilt version
 ```
@@ -82,7 +84,7 @@ Lilt answers each request, so the exit status can be trusted:
 | 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
 | 2 | The command is wrong. Nothing was sent. |
 
-If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt state` needs the answer and fails without one. Lilt shows up to 16 activities from scripts at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
 
 ## Measured against Alcove and Droppy
 

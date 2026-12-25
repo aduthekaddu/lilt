@@ -22,20 +22,27 @@ public enum LiltCommand {
         public var userInfo: [String: String]
         /// `lilt state` posts, then waits for the debug file. Nothing else does.
         public var waitsForDebugState: Bool
+        /// Why the command fails when no answer comes. Nil for a request that Lilt 1.0.0, which
+        /// never answers, carries out all the same.
+        public var unanswered: String?
 
-        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], waitsForDebugState: Bool = false) {
+        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], waitsForDebugState: Bool = false,
+                    unanswered: String? = nil) {
             self.name = name
             self.object = object
             self.userInfo = userInfo
             self.waitsForDebugState = waitsForDebugState
+            self.unanswered = unanswered
         }
     }
 
-    /// What a command that worked prints. `warning` goes to stderr.
+    /// What a command that worked prints: `output` on stdout, `warning` on stderr.
     public struct Report: Equatable, Sendable {
+        public var output: String?
         public var warning: String?
 
-        public init(warning: String? = nil) {
+        public init(output: String? = nil, warning: String? = nil) {
+            self.output = output
             self.warning = warning
         }
     }
@@ -58,7 +65,8 @@ public enum LiltCommand {
     /// which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
     ///
     /// `send` is given how many Lilts the request goes to and returns what they answered, or nil
-    /// when no answer came. A Lilt from before replies never answers, so silence is not a failure.
+    /// when no answer came. A Lilt from before replies never answers, so silence is a failure
+    /// only for a request that says so (`Delivery.unanswered`).
     public static func run(positional: [String], options: [String: String], target: Int32?, lookup: () -> LiltLookup,
                            now: Date, usage: String,
                            send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> Report {
@@ -70,9 +78,41 @@ public enum LiltCommand {
         switch send(delivery, audience.listeners) {
         case .refused(let reason): throw Refusal(message: reason, status: failureStatus)
         case .accepted(let warning): return Report(warning: warning)
-        case nil: return Report()
+        case .timers(let timers): return Report(output: options["json"] == nil ? text(timers) : json(timers))
+        case nil:
+            if let message = delivery.unanswered { throw Refusal(message: message, status: failureStatus) }
+            return Report()
         }
     }
+
+    /// One line a timer: id, time left, state and label. Nil, and so no line at all, without timers.
+    private static func text(_ timers: [CommandReply.Timer]) -> String? {
+        guard !timers.isEmpty else { return nil }
+        let rows = timers.map { timer in
+            let (hours, minutes, seconds) = (timer.remainingSeconds / 3600, timer.remainingSeconds / 60 % 60, timer.remainingSeconds % 60)
+            let left = hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
+            // Any local process can name a timer. Its label stays on its line and sends the
+            // terminal no control codes.
+            let label = timer.label.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ")
+            return (id: timer.id, left: left, state: timer.state.rawValue, label: label)
+        }
+        let idWidth = rows.map(\.id.count).max() ?? 0
+        let leftWidth = rows.map(\.left.count).max() ?? 0
+        return rows.map { row in
+            row.id.padding(toLength: idWidth, withPad: " ", startingAt: 0) + "  "
+                + String(repeating: " ", count: leftWidth - row.left.count) + row.left + "  "
+                + row.state.padding(toLength: CommandReply.Timer.State.finished.rawValue.count, withPad: " ", startingAt: 0) + "  "
+                + row.label
+        }.joined(separator: "\n")
+    }
+
+    private static func json(_ timers: [CommandReply.Timer]) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(timers)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private static let tooOldToAnswer = "Lilt did not answer. It may be older than this command: quit and reopen Lilt, then try again."
 
     private static func delivery(for positional: [String], options: [String: String], now: Date,
                                 usage: String) throws(Refusal) -> Delivery {
@@ -98,6 +138,18 @@ public enum LiltCommand {
             }
             return Delivery(name: ExternalActivityRequest.notificationName,
                             userInfo: [ExternalActivityRequest.payloadKey: payload])
+
+        case "timer" where positional.dropFirst().first == "list":
+            guard positional.count == 2 else {
+                throw Refusal(message: "unexpected argument '\(positional[2])'", status: usageStatus)
+            }
+            return Delivery(name: "dev.lilt.command", object: "timers", unanswered: tooOldToAnswer)
+
+        case "timer" where positional.dropFirst().first == "cancel":
+            guard positional.count == 3 else {
+                throw Refusal(message: "timer cancel needs one id, as lilt timer list shows it", status: usageStatus)
+            }
+            return Delivery(name: "dev.lilt.command", object: "cancel-timer:\(positional[2])", unanswered: tooOldToAnswer)
 
         case "timer":
             guard positional.count >= 2, let seconds = CommandDuration.parse(positional[1]), seconds.isFinite, seconds >= 1,

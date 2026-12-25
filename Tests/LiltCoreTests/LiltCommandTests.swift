@@ -54,6 +54,9 @@ struct LiltCommandTests {
         var arguments: [String]
         var object: String?
         var waitsForDebugState = false
+        /// Silence is a failure: the command is nothing without its answer, or no Lilt that
+        /// stays silent knows it.
+        var needsAnswer = false
         var testDescription: String { name }
     }
 
@@ -63,6 +66,9 @@ struct LiltCommandTests {
         Script(name: "activity end", arguments: ["activity", "end", "build", "--client", "ci"]),
         Script(name: "timer", arguments: ["timer", "5m", "Tea"], object: "timer:300:Tea"),
         Script(name: "timer label", arguments: ["timer", "1h30m", "Deep", "work"], object: "timer:5400:Deep work"),
+        Script(name: "timer list", arguments: ["timer", "list"], object: "timers", needsAnswer: true),
+        Script(name: "timer list json", arguments: ["timer", "list", "--json"], object: "timers", needsAnswer: true),
+        Script(name: "timer cancel", arguments: ["timer", "cancel", "timer.2"], object: "cancel-timer:timer.2", needsAnswer: true),
         Script(name: "open", arguments: ["open"], object: "expand"),
         Script(name: "expand", arguments: ["expand"], object: "expand"),
         Script(name: "close", arguments: ["close"], object: "collapse"),
@@ -118,9 +124,9 @@ struct LiltCommandTests {
     /// A failed lookup is not proof that Lilt is absent, so the request goes out and nothing is refused.
     @Test(arguments: scripts)
     func anUnknownLookupSendsEveryCommand(script: Script) throws {
-        let found = Self.run(script.arguments, lookup: .known([8]))
-        let unknown = Self.run(script.arguments, lookup: .unknown)
-        let named = Self.run(script.arguments, target: 4242, lookup: .unknown)
+        let found = Self.run(script.arguments, lookup: .known([8]), answer: .accepted())
+        let unknown = Self.run(script.arguments, lookup: .unknown, answer: .accepted())
+        let named = Self.run(script.arguments, target: 4242, lookup: .unknown, answer: .accepted())
         let delivery = try #require(found.sent.first)
         #expect(unknown.refusal == nil)
         #expect(unknown.sent == [delivery])
@@ -132,7 +138,7 @@ struct LiltCommandTests {
 
     @Test(arguments: scripts)
     func aRunningLiltIsSentTheSameRequest(script: Script) throws {
-        let broadcast = Self.run(script.arguments, lookup: .known([8, 9]))
+        let broadcast = Self.run(script.arguments, lookup: .known([8, 9]), answer: .accepted())
         let addressed = Self.run(script.arguments, target: 8, lookup: .known([8, 9]))
         let delivery = try #require(broadcast.sent.first)
         #expect(broadcast.refusal == nil)
@@ -176,8 +182,49 @@ struct LiltCommandTests {
 
     /// A Lilt from before replies never answers. Its commands keep working.
     @Test(arguments: scripts)
-    func silenceIsNotAFailure(script: Script) {
-        #expect(Self.run(script.arguments, lookup: .known([8]), answer: nil).refusal == nil)
+    func silenceFailsOnlyACommandThatNeedsTheAnswer(script: Script) {
+        let outcome = Self.run(script.arguments, lookup: .known([8]), answer: nil)
+        #expect(outcome.refusal?.status == (script.needsAnswer ? 1 : nil))
+        #expect((outcome.refusal?.message.contains("did not answer") == true) == script.needsAnswer)
+    }
+
+    private static let running: [CommandReply.Timer] = [
+        .init(id: "timer.2", label: "Focus", remainingSeconds: 1471, state: .running),
+        .init(id: "timer.9", label: "Roast\tthe\nduck\u{1B}[2J", remainingSeconds: 5025, state: .paused),
+        .init(id: "timer.10", label: "Tea", remainingSeconds: 0, state: .finished),
+    ]
+
+    @Test func timersAreListedOneToALine() {
+        let outcome = Self.run(["timer", "list"], lookup: .known([8]), answer: .timers(Self.running))
+        // A label keeps to its line and cannot drive the terminal.
+        #expect(outcome.report?.output == """
+            timer.2     24:31  running   Focus
+            timer.9   1:23:45  paused    Roast the duck [2J
+            timer.10     0:00  finished  Tea
+            """)
+        #expect(outcome.report?.warning == nil)
+    }
+
+    @Test func timersAreListedAsJSON() throws {
+        let outcome = Self.run(["timer", "list", "--json"], lookup: .known([8]), answer: .timers(Self.running))
+        let output = try #require(outcome.report?.output)
+        let list = try #require(try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [[String: Any]])
+        #expect(list.count == 3)
+        #expect(list[0]["id"] as? String == "timer.2")
+        #expect(list[0]["label"] as? String == "Focus")
+        #expect(list[0]["remainingSeconds"] as? Int == 1471)
+        #expect(list.map { $0["state"] as? String } == ["running", "paused", "finished"])
+        #expect(list[1]["label"] as? String == "Roast\tthe\nduck\u{1B}[2J")
+    }
+
+    /// Nothing on stdout, so a script that counts lines counts none.
+    @Test func noTimersIsNotAFailure() throws {
+        let text = Self.run(["timer", "list"], lookup: .known([8]), answer: .timers([]))
+        #expect(text.refusal == nil)
+        #expect(text.report == LiltCommand.Report())
+        let json = Self.run(["timer", "list", "--json"], lookup: .known([8]), answer: .timers([]))
+        let output = try #require(json.report?.output)
+        #expect(try JSONDecoder().decode([CommandReply.Timer].self, from: Data(output.utf8)).isEmpty)
     }
 
     @Test func everyLiltTheRequestGoesToIsWaitedFor() {
@@ -196,6 +243,9 @@ struct LiltCommandTests {
         ["activity"],
         ["timer", "soon"],
         ["timer"],
+        ["timer", "list", "extra"],
+        ["timer", "cancel"],
+        ["timer", "cancel", "timer.1", "timer.2"],
         ["nope"],
     ])
     func aWrongCommandIsAUsageErrorEvenWhenNoLiltIsRunning(arguments: [String]) {

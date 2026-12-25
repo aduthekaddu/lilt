@@ -11,6 +11,36 @@ public struct CommandReply: Codable, Equatable, Sendable {
         /// Lilt took the request. `warning` is something the sender should know all the same.
         case accepted(warning: String? = nil)
         case refused(reason: String)
+        /// The answer to `lilt timer list`, oldest first.
+        case timers([Timer])
+    }
+
+    /// One timer, as `lilt timer list` shows it. `--json` prints these fields.
+    public struct Timer: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable {
+            case running, paused, finished
+        }
+
+        public var id: String
+        public var label: String
+        public var remainingSeconds: Int
+        public var state: State
+
+        public init(id: String, label: String, remainingSeconds: Int, state: State) {
+            self.id = id
+            self.label = label
+            self.remainingSeconds = remainingSeconds
+            self.state = state
+        }
+
+        /// The timer `activity` shows, or nil when it shows something else.
+        public init?(_ activity: Activity, now: Date) {
+            guard case .timer(let timer) = activity.content else { return nil }
+            // Rounded up, so a running timer never reads 0.
+            self.init(id: activity.id.rawValue, label: timer.label,
+                      remainingSeconds: Int(timer.remaining(at: now).rounded(.up)),
+                      state: timer.isFinished ? .finished : timer.pausedRemaining == nil ? .running : .paused)
+        }
     }
 
     public static let notificationName = "dev.lilt.reply"

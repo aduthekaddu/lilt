@@ -13,6 +13,8 @@ usage:
                            fails if there is none with this id
   lilt activity end <id> [--client <name>]
   lilt timer <duration> [label]          durations: 90, 90s, 5m, 1h30m
+  lilt timer list [--json]                each timer's id, time left, state and label
+  lilt timer cancel <id>
   lilt open | close | toggle | settings
   lilt state                              needs the LiltDebugInterface default
   lilt version                            the version of this command
@@ -27,9 +29,10 @@ Exit status:
   1   Lilt is not running, or it refused the request; the reason is on stderr
   2   the command is wrong
 Lilt answers at once. If no answer comes within a second, because Lilt is busy or older than
-this command, the command exits 0: the request was sent, but nothing confirms it. lilt state
-needs the answer and fails without one.
-Lilt shows up to 16 activities from scripts at once and refuses further ones until one ends.
+this command, the command exits 0: the request was sent, but nothing confirms it. lilt timer
+list, lilt timer cancel and lilt state need the answer and fail without one.
+Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones
+until one ends.
 
 Examples:
   lilt activity start build --title "Building" --symbol hammer.fill --progress 0.2
@@ -136,6 +139,7 @@ guard !args.isEmpty else { print(usage); exit(0) }
 do {
     let report = try LiltCommand.run(positional: args, options: opts, target: target,
                                      lookup: { LiltProcesses.lookup(matching: target) }, now: Date(), usage: usage, send: deliver)
+    if let output = report.output { print(output) }
     if let warning = report.warning { FileHandle.standardError.write(Data("lilt: warning: \(warning)\n".utf8)) }
 } catch let refusal {
     fail(refusal.message, status: refusal.status)
