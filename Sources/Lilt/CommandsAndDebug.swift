@@ -59,10 +59,9 @@ final class CommandReceiver: NSObject {
             return .timers(activities.compactMap { CommandReply.Timer($0, now: now) })
         case "cancel-timer":
             let id = ActivityID(String(command.dropFirst("cancel-timer:".count)))
-            guard timers.owns(id) else {
+            guard timers.cancel(id) else {
                 return .refused(reason: "there is no timer '\(id.rawValue)'; lilt timer list shows them")
             }
-            timers.cancel(id)
         default:
             return .refused(reason: "this Lilt does not know that command; it may be older than the lilt command")
         }

@@ -5,7 +5,7 @@ import LiltCore
 
 /// What Lilt answers to requests from the `lilt` command, and what the island shows after them.
 /// One at a time: every receiver alive in this process hears a request posted to it.
-@Suite("Answers to the lilt command", .serialized)
+@Suite("Answers to the lilt command", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct CommandAnswerTests {
     private let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
@@ -93,6 +93,17 @@ struct CommandAnswerTests {
         _ = try activity("start", "build", "--title", "Building")
         #expect(refusal(commands.handle("cancel-timer:ext:cli/build"))?.contains("no timer 'ext:cli/build'") == true)
         #expect(controller.model.activities["ext:cli/build"] != nil)
+    }
+
+    /// `lilt timer list` still shows a timer for a moment after it finished.
+    @Test func aFinishedTimerCanBeCancelledToo() async throws {
+        _ = commands.handle("timer:1:Egg")
+        let id = try #require(controller.model.activities.ranked.first?.id)
+        while timers.owns(id) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(timerCount == 1)
+        #expect(commands.handle("cancel-timer:\(id.rawValue)") == .accepted())
+        #expect(timerCount == 0)
+        #expect(refusal(commands.handle("cancel-timer:\(id.rawValue)")) != nil)
     }
 
     @Test func aTimerOverTheLimitIsRefused() {

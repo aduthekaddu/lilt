@@ -99,8 +99,12 @@ final class TimerSource: ActivitySource {
         send(.extend(id, by: seconds))
     }
 
-    func cancel(_ id: ActivityID) {
-        send(.cancel(id))
+    /// Takes a timer off the island, finished or not. False when there is no such timer.
+    @discardableResult
+    func cancel(_ id: ActivityID) -> Bool {
+        guard case .timer = host?.activity(id)?.content else { return false }
+        if owns(id) { send(.cancel(id)) } else { host?.end(id) }
+        return true
     }
 
     /// Whether `id` is an unfinished timer. A finished one is an ordinary activity that expires.

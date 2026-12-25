@@ -47,8 +47,8 @@ func fail(_ message: String, status: Int32 = 2) -> Never {
     exit(status)
 }
 
-/// Posts the request and waits for the answer of the Lilts it goes to. Nil when none came in
-/// time: Lilt may be busy, or from before it answered.
+/// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
+/// in time: a Lilt may be busy, or from before it answered.
 func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
     let request = UUID().uuidString
     var info: [String: Any] = delivery.userInfo
@@ -75,7 +75,8 @@ func send(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.O
         }
         RunLoop.current.run(mode: .default, before: deadline)
     }
-    return answers.first
+    // Not every Lilt answered, and the silent one may have taken the request: nothing is certain.
+    return nil
 }
 
 /// Lilt 1.0.0 writes its state to a file instead of answering. Nil unless a Lilt this command is
