@@ -44,18 +44,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The window, off screen until it is ordered front.
-    @discardableResult
     func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement,
                                                                  hotKey: hotKey, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
-        let size = NSSize(width: SettingsView.width, height: Self.initialHeight)
-        let window = SettingsWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                    backing: .buffered, defer: false)
-        hosting.view.frame.size = size
-        window.contentViewController = hosting
+        let window = SettingsWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.setContentSize(NSSize(width: SettingsView.width, height: Self.initialHeight))
         // An empty toolbar gives the title bar its unified height.
         let toolbar = NSToolbar()
         toolbar.displayMode = .iconOnly
