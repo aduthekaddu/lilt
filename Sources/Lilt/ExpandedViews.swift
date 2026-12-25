@@ -306,7 +306,9 @@ struct GenericExpanded: View {
                         Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
                     }
                     .morphTitle(activity)
-                    .lineLimit(1)
+                    // A question is there to be read whole, if there is room.
+                    .lineLimit(activity.holdsPeek && content.subtitle == nil ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                     if let subtitle = content.subtitle {
                         // A built-in source's subtitle can be the system's own explanation (why a
                         // drive did not eject); the action row leaves room for a second line.
@@ -350,17 +352,25 @@ struct ActionButton: View {
     let action: ActivityAction
     var compact = false
     @Environment(\.islandActions) private var actions
+    @Environment(\.selectedAction) private var selected
 
     var body: some View {
         Button { actions?.performAction(activityID, action.id) } label: {
             HStack(spacing: 5) {
-                Image(systemName: action.symbol).font(.system(size: compact ? 10 : 11, weight: .semibold))
-                    .accessibilityHidden(true)
+                if let symbol = action.symbol {
+                    Image(systemName: symbol).font(.system(size: compact ? 10 : 11, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
                 Text(action.title).lineLimit(1)
             }
         }
         .buttonStyle(ActionPillStyle(destructive: action.role == .destructive, compact: compact))
-        .fixedSize(horizontal: !compact, vertical: true)
+        .overlay {
+            if selected == action.id { Capsule(style: .circular).strokeBorder(LiltStyle.primary, lineWidth: 2) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        // Before the space beside the row, so words are cut only when the row is full.
+        .layoutPriority(1)
         // Its own button wherever it sits, labelled with the action's title ("Eject", "Join").
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(action.title))

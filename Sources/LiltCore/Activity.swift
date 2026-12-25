@@ -28,15 +28,19 @@ public struct Activity: Equatable, Sendable, Identifiable {
     public var content: ActivityContent
     public var startedAt: Date
     public var expiresAt: Date?
+    /// It waits for the user: its peek stays until they dismiss it or open its page, and offers
+    /// every action, not only the first.
+    public var holdsPeek: Bool
 
     public init(id: ActivityID, source: String, priority: ActivityPriority, content: ActivityContent,
-                startedAt: Date, expiresAt: Date? = nil) {
+                startedAt: Date, expiresAt: Date? = nil, holdsPeek: Bool = false) {
         self.id = id
         self.source = source
         self.priority = priority
         self.content = content
         self.startedAt = startedAt
         self.expiresAt = expiresAt
+        self.holdsPeek = holdsPeek
     }
 }
 
@@ -374,10 +378,11 @@ public struct ActivityAction: Equatable, Hashable, Sendable, Identifiable {
 
     public var id: String
     public var title: String
-    public var symbol: String
+    /// Nil for a button that is words alone, such as an answer to a question.
+    public var symbol: String?
     public var role: Role
 
-    public init(id: String, title: String, symbol: String, role: Role = .normal) {
+    public init(id: String, title: String, symbol: String?, role: Role = .normal) {
         self.id = id
         self.title = title
         self.symbol = symbol

@@ -89,7 +89,8 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 `IslandModel` holds:
 - the activities;
 - the active HUD;
-- the active peek;
+- the active peek, and the activities whose peek waits for the user;
+- the action button the keyboard is on;
 - the pointer (`outside` or `inside`; hover intent and clicks arrive as events, not pointer states);
 - the user's expansion (`collapsed` or `expanded(page:origin:)`), the page last viewed and when a hover opened it;
 - which activities are new since the island last closed;
@@ -101,6 +102,14 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, play a haptic, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
 
 The presentation follows a fixed order. A suppressed island is hidden. Otherwise the user's expansion wins, then a HUD, then a peek, then the top activity in compact form, and finally the dormant shape.
+
+### A peek that stays
+
+A question (`Activity.holdsPeek`) must not leave before it is answered, so its peek has no timer and no other peek takes its place. The rules, applied in `IslandModel`:
+
+- It shows whenever the island is closed and not hidden. One that arrives while the island is open, hidden or under a file drag peeks afterwards. Several peek one after the other, oldest first. A HUD covers it for as long as the HUD lasts.
+- Putting the peek away (a swipe up) or opening the activity's page ends the peek for good, but not the activity, which stays in the wings with its actions on its page.
+- It shows all of its actions, in a row below its text (`IslandLayout.peekActionFrames`), and is taller by `peekAnswerRowHeight`.
 
 ### Opening the island
 
@@ -150,13 +159,14 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 - Hover uses an `NSTrackingArea` on the island's bounds, so Lilt hears about the pointer only while it is over the island. There are no global mouse monitors. An outside-click monitor exists only while expanded.
 - Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested` and applies the rules in [Opening the island](#opening-the-island). The open island stays open across brief exits (collapse delay).
 - The tracking area is replaced whenever the island's rectangle changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each area, ignores events from replaced ones, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A page menu opened from the island holds it open until the menu closes, then reconciles the same way.
+- Keys reach the action buttons of the open page too, while the island has the keyboard. SwiftUI gives focus only in the active app, which Lilt never is, so the panel offers each key press to `IslandKeyChord.actionEvent` first: Tab and the arrows move `IslandModel.selectedAction`, Return and Space press it. No button is selected at first, so a Return typed out of habit answers nothing.
 - Pages change with buttons in the header's right wing, not sideways swipes, which fired by accident. Two-finger swipes are vertical only (down opens, up dismisses) and can be turned off. [Opening the island](#opening-the-island) says which page it opens on.
 
 ### Extensibility
 
 - Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`) that the app knows how to render at fixed sizes.
 - External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
-- Built-in generic activities may carry actions (`ActivityAction`: id, title, symbol, role): pills in the open island, the first as a button in the peek. A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions. The peek's button has a fixed frame (`IslandLayout.peekActionFrame`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page with actions is taller by `IslandLayout.actionRowHeight`, scaled with the open size like the rest of the page, and the canvas is measured to fit it at Large.
+- Built-in generic activities may carry actions (`ActivityAction`: id, title, optional symbol, role): pills in the open island, the first as a button in the peek (all of them in [a peek that stays](#a-peek-that-stays)). A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions. The peek's buttons have fixed frames (`IslandLayout.peekActionFrames`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page with actions is taller by `IslandLayout.actionRowHeight`, scaled with the open size like the rest of the page, and the canvas is measured to fit it at Large.
 - System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Upcoming events is the one source with a timer, and only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
 - No third-party code ever runs inside Lilt.
 

@@ -122,6 +122,8 @@ final class DebugInterface: NSObject {
         case .shortcut: name = "shortcut"
         case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
+        case .selectAction: name = "selectAction"
+        case .pressSelectedAction: name = "pressSelectedAction"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"

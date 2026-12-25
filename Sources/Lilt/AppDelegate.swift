@@ -198,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { return }
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
+        controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
     }
 

@@ -154,8 +154,8 @@ final class IslandHostView: NSView {
     }
 
     private var isPointerOnPeekAction: Bool {
-        guard let rect = peekActionRect, let point = pointerLocation else { return false }
-        return rect.contains(point)
+        guard let point = pointerLocation else { return false }
+        return peekActionRects.contains { $0.contains(point) }
     }
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
@@ -180,22 +180,23 @@ final class IslandHostView: NSView {
     }
 
     /// While the island is not open, a press anywhere on it opens it immediately (on mouse
-    /// down, not up), except on a peek's action button. Once open, clicks go to the SwiftUI
+    /// down, not up), except on a peek's action buttons. Once open, clicks go to the SwiftUI
     /// controls inside.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if controller.state.presentation.kind != .expanded {
-            if peekActionRect?.contains(local) == true { return super.hitTest(point) }
+            if peekActionRects.contains(where: { $0.contains(local) }) { return super.hitTest(point) }
             return islandRect.contains(local) ? self : nil
         }
         return super.hitTest(point)
     }
 
-    /// The peek's action button in this view's coordinates, while a peek with one is on screen.
-    private var peekActionRect: NSRect? {
-        guard case .peek(let activity) = controller.state.presentation, activity.peekAction != nil else { return nil }
-        let frame = controller.layout.peekActionFrame()
-        return NSRect(x: bounds.midX + frame.x, y: bounds.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+    /// The peek's action buttons in this view's coordinates. Empty without a peek that has any.
+    private var peekActionRects: [NSRect] {
+        guard case .peek(let activity) = controller.state.presentation else { return [] }
+        return controller.layout.peekActionFrames(for: activity).map {
+            NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -367,6 +368,7 @@ struct IslandEnvironment: View {
             .environment(\.islandActions, actions)
             .environment(\.artwork, artwork)
             .environment(\.islandPages, state.pages)
+            .environment(\.selectedAction, state.selectedAction)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })

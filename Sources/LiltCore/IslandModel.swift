@@ -165,6 +165,10 @@ public enum IslandEvent: Equatable, Sendable {
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
     case selectPage(ExpandedPage)
+    /// A key moved to the next or the previous of the open page's action buttons.
+    case selectAction(forward: Bool)
+    /// A key pressed the action button that `selectAction` reached.
+    case pressSelectedAction
     case setBehavior(IslandBehavior)
     /// Files are being dragged over the island.
     case dragEntered
@@ -186,6 +190,8 @@ public enum IslandEffect: Equatable, Sendable {
     case claimKeyboardFocus
     /// Give up key status. The app in front stays active.
     case releaseKeyboardFocus
+    /// The keyboard pressed this action of this activity.
+    case performAction(ActivityID, String)
 }
 
 /// The whole island state. `reduce` is the only way it changes, and `presentation`
@@ -207,6 +213,11 @@ public struct IslandModel: Equatable, Sendable {
     private var viewedPage: ExpandedPage?
     /// Activities that started or alerted while the island was closed and have not been opened since.
     private var newActivities: Set<ActivityID> = []
+    /// Activities whose peek stays (`Activity.holdsPeek`) and that the user has neither dismissed
+    /// nor opened, oldest first. The first of them peeks whenever the island is closed and shown.
+    private var heldPeeks: [ActivityID] = []
+    /// The action button the keyboard is on, on the open page.
+    public private(set) var selectedAction: String?
     /// False after the island closes under the pointer, so resting there cannot reopen it
     /// until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
@@ -250,6 +261,7 @@ public struct IslandModel: Equatable, Sendable {
     public mutating func reduce(_ event: IslandEvent, now: Date) -> [IslandEffect] {
         var effects: [IslandEffect] = []
         let wasExpanded = isExpanded
+        let page = expansion.page
         let hadKeyboardFocus = expansion.takesKeyboardFocus
 
         switch event {
@@ -315,7 +327,8 @@ public struct IslandModel: Equatable, Sendable {
             if !isExpanded, alert || (previous == nil && stored.priority > .background) {
                 newActivities.insert(stored.id)
             }
-            if alert, !isExpanded, !isSuppressed {
+            if alert, stored.holdsPeek, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
+            if alert, !isExpanded, !isSuppressed, !peekIsHeld {
                 peek = stored.id
                 if !holdsTransients { schedule(.peek, after: behavior.peekDuration, &effects) }
                 if stored.priority == .urgent, behavior.haptics { effects.append(.haptic(.alert)) }
@@ -353,7 +366,7 @@ public struct IslandModel: Equatable, Sendable {
                 suppressions.insert(reason)
                 isDragging = false
                 if isExpanded { collapse(now: now, &effects) }
-                clearPeek(&effects)
+                clearPeek(untilShown: true, &effects)
             } else {
                 suppressions.remove(reason)
             }
@@ -381,13 +394,25 @@ public struct IslandModel: Equatable, Sendable {
                 view(page, origin: origin)
             }
 
+        case .selectAction(let forward):
+            let actions = pageActions
+            guard !actions.isEmpty else { break }
+            let current = actions.firstIndex { $0.id == selectedAction }
+            let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
+            selectedAction = actions[(next + actions.count) % actions.count].id
+
+        case .pressSelectedAction:
+            if case .activity(let id)? = expansion.page, let action = pageActions.first(where: { $0.id == selectedAction }) {
+                effects.append(.performAction(id, action.id))
+            }
+
         case .dragEntered:
             guard !isSuppressed else { break }
             isDragging = true
             // A drag over the island brings the pointer back to it.
             isHeldAfterMenu = false
             cancel(.collapse, &effects)
-            clearPeek(&effects)
+            clearPeek(untilShown: true, &effects)
             let origin: ExpansionOrigin
             if case .expanded(_, let current) = expansion { origin = current } else { origin = .drag }
             expansion = .expanded(page: .dropZone, origin: origin)
@@ -413,6 +438,8 @@ public struct IslandModel: Equatable, Sendable {
             behavior = newBehavior
         }
 
+        if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
+        if expansion.page != page { selectedAction = nil }
         holdOrReleaseTransients(&effects)
         if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         if wasExpanded != isExpanded {
@@ -435,17 +462,26 @@ public struct IslandModel: Equatable, Sendable {
         activities.primary.map { .activity($0.id) }
     }
 
+    /// The action buttons of the open page.
+    public var pageActions: [ActivityAction] {
+        guard case .activity(let id)? = expansion.page else { return [] }
+        return activities[id]?.actions ?? []
+    }
+
     // MARK: - Transitions
 
     /// A peek or HUD stays on screen while the pointer is on the closed island.
     private var holdsTransients: Bool { isBreathing }
+
+    /// The peek on screen waits for the user, so no timer ends it and no other peek replaces it.
+    private var peekIsHeld: Bool { peek.map(heldPeeks.contains) ?? false }
 
     /// Keeps the peek and HUD dismiss timers in step with `holdsTransients`: cancelled while
     /// held, restarted in full once released.
     private mutating func holdOrReleaseTransients(_ effects: inout [IslandEffect]) {
         for (slot, present, duration) in [(TimerSlot.hud, hud != nil, behavior.hudDuration),
                                           (TimerSlot.peek, peek != nil, behavior.peekDuration)] where present {
-            if holdsTransients {
+            if holdsTransients || (slot == .peek && peekIsHeld) {
                 cancel(slot, &effects)
             } else if timers[slot] == nil {
                 schedule(slot, after: duration, &effects)
@@ -492,6 +528,7 @@ public struct IslandModel: Equatable, Sendable {
         expansion = .expanded(page: page, origin: origin)
         viewedPage = page
         newActivities = []
+        if case .activity(let id) = page { heldPeeks.removeAll { $0 == id } }
     }
 
     private mutating func collapse(now: Date, _ effects: inout [IslandEffect]) {
@@ -528,6 +565,7 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func removeActivity(_ id: ActivityID, _ effects: inout [IslandEffect]) {
         guard activities.remove(id) != nil else { return }
         newActivities.remove(id)
+        heldPeeks.removeAll { $0 == id }
         if timers[.expiry(id)] != nil { cancel(.expiry(id), &effects) }
         if peek == id { clearPeek(&effects) }
         if case .expanded(.activity(id), let origin) = expansion {
@@ -535,9 +573,11 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
-    private mutating func clearPeek(_ effects: inout [IslandEffect]) {
-        guard peek != nil else { return }
-        peek = nil
+    /// `untilShown` is for an island that hides or takes a drag: a held peek is back afterwards.
+    private mutating func clearPeek(untilShown: Bool = false, _ effects: inout [IslandEffect]) {
+        guard let peek else { return }
+        if !untilShown { heldPeeks.removeAll { $0 == peek } }
+        self.peek = nil
         cancel(.peek, &effects)
     }
 

@@ -18,6 +18,8 @@ final class IslandPanel: NSPanel {
     var keyContent: NSView?
     /// Plain Escape while this panel is key.
     var onEscape: (() -> Void)?
+    /// Offered each key before the controls see it, while this panel is key. True when it used it.
+    var onKey: ((IslandKeyChord) -> Bool)?
     /// A left click claims the keyboard when this is true (the island is already open).
     var clickClaimsKey: (() -> Bool)?
     /// Called around the hide-and-show that gives up key status, so a false pointer exit is ignored.
@@ -103,6 +105,7 @@ final class IslandPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, isKeyWindow, !passesKeys, onKey?(Self.chord(from: event)) == true { return }
         // Claim before the click is delivered, so a button or a drag starts on a key window.
         // A click that closes the island yields inside `super`, and the second check sees that.
         if event.type == .leftMouseDown, clickClaimsKey?() == true { claimKey() }

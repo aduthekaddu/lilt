@@ -31,14 +31,18 @@ struct ActivityWings: View {
             if peeking {
                 PeekDetail(activity: activity, notch: notch)
                     .transition(.islandFade(motion ?? MotionSystem()))
+                if !activity.peekAnswers.isEmpty {
+                    PeekAnswers(activity: activity, notch: notch)
+                        .transition(.islandFade(motion ?? MotionSystem()))
+                }
             }
         }
         .accessibilityElement(children: .contain)
     }
 }
 
-/// The wings as VoiceOver reads them: the activity in one phrase, and its first action as a
-/// button over the trailing wing. The wings draw no button, but a drive or event stays in them
+/// The wings as VoiceOver reads them: the activity in one phrase, which offers all its actions, and
+/// its first action as a button over the trailing wing, unless it is one of several answers. The wings draw no button, but a drive or event stays in them
 /// after its peek, and its action must stay reachable. Neither element takes clicks: the closed
 /// island claims those, and an accessibility press does not hit-test.
 private struct WingsAccessibility: View {
@@ -52,7 +56,11 @@ private struct WingsAccessibility: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(ActivityText.title(activity)))
                 .accessibilityAddTraits(.isStaticText)
-                .namedAction(activity.actions.first, on: activity.id, actions)
+                .accessibilityActions {
+                    ForEach(activity.actions) { action in
+                        Button(action.title) { actions?.performAction(activity.id, action.id) }
+                    }
+                }
             if let action = activity.peekAction {
                 Color.clear
                     .frame(width: wing)
@@ -64,18 +72,6 @@ private struct WingsAccessibility: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .contain)
-    }
-}
-
-extension View {
-    /// Offers `action` as a named accessibility action that presses it, or nothing when nil.
-    @ViewBuilder
-    func namedAction(_ action: ActivityAction?, on id: ActivityID, _ actions: IslandActions?) -> some View {
-        if let action {
-            accessibilityAction(named: Text(action.title)) { actions?.performAction(id, action.id) }
-        } else {
-            self
-        }
     }
 }
 

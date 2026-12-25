@@ -7,7 +7,7 @@ extension GenericContent {
     /// The pills of the open island, in the order the source gave them.
     public var shownActions: [ActivityAction] { Array(actions.prefix(Self.maximumShownActions)) }
 
-    /// The one action small enough for the peek: the first.
+    /// The one action small enough for beside the peek's text: the first.
     public var peekAction: ActivityAction? { actions.first }
 }
 
@@ -18,11 +18,16 @@ extension Activity {
         return generic.shownActions
     }
 
-    /// The action the peek shows as a button, if any.
+    /// The action the peek shows as a button beside its text, if any. A peek that stays has a row
+    /// of buttons instead (`peekAnswers`).
     public var peekAction: ActivityAction? {
-        guard case .generic(let generic) = content, !isExternal else { return nil }
+        guard case .generic(let generic) = content, !isExternal, !holdsPeek else { return nil }
         return generic.peekAction
     }
+
+    /// The actions a peek that stays shows in a row below its text: all of them, since showing
+    /// only the first would leave out the other answers.
+    public var peekAnswers: [ActivityAction] { holdsPeek ? actions : [] }
 
     /// Published by another process through the `lilt` command or a notification.
     public var isExternal: Bool { id.rawValue.hasPrefix("ext:") || source.hasPrefix("external:") }
@@ -57,6 +62,23 @@ extension IslandLayout {
     public static let peekInset = 26.0
     /// Height of the peek's line of detail, below the wings.
     public static let peekDetailHeight = 44.0
+
+    /// Space between two buttons of a peek that stays.
+    public static let peekAnswerGap = 8.0
+    /// A peek with a row of buttons is taller by this much: the row and the space below it.
+    public static let peekAnswerRowHeight = 32.0
+
+    /// The buttons of the peek of `activity`, in order, placed as `peekActionFrame` is.
+    public func peekActionFrames(for activity: Activity) -> [(x: Double, y: Double, width: Double, height: Double)] {
+        let count = Double(activity.peekAnswers.count)
+        guard count > 0 else { return activity.peekAction == nil ? [] : [peekActionFrame()] }
+        let row = notch.width + 2 * (Self.peekWing - Self.peekInset)
+        let width = (row - (count - 1) * Self.peekAnswerGap) / count
+        return (0..<activity.peekAnswers.count).map { index in
+            (-row / 2 + Double(index) * (width + Self.peekAnswerGap), notch.height + Self.peekDetailHeight,
+             width, Self.peekActionSize.height)
+        }
+    }
 
     /// The peek's action button, in points from the island's horizontal centre (x) and its top
     /// edge (y). Breathing widens the island evenly, so the button stays put relative to the centre.

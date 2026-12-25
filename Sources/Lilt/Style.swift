@@ -54,6 +54,10 @@ private struct IslandActionsKey: EnvironmentKey {
     static let defaultValue: IslandActions? = nil
 }
 
+private struct SelectedActionKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
 private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
 }
@@ -62,6 +66,12 @@ extension EnvironmentValues {
     var islandActions: IslandActions? {
         get { self[IslandActionsKey.self] }
         set { self[IslandActionsKey.self] = newValue }
+    }
+
+    /// The id of the action button the keyboard is on.
+    var selectedAction: String? {
+        get { self[SelectedActionKey.self] }
+        set { self[SelectedActionKey.self] = newValue }
     }
 
     var artwork: ArtworkProvider? {
