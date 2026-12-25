@@ -109,4 +109,12 @@ public struct HoverIntent: Equatable, Sendable {
         hasFired = true
         return true
     }
+
+    /// Takes back a rest the host did not act on, so the next movement, however slow, starts
+    /// the clock again. Without this only a fast movement or a pause would.
+    public mutating func withdrawRest() {
+        guard hasFired else { return }
+        hasFired = false
+        restingSince = nil
+    }
 }
