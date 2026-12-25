@@ -16,7 +16,8 @@ struct ExternalActivityReceiverTests {
         receiver.start(ActivityHost(controller: controller))
     }
 
-    private func send(_ title: String, id: String = "build", at uptime: TimeInterval, clock: Date) throws {
+    @discardableResult
+    private func send(_ title: String, id: String = "build", at uptime: TimeInterval, clock: Date) throws -> CommandReply.Outcome {
         receiver.handle(try ExternalActivityRequest(action: .upsert, id: id, title: title).encoded(), now: clock, uptime: uptime)
     }
 
@@ -48,11 +49,13 @@ struct ExternalActivityReceiverTests {
     @Test func aFloodIsCutOffAndRecovers() throws {
         defer { receiver.stop() }
         var refused = 0
-        receiver.onReject = { _ in refused += 1 }
-        for n in 1...50 { try send("\(n)", id: "a\(n % 10)", at: 100, clock: noon) }
+        // Ids that differ, so only the limit for all of them together can refuse; past 16 the island is full.
+        for n in 1...50 {
+            if case .refused(let reason) = try send("\(n)", id: "a\(n)", at: 100, clock: noon), reason.contains("too many requests") { refused += 1 }
+        }
         #expect(refused == 10)
         // A second later there is room again.
-        try send("Later", at: 101, clock: noon + 1)
-        #expect(title() == "Later")
+        #expect(try send("Later", id: "a1", at: 101, clock: noon + 1) == .accepted())
+        #expect(title("a1") == "Later")
     }
 }

@@ -9,11 +9,17 @@ public struct CommandLineOptions: Equatable, Sendable {
     public var pid: Int32?
 
     /// Options that take no value.
-    public static let flags: Set<String> = ["quiet", "help"]
+    public static let flags: Set<String> = ["quiet", "help", "version", "json"]
 
     /// `--help` anywhere it is an option, or `help` / `-h` as the command.
     public var wantsHelp: Bool {
         options["help"] != nil || positional.first == "help" || positional.first == "-h"
+    }
+
+    /// `version` or `--version`, on its own. With anything else it is a wrong command, so it never
+    /// hides that something was not carried out.
+    public var wantsVersion: Bool {
+        (positional == ["version"] && options.isEmpty) || (positional.isEmpty && Array(options.keys) == ["version"])
     }
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
@@ -38,10 +44,10 @@ public struct CommandLineOptions: Equatable, Sendable {
 
     /// The options the command in `positional` takes, besides `--pid` and `--help`.
     public static func allowedOptions(for positional: [String]) -> Set<String> {
-        guard positional.first == "activity" else { return [] }
-        switch positional.dropFirst().first {
-        case "start", "update": return activityOptions
-        case "end": return ["client"]
+        switch (positional.first, positional.dropFirst().first) {
+        case ("activity", "start"), ("activity", "update"): return activityOptions
+        case ("activity", "end"): return ["client"]
+        case ("timer", "list"): return ["json"]
         default: return []
         }
     }
