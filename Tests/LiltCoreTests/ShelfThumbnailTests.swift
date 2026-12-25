@@ -21,15 +21,33 @@ struct ShelfFileTests {
     }
 
     @Test func theSpokenLabelIsTheNameAndKindNeverThePath() {
-        let folder = ShelfFile.spokenLabel(name: "Project Files", isDirectory: true)
+        func label(_ name: String, isDirectory: Bool = false) -> String {
+            ShelfFile.spokenLabel(for: ShelfItem(path: "/Users/me/\(name)", name: name, isDirectory: isDirectory))
+        }
+        let folder = label("Project Files", isDirectory: true)
         #expect(folder.hasPrefix("Project Files, "))
         #expect(folder.lowercased().hasSuffix("folder"))
-        let pdf = ShelfFile.spokenLabel(name: "Quarterly Report.pdf", isDirectory: false)
+        let pdf = label("Quarterly Report.pdf")
         #expect(pdf.hasPrefix("Quarterly Report.pdf, "))
         #expect(pdf.contains("PDF"))
         #expect(ShelfFile.kind(name: "README", isDirectory: false) == "Document")
-        for label in [folder, pdf, ShelfFile.spokenLabel(name: "big-archive.bin", isDirectory: false)] {
+        for label in [folder, pdf, label("big-archive.bin")] {
             #expect(!label.contains("/"))
+        }
+    }
+
+    @Test func theSpokenLabelSaysWhenTheFileCannotBeFound() {
+        let gone = ShelfItem(path: "/Users/me/README", name: "README", isDirectory: false, isAvailable: false)
+        #expect(ShelfFile.spokenLabel(for: gone) == "README, Document, Not found")
+    }
+
+    @Test func aTrashIsTheUsersICloudDrivesOrAnotherVolumes() {
+        for path in ["/Users/me/.Trash/a.txt", "/Users/me/.Trash/Folder/a.txt", "/Volumes/USB/.Trashes/501/a.txt",
+                     "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/.Trash/a.txt"] {
+            #expect(ShelfFile.isInTrash(path), "\(path)")
+        }
+        for path in ["/Users/me/Trash/a.txt", "/Users/me/Documents/my.Trash", "/Users/me/a.txt"] {
+            #expect(!ShelfFile.isInTrash(path), "\(path)")
         }
     }
 }

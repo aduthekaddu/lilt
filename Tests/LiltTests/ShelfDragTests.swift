@@ -34,4 +34,9 @@ struct ShelfDragTests {
         #expect(urls.map(\.lastPathComponent) == [name])
         #expect(urls.map(\.hasDirectoryPath) == [isDirectory])
     }
+
+    @Test func aFileThatIsNotAvailableIsNotDragged() {
+        let gone = ShelfItem(path: "/Users/me/gone.txt", name: "gone.txt", isDirectory: false, isAvailable: false)
+        #expect(ShelfDrag.provider(for: gone).registeredTypeIdentifiers.isEmpty)
+    }
 }
