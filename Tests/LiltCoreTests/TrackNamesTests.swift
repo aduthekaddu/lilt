@@ -76,6 +76,16 @@ struct UnnamedItemTests {
         }
     }
 
+    /// The other app does not take over the time the first one waited.
+    @Test func anotherAppDuringTheWaitWaitsItsOwnSecond() {
+        var item = UnnamedItem()
+        _ = item.reported(isNamed: false, app: radio, playing: true, at: 10)
+        let other = item.reported(isNamed: false, app: "com.example.other", playing: true, at: 10.75)
+        #expect(other == .nothing(lookAgainIn: 1))
+        let soon = item.reported(isNamed: false, app: "com.example.other", playing: true, at: 11.25)
+        #expect(soon == .nothing(lookAgainIn: 0.5))
+    }
+
     @Test func anotherAppAndAClearedPlayerStartOver() {
         var item = UnnamedItem()
         _ = item.reported(isNamed: false, app: radio, playing: true, at: 10)
