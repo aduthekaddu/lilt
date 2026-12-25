@@ -23,7 +23,8 @@ extension PendingIntent {
 
     mutating func basis(device: UInt32, elements: [UInt32], levels: [Double], mute: MuteReading,
                         now: TimeInterval) -> (levels: [Double], mute: MuteReading) {
-        basis(device: device, elements: elements, levels: levels, readTimes: levels.map { _ in now }, mute: mute, muteReadTime: now)
+        let basis = basis(device: device, elements: elements, levels: levels, readTimes: levels.map { _ in now }, mute: mute, muteReadTime: now)
+        return (basis.levels.compactMap(\.self), basis.mute)
     }
 }
 
@@ -474,6 +475,40 @@ struct MediaKeyPlansTests {
         let plan = KeyPlan.volume(.soundDown, readings: [ChannelReading(element: 0, level: basis.levels[0])],
                                   mute: basis.mute, muteSettable: true, steps: 16)
         #expect(plan?.writes == [LevelWrite(.mute, to: 0), LevelWrite(.volume(element: 0), to: 0.4375)])
+    }
+
+    /// An Up, then Mute while channel 2 cannot be read, then an Up 0.1 s later with every read
+    /// back but nothing landed yet. The failed read costs neither the pending mute nor the step.
+    @Test func aChannelThatCannotBeReadCostsNoPendingWrite() throws {
+        var planner = LevelKeyPlanner()
+        func press(_ key: MediaKey, _ levels: [Double?], at now: Double) -> LevelKeyPlanner.Press? {
+            planner.volume(key, device: device, elements: [1, 2], levels: levels, mute: .known(false), muteSettable: true, steps: 16, now: now)
+        }
+        let first = press(.soundUp, [0.25, 0.5], at: 10)
+        planner.applied(try #require(first), at: 10)
+        let silenced = press(.mute, [0.25, nil], at: 10.1)
+        let mute = try #require(silenced)
+        #expect(mute.plan.writes == [LevelWrite(.mute, to: 1)])
+        planner.applied(mute, at: 10.1)
+        let next = press(.soundUp, [0.25, 0.5], at: 10.2)
+        let up = try #require(next)
+        #expect(up.plan.writes.first == LevelWrite(.mute, to: 0))
+        #expect(!up.plan.isMuted)
+        #expect(up.plan.level == 0.625)
+    }
+
+    /// Up and Down need every channel, so with one unread the press goes to macOS, which moves the
+    /// level and the mute itself. What Lilt asked for before no longer says anything.
+    @Test func aStepHandedToTheSystemForgetsTheIntent() throws {
+        var planner = LevelKeyPlanner()
+        let mute = planner.volume(.mute, device: device, elements: [1, 2], levels: [0.25, 0.5], mute: .known(false),
+                                  muteSettable: true, steps: 16, now: 10)
+        planner.applied(try #require(mute), at: 10)
+        #expect(!planner.intent.isEmpty)
+        let up = planner.volume(.soundUp, device: device, elements: [1, 2], levels: [0.25, nil], mute: .known(true),
+                                muteSettable: true, steps: 16, now: 10.1)
+        #expect(up == nil)
+        #expect(planner.intent.isEmpty)
     }
 
     /// The mirror: Mute unmutes a muted output at 10; an Up reads at 10.15 (the unmute not landed
