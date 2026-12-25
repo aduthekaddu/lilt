@@ -43,13 +43,21 @@ public struct CommandReply: Codable, Equatable, Sendable {
             self.state = state
         }
 
-        /// The timer `activity` shows, or nil when it shows something else.
+        /// The timer `activity` shows, or nil when it shows something else, or a timer the user
+        /// has stopped.
         public init?(_ activity: Activity, now: Date) {
             guard case .timer(let timer) = activity.content else { return nil }
+            let state: State
+            switch timer.phase {
+            case .running: state = .running
+            case .paused: state = .paused
+            case .finished: state = .finished
+            case .stopped: return nil
+            }
             // Rounded up, so a running timer never reads 0.
             self.init(id: activity.id.rawValue, label: timer.label,
                       remainingSeconds: Int(timer.remaining(at: now).rounded(.up)),
-                      state: timer.isFinished ? .finished : timer.pausedRemaining == nil ? .running : .paused)
+                      state: state)
         }
     }
 

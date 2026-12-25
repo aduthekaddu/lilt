@@ -38,6 +38,7 @@ final class IslandWindow {
             return true
         }
         panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }
+        panel.isTyping = { [weak controller] in controller?.model.isEditing == true }
         panel.suspendPointerReports = { [weak host] in host?.holdPointerReports() ?? 0 }
         panel.resumePointerReports = { [weak host] generation in host?.releasePointerReports(generation: generation) }
         controller.onGeometryTarget = { [weak host] geometry in host?.setTarget(geometry) }

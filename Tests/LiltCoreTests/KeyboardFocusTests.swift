@@ -57,6 +57,17 @@ struct KeyboardFocusTests {
         #expect(h.effects.last == .watchOutsideClicks(false))
     }
 
+    /// Pressed by an accessibility client on an island that opened without the keyboard.
+    @Test func typingAsksForFocusAndClosingGivesItBack() {
+        var h = FocusHarness()
+        h.send(.command(.expand))
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+        h.send(.editing(true))
+        #expect(h.effects.last == .claimKeyboardFocus)
+        h.send(.command(.collapse))
+        #expect(h.effects.contains(.releaseKeyboardFocus))
+    }
+
     @Test func clickOpenAsksForFocusAndClosingGivesItBack() {
         var h = FocusHarness()
         h.send(.clicked)

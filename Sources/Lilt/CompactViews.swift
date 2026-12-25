@@ -157,10 +157,10 @@ struct TimerText: View {
         Group {
             if timer.isFinished {
                 Text("Done")
-            } else if timer.showsMovingRemaining {
+            } else if let beat = timer.beat {
                 // Not `Text(timerInterval:)`, which changes about 30 ms after the second. When two
                 // ticks are that close, SwiftUI draws at the display's rate from one to the other.
-                TimelineView(.periodic(from: timer.beat, by: 1)) { context in
+                TimelineView(.periodic(from: beat, by: 1)) { context in
                     time(timer.remaining(at: context.date).rounded())
                 }
             } else {

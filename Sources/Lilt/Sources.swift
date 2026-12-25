@@ -99,15 +99,25 @@ final class TimerSource: ActivitySource {
         send(.extend(id, by: seconds))
     }
 
-    /// Takes a timer off the island, finished or not. False when there is no such timer.
+    func rename(_ id: ActivityID, to name: String) {
+        send(.rename(id, name))
+    }
+
+    /// Stops a timer, or takes a finished one off the island. False when there is no such timer,
+    /// or it was stopped before.
     @discardableResult
     func cancel(_ id: ActivityID) -> Bool {
-        guard case .timer = host?.activity(id)?.content else { return false }
-        if owns(id) { send(.cancel(id)) } else { host?.end(id) }
+        guard case .timer(let timer) = host?.activity(id)?.content, !timer.isStopped else { return false }
+        send(.cancel(id))
         return true
     }
 
-    /// Whether `id` is an unfinished timer. A finished one is an ordinary activity that expires.
+    /// Brings back the timer cancelled a moment ago.
+    func undo() {
+        send(.undo)
+    }
+
+    /// Whether `id` is a timer, also one that finished or was stopped a moment ago.
     func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
     private func send(_ event: TimerEvent) {
@@ -122,6 +132,11 @@ final class TimerSource: ActivitySource {
             host?.end(id)
         case .chime:
             if playsSound { NSSound(named: "Glass")?.play() }
+        case .expireUndo(let number, let delay):
+            // A length of time on screen, so it pauses while the Mac sleeps.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            }
         case .wake(let date):
             wake(at: date)
         case .save(let timers):
@@ -333,6 +348,12 @@ final class ShelfSource: ActivitySource {
         send(.clear)
     }
 
+    /// Puts back what was just removed, and checks where those files are now.
+    func undo() {
+        send(.undo)
+        revalidate()
+    }
+
     /// Follows files that were renamed or moved since they were shelved, and marks those that
     /// cannot be found.
     func revalidate() {
@@ -355,6 +376,11 @@ final class ShelfSource: ActivitySource {
         case .end:
             guard !stopped else { return }
             host?.end(IslandModel.shelfID)
+        case .expireUndo(let number, let delay):
+            // A length of time on screen, so it pauses while the Mac sleeps.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            }
         case .check(let path, let bookmark, let generation):
             // A hung file system call (a dead network volume) never returns; the watchdog lets
             // the ledger mark the path unreachable without waiting for it.

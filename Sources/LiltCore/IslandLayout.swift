@@ -154,7 +154,7 @@ public struct IslandLayout: Equatable, Sendable {
 
     public static let pageButtonWidth = 18.0
     public static let maximumPageButtons = 5
-    /// Space between the last page button and the island's right edge.
+    /// Space between the last page button and the right edge of the narrowest page.
     public static let pageButtonEdgeInset = 12.0
     /// The least space between the first page button and the notch.
     public static let pageButtonNotchClearance = 8.0
@@ -163,10 +163,20 @@ public struct IslandLayout: Equatable, Sendable {
     /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
     /// never narrower than `minimumExpandedWidth`, so there is always at least one.
     public static func pageButtonSlots(notch: NotchMetrics, openSize: OpenSize = .standard) -> Int {
-        let narrowest = templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.min() ?? 0
-        let room = (narrowest - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
+        let room = (narrowestPageWidth(notch: notch, openSize: openSize) - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
         // The epsilon keeps an exact fit from rounding down to one fewer.
         return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
+    }
+
+    private static func narrowestPageWidth(notch: NotchMetrics, openSize: OpenSize) -> Double {
+        templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.min() ?? 0
+    }
+
+    /// Space between the last page button and the right edge of a page `pageWidth` wide. Every
+    /// page is centred on the notch, so a wider page leaves more: the buttons are where the
+    /// narrowest page puts them, and stay under the pointer when the page changes.
+    public static func pageButtonTrailingInset(pageWidth: Double, notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
+        pageButtonEdgeInset + (pageWidth - narrowestPageWidth(notch: notch, openSize: openSize)) / 2
     }
 
     /// Of `pageCount` pages, how many get a button of their own, and whether the rest are
@@ -182,7 +192,7 @@ public struct IslandLayout: Equatable, Sendable {
                                      openSize: OpenSize = .standard) -> ClosedRange<Double> {
         let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
         let count = Double(split.direct + (split.overflow ? 1 : 0))
-        let maxX = pageWidth - pageButtonEdgeInset
+        let maxX = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
         return (maxX - count * pageButtonWidth)...maxX
     }
 

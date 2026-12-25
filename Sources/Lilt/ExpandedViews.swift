@@ -41,14 +41,14 @@ struct ExpandedView: View {
     private var pageBody: some View {
         Group {
             if page == .dropZone {
-                ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
+                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
-                case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
+                case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
                 }
             } else {
                 HomeExpanded()
@@ -69,6 +69,7 @@ struct ExpandedView: View {
         let buttonCount = page == .dropZone ? 0 : pages.count
         let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
                                                        openSize: openSize, inset: inset)
+        let buttonInset = IslandLayout.pageButtonTrailingInset(pageWidth: width, notch: notch, openSize: openSize)
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
@@ -109,8 +110,8 @@ struct ExpandedView: View {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
-            .frame(width: max(0, wing - IslandLayout.pageButtonEdgeInset), alignment: .trailing)
-            .padding(.trailing, IslandLayout.pageButtonEdgeInset)
+            .frame(width: max(0, wing - buttonInset), alignment: .trailing)
+            .padding(.trailing, buttonInset)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(width: width, height: notch.height)
@@ -415,38 +416,177 @@ struct ProgressBar: View {
 struct TimerExpanded: View {
     let activity: Activity
     let timer: TimerContent
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
+        let name = PageLabel(page: .activity(activity.id), activity: activity).title
         HStack(spacing: OpenSpacing(openSize).gap(16)) {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
-                InPlaceSwap(key: status) {
-                    Text(status)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
+                HStack(spacing: 0) {
+                    switch timer.phase {
+                    case .running, .paused:
+                        EditableName(name: name, rename: { actions?.renameTimer(activity.id, $0) }, editing: { send(.editing($0)) })
+                    case .finished, .stopped:
+                        Text(name)
+                    }
+                    InPlaceSwap(key: state) { Text(state).fixedSize() }
                 }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(LiltStyle.secondary)
+                .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if !timer.isFinished {
-                Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
-                    .buttonStyle(IslandButtonStyle(size: 32))
-                    .help("Add a minute")
-                Button { actions?.toggleTimer(activity.id) } label: {
-                    Image(systemName: timer.pausedRemaining == nil ? "pause.fill" : "play.fill")
-                }
-                .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
+            Spacer(minLength: 0)
+            switch timer.phase {
+            case .running:
+                adjusting(name, isRunning: true)
+            case .paused:
+                adjusting(name, isRunning: false)
+            case .finished:
+                EmptyView()
+            case .stopped:
+                Button("Undo") { actions?.undoTimer() }
+                    .buttonStyle(PillButtonStyle())
+                    .fixedSize()
+                    .accessibilityLabel("Undo stopping \(name)")
             }
+            // It keeps its place on a stopped timer, dimmed, and takes a second press, which
+            // changes nothing: without it that press would reach the island and close it.
             Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
                 .buttonStyle(IslandButtonStyle(size: 32))
-                .help("Stop")
+                .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                .opacity(timer.isStopped ? 0.4 : 1)
+                .accessibilityHidden(timer.isStopped)
         }
     }
 
-    private var status: String {
-        timer.isFinished ? "Finished" : (timer.pausedRemaining != nil ? "Paused" : timer.label)
+    @ViewBuilder private func adjusting(_ name: String, isRunning: Bool) -> some View {
+        Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
+            .buttonStyle(IslandButtonStyle(size: 32))
+            .help("Add a minute to \(name)")
+            .accessibilityLabel("Add a minute to \(name)")
+        let toggle = isRunning ? "Pause \(name)" : "Resume \(name)"
+        Button { actions?.toggleTimer(activity.id) } label: { Image(systemName: isRunning ? "pause.fill" : "play.fill") }
+            .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
+            .help(toggle)
+            .accessibilityLabel(toggle)
+    }
+
+    /// What follows the name, unless the timer simply runs.
+    private var state: String {
+        switch timer.phase {
+        case .running: ""
+        case .paused: " · Paused"
+        case .finished: " · Finished"
+        case .stopped: " · Stopped"
+        }
+    }
+}
+
+/// A name that a click turns into a text field in the same place. Return, a click elsewhere or
+/// anything that takes the field away keeps what was typed; Escape does not.
+private struct EditableName: View {
+    let name: String
+    let rename: (String) -> Void
+    let editing: (Bool) -> Void
+    @LocalState private var isEditing = false
+    @LocalState private var hovering = false
+
+    var body: some View {
+        if isEditing {
+            NameField(name: name) { typed in
+                isEditing = false
+                hovering = false
+                if let typed { rename(typed) }
+                editing(false)
+            }
+            .background(highlight.opacity(0.14))
+        } else {
+            Button {
+                isEditing = true
+                editing(true)
+            } label: {
+                Text(name)
+                    .foregroundStyle(hovering ? LiltStyle.primary : LiltStyle.secondary)
+                    .background(highlight.opacity(hovering ? 0.14 : 0))
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Rename \(name)")
+        }
+    }
+
+    private var highlight: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white).padding(.horizontal, -4).padding(.vertical, -1)
+    }
+}
+
+/// A text field that takes the keyboard as it appears, with the name selected. SwiftUI's own field
+/// gets the keyboard only in the active app, and Lilt never is that.
+private struct NameField: NSViewRepresentable {
+    let name: String
+    /// Called once with what was typed, or with nil after Escape.
+    let done: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string: name)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 12, weight: .medium)
+        field.textColor = NSColor(LiltStyle.primary)
+        field.setAccessibilityLabel("Name")
+        field.delegate = context.coordinator
+        return field
+    }
+
+    /// `done` stays the one it began with: a redraw after Escape must not make the field's removal count as keeping.
+    func updateNSView(_ field: Field, context: Context) {}
+
+    /// The page is going away under the field.
+    static func dismantleNSView(_ field: Field, coordinator: Coordinator) {
+        coordinator.finish(keeping: field.stringValue)
+    }
+
+    final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        private var done: ((String?) -> Void)?
+
+        init(done: @escaping (String?) -> Void) {
+            self.done = done
+        }
+
+        func finish(keeping typed: String?) {
+            guard let done else { return }
+            self.done = nil
+            done(typed)
+        }
+
+        /// Return, Tab and a click elsewhere end the editing.
+        func controlTextDidEndEditing(_ notification: Notification) {
+            finish(keeping: (notification.object as? NSTextField)?.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            finish(keeping: nil)
+            return true
+        }
     }
 }
 
@@ -490,46 +630,52 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover to remove it. Older files are a
+/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
 /// page away, behind the chevron on the left.
 struct ShelfExpanded: View {
-    let items: [ShelfItem]
+    let shelf: ShelfContent
     let dropping: Bool
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
 
-    /// Pages count from the newest files backwards. While dropping, one slot holds the target.
-    private var perPage: Int { dropping ? 3 : 4 }
-
     var body: some View {
-        let lastPage = max(0, (items.count - 1) / perPage)
-        let shown = min(page, lastPage)
-        let end = items.count - shown * perPage
-        let start = max(0, end - perPage)
+        // While dropping, one slot holds the target.
+        let shown = ShelfPage(turned: page, files: shelf.items.count, perPage: dropping ? 3 : 4)
         let spacing = OpenSpacing(openSize)
         VStack(alignment: .leading, spacing: spacing.gap(8)) {
-            HStack {
-                Text(dropping ? "Drop to keep it here" : "\(items.count) \(items.count == 1 ? "item" : "items") · drag out to use")
+            HStack(spacing: spacing.gap(6)) {
+                Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(LiltStyle.secondary)
-                Spacer()
-                if !dropping, !items.isEmpty {
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if !dropping {
+                    if shelf.removed > 0 {
+                        Button("Undo") { actions?.undoShelf() }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                    }
+                    // On an empty shelf it stays, dimmed, and takes a second press: without it, or
+                    // disabled, that press would reach the island behind it and close it.
                     Button("Clear") { actions?.clearShelf() }
                         .buttonStyle(PillButtonStyle())
                         .fixedSize()
+                        .help("Remove every file from the shelf. The files stay where they are.")
+                        .opacity(shelf.items.isEmpty ? 0.4 : 1)
+                        .accessibilityHidden(shelf.items.isEmpty)
                 }
             }
             HStack(spacing: spacing.gap(8)) {
-                if start > 0 {
-                    pager("chevron.left", help: "\(start) older") { turn(to: shown + 1) }
+                if shown.number < shown.count {
+                    pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
-                ForEach(items[start..<end]) { item in
+                ForEach(shelf.items[shown.items]) { item in
                     ShelfItemView(item: item)
                 }
-                if shown > 0 {
-                    pager("chevron.right", help: "Newer") { turn(to: shown - 1) }
+                if shown.number > 1 {
+                    pager("chevron.right", help: "Newer") { turn(to: shown.number - 2) }
                 }
                 if dropping {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -790,8 +936,12 @@ enum ShelfDrag {
     static func provider(for item: ShelfItem) -> NSItemProvider {
         // An empty provider starts no drag.
         guard item.isAvailable else { return NSItemProvider() }
-        return NSItemProvider(object: URL(fileURLWithPath: item.path, isDirectory: item.isDirectory) as NSURL)
+        return NSItemProvider(object: item.url as NSURL)
     }
+}
+
+extension ShelfItem {
+    var url: URL { URL(fileURLWithPath: path, isDirectory: isDirectory) }
 }
 
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
@@ -842,13 +992,15 @@ struct ShelfItemView: View {
         .frame(width: Self.tileSize.width, height: Self.tileSize.height, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
         .overlay(alignment: .topTrailing) {
+            // Inside the tile: the pointer has to stay on the tile to keep the button there.
             if hovering {
                 Button { actions?.removeShelfItem(item.path) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.85))
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .offset(x: 4, y: -4)
-                .help("Remove from the shelf")
+                .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
             }
         }
         .onHover { hovering = $0 }
@@ -869,7 +1021,16 @@ struct ShelfItemView: View {
         .accessibilityLabel(Text(ShelfFile.spokenLabel(for: item)))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(Text(item.isAvailable ? "drag out to use" : ""))
-        .accessibilityAction(named: Text("Remove from the shelf")) { actions?.removeShelfItem(item.path) }
+        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItem(item.path) }
         .help(item.isAvailable ? item.path : "\(ShelfFile.notFound). Last seen at \(item.path)")
+        .contextMenu {
+            Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
+            Divider()
+            Button { actions?.removeShelfItem(item.path) } label: {
+                Text("Remove from Shelf")
+                if item.isAvailable { Text(ShelfFile.staysInPlace) }
+            }
+        }
     }
 }

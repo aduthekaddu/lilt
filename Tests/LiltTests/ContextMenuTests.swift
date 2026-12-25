@@ -62,6 +62,25 @@ struct ContextMenuTests {
         #expect(!rig.panel.passesKeys)
         #expect(!rig.panel.isVisible)
     }
+
+    /// A file on the shelf has a menu of its own, which SwiftUI opens from the hosted view.
+    @Test func theIslandStaysOpenUnderAHostedViewsMenu() throws {
+        let rig = try MenuRig()
+        defer { rig.close() }
+        let event = try rig.rightMouseDown()
+        rig.controller.send(.command(.expand))
+        rig.controller.send(.pointerEntered)
+        rig.host.focusTarget.willOpenMenu(NSMenu(), with: event)
+        #expect(rig.controller.model.isMenuOpen)
+        #expect(rig.panel.passesKeys)
+        // Onto a row, outside the island.
+        rig.controller.send(.pointerExited)
+        rig.host.focusTarget.didCloseMenu(NSMenu(), with: nil)
+        #expect(!rig.controller.model.isMenuOpen)
+        #expect(!rig.panel.passesKeys)
+        #expect(rig.controller.model.isExpanded)
+        #expect(rig.controller.model.timers[.collapse] == nil)
+    }
 }
 
 /// Off-screen island host with the same menu titles as the app. Quit's action is a stand-in,
@@ -107,11 +126,14 @@ private final class MenuRig {
     }
 
     func rightClick() throws {
-        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 20, y: 20),
-                                                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
-                                                    clickCount: 1, pressure: 1))
-        host.rightMouseDown(with: event)
+        host.rightMouseDown(with: try rightMouseDown())
+    }
+
+    func rightMouseDown() throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 20, y: 20),
+                                      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
+                                      clickCount: 1, pressure: 1))
     }
 
     func close() {

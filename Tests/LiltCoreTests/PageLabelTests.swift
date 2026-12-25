@@ -110,14 +110,14 @@ struct HeaderLabelWidthTests {
 
     @Test func atTheStandardSizeTheNotchStopsTheLabelAndAnOpenScreenDoesNot() {
         // A 390 pt page beside a 179 pt notch, six pages (four buttons), 22 pt inset.
-        // The left wing is 83.5 pt. The free width up to the buttons is 276 pt, and that is
-        // what a display without a notch uses. A 218 pt notch leaves a 64 pt wing.
+        // The left wing is 83.5 pt. The free width up to the buttons, which are where the
+        // 370 pt page has them, is 266 pt, and that is what a display without a notch uses. A 218 pt notch leaves a 64 pt wing.
         let inset = 22.0
         let notched = IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: notch, inset: inset)
         #expect(notched == 83.5)
         let open = NotchMetrics(width: notch.width, height: notch.height, hasNotch: false)
         let full = IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: open, inset: inset)
-        #expect(full == 276)
+        #expect(full == 266)
         #expect(inset + full > (390 - open.width) / 2)
         let wider = NotchMetrics(width: 218, height: 32, hasNotch: true)
         #expect(IslandLayout.headerLabelWidth(pageWidth: 390, pageCount: 6, notch: wider, inset: inset) == 64)
