@@ -18,7 +18,6 @@ private final class FakeDisplays {
     /// False with the lid closed.
     var lidIsOpen: Bool
     private var registrations: [Registration] = []
-    private var latest: Registration?
 
     init(lidIsOpen: Bool) { self.lidIsOpen = lidIsOpen }
 
@@ -29,9 +28,7 @@ private final class FakeDisplays {
         BrightnessDisplays(builtIn: { self.lidIsOpen ? Self.builtInID : nil },
                            main: { self.lidIsOpen ? Self.builtInID : Self.externalID },
                            register: { display, observer, callback in
-                               let registration = Registration(display: display, observer: observer, callback: callback)
-                               self.registrations.append(registration)
-                               self.latest = registration
+                               self.registrations.append(Registration(display: display, observer: observer, callback: callback))
                                return true
                            },
                            unregister: { display, observer in
@@ -44,9 +41,11 @@ private final class FakeDisplays {
         for registration in registrations where registration.display == display { report(value, to: registration) }
     }
 
-    /// A call DisplayServices had already begun when the last observer unregistered.
-    func finishLateCall(value: Float) {
-        if let latest { report(value, to: latest) }
+    /// A call DisplayServices has begun for the display it reports now. It ends when the caller
+    /// runs it, which can be after the observer has unregistered.
+    func callInProgress(value: Float) -> () -> Void {
+        guard let registration = registrations.last else { return {} }
+        return { self.report(value, to: registration) }
     }
 
     private func report(_ value: Float, to registration: Registration) {
@@ -108,6 +107,23 @@ struct BrightnessSourceTests {
         #expect(displays.watched.isEmpty)
     }
 
+    @Test func aLateCallForTheDisplayThatWentIsNotTheNewOnes() async {
+        let displays = FakeDisplays(lidIsOpen: true)
+        let source = started(on: displays)
+        defer { source.stop() }
+        let lateCall = displays.callInProgress(value: 0.25)
+        displays.lidIsOpen = false
+        source.displaysChanged()
+        lateCall()
+        await settle()
+        #expect(controller.model.hud == nil)
+
+        // The late level must not count as the new display's last one either.
+        displays.change(FakeDisplays.externalID, to: 0.25)
+        await settle()
+        #expect(controller.model.hud == HUDState(kind: .brightness, level: 0.25))
+    }
+
     @Test func aSourceThatGoesAwayStopsWatching() {
         let displays = FakeDisplays(lidIsOpen: true)
         var source: BrightnessSource? = started(on: displays)
@@ -119,13 +135,15 @@ struct BrightnessSourceTests {
     @Test func aCallThatOutlivesTheSourceDoesNothing() async {
         let displays = FakeDisplays(lidIsOpen: true)
         weak var gone: BrightnessSource?
+        let lateCall: () -> Void
         do {
             let source = started(on: displays)
             gone = source
+            lateCall = displays.callInProgress(value: 0.25)
             source.stop()
         }
         #expect(gone == nil)
-        displays.finishLateCall(value: 0.25)
+        lateCall()
         await settle()
         #expect(controller.model.hud == nil)
     }

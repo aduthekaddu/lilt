@@ -460,17 +460,21 @@ struct BrightnessDisplays {
 
 /// What DisplayServices calls, on its own thread, with each brightness change. It never says when
 /// its last call has ended, which can be after the unregister and after the source is gone, so a
-/// relay is never freed: one small object per source, and the app makes one source.
+/// relay is never freed. Each watched display gets its own, so a late call for the last display
+/// cannot pass for the next one's: one small object each time the watched display changes.
 private final class BrightnessRelay: @unchecked Sendable {
     private let keyPasses: BrightnessKeyPasses
     private let observations: ObservationInbox
-    /// Main thread only.
+    /// Main thread only. Nil once the display is no longer watched.
     weak var source: BrightnessSource?
 
     init(keyPasses: BrightnessKeyPasses, observations: ObservationInbox) {
         self.keyPasses = keyPasses
         self.observations = observations
     }
+
+    /// The relay as DisplayServices is given it.
+    var observer: UnsafeRawPointer { UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()) }
 
     static let callback: CFNotificationCallback = { _, observer, _, _, userInfo in
         guard let observer else { return }
@@ -507,11 +511,10 @@ private final class BrightnessRelay: @unchecked Sendable {
 final class BrightnessSource: ActivitySource {
     private let displays: BrightnessDisplays
     private var host: ActivityHost?
-    /// The display DisplayServices reports to `observer`: while running the built-in one, or the
+    /// The display DisplayServices reports to `relay`: while running the built-in one, or the
     /// main one while no built-in display is online.
-    private var watched: CGDirectDisplayID?
-    /// The source's `BrightnessRelay`, as DisplayServices is given it.
-    private let observer: UnsafeRawPointer
+    private var watched: (display: CGDirectDisplayID, relay: BrightnessRelay)?
+    private let observations: ObservationInbox
     private var lastValue: Float?
     /// False once stopped, so a change already queued on the main thread shows no HUD.
     private var isRunning = false
@@ -527,13 +530,11 @@ final class BrightnessSource: ActivitySource {
          displays: BrightnessDisplays = BrightnessDisplays()) {
         self.displays = displays
         self.keyPasses = keyPasses
-        let relay = BrightnessRelay(keyPasses: keyPasses, observations: observations)
-        observer = UnsafeRawPointer(Unmanaged.passRetained(relay).toOpaque())
-        relay.source = self
+        self.observations = observations
     }
 
     deinit {
-        if let watched { displays.unregister(watched, observer) }
+        if let watched { displays.unregister(watched.display, watched.relay.observer) }
     }
 
     func start(_ host: ActivityHost) {
@@ -560,11 +561,19 @@ final class BrightnessSource: ActivitySource {
     }
 
     private func watch(_ display: CGDirectDisplayID?) {
-        guard display != watched else { return }
-        if let watched { displays.unregister(watched, observer) }
+        guard display != watched?.display else { return }
+        if let watched {
+            displays.unregister(watched.display, watched.relay.observer)
+            watched.relay.source = nil
+        }
         watched = nil
         lastValue = nil
-        if let display, displays.register(display, observer, BrightnessRelay.callback) { watched = display }
+        guard let display else { return }
+        let relay = BrightnessRelay(keyPasses: keyPasses, observations: observations)
+        relay.source = self
+        guard displays.register(display, relay.observer, BrightnessRelay.callback) else { return }
+        _ = Unmanaged.passRetained(relay)
+        watched = (display, relay)
     }
 
     private var recency = ObservedBrightness()
