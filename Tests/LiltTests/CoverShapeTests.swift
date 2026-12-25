@@ -39,6 +39,7 @@ struct CoverShapeTests {
         try #require(outcome == .flip)
         let cover = try await Self.paint(turn, picture, angle: angle)
         let square = try await Self.paint(turn, .square, angle: angle)
+        try #require(square.box.width < 50, "The card was not drawn turned.")
         #expect(cover.box == square.box)
         #expect(cover.red == 0, "The cover shows the ends of the picture, which the square cuts off.")
     }
