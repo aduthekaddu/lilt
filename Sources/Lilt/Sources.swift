@@ -368,10 +368,11 @@ private enum ShelfFinder {
         }
         var found = item(at: path)
         // A file at the shelved path is the shelved file, even if it is not the one the bookmark
-        // was made for: many apps save by putting a new file in the old one's place. A rename that
-        // changes only the name's case leaves the old path working, so that one is followed too.
+        // was made for: many apps save by putting a new file in the old one's place. Where names
+        // ignore case, a rename that changes only the case leaves the old path working, so that one
+        // is followed too. Where they do not, the two paths can be two files.
         if let followed, followed != path, !ShelfFile.isInTrash(followed),
-           found == nil || followed.caseInsensitiveCompare(path) == .orderedSame {
+           found == nil || (followed.caseInsensitiveCompare(path) == .orderedSame && isOneFile(followed, path)) {
             found = item(at: followed)
         }
         guard let item = found else { return nil }
@@ -379,6 +380,11 @@ private enum ShelfFinder {
         // Lilt is not sandboxed, so the bookmark needs no security scope.
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
         return ShelfFinding(item: item, bookmark: (try? url.bookmarkData(options: .withoutImplicitSecurityScope)) ?? bookmark)
+    }
+
+    private static func isOneFile(_ first: String, _ second: String) -> Bool {
+        var a = stat(), b = stat()
+        return stat(first, &a) == 0 && stat(second, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino
     }
 
     private static func item(at path: String) -> ShelfItem? {

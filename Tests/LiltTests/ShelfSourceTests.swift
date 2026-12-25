@@ -52,6 +52,19 @@ struct ShelfSourceTests {
         await rig.expect(["final.txt"])
     }
 
+    /// The shelved file moves away and another takes its path, which is now the shelved one.
+    @Test func aNewFileAtTheShelvedPathIsTheOneFollowedFromThen() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        try await rig.shelve(["report.txt"])
+        let before = rig.bookmarks
+        try rig.move("report.txt", to: "old report.txt")
+        try rig.write("report.txt")
+        await rig.expect(["report.txt"], until: { rig.bookmarks != before })
+        try rig.move("report.txt", to: "new report.txt")
+        await rig.expect(["new report.txt"])
+    }
+
     @Test func aDeletedFileStaysUntilItReturnsOrIsRemoved() async throws {
         let rig = try ShelfRig()
         defer { rig.close() }
