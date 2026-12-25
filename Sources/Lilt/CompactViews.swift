@@ -143,7 +143,7 @@ struct CompactTrailing: View {
                 ProgressRing(progress: progress, color: accent ?? LiltStyle.accent(generic.accent), lineWidth: 2.5)
                     .frame(width: 16, height: 16)
             } else if let target = generic.countdownTo {
-                Text(timerInterval: Date()...max(Date(), target), countsDown: true)
+                Text(timerInterval: .countdown(to: target), countsDown: true)
                     .font(LiltStyle.monoDigits)
                     .foregroundStyle(LiltStyle.accent(generic.accent))
             } else {
@@ -164,7 +164,7 @@ struct TimerText: View {
             } else if let paused = timer.pausedRemaining {
                 Text(Duration.seconds(paused), format: .time(pattern: paused >= 3600 ? .hourMinuteSecond : .minuteSecond))
             } else {
-                Text(timerInterval: Date()...max(Date(), timer.endsAt), countsDown: true)
+                Text(timerInterval: .countdown(to: timer.endsAt), countsDown: true)
             }
         }
         .font(font)

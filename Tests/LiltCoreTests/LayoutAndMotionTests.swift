@@ -297,6 +297,12 @@ struct ContentMathTests {
         #expect(paused.remaining(at: now.addingTimeInterval(1000)) == 45)
     }
 
+    @Test func aCountdownIsEmptyOnceItsEndHasPassed() {
+        #expect(ClosedRange.countdown(to: now.addingTimeInterval(30), from: now) == now...now.addingTimeInterval(30))
+        #expect(ClosedRange.countdown(to: now, from: now) == now...now)
+        #expect(ClosedRange.countdown(to: now.addingTimeInterval(-30), from: now) == now...now)
+    }
+
     @Test func aPausedPlayheadAndTimerDoNotTick() {
         var content = NowPlayingContent(title: "t", artist: "a", isPlaying: true, duration: 100, elapsed: 10, elapsedAnchor: now)
         #expect(content.showsMovingPlayhead)
