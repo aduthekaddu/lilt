@@ -359,8 +359,11 @@ struct TimerLedgerTests {
         #expect(lilt.names == ["Soft boiled eggs", "Tea"])
         #expect(lilt.relaunched().names == ["Soft boiled eggs", "Tea"])
         #expect(lilt.wakeUp == t0.addingTimeInterval(300))
-        lilt.send(.rename(id, "Tea"))
-        #expect(lilt.names == ["Tea 2", "Tea"])
+        // The number it already has is its own.
+        for _ in 1...2 {
+            lilt.send(.rename(id, "Tea"))
+            #expect(lilt.names == ["Tea 2", "Tea"])
+        }
         lilt.send(.rename(id, String(repeating: "a", count: 200)))
         #expect(lilt.names == [String(repeating: "a", count: TimerLedger.maximumNameLength), "Tea"])
     }

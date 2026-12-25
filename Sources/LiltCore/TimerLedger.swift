@@ -236,7 +236,7 @@ public struct TimerLedger: Sendable {
         case .rename(let id, let typed):
             let name = String(typed.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.maximumNameLength))
             guard !name.isEmpty, let index = entries.firstIndex(where: { $0.id == id }), entries[index].timer.label != name else { break }
-            entries[index].timer.label = freeName(name)
+            entries[index].timer.label = freeName(name, for: id)
 
         case .cancel(let id):
             if let index = entries.firstIndex(where: { $0.id == id }) {
@@ -278,9 +278,9 @@ public struct TimerLedger: Sendable {
         undo.take().map { [.end($0.id)] } ?? []
     }
 
-    /// `name`, with the first free number after it if a timer on the island has it.
-    private func freeName(_ name: String) -> String {
-        let taken = Set((entries + offered).map(\.timer.label) + finished.map(\.label))
+    /// `name`, with the first free number after it if a timer on the island other than `id` has it.
+    private func freeName(_ name: String, for id: ActivityID? = nil) -> String {
+        let taken = Set((entries + offered).filter { $0.id != id }.map(\.timer.label) + finished.map(\.label))
         guard taken.contains(name) else { return name }
         var number = 2
         while taken.contains("\(name) \(number)") { number += 1 }
