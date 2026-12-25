@@ -1,10 +1,9 @@
 import AppKit
-import ObjectiveC
 import Testing
 @testable import Lilt
 import LiltCore
 
-/// The right-click menu reports tracking around `NSMenu.popUpContextMenu`, then reconciles the
+/// The right-click menu reports tracking around its loop (`runContextMenu`), then reconciles the
 /// pointer, then reports the menu closed. The stand-in loop never puts a menu on screen.
 /// The panel stays off screen and is never ordered front. The island is not expanded, so no
 /// outside-click monitor is installed.
@@ -14,9 +13,8 @@ struct ContextMenuTests {
     @Test func theMenuReportsTrackingAndRunsSettingsQuitAndHide() throws {
         let rig = try MenuRig()
         defer { rig.close() }
-        let shield = MenuLoopShield()
         let choice = rig.choice
-        try #require(shield.install { menu, _, _ in
+        rig.host.runContextMenu = { menu, _, _ in
             guard let title = choice.title, let item = menu.item(withTitle: title), let action = item.action else { return }
             #expect(item.target === choice)
             #expect(NSApp.sendAction(action, to: item.target, from: item))
@@ -25,8 +23,7 @@ struct ContextMenuTests {
                 #expect(rig.controller.model.isMenuOpen)
                 #expect(rig.controller.model.pointer == .outside)
             }
-        })
-        defer { shield.restore() }
+        }
 
         // The pointer moves onto a row while the menu is open. The exit is not a close.
         rig.controller.send(.pointerEntered)
@@ -190,33 +187,5 @@ private final class MenuChoice: NSObject {
         marks.append(name)
         #expect(rig?.controller.model.isMenuOpen == true)
         #expect(rig?.panel.passesKeys == true)
-    }
-}
-
-/// Replaces the context-menu loop for one test. Restores it afterwards, including on failure.
-private final class MenuLoopShield {
-    private var original: IMP?
-    private var swapped: IMP?
-    private let selector = #selector(NSMenu.popUpContextMenu(_:with:for:))
-
-    func install(_ run: @escaping (NSMenu, NSEvent, NSView) -> Void) -> Bool {
-        guard let method = class_getClassMethod(NSMenu.self, selector) else { return false }
-        let block: @convention(block) (AnyObject, NSMenu, NSEvent, NSView) -> Void = { _, menu, event, view in
-            run(menu, event, view)
-        }
-        let imp = imp_implementationWithBlock(block)
-        original = method_getImplementation(method)
-        method_setImplementation(method, imp)
-        swapped = imp
-        return true
-    }
-
-    func restore() {
-        guard let method = class_getClassMethod(NSMenu.self, selector),
-              let original, let swapped, method_getImplementation(method) == swapped else { return }
-        method_setImplementation(method, original)
-        imp_removeBlock(swapped)
-        self.original = nil
-        self.swapped = nil
     }
 }

@@ -143,7 +143,9 @@ private struct TrayFileTile: View {
         .frame(maxWidth: .infinity)
         .frame(height: 72)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
-        .task(id: item.path) { icon = await FileIconCache.shared.icon(for: item.path) }
+        .task(id: item.path) {
+            if let read = await FileIconCache.shared.icon(for: item.path) { icon = read }
+        }
         .onDrag { ShelfDrag.provider(for: item) }
         .help(item.path)
         .accessibilityElement(children: .combine)

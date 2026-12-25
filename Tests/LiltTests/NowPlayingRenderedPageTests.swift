@@ -1,5 +1,4 @@
 import AppKit
-import ObjectiveC
 import SwiftUI
 import Testing
 @testable import Lilt
@@ -19,9 +18,8 @@ import LiltCore
 /// It does not advance the controller's timers or artwork expiry. The scrubber's clock follows
 /// `TimelineView`'s date, so the check is the title.
 ///
-/// Expanding through the real controller asks AppKit for a global mouse monitor. A click
-/// anywhere else on the Mac would collapse the island, so the fixture keeps that call from
-/// installing one. Each pass stops after `OffscreenIsland.passLimit` seconds.
+/// A click anywhere else on the Mac would collapse the open island, so the fixture's controller
+/// does not watch for one. Each pass stops after `OffscreenIsland.passLimit` seconds.
 @MainActor
 @Suite("Rendered Now Playing page")
 struct NowPlayingRenderedPageTests {
@@ -52,10 +50,8 @@ final class OffscreenIsland {
     private var closed = false
     /// The last title the page was seen to draw, named when the page is stuck on it.
     private var shownTitle: String?
-    private let clicksBlocked: Bool
 
     init() {
-        clicksBlocked = ClickShield.shared.begin()
         _ = NSApplication.shared
         let artwork = ArtworkProvider()
         let controller = IslandController(
@@ -66,6 +62,7 @@ final class OffscreenIsland {
             openSize: .large)
         // The bars are not part of this check. Still mode keeps them from animating.
         controller.state.visualizerMode = .still
+        controller.watchClicks = { _ in nil }
         let actions = IslandActions()
         let hosting = NSHostingView(rootView: IslandEnvironment(
             state: controller.state, actions: actions, artwork: artwork
@@ -97,12 +94,10 @@ final class OffscreenIsland {
         controller.send(.command(.collapse))
         window.contentView = nil
         window.close()
-        ClickShield.shared.end()
     }
 
     /// Show `track` on the open Now Playing page and wait until the page has drawn its title.
     func open(showing track: Track, until deadline: Date) async throws {
-        try proveOutsideClicksDoNotReachTheIsland()
         feed(track)
         controller.send(.command(.expand))
         controller.send(.pointerEntered)
@@ -123,15 +118,6 @@ final class OffscreenIsland {
         await pump(0.45, until: deadline)
         try await expectRendered(track.title, until: deadline)
         try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
-    }
-
-    /// The controller installs its monitor by calling `NSEvent.addGlobalMonitorForEvents`.
-    /// While the shield is up that call returns a stand-in and installs nothing.
-    private func proveOutsideClicksDoNotReachTheIsland() throws {
-        try #require(clicksBlocked, "The fixture could not block outside clicks.")
-        let probe = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in }
-        defer { if let probe { NSEvent.removeMonitor(probe) } }
-        try #require(probe is MonitorStandIn, "A click outside the test would collapse the island.")
     }
 
     private func feed(_ track: Track) {
@@ -264,94 +250,5 @@ private struct TitleInk {
         guard !levels.isEmpty, box.size == other.box.size else { return false }
         let difference = zip(levels, other.levels).reduce(0) { $0 + abs($1.0 - $1.1) }
         return Double(difference) < 0.05 * Double(other.levels.reduce(0, +))
-    }
-}
-
-/// Returned in place of a global mouse monitor. Removing it does nothing.
-private final class MonitorStandIn: NSObject {}
-
-/// While a fixture is alive, the island's outside-click mask does not install a monitor.
-/// Other masks still do. The real controller is otherwise unchanged.
-final class ClickShield: @unchecked Sendable {
-    static let shared = ClickShield()
-    private let lock = NSLock()
-    private var depth = 0
-    private var originalAdd: IMP?
-    private var originalRemove: IMP?
-    private var swappedAdd: IMP?
-    private var swappedRemove: IMP?
-
-    private static let addSelector = #selector(NSEvent.addGlobalMonitorForEvents(matching:handler:))
-    private static let removeSelector = #selector(NSEvent.removeMonitor(_:))
-    private typealias AddMonitor = @convention(c) (AnyObject, Selector, UInt64, AnyObject) -> AnyObject?
-    private typealias RemoveMonitor = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-
-    func begin() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if depth > 0 {
-            depth += 1
-            return true
-        }
-        guard install() else { return false }
-        depth = 1
-        return true
-    }
-
-    func end() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard depth > 0 else { return }
-        depth -= 1
-        if depth == 0 { restore() }
-    }
-
-    private func install() -> Bool {
-        guard let addMethod = class_getClassMethod(NSEvent.self, Self.addSelector),
-              let removeMethod = class_getClassMethod(NSEvent.self, Self.removeSelector) else { return false }
-        let clicks = NSEvent.EventTypeMask([.leftMouseDown, .rightMouseDown]).rawValue
-        let savedAdd = method_getImplementation(addMethod)
-        let savedRemove = method_getImplementation(removeMethod)
-        let addCall = unsafeBitCast(savedAdd, to: AddMonitor.self)
-        let removeCall = unsafeBitCast(savedRemove, to: RemoveMonitor.self)
-        let addSelector = Self.addSelector
-        let removeSelector = Self.removeSelector
-
-        let addBlock: @convention(block) (AnyObject, UInt64, AnyObject) -> AnyObject? = { _, mask, handler in
-            if mask == clicks { return MonitorStandIn() }
-            return addCall(NSEvent.self, addSelector, mask, handler)
-        }
-        let removeBlock: @convention(block) (AnyObject, AnyObject) -> Void = { _, monitor in
-            if monitor is MonitorStandIn { return }
-            removeCall(NSEvent.self, removeSelector, monitor)
-        }
-        let newAdd = imp_implementationWithBlock(addBlock)
-        let newRemove = imp_implementationWithBlock(removeBlock)
-        method_setImplementation(addMethod, newAdd)
-        method_setImplementation(removeMethod, newRemove)
-        originalAdd = savedAdd
-        originalRemove = savedRemove
-        swappedAdd = newAdd
-        swappedRemove = newRemove
-        return true
-    }
-
-    private func restore() {
-        if let method = class_getClassMethod(NSEvent.self, Self.addSelector),
-           let original = originalAdd, let swapped = swappedAdd,
-           method_getImplementation(method) == swapped {
-            method_setImplementation(method, original)
-            imp_removeBlock(swapped)
-        }
-        if let method = class_getClassMethod(NSEvent.self, Self.removeSelector),
-           let original = originalRemove, let swapped = swappedRemove,
-           method_getImplementation(method) == swapped {
-            method_setImplementation(method, original)
-            imp_removeBlock(swapped)
-        }
-        originalAdd = nil
-        originalRemove = nil
-        swappedAdd = nil
-        swappedRemove = nil
     }
 }

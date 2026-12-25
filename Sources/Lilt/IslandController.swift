@@ -74,7 +74,13 @@ final class IslandController {
     let state: IslandViewState
     private(set) var layout: IslandLayout
     private var timers: [TimerSlot: (serial: UInt64, work: DispatchWorkItem)] = [:]
-    private var outsideClickMonitor: Any?
+    /// Starts reporting clicks outside Lilt and returns what stops it. Tests replace it, so a click
+    /// on the Mac they run on does not close their island.
+    var watchClicks: (_ onClick: @escaping () -> Void) -> (() -> Void)? = { onClick in
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in onClick() }
+            .map { monitor in { NSEvent.removeMonitor(monitor) } }
+    }
+    private var stopWatchingClicks: (() -> Void)?
     var onGeometryTarget: ((IslandGeometry) -> Void)?
     var onEvent: ((IslandEvent) -> Void)?
     /// Called after every event with the new model.
@@ -296,13 +302,13 @@ final class IslandController {
 
     /// A global monitor exists only while the island is expanded, so idle costs nothing.
     private func watchOutsideClicks(_ on: Bool) {
-        if on, outsideClickMonitor == nil {
-            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        if on, stopWatchingClicks == nil {
+            stopWatchingClicks = watchClicks { [weak self] in
                 MainActor.assumeIsolated { self?.send(.clickedOutside) }
             }
-        } else if !on, let monitor = outsideClickMonitor {
-            NSEvent.removeMonitor(monitor)
-            outsideClickMonitor = nil
+        } else if !on {
+            stopWatchingClicks?()
+            stopWatchingClicks = nil
         }
     }
 }

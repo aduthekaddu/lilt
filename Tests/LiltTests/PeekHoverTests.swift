@@ -1,12 +1,11 @@
 import AppKit
-import ObjectiveC
 import Testing
 @testable import Lilt
 import LiltCore
 
 /// Hover over a peek through the real host view and tracking-area code. The panel stays off
-/// screen. The pointer is a stand-in: `NSEvent.mouseLocation` is replaced and moves are handed to
-/// the view, so no input is posted and the real pointer is never read.
+/// screen. The pointer is a stand-in: the view's `mouseLocation` is replaced and moves are handed to
+/// it, so no input is posted and the real pointer is never read.
 @MainActor
 @Suite("Hovering a peek", .serialized)
 struct PeekHoverTests {
@@ -127,7 +126,6 @@ final class PointerRig {
     let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
                                       behavior: IslandBehavior(haptics: false), motion: MotionSystem())
     let window: IslandWindow
-    private let pointer = PointerStandIn()
     private var point: NSPoint
     private var time = ProcessInfo.processInfo.systemUptime
 
@@ -146,8 +144,7 @@ final class PointerRig {
         window.panel.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.host.layoutSubtreeIfNeeded()
         point = NSPoint(x: window.host.bounds.midX, y: window.host.islandRect.minY - distance)
-        try #require(pointer.install())
-        place()
+        host.mouseLocation = { [unowned self] in window.panel.convertPoint(toScreen: host.convert(point, to: nil)) }
         host.updateTrackingAreas()
         try #require(controller.model.pointer == .outside)
     }
@@ -178,12 +175,7 @@ final class PointerRig {
         }
     }
 
-    private func place() {
-        pointer.location = window.panel.convertPoint(toScreen: host.convert(point, to: nil))
-    }
-
     private func send() {
-        place()
         // Moves are stamped after anything the view measured for itself.
         time = max(time, ProcessInfo.processInfo.systemUptime)
         let event = NSEvent.mouseEvent(with: .mouseMoved, location: host.convert(point, to: nil), modifierFlags: [],
@@ -194,33 +186,7 @@ final class PointerRig {
 
     func close() {
         controller.send(.command(.collapse))
-        pointer.restore()
         window.panel.contentView = nil
         window.panel.close()
-    }
-}
-
-/// Replaces `NSEvent.mouseLocation` for one test.
-private final class PointerStandIn {
-    var location = NSPoint.zero
-    private var original: IMP?
-    private var swapped: IMP?
-    private var method: Method? { class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.mouseLocation)) }
-
-    func install() -> Bool {
-        guard let method else { return false }
-        let block: @convention(block) (AnyObject) -> NSPoint = { [weak self] _ in self?.location ?? .zero }
-        let imp = imp_implementationWithBlock(block)
-        original = method_setImplementation(method, imp)
-        swapped = imp
-        return true
-    }
-
-    func restore() {
-        guard let method, let original, let swapped else { return }
-        method_setImplementation(method, original)
-        imp_removeBlock(swapped)
-        self.original = nil
-        self.swapped = nil
     }
 }

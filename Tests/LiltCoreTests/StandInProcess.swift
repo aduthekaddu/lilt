@@ -33,8 +33,13 @@ enum StandInProcess {
                 process.waitUntilExit()
             }
         }
-        // A process whose file goes before it has loaded dies. One that echoes has loaded.
-        input.fileHandleForWriting.write(Data("!".utf8))
+        // A process whose file goes before it has loaded dies. One that echoes has loaded. If it is
+        // dead already, the write throws; the signal it would raise by default ends the whole run.
+        let writing = input.fileHandleForWriting
+        try #require(fcntl(writing.fileDescriptor, F_SETNOSIGPIPE, 1) == 0)
+        try writing.write(contentsOf: Data("!".utf8))
+        var echo = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try #require(poll(&echo, 1, 30_000) == 1, "the process did not answer within 30 s")
         try #require(output.fileHandleForReading.availableData == Data("!".utf8))
         if unlinked { try FileManager.default.removeItem(at: executable) }
         try body(process)

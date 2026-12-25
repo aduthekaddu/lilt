@@ -76,6 +76,16 @@ struct BrightnessSourceTests {
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
     }
 
+    /// Whether `hud` shows within 10 seconds. A HUD ends on its own timer, so one look after the
+    /// main thread was busy can come too late.
+    private func shows(_ hud: HUDState) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while controller.model.hud != hud, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return controller.model.hud == hud
+    }
+
     @Test func openingTheLidBringsTheBuiltInDisplaysHUDBack() async {
         let displays = FakeDisplays(lidIsOpen: false)
         let source = started(on: displays)
@@ -85,8 +95,7 @@ struct BrightnessSourceTests {
         displays.lidIsOpen = true
         source.displaysChanged()
         displays.change(FakeDisplays.builtInID, to: 0.75)
-        await settle()
-        #expect(controller.model.hud == HUDState(kind: .brightness, level: 0.75))
+        #expect(await shows(HUDState(kind: .brightness, level: 0.75)))
         #expect(displays.watched == [FakeDisplays.builtInID])
     }
 
@@ -118,10 +127,11 @@ struct BrightnessSourceTests {
         await settle()
         #expect(controller.model.hud == nil)
 
-        // The late level must not count as the new display's last one either.
+        // The late level must not count as the new display's last one either. Only a change within
+        // a second of a key shows, and the wait above can take longer, so the key is pressed again.
+        source.keyPasses.record(MediaKeyTap.now)
         displays.change(FakeDisplays.externalID, to: 0.25)
-        await settle()
-        #expect(controller.model.hud == HUDState(kind: .brightness, level: 0.25))
+        #expect(await shows(HUDState(kind: .brightness, level: 0.25)))
     }
 
     @Test func aSourceThatGoesAwayStopsWatching() {
