@@ -41,6 +41,30 @@ struct ShelfPageTests {
         #expect(hits.allSatisfy(Self.tile.contains), "Part of the button is off the tile: \(hits.filter { !Self.tile.contains($0) })")
     }
 
+    @Test(arguments: [true, false])
+    func aRightClickOnAFileOffersWhatCanBeDoneWithIt(isAvailable: Bool) async throws {
+        let actions = IslandActions()
+        var done: [String] = []
+        actions.openShelfItem = { done.append("open \($0.name)") }
+        actions.showShelfItemInFinder = { done.append("show \($0.name)") }
+        actions.removeShelfItem = { done.append("remove \($0)") }
+        let file = ShelfItem(path: "/tmp/lilt-no-such-file.txt", name: "report.txt", isDirectory: false, isAvailable: isAvailable)
+        let view = ShelfItemView(item: file).environment(\.islandActions, actions).padding(Self.margin)
+        let pointer = OffscreenPointer(view, size: CGSize(width: Self.tile.width + 2 * Self.margin, height: Self.tile.height + 2 * Self.margin))
+        defer { pointer.close() }
+        await pointer.settle()
+
+        #expect(pointer.contextMenu(at: CGPoint(x: 2, y: 2)) == nil)
+        let menu = try #require(pointer.contextMenu(at: CGPoint(x: Self.tile.midX, y: Self.tile.midY)))
+        let items = menu.items.filter { !$0.isSeparatorItem }
+        #expect(items.map(\.title) == ["Open", "Show in Finder", "Remove from Shelf"])
+        #expect(items.map(\.isEnabled) == [isAvailable, isAvailable, true])
+        if #available(macOS 14.4, *) { #expect(items.last?.subtitle == (isAvailable ? "The file stays where it is" : nil)) }
+        for item in items where item.isEnabled { NSApp.sendAction(try #require(item.action), to: item.target, from: item) }
+        await pointer.settle()
+        #expect(done == (isAvailable ? ["open report.txt", "show report.txt"] : []) + ["remove /tmp/lilt-no-such-file.txt"])
+    }
+
     /// Lilt is never the active app, and AppKit shows an inactive app's tooltips only if asked to.
     @Test func tooltipsShowWhileAnotherAppIsActive() {
         let panel = IslandPanel(frame: NSRect(x: -30000, y: -30000, width: 10, height: 10))

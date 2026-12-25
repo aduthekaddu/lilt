@@ -34,6 +34,8 @@ final class IslandActions {
     var extendTimer: (ActivityID, TimeInterval) -> Void = { _, _ in }
     var endActivity: (ActivityID) -> Void = { _ in }
     var media: (MediaCommand) -> Void = { _ in }
+    var openShelfItem: (ShelfItem) -> Void = { _ in }
+    var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
     var removeShelfItem: (String) -> Void = { _ in }
     var clearShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}

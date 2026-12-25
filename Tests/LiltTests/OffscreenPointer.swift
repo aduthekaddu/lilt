@@ -54,9 +54,9 @@ final class OffscreenPointer<Content: View> {
         await settle()
     }
 
-    func rightClick(_ point: CGPoint) async {
-        if let down = event(.rightMouseDown, at: point) { panel.sendEvent(down) }
-        await settle()
+    /// The menu a right-click at `point` opens, without putting it on screen.
+    func contextMenu(at point: CGPoint) -> NSMenu? {
+        event(.rightMouseDown, at: point).flatMap(hosting.menu(for:))
     }
 
     func press(_ characters: String, code: UInt16) {

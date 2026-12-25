@@ -481,7 +481,7 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover to remove it. Older files are a
+/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
 /// page away, behind the chevron on the left.
 struct ShelfExpanded: View {
     let items: [ShelfItem]
@@ -781,8 +781,12 @@ enum ShelfDrag {
     static func provider(for item: ShelfItem) -> NSItemProvider {
         // An empty provider starts no drag.
         guard item.isAvailable else { return NSItemProvider() }
-        return NSItemProvider(object: URL(fileURLWithPath: item.path, isDirectory: item.isDirectory) as NSURL)
+        return NSItemProvider(object: item.url as NSURL)
     }
+}
+
+extension ShelfItem {
+    var url: URL { URL(fileURLWithPath: path, isDirectory: isDirectory) }
 }
 
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
@@ -862,7 +866,16 @@ struct ShelfItemView: View {
         .accessibilityLabel(Text(ShelfFile.spokenLabel(for: item)))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(Text(item.isAvailable ? "drag out to use" : ""))
-        .accessibilityAction(named: Text("Remove from the shelf")) { actions?.removeShelfItem(item.path) }
+        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItem(item.path) }
         .help(item.isAvailable ? item.path : "\(ShelfFile.notFound). Last seen at \(item.path)")
+        .contextMenu {
+            Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
+            Divider()
+            Button { actions?.removeShelfItem(item.path) } label: {
+                Text("Remove from Shelf")
+                if item.isAvailable { Text(ShelfFile.staysInPlace) }
+            }
+        }
     }
 }

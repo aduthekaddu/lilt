@@ -5,7 +5,20 @@ import SwiftUI
 /// Hosting view that takes the first click. A click on the island acts even when the panel
 /// is not yet key, and an unused key does not beep once the panel is.
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    /// A view's own right-click menu (`contextMenu`) opened or closed, however it was opened.
+    var onMenuTracking: ((Bool) -> Void)?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        onMenuTracking?(true)
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        onMenuTracking?(false)
+    }
 
     override func noResponder(for eventSelector: Selector) {
         if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
@@ -59,6 +72,7 @@ final class IslandHostView: NSView {
             controller?.send(event)
         })
         super.init(frame: .zero)
+        hosting.onMenuTracking = { [weak self] open in self?.menuTracking(open) }
         // Layer-back the whole content view so updates travel as Core Animation commits
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true
@@ -306,20 +320,27 @@ final class IslandHostView: NSView {
         }
     }
 
-    /// Holds the island open around a menu's nested loop. The pointer is reconciled before the
-    /// close is reported, so a menu that closed away from the island leaves it open. A choice
-    /// is sent inside `present`. Keys pass only while the menu tracks.
+    /// Holds the island open around a menu's nested loop. A choice is sent inside `present`.
     private func trackMenu(_ present: () -> Void) {
-        let panel = window as? IslandPanel
-        panel?.passesKeys = true
-        controller.send(.menuTracking(true))
+        menuTracking(true)
         present()
-        // Where the pointer is first, then that the menu closed: the reducer keeps the island
-        // open after a menu closed away from it, and needs the pointer's real position to tell.
-        // A choice has already been sent by now, so the island shows it.
-        reconcilePointer()
-        controller.send(.menuTracking(false))
-        panel?.passesKeys = false
+        menuTracking(false)
+    }
+
+    /// The pointer is reconciled before the close is reported, so a menu that closed away from the
+    /// island leaves it open. Keys pass only while the menu tracks.
+    private func menuTracking(_ open: Bool) {
+        let panel = window as? IslandPanel
+        if open {
+            panel?.passesKeys = true
+            controller.send(.menuTracking(true))
+        } else {
+            // Where the pointer is first, then that the menu closed: the reducer keeps the island
+            // open after a menu closed away from it, and needs the pointer's real position to tell.
+            reconcilePointer()
+            controller.send(.menuTracking(false))
+            panel?.passesKeys = false
+        }
     }
 
     /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
