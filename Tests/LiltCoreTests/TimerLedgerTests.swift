@@ -468,7 +468,7 @@ struct TimerLedgerTests {
             case 7: lilt.send(.rename(id, ["Tea", "Eggs"].randomElement(using: &random)!))
             default: lilt.send(.checkClock)
             }
-            let unfinished = lilt.timers.filter { if case .stopped = $0.phase { false } else { !$0.isFinished } }
+            let unfinished = lilt.timers.filter { !$0.isStopped && !$0.isFinished }
             let next = lilt.relaunched()
             #expect(Self.shown(next.timers, at: lilt.now) == Self.shown(unfinished, at: lilt.now))
             #expect(next.wakeUp == lilt.wakeUp)

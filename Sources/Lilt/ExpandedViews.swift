@@ -449,8 +449,8 @@ struct TimerExpanded: View {
                 .buttonStyle(IslandButtonStyle(size: 32))
                 .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
                 .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-                .opacity(isStopped ? 0.4 : 1)
-                .accessibilityHidden(isStopped)
+                .opacity(timer.isStopped ? 0.4 : 1)
+                .accessibilityHidden(timer.isStopped)
         }
     }
 
@@ -475,8 +475,6 @@ struct TimerExpanded: View {
         case .stopped: " · Stopped"
         }
     }
-
-    private var isStopped: Bool { if case .stopped = timer.phase { true } else { false } }
 }
 
 /// A name that a click turns into a text field in the same place. Return, a click elsewhere or

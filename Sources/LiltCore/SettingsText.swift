@@ -1,7 +1,7 @@
 import Foundation
 
-/// The version the About section shows, from the app's Info.plist (which `scripts/build-app.sh`
-/// writes): "1.0.0 (1)".
+/// The version the About section and `lilt version` show, from the app's Info.plist (which
+/// `scripts/build-app.sh` writes): "1.0.0 (1)".
 public enum AppVersion {
     /// `short` is `CFBundleShortVersionString`, `build` is `CFBundleVersion`. A build run straight
     /// from SwiftPM has no Info.plist, so it reads "dev".
@@ -11,8 +11,19 @@ public enum AppVersion {
         return "\(short) (\(build))"
     }
 
+    /// The version of the `lilt` command whose executable is at `path`: that of the app it ships
+    /// in, as `Lilt.app/Contents/Helpers/lilt`. Outside an app it reads "dev".
+    public static func display(commandAt path: String) -> String {
+        let contents = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
+        let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist"))
+        return display(short: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String)
+    }
+
     public static let license = "Apache License 2.0"
     public static let projectURL = URL(string: "https://github.com/aduthekaddu/lilt")!
+    public static let helpURL = URL(string: "#readme", relativeTo: projectURL)!.absoluteURL
+    public static let reportBugURL = projectURL.appending(path: "issues/new")
+    public static let whatsNewURL = projectURL.appending(path: "releases")
 }
 
 /// A shell command as the Automation settings show it: parts that are only ever broken between,

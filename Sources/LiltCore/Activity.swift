@@ -44,7 +44,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
     public var showsWhenClosed: Bool {
         switch content {
         case .shelf(let shelf): !shelf.items.isEmpty
-        case .timer(let timer): if case .stopped = timer.phase { false } else { true }
+        case .timer(let timer): !timer.isStopped
         case .nowPlaying, .battery, .generic: true
         }
     }
@@ -204,6 +204,7 @@ public struct TimerContent: Equatable, Sendable {
     }
 
     public var isFinished: Bool { phase == .finished }
+    public var isStopped: Bool { if case .stopped = phase { true } else { false } }
 
     public func remaining(at date: Date) -> TimeInterval {
         switch phase {
