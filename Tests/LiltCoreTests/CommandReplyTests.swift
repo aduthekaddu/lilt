@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("lilt command replies")
+struct CommandReplyTests {
+    @Test(arguments: [
+        CommandReply.Outcome.accepted(),
+        .accepted(warning: "the symbol is \"unknown\"\n"),
+        .refused(reason: "no such activity"),
+        .state("{\n  \"presentation\" : \"dormant\"\n}"),
+        .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .paused)]),
+    ])
+    func aReplyArrivesAsItWasSent(outcome: CommandReply.Outcome) throws {
+        #expect(CommandReply.outcome(in: try CommandReply(outcome).userInfo()) == outcome)
+    }
+
+    /// The JSON other versions send. It has to keep its meaning when this type changes.
+    @Test func theFirstVersionStaysReadable() {
+        #expect(Self.read(#"{"version":1,"outcome":{"accepted":{}}}"#) == .accepted())
+        #expect(Self.read(#"{"version":1,"outcome":{"accepted":{"warning":"w","later":1}},"later":2}"#) == .accepted(warning: "w"))
+        #expect(Self.read(#"{"version":1,"outcome":{"refused":{"reason":"r"}}}"#) == .refused(reason: "r"))
+    }
+
+    @Test func aReplyThisVersionCannotReadIsNoAnswer() {
+        #expect(Self.read(#"{"version":2,"outcome":{"accepted":{}}}"#) == nil)
+        #expect(Self.read(#"{"version":1,"outcome":{"postponed":{}}}"#) == nil)
+        #expect(Self.read("accepted") == nil)
+        #expect(CommandReply.outcome(in: [:]) == nil)
+        #expect(CommandReply.outcome(in: nil) == nil)
+    }
+
+    @Test func onlyAnIdThatIsAUUIDAsksForAnAnswer() {
+        let id = UUID().uuidString
+        #expect(CommandReply.requestID(in: [CommandReply.requestKey: id, CommandAddress.key: 4]) == id)
+        #expect(CommandReply.requestID(in: [CommandReply.requestKey: "dev.lilt.command"]) == nil)
+        #expect(CommandReply.requestID(in: [CommandReply.requestKey: 7]) == nil)
+        #expect(CommandReply.requestID(in: [:]) == nil)
+        #expect(CommandReply.requestID(in: nil) == nil)
+    }
+
+    @Test func oneLiltThatTookTheRequestIsEnough() {
+        let no = CommandReply.Outcome.refused(reason: "first")
+        #expect(CommandReply.settled([], listeners: 1) == nil)
+        #expect(CommandReply.settled([no], listeners: 1) == no)
+        // Another Lilt may still take it.
+        #expect(CommandReply.settled([no], listeners: 2) == nil)
+        #expect(CommandReply.settled([no, .accepted()], listeners: 3) == .accepted())
+        #expect(CommandReply.settled([no, .refused(reason: "second")], listeners: 2) == no)
+    }
+
+    private static func read(_ text: String) -> CommandReply.Outcome? {
+        CommandReply.outcome(in: [CommandReply.payloadKey: text])
+    }
+}

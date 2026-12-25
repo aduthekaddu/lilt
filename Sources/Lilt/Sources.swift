@@ -99,8 +99,12 @@ final class TimerSource: ActivitySource {
         send(.extend(id, by: seconds))
     }
 
-    func cancel(_ id: ActivityID) {
-        send(.cancel(id))
+    /// Takes a timer off the island, finished or not. False when there is no such timer.
+    @discardableResult
+    func cancel(_ id: ActivityID) -> Bool {
+        guard case .timer = host?.activity(id)?.content else { return false }
+        if owns(id) { send(.cancel(id)) } else { host?.end(id) }
+        return true
     }
 
     /// Whether `id` is an unfinished timer. A finished one is an ordinary activity that expires.
@@ -150,7 +154,6 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     private var lastAccepted: [ActivityID: Date] = [:]
     private var live: Set<ActivityID> = []
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
-    var onReject: ((String) -> Void)?
     static let maximumLive = 16
 
     func start(_ host: ActivityHost) {
@@ -168,42 +171,54 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     @objc private func received(_ notification: Notification) {
         guard notification.isForThisProcess else { return }
         guard let payload = notification.userInfo?[ExternalActivityRequest.payloadKey] as? String else {
-            onReject?("missing payload")
+            notification.answer(.refused(reason: "the request names no activity"))
             return
         }
-        handle(payload)
+        notification.answer(handle(payload))
     }
 
-    func handle(_ payload: String) {
+    func handle(_ payload: String) -> CommandReply.Outcome {
         let now = Date()
         // A global budget before any parsing: a flood from one process costs a few comparisons.
         guard budget.take(now: now) else {
-            onReject?("rate limited")
-            return
+            return .refused(reason: "too many requests at once; Lilt takes about \(Int(budget.refillPerSecond)) a second")
         }
         do {
             let request = try ExternalActivityRequest.decode(payload)
             let id = try request.activityID()
             live = live.filter { host?.activity($0) != nil }
             lastAccepted = lastAccepted.filter { now.timeIntervalSince($0.value) < 1 }
+            let isShown = host?.activity(id) != nil
+            var warning: String?
+            if !isShown, request.action == .end || request.isUpdate == true {
+                warning = "there was no activity '\(request.id)'" + (request.client.map { " from client '\($0)'" } ?? "")
+                    + (request.action == .end ? "" : "; started it")
+            }
             switch request.action {
             case .end:
                 host?.end(id)
                 live.remove(id)
             case .upsert:
-                // At most 20 updates a second per activity; extra updates would only burn energy.
-                if let last = lastAccepted[id], now.timeIntervalSince(last) < 0.05 { return }
-                guard live.contains(id) || live.count < Self.maximumLive else {
-                    onReject?("too many live external activities")
-                    return
+                if let last = lastAccepted[id], now.timeIntervalSince(last) < ExternalActivityRequest.minimumUpdateInterval {
+                    return .refused(reason: "activity '\(request.id)' was updated less than \(ExternalActivityRequest.minimumUpdateInterval) s ago")
                 }
-                let activity = try request.activity(now: now)
+                guard live.contains(id) || live.count < Self.maximumLive else {
+                    return .refused(reason: "Lilt already shows \(Self.maximumLive) activities from scripts; end one first")
+                }
+                var activity = try request.activity(now: now)
+                if case .generic(var content) = activity.content,
+                   NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) == nil {
+                    warning = (warning.map { $0 + ". " } ?? "") + "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
+                    content.symbol = ExternalActivityRequest.defaultSymbol
+                    activity.content = .generic(content)
+                }
                 lastAccepted[id] = now
                 live.insert(id)
-                host?.upsert(activity, alert: request.alert ?? (host?.activity(id) == nil))
+                host?.upsert(activity, alert: request.alert ?? !isShown)
             }
+            return .accepted(warning: warning)
         } catch {
-            onReject?(String(describing: error))
+            return .refused(reason: String(describing: error))
         }
     }
 }

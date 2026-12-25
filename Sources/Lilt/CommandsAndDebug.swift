@@ -6,13 +6,19 @@ extension Notification {
     var isForThisProcess: Bool {
         CommandAddress.isFor(ProcessInfo.processInfo.processIdentifier, userInfo: userInfo)
     }
+
+    /// Tells the `lilt` command that sent this what became of it, if it asked.
+    func answer(_ outcome: CommandReply.Outcome) {
+        guard let id = CommandReply.requestID(in: userInfo), let reply = try? CommandReply(outcome).userInfo() else { return }
+        DistributedNotificationCenter.default().postNotificationName(Notification.Name(CommandReply.notificationName), object: id,
+                                                                     userInfo: reply, deliverImmediately: true)
+    }
 }
 
-/// User-level commands from the `lilt` CLI: open, close, toggle and start a timer.
+/// User-level commands from the `lilt` CLI: open, close, toggle, and start, list and cancel timers.
 /// These are harmless, so they are always on.
 @MainActor
 final class CommandReceiver: NSObject {
-    static let notificationName = "dev.lilt.command"
     private let controller: IslandController
     private let timers: TimerSource
     var openSettings: () -> Void = {}
@@ -22,12 +28,16 @@ final class CommandReceiver: NSObject {
         self.timers = timers
         super.init()
         DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            self, selector: #selector(received(_:)), name: Notification.Name(LiltCommand.notificationName), object: nil,
             suspensionBehavior: .deliverImmediately)
     }
 
     @objc private func received(_ notification: Notification) {
         guard notification.isForThisProcess, let command = notification.object as? String else { return }
+        notification.answer(handle(command))
+    }
+
+    func handle(_ command: String) -> CommandReply.Outcome {
         let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
         switch parts.first {
         case "expand": controller.send(.command(.expand))
@@ -35,25 +45,42 @@ final class CommandReceiver: NSObject {
         case "toggle": controller.send(.command(.toggle))
         case "settings": openSettings()
         case "timer":
-            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else { return }
+            guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {
+                return .refused(reason: "a timer runs from 1 second to 24 hours")
+            }
             let label = parts.count > 2 ? String(parts[2].prefix(40)) : "Timer"
-            timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label)
-        default: break
+            guard timers.startTimer(duration: seconds, label: label.isEmpty ? "Timer" : label) != nil else {
+                return .refused(reason: "Lilt already has \(TimerLedger.maximumTimers) timers, the most it keeps at once; "
+                    + "cancel one with lilt timer cancel <id>")
+            }
+        case "timers":
+            let now = Date()
+            let activities = controller.model.activities.ranked.sorted { $0.startedAt < $1.startedAt }
+            return .timers(activities.compactMap { CommandReply.Timer($0, now: now) })
+        case "cancel-timer":
+            let id = ActivityID(String(command.dropFirst("cancel-timer:".count)))
+            guard timers.cancel(id) else {
+                return .refused(reason: "there is no timer '\(id.rawValue)'; lilt timer list shows them")
+            }
+        default:
+            return .refused(reason: "this Lilt does not know that command; it may be older than the lilt command")
         }
+        return .accepted()
     }
 }
 
 /// Diagnostics for development and proof runs, enabled only with the `LiltDebugInterface`
-/// default. It dumps the island state to a fixed file and can inject events.
+/// default. It answers `lilt state`, dumps the same state to a fixed file, which the drive
+/// scripts read, and can inject events.
 @MainActor
 final class DebugInterface: NSObject {
-    static let notificationName = "dev.lilt.debug"
-    static var stateURL: URL {
+    nonisolated static var stateURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("dev.lilt.Lilt", isDirectory: true)
             .appendingPathComponent("debug-state.json")
     }
 
+    private let stateURL: URL
     private let controller: IslandController
     private weak var window: IslandWindow?
     private(set) var eventCounts: [String: Int] = [:]
@@ -65,12 +92,13 @@ final class DebugInterface: NSObject {
     var hudReplacement: (() -> (status: String, owners: [KeyControl: KeyOwner]?))?
     private let launched = Date()
 
-    init(controller: IslandController, window: IslandWindow) {
+    init(controller: IslandController, window: IslandWindow, stateURL: URL = stateURL) {
         self.controller = controller
         self.window = window
+        self.stateURL = stateURL
         super.init()
         DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(received(_:)), name: Notification.Name(Self.notificationName), object: nil,
+            self, selector: #selector(received(_:)), name: Notification.Name(LiltCommand.debugNotificationName), object: nil,
             suspensionBehavior: .deliverImmediately)
     }
 
@@ -139,10 +167,12 @@ final class DebugInterface: NSObject {
         default:
             break
         }
-        writeState()
+        notification.answer(writeState().map { .state($0) } ?? .refused(reason: "Lilt could not describe its state"))
     }
 
-    func writeState() {
+    /// Writes the state to the file and returns it.
+    @discardableResult
+    func writeState() -> String? {
         let model = controller.model
         let state = controller.state
         let g = state.geometry
@@ -200,10 +230,9 @@ final class DebugInterface: NSObject {
                 })
             }
         }
-        let url = Self.stateURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: url, options: .atomic)
-        }
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return nil }
+        try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: stateURL, options: .atomic)
+        return String(decoding: data, as: UTF8.self)
     }
 }
