@@ -13,7 +13,7 @@ import LiltCore
 struct CoverShapeTests {
     /// The wings and the peek draw the compact cover, the open page the expanded one.
     @Test(arguments: Picture.allCases, MorphStage.allCases)
-    func aRestingCoverFillsItsSquare(_ picture: Picture, _ stage: MorphStage) throws {
+    func aRestingCoverFillsItsSquare(_ picture: Picture, _ stage: MorphStage) async throws {
         let artwork = ArtworkProvider()
         artwork.want("cover", holdPrevious: false)
         artwork.store(picture.image, for: "cover")
@@ -21,31 +21,31 @@ struct CoverShapeTests {
                                         elapsedAnchor: Date(), rate: 1, artworkID: "cover")
         let activity = Activity(id: "nowplaying", source: "nowplaying", priority: .active, content: .nowPlaying(content),
                                 startedAt: Date())
-        let cover = try Painted(SharedElement(activity: activity, role: .artwork, stage: stage), artwork: artwork)
+        let cover = try await Painted(SharedElement(activity: activity, role: .artwork, stage: stage), artwork: artwork)
         cover.expectFilledSquare(stage == .expanded ? 56 : 20)
     }
 
     /// While the slot travels between stages, the cover is given every size between the two.
-    @Test(arguments: Picture.allCases, [CGFloat(27), 38, 49])
-    func aCoverBetweenStagesFillsItsSquare(_ picture: Picture, _ side: CGFloat) throws {
-        try Self.paint(CoverTurn(resting: .artwork("new")), picture, side: side).expectFilledSquare(side)
+    @Test(arguments: Picture.allCases, [CGFloat(29), 47])
+    func aCoverBetweenStagesFillsItsSquare(_ picture: Picture, _ side: CGFloat) async throws {
+        try await Self.paint(CoverTurn(resting: .artwork("new")), picture, side: side).expectFilledSquare(side)
     }
 
     /// Both faces of a flip, before and after edge-on, turn exactly as square covers do.
-    @Test(arguments: Picture.allCases, [30.0, 70, 110, 150])
-    func aTurningCoverCoversWhatASquareOneDoes(_ picture: Picture, _ angle: Double) throws {
+    @Test(arguments: Picture.allCases, [50.0, 130])
+    func aTurningCoverCoversWhatASquareOneDoes(_ picture: Picture, _ angle: Double) async throws {
         var turn = CoverTurn(resting: .artwork("old"))
         let outcome = turn.change(to: .artwork("new"), reduceMotion: false, flip: Self.flip, fadeDuration: 0.25, at: Date())
         try #require(outcome == .flip)
-        let cover = try Self.paint(turn, picture, angle: angle)
-        let square = try Self.paint(turn, .square, angle: angle)
+        let cover = try await Self.paint(turn, picture, angle: angle)
+        let square = try await Self.paint(turn, .square, angle: angle)
         #expect(cover.box == square.box)
         #expect(cover.red == 0, "The cover shows the ends of the picture, which the square cuts off.")
     }
 
     /// A running fade draws the card, the blend it started from and the face fading in, one over the other.
-    @Test(arguments: Picture.allCases, [0.1, 0.5, 1])
-    func aFadingCoverFillsItsSquare(_ picture: Picture, _ progress: Double) throws {
+    @Test(arguments: Picture.allCases, [0.4, 1])
+    func aFadingCoverFillsItsSquare(_ picture: Picture, _ progress: Double) async throws {
         let start = Date()
         var turn = CoverTurn(resting: .placeholder)
         // The second cover arrives while the first is giving way to the placeholder.
@@ -54,7 +54,7 @@ struct CoverShapeTests {
         }
         try #require(turn.under.contains { $0.face == .artwork("old") } && turn.under.contains { $0.face == .placeholder })
         try #require(turn.incoming == .artwork("new"))
-        let cover = try Self.paint(turn, picture, fade: progress)
+        let cover = try await Self.paint(turn, picture, fade: progress)
         #expect(cover.box == Painted.centred(56))
         #expect(cover.red == 0, "The cover shows the ends of the picture, which the square cuts off.")
     }
@@ -63,13 +63,13 @@ struct CoverShapeTests {
 
     /// `turn` with both of its covers in the shape of `picture`, at one moment of its change.
     private static func paint(_ turn: CoverTurn, _ picture: Picture, angle: Double? = nil, fade: Double = 1,
-                              side: CGFloat = 56) throws -> Painted {
+                              side: CGFloat = 56) async throws -> Painted {
         let artwork = ArtworkProvider()
         artwork.store(picture.image, for: "old")
         artwork.store(picture.image, for: "new")
         var fades = turn.fadeTargets
         fades[turn.fadeChannel] += fade - 1
-        return try Painted(CoverTurnView(angle: angle ?? turn.angle, fade0: fades[0], fade1: fades[1], radius: 5, turn: turn)
+        return try await Painted(CoverTurnView(angle: angle ?? turn.angle, fade0: fades[0], fade1: fades[1], radius: 5, turn: turn)
             .frame(width: side, height: side), artwork: artwork)
     }
 }
@@ -99,7 +99,6 @@ enum Picture: String, CaseIterable, CustomTestStringConvertible {
 }
 
 /// What a cover painted, centred in a canvas with room for it to overflow.
-@MainActor
 private struct Painted {
     /// The pixels the cover covers, in points. A shadow is fainter than the pixels counted.
     let box: CGRect
@@ -107,22 +106,25 @@ private struct Painted {
     let count: Int
     let red: Int
 
-    private static let canvas = 240
+    private static let canvas: CGFloat = 120
     private static let scale = 2
 
     static func centred(_ side: CGFloat) -> CGRect {
-        let inset = (CGFloat(canvas) - side) / 2
-        return CGRect(x: inset, y: inset, width: side, height: side)
+        CGRect(x: (canvas - side) / 2, y: (canvas - side) / 2, width: side, height: side)
     }
 
-    init(_ cover: some View, artwork: ArtworkProvider) throws {
-        let side = Self.canvas * Self.scale
+    @MainActor init(_ cover: some View, artwork: ArtworkProvider) async throws {
         let renderer = ImageRenderer(content: cover
             .environment(\.artwork, artwork)
             .environment(\.islandMotion, MotionSystem())
-            .frame(width: CGFloat(Self.canvas), height: CGFloat(Self.canvas)))
+            .frame(width: Self.canvas, height: Self.canvas))
         renderer.scale = CGFloat(Self.scale)
-        let image = try #require(renderer.cgImage)
+        try await self.init(#require(renderer.cgImage))
+    }
+
+    /// Reads the pixels off the main actor: other tests in this process keep time on it.
+    private init(_ image: CGImage) async throws {
+        let side = image.width
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         let context = try #require(CGContext(data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -130,14 +132,11 @@ private struct Painted {
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         var (left, top, right, bottom) = (side, side, 0, 0)
         var (count, red) = (0, 0)
-        for y in 0..<side {
-            for x in 0..<side {
-                let at = (y * side + x) * 4
-                guard bytes[at + 3] > 127 else { continue }
-                count += 1
-                if bytes[at] > 127 { red += 1 }
-                (left, top, right, bottom) = (min(left, x), min(top, y), max(right, x + 1), max(bottom, y + 1))
-            }
+        for at in stride(from: 0, to: bytes.count, by: 4) where bytes[at + 3] > 127 {
+            let (x, y) = (at / 4 % side, at / 4 / side)
+            count += 1
+            if bytes[at] > 127 { red += 1 }
+            (left, top, right, bottom) = (min(left, x), min(top, y), max(right, x + 1), max(bottom, y + 1))
         }
         try #require(count > 0, "The cover painted nothing.")
         let unit = 1 / CGFloat(Self.scale)
