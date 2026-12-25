@@ -563,7 +563,7 @@ struct CoverArt: View {
 /// Draws the cover at any point of a change: the card shows the face turning away until edge-on,
 /// then the one turning in from the other edge; over it lie the frozen blend a fade started from
 /// and the face fading in.
-private struct CoverTurnView: View, Animatable {
+struct CoverTurnView: View, Animatable {
     var angle: Double
     var fade0: Double
     var fade1: Double
@@ -594,9 +594,11 @@ private struct CoverTurnView: View, Animatable {
         }
     }
 
+    /// The card is the size it is given, and the face is laid over it. A picture that fills a square
+    /// is larger than it unless it is square itself, and a flexible frame around it would grow to match.
     private func card(_ face: ArtworkHold.Face) -> some View {
-        CoverFace(face: face)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Color.clear
+            .overlay { CoverFace(face: face) }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
