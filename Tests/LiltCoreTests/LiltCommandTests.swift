@@ -224,11 +224,7 @@ struct LiltProcessTests {
     @Test func thisProcessAndLaunchdAreNotLilt() throws {
         let pid = ProcessInfo.processInfo.processIdentifier
         let path = try #require(LiltProcesses.executablePath(pid))
-        #expect(LiltProcesses.isLilt(pid) == LiltProcesses.isLilt(executablePath: path))
-        #expect(!LiltProcesses.isLilt(pid))
-        #expect(!LiltProcesses.isLilt(1))
-        #expect(!LiltProcesses.isLilt(0))
-        #expect(!LiltProcesses.isLilt(Int32.max))
+        #expect(!LiltProcesses.isLilt(executablePath: path))
         let ids = try #require(LiltProcesses.allIDs())
         #expect(ids.contains(pid))
         #expect(LiltProcesses.lookup(matching: pid) == .known([]))
@@ -236,7 +232,6 @@ struct LiltProcessTests {
         let launchd = LiltProcesses.lookup(matching: 1)
         #expect(launchd == .known([]) || launchd == .unknown)
         #expect(LiltProcesses.lookup(matching: 2147483646) == .known([]))
-        // An unreadable process, and no confirmed Lilt, is also "cannot tell".
         if case .known(let running) = LiltProcesses.lookup(matching: nil) {
             #expect(!running.contains(pid))
         }
@@ -260,6 +255,8 @@ struct LiltProcessTests {
             case 4: return .path(lilt)
             case 5: return .unread
             case 6: return .path(other)
+            case 8: return .name("Lilt")
+            case 9: return .name("stranger")
             default: return .gone
             }
         }
@@ -272,6 +269,10 @@ struct LiltProcessTests {
         #expect(LiltProcesses.lookup(target: 5, list: .ids([4]), executable: exec) == .unknown)
         #expect(LiltProcesses.lookup(target: 6, list: .unavailable, executable: exec) == .known([]))
         #expect(LiltProcesses.lookup(target: 7, list: .unavailable, executable: exec) == .known([]))
+        // A name stands in for a path that is gone.
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([6, 9]), executable: exec) == .known([]))
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([5, 8, 9]), executable: exec) == .known([8]))
+        #expect(LiltProcesses.lookup(target: 9, list: .unavailable, executable: exec) == .known([]))
 
         var asked: [Int32] = []
         let ignored = LiltProcesses.lookup(target: nil, list: .unavailable) { pid in
@@ -309,20 +310,27 @@ struct LiltProcessTests {
         #expect(listed)
     }
 
-    /// Copies a harmless executable to a temporary name `Lilt`, runs it, and stops it.
-    /// The positive path has to see a real process, not only a set handed to the decision.
-    @Test func aLiveExecutableNamedLiltIsFoundAndThenStopped() throws {
+    /// A small program built under a temporary `name` and run. Its file is deleted while it runs
+    /// when `unlinked`, as an update that replaces an app does. It is compiled here because macOS
+    /// kills a copy of one of its own tools as soon as it starts.
+    private static func withRunningProgram(named name: String, unlinked: Bool = false, _ body: (Process) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-named-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let executable = root.appendingPathComponent(LiltProcesses.executableName)
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+        let executable = root.appendingPathComponent(name)
+        let source = root.appendingPathComponent("echo.c")
+        try "#include <unistd.h>\nint main(void) { char c; while (read(0, &c, 1) == 1) write(1, &c, 1); return 0; }\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        let compiler = try Process.run(URL(fileURLWithPath: "/usr/bin/cc"), arguments: ["-o", executable.path, source.path])
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
 
         let process = Process()
+        let input = Pipe()
+        let output = Pipe()
         process.executableURL = executable
-        process.arguments = ["30"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardInput = input
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try process.run()
         defer {
@@ -331,21 +339,57 @@ struct LiltProcessTests {
                 process.waitUntilExit()
             }
         }
+        // A process whose file goes before it has loaded dies. One that echoes has loaded.
+        input.fileHandleForWriting.write(Data("!".utf8))
+        try #require(output.fileHandleForReading.availableData == Data("!".utf8))
+        if unlinked { try FileManager.default.removeItem(at: executable) }
+        try body(process)
+    }
 
-        let pid = process.processIdentifier
-        let path = try #require(LiltProcesses.executablePath(pid))
-        #expect(LiltProcesses.isLilt(executablePath: path))
-        #expect(LiltProcesses.isLilt(pid))
-        #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
-        guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
-            Issue.record("listing processes could not tell while a Lilt-named executable was running")
-            return
+    /// The positive path has to see a real process, not only a set handed to the decision.
+    @Test func aLiveExecutableNamedLiltIsFoundAndThenStopped() throws {
+        try Self.withRunningProgram(named: LiltProcesses.executableName) { process in
+            let pid = process.processIdentifier
+            #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
+            guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
+                Issue.record("listing processes could not tell while a Lilt-named executable was running")
+                return
+            }
+            #expect(running.contains(pid))
+
+            process.terminate()
+            process.waitUntilExit()
+            #expect(LiltProcesses.lookup(matching: pid) == .known([]))
         }
-        #expect(running.contains(pid))
+    }
 
-        process.terminate()
-        process.waitUntilExit()
-        #expect(LiltProcesses.lookup(matching: pid) == .known([]))
-        #expect(!LiltProcesses.isLilt(pid))
+    /// An app that updated itself while running has no readable executable path. It is still
+    /// known not to be Lilt, so it cannot hide that no Lilt is running.
+    @Test func aStrangerWhoseFileIsGoneIsKnownNotToBeLilt() throws {
+        try Self.withRunningProgram(named: "stranger", unlinked: true) { process in
+            #expect(LiltProcesses.lookup(matching: process.processIdentifier) == .known([]))
+            #expect(LiltProcesses.lookup(matching: nil) != .unknown)
+        }
+    }
+
+    /// The same happens to Lilt when its app is replaced under it. It still answers commands.
+    @Test func aLiltWhoseFileIsGoneIsStillFound() throws {
+        try Self.withRunningProgram(named: LiltProcesses.executableName, unlinked: true) { process in
+            let pid = process.processIdentifier
+            #expect(LiltProcesses.lookup(matching: pid) == .known([pid]))
+            guard case .known(let running) = LiltProcesses.lookup(matching: nil) else {
+                Issue.record("listing processes could not tell")
+                return
+            }
+            #expect(running.contains(pid))
+        }
+    }
+
+    /// Notifications stay within one user, so another user's processes say nothing about
+    /// whether a command can be delivered.
+    @Test func onlyThisUsersProcessesAreListed() throws {
+        let ids = try #require(LiltProcesses.allIDs())
+        #expect(ids.contains(ProcessInfo.processInfo.processIdentifier))
+        #expect(!ids.contains(1))
     }
 }

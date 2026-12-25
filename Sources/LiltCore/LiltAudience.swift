@@ -5,7 +5,7 @@ import Foundation
 ///
 /// `.known` means the lookup worked. Its set is every running Lilt that was found, and it
 /// may be empty. `.unknown` means the lookup could not tell, because listing processes failed
-/// or an executable path could not be read. A running Lilt may still be there.
+/// or nothing about one could be read. A running Lilt may still be there.
 public enum LiltLookup: Equatable, Sendable {
     case known(Set<Int32>)
     case unknown
@@ -64,33 +64,29 @@ public enum LiltProcesses {
         case unavailable
     }
 
-    /// One process's executable path, or why the lookup does not have it.
+    /// What the kernel says about one process's executable, or why the lookup does not have it.
     enum ExecutableRead: Equatable {
         case path(String)
-        /// `proc_pidpath` failed with `ESRCH`: no such process.
+        /// The file's name alone. An executable that was deleted or replaced while it ran, as an
+        /// update does, has no path any more, but the kernel keeps the name it started with.
+        case name(String)
+        /// The read failed with `ESRCH`: no such process.
         case gone
-        /// The path could not be read. Any failure other than `ESRCH`, including a restriction
-        /// that hides the executable.
+        /// Neither could be read. Any failure other than `ESRCH`, including a restriction
+        /// that hides the process.
         case unread
     }
 
     /// True when `path` is the executable of a Lilt. The last path component decides, so
     /// `Lilt.app/Contents/Helpers/lilt` and `LiltMediaBridge` do not count.
     public static func isLilt(executablePath path: String) -> Bool {
-        URL(fileURLWithPath: path).lastPathComponent == executableName
-    }
-
-    /// True when `pid` is alive and its executable is named `Lilt`. A path that could not be
-    /// read is not confirmed, so this is false then. `lookup(matching:)` is what keeps that
-    /// failure distinct from "not a Lilt".
-    public static func isLilt(_ pid: Int32) -> Bool {
-        guard let path = executablePath(pid) else { return false }
-        return isLilt(executablePath: path)
+        // `URL(fileURLWithPath:)` would read an empty path as the current folder.
+        (path as NSString).lastPathComponent == executableName
     }
 
     /// The Lilts a command can reach, or `.unknown` when the lookup could not tell.
-    /// With a named pid, only that process is read. With no name, every running Lilt
-    /// whose path could be read. An empty `.known` set means the lookup worked and found none.
+    /// With a named pid, only that process is read. With no name, every running Lilt of this
+    /// user. An empty `.known` set means the lookup worked and found none.
     public static func lookup(matching target: Int32?) -> LiltLookup {
         lookup(matching: target, list: { listedProcesses() }, executable: readExecutable)
     }
@@ -111,7 +107,9 @@ public enum LiltProcesses {
             switch executable(target) {
             case .path(let path) where isLilt(executablePath: path):
                 return .known([target])
-            case .path, .gone:
+            case .name(executableName):
+                return .known([target])
+            case .path, .name, .gone:
                 return .known([])
             case .unread:
                 return .unknown
@@ -124,18 +122,20 @@ public enum LiltProcesses {
             switch executable(id) {
             case .path(let path) where isLilt(executablePath: path):
                 found.insert(id)
-            case .path, .gone:
+            case .name(executableName):
+                found.insert(id)
+            case .path, .name, .gone:
                 break
             case .unread:
                 unread = true
             }
         }
-        // A path that could not be read may belong to a Lilt. An empty find is then not proof.
+        // A process that could not be read may be a Lilt. An empty find is then not proof.
         if found.isEmpty, unread { return .unknown }
         return .known(found)
     }
 
-    /// `ESRCH` is a process that is not there. Every other failure leaves the path unread.
+    /// `ESRCH` is a process that is not there. Every other failure leaves the process unread.
     static func readFailure(_ errorNumber: Int32) -> ExecutableRead {
         errorNumber == ESRCH ? .gone : .unread
     }
@@ -145,9 +145,11 @@ public enum LiltProcesses {
         return .ids(ids)
     }
 
-    /// Every process id the kernel listed. Nil when the list itself failed, or when the buffer
-    /// could not be grown enough to hold it. An empty array means the kernel listed no processes.
-    /// A full buffer is read again larger, because a short buffer reports only what fit.
+    /// This user's process ids. Another user's Lilt never receives this user's notifications, so
+    /// those processes, whose paths may be unreadable, are not listed. Nil when the list itself
+    /// failed, or when the buffer could not be grown enough to hold it. An empty array means the
+    /// kernel listed no processes. A full buffer is read again larger, because a short buffer
+    /// reports only what fit.
     static func allIDs() -> [Int32]? {
         let stride = MemoryLayout<Int32>.stride
         var capacity = 256
@@ -155,10 +157,11 @@ public enum LiltProcesses {
             var pids = [Int32](repeating: 0, count: capacity)
             let written = pids.withUnsafeMutableBufferPointer { buffer -> Int32 in
                 guard let base = buffer.baseAddress else { return -1 }
-                return proc_listallpids(base, Int32(buffer.count * stride))
+                return proc_listpids(UInt32(PROC_UID_ONLY), geteuid(), base, Int32(buffer.count * stride))
             }
-            if written < 0 { return nil }
-            let count = Int(written)
+            // `proc_listpids` counts bytes, and reports a failure as 0 with `errno` set.
+            guard written > 0 else { return nil }
+            let count = Int(written) / stride
             if count < capacity {
                 return Array(pids.prefix(count)).filter { $0 > 0 }
             }
@@ -173,11 +176,17 @@ public enum LiltProcesses {
         var buffer = [CChar](repeating: 0, count: limit)
         // Clear it first. A failed call that leaves `errno` alone must not inherit an older `ESRCH`.
         errno = 0
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return readFailure(errno) }
-        // `length` is the path in bytes, without the trailing NUL the call also writes.
-        let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        return .path(path)
+        let pathLength = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        if pathLength > 0 { return .path(text(buffer, pathLength)) }
+        errno = 0
+        let nameLength = proc_name(pid, &buffer, UInt32(buffer.count))
+        if nameLength > 0 { return .name(text(buffer, nameLength)) }
+        return readFailure(errno)
+    }
+
+    /// `length` is the text in bytes, without the trailing NUL the kernel calls also write.
+    private static func text(_ buffer: [CChar], _ length: Int32) -> String {
+        String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     public static func executablePath(_ pid: Int32) -> String? {
