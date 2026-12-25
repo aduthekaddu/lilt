@@ -360,10 +360,10 @@ struct CommandAnswerBoundaryTests {
     }
 
     @Test func aRefusalExitsWithOneAndItsReason() throws {
-        let output = try Self.run(["activity", "end", "build"], answering: .refused(reason: "there is no activity 'build'"))
+        let output = try Self.run(["timer", "cancel", "timer.9"], answering: .refused(reason: "there is no timer 'timer.9'"))
         #expect(output.status == 1)
         #expect(output.standardOutput.isEmpty)
-        #expect(output.errorText == "lilt: there is no activity 'build'\n")
+        #expect(output.errorText == "lilt: there is no timer 'timer.9'\n")
     }
 
     @Test func aWarningIsPrintedAndTheCommandStillExitsZero() throws {

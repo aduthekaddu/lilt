@@ -36,7 +36,7 @@ public enum ActivityCommand {
                 guard request.title != nil else {
                     throw Failure("update needs --title as well (activities are replaced whole)")
                 }
-                request.mustExist = true
+                request.isUpdate = true
             }
         }
         let payload: String

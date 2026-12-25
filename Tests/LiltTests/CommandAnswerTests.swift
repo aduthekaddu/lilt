@@ -31,6 +31,10 @@ struct CommandAnswerTests {
         return external.handle(payload)
     }
 
+    private func warning(_ outcome: CommandReply.Outcome) -> String? {
+        if case .accepted(let warning) = outcome { warning } else { nil }
+    }
+
     /// How many timers `lilt timer list` would show.
     private var timerCount: Int {
         if case .timers(let timers) = commands.handle("timers") { timers.count } else { 0 }
@@ -97,12 +101,12 @@ struct CommandAnswerTests {
         #expect(timerCount == TimerLedger.maximumTimers)
     }
 
-    /// A typo in a script's id is an error, not a second activity.
-    @Test func updatingAnActivityThatIsNotThereIsRefused() throws {
+    /// As in Lilt 1.0.0, whose scripts may never use `start`. The warning shows a typo in the id.
+    @Test func updatingAnActivityThatIsNotThereStartsItWithAWarning() throws {
         _ = try activity("start", "build", "--title", "Building")
-        let answer = refusal(try activity("update", "biuld", "--title", "Linking"))
-        #expect(answer?.contains("no activity 'biuld'") == true)
-        #expect(controller.model.activities["ext:cli/biuld"] == nil)
+        let answer = try activity("update", "biuld", "--title", "Linking")
+        #expect(warning(answer)?.contains("no activity 'biuld'") == true)
+        #expect(controller.model.activities["ext:cli/biuld"] != nil)
     }
 
     @Test func updatingAnActivityReplacesIt() async throws {
@@ -116,14 +120,15 @@ struct CommandAnswerTests {
         #expect(content.title == "Linking")
     }
 
-    @Test func endingAnActivityThatIsNotThereIsRefused() throws {
+    /// The island is as the script wants it, so its cleanup must not fail.
+    @Test func endingAnActivityThatIsNotThereOnlyWarns() throws {
         _ = try activity("start", "build", "--title", "Building", "--client", "ci")
         // The same id from another client is another activity.
-        #expect(refusal(try activity("end", "build"))?.contains("no activity 'build'") == true)
-        #expect(refusal(try activity("end", "build", "--client", "cd"))?.contains("from client 'cd'") == true)
+        #expect(warning(try activity("end", "build"))?.contains("no activity 'build'") == true)
+        #expect(warning(try activity("end", "build", "--client", "cd"))?.contains("from client 'cd'") == true)
         #expect(controller.model.activities["ext:ci/build"] != nil)
         #expect(try activity("end", "build", "--client", "ci") == .accepted())
-        #expect(refusal(try activity("end", "build", "--client", "ci")) != nil)
+        #expect(warning(try activity("end", "build", "--client", "ci")) != nil)
     }
 
     /// Lilt 1.0.0's command, and scripts that post the notification themselves, update an

@@ -185,10 +185,11 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             live = live.filter { host?.activity($0) != nil }
             lastAccepted = lastAccepted.filter { now.timeIntervalSince($0.value) < 1 }
             let isShown = host?.activity(id) != nil
-            if !isShown, request.action == .end || request.mustExist == true {
-                return .refused(reason: "there is no activity '\(request.id)'" + (request.client.map { " from client '\($0)'" } ?? ""))
-            }
             var warning: String?
+            if !isShown, request.action == .end || request.isUpdate == true {
+                warning = "there was no activity '\(request.id)'" + (request.client.map { " from client '\($0)'" } ?? "")
+                    + (request.action == .end ? "" : "; started it")
+            }
             switch request.action {
             case .end:
                 host?.end(id)
@@ -203,7 +204,7 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                 var activity = try request.activity(now: now)
                 if case .generic(var content) = activity.content,
                    NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) == nil {
-                    warning = "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
+                    warning = (warning.map { $0 + ". " } ?? "") + "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
                     content.symbol = ExternalActivityRequest.defaultSymbol
                     activity.content = .generic(content)
                 }
