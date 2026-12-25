@@ -46,7 +46,6 @@ struct AppearanceSettings: View {
                     .padding(.vertical, 4)
             }
         }
-        .formStyle(.grouped)
     }
 
     /// The fixed accent, stored as hex. Colours from the picker are converted to sRGB first.

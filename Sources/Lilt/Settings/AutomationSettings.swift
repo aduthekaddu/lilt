@@ -23,7 +23,6 @@ struct AutomationSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .formStyle(.grouped)
     }
 }
 

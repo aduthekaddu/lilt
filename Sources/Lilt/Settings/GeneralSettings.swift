@@ -41,9 +41,8 @@ struct LoginItemActions {
 
 struct GeneralSettings: View {
     @Bindable var preferences: Preferences
-    @Bindable var selection: SettingsSelection
+    let state: SettingsState
     let loginItems: LoginItemActions
-    let refreshLoginStatus: () -> Void
 
     var body: some View {
         Form {
@@ -51,8 +50,8 @@ struct GeneralSettings: View {
                 // The binding setter is the user's move, and the only call that registers or
                 // unregisters. It then stores the status read after that call. That write does
                 // not enter this setter, so a failure's message stays up.
-                Toggle("Open Lilt at login", isOn: Binding(get: { selection.loginStatus.isOn }, set: userSetLaunchAtLogin))
-                if let approval = selection.loginStatus.approvalMessage {
+                Toggle("Open Lilt at login", isOn: Binding(get: { state.login.status.isOn }, set: userSetLaunchAtLogin))
+                if let approval = state.login.status.approvalMessage {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(approval)
                             .font(.caption)
@@ -63,7 +62,7 @@ struct GeneralSettings: View {
                             .controlSize(.small)
                     }
                 }
-                if let loginError = selection.loginError {
+                if let loginError = state.login.error {
                     Text(loginError).font(.caption).foregroundStyle(.secondary)
                 }
                 Toggle("Show the menu bar icon", isOn: $preferences.showMenuBarIcon)
@@ -94,17 +93,14 @@ struct GeneralSettings: View {
                 Text("A little motion. A lot of magic.").foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .onAppear { refreshLoginStatus() }
+        .onAppear { state.login.refresh(status: loginItems.status) }
     }
 
     /// Registers or unregisters for one user move of the switch, then stores the status read
     /// after that call.
     private func userSetLaunchAtLogin(_ wantsEnabled: Bool) {
-        var toggle = LaunchAtLogin(status: selection.loginStatus, error: selection.loginError)
-        toggle.userSet(wantsEnabled, register: loginItems.register, unregister: loginItems.unregister,
-                       status: loginItems.status)
-        selection.apply(toggle)
+        state.login.userSet(wantsEnabled, register: loginItems.register, unregister: loginItems.unregister,
+                            status: loginItems.status)
     }
 
     private static func info(_ key: String) -> String? {

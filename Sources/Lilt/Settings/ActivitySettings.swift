@@ -18,7 +18,6 @@ struct MediaSettings: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -61,7 +60,6 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
     }
 }
 

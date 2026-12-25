@@ -31,7 +31,6 @@ struct MotionSettings: View {
                 .padding(.vertical, 4)
             }
         }
-        .formStyle(.grouped)
     }
 }
 

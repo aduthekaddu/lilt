@@ -44,6 +44,5 @@ struct IslandSettings: View {
                     .disabled(!preferences.hideInFullscreen)
             }
         }
-        .formStyle(.grouped)
     }
 }
