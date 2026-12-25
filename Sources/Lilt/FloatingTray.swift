@@ -405,8 +405,13 @@ final class TrayHostView: NSView {
 enum FileCompressor {
     static let ditto = "/usr/bin/ditto"
 
+    /// Runs on a Dispatch queue rather than the Swift concurrency pool: copying and waiting for
+    /// `ditto` can take minutes, or never end on a dead network volume. There is no limit on how
+    /// many run, since each is a drop the user made and one stuck volume must not hold up the next.
     static func zip(_ urls: [URL]) async -> Bool {
-        await Task.detached(priority: .userInitiated) { run(urls) }.value
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(urls)) }
+        }
     }
 
     /// One file or folder becomes `Name.zip`. Several are cloned into an `Archive` folder first

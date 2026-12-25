@@ -563,24 +563,41 @@ struct ShelfExpanded: View {
     }
 }
 
-/// File icons for shelf tiles, loaded off the main thread and kept for reuse.
+/// File icons for shelf and tray tiles, kept for reuse. They are read on a Dispatch queue, through
+/// the icons' own gate, like the dates of `ShelfThumbnails`: tiles on a slow disk hold a handful of
+/// that queue's threads and none of the main thread or Swift's cooperative pool. AppKit's
+/// `icon(forFile:)` is not tied to the main thread.
 @MainActor
 final class FileIconCache {
     static let shared = FileIconCache()
     private let cache = NSCache<NSString, NSImage>()
+    private let gate = AdmissionGate(limit: ShelfLedger.maximumChecksInFlight)
+    private let read: @Sendable (String) -> (icon: NSImage, exists: Bool)
+
+    init(read: @escaping @Sendable (String) -> (icon: NSImage, exists: Bool) = {
+        (NSWorkspace.shared.icon(forFile: $0), FileManager.default.fileExists(atPath: $0))
+    }) {
+        self.read = read
+        // One full shelf. The files of tiles long gone would otherwise add up, at about 50 KB each.
+        cache.countLimit = ShelfContent.maximumItems
+    }
 
     func cached(_ path: String) -> NSImage? {
         cache.object(forKey: path as NSString)
     }
 
-    func icon(for path: String) async -> NSImage {
+    /// The file's icon, or nil when the tile that asked has gone away or now shows another file.
+    func icon(for path: String) async -> NSImage? {
         if let image = cached(path) { return image }
-        let (image, exists) = await Task.detached(priority: .utility) {
-            (NSWorkspace.shared.icon(forFile: path), FileManager.default.fileExists(atPath: path))
-        }.value
+        guard await gate.acquire() else { return nil }
+        defer { gate.release() }
+        guard !Task.isCancelled else { return nil }
+        let (image, exists) = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { [read] in continuation.resume(returning: read(path)) }
+        }
         // A missing file's icon is a blank page. It is not kept, so the file has its own once it is back.
         if exists { cache.setObject(image, forKey: path as NSString) }
-        return image
+        return Task.isCancelled ? nil : image
     }
 }
 
@@ -845,7 +862,7 @@ struct ShelfItemView: View {
         // Asked for again when the file comes back.
         .task(id: item) {
             guard item.isAvailable else { return }
-            icon = await FileIconCache.shared.icon(for: item.path)
+            if let read = await FileIconCache.shared.icon(for: item.path) { icon = read }
         }
         .task(id: wantsThumbnail ? thumbnailKey : nil) {
             guard wantsThumbnail else { return }
