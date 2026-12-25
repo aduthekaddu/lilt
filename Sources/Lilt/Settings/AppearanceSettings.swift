@@ -90,6 +90,7 @@ private struct AppearancePreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel(Text("Preview of the open island"))
+        .accessibilityAddTraits(.isImage)
     }
 
     private var wallpaper: some View {

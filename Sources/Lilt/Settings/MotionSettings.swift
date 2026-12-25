@@ -71,6 +71,7 @@ private struct MotionPreview: View {
         }
         .accessibilityElement()
         .accessibilityLabel(Text("Preview of the island opening and closing"))
+        .accessibilityAddTraits(.isImage)
     }
 }
 

@@ -46,6 +46,7 @@ private struct CommandRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(line.text))
+            .accessibilityAddTraits(.isStaticText)
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(line.text, forType: .string)
