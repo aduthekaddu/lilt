@@ -172,7 +172,7 @@ public struct ShelfLedger: Sendable {
             let pending = paths.filter { !onShelf.contains($0) }.compactMap { records[$0] }
             guard !pending.isEmpty else { return [] }
             for record in pending { bookmarks[record.path] = record.bookmark }
-            restore = Restore(order: Dictionary(paths.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a }),
+            restore = Restore(order: Dictionary(uniqueKeysWithValues: pending.enumerated().map { ($1.path, $0) }),
                               pending: pending.map {
                                   ShelfItem(path: $0.path, name: ($0.path as NSString).lastPathComponent,
                                             isDirectory: $0.isDirectory, isAvailable: false)

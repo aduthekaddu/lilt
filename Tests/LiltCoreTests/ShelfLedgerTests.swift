@@ -124,6 +124,18 @@ struct ShelfLedgerTests {
         #expect(!h.ledger.isRestoring)
     }
 
+    /// A file already dropped when the restore starts is a session drop, even if it was saved too.
+    @Test func aRestoreGoesUnderFilesDroppedBeforeIt() throws {
+        let h = Harness()
+        h.send(.drop([item("a"), item("new")]))
+        h.launch(["a", "b", "c"])
+        #expect(h.saved == ["b", "c", "a", "new"].map(path))
+        try h.answer("c", exists: true)
+        try h.answer("b", exists: true)
+        #expect(h.names == ["b", "c", "a", "new"])
+        #expect(h.saved == ["b", "c", "a", "new"].map(path))
+    }
+
     @Test func aRestoreKeepsSavedFilesThatAreGone() throws {
         let h = Harness()
         h.launch(["a", "b"])
