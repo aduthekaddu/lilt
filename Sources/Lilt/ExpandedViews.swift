@@ -710,14 +710,14 @@ struct ShelfExpanded: View {
 }
 
 /// File icons for shelf and tray tiles, kept for reuse. They are read on a Dispatch queue, through
-/// the icons' own gate, like the dates of `ShelfThumbnails`: tiles on a slow disk hold a handful of
-/// that queue's threads and none of the main thread or Swift's cooperative pool. AppKit's
-/// `icon(forFile:)` is not tied to the main thread.
+/// the icons' own gate for each disk, like the dates of `ShelfThumbnails`: tiles on a slow disk hold
+/// a handful of that queue's threads, and none of the main thread or Swift's cooperative pool, and
+/// they hold up no other disk. AppKit's `icon(forFile:)` is not tied to the main thread.
 @MainActor
 final class FileIconCache {
     static let shared = FileIconCache()
     private let cache = NSCache<NSString, NSImage>()
-    private let gate = AdmissionGate(limit: ShelfLedger.maximumChecksInFlight)
+    private var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
     private let read: @Sendable (String) -> (icon: NSImage, exists: Bool)
 
     init(read: @escaping @Sendable (String) -> (icon: NSImage, exists: Bool) = {
@@ -735,6 +735,7 @@ final class FileIconCache {
     /// The file's icon, or nil when the tile that asked has gone away or now shows another file.
     func icon(for path: String) async -> NSImage? {
         if let image = cached(path) { return image }
+        let gate = gates.gate(for: path)
         guard await gate.acquire() else { return nil }
         defer { gate.release() }
         guard !Task.isCancelled else { return nil }
@@ -751,15 +752,15 @@ final class FileIconCache {
 /// by QuickLook off the main thread at the tile's size in pixels, and kept in a small cache
 /// (`ThumbnailCache`). A tile that goes away cancels its request. The file's date is read on a
 /// Dispatch queue, through the thumbnails' own gate, at most `ShelfLedger.maximumChecksInFlight`
-/// at once, so a slow path cannot pile up on the cooperative pool or outlive the shelf as an
+/// at once on each disk, so a slow path cannot pile up on the cooperative pool or outlive the shelf as an
 /// unbounded queue. Nothing runs at rest.
 @MainActor
 final class ShelfThumbnails {
     static let shared = ShelfThumbnails()
     private var cache = ThumbnailCache<NSImage>()
-    /// The thumbnails' own gate. It allows 4 at once, the same limit as the shelf's file checks:
-    /// a handful of stuck reads, never one per tile.
-    private static let gate = AdmissionGate(limit: ShelfLedger.maximumChecksInFlight)
+    /// The thumbnails' own gate for each disk. It allows 4 at once, the same limit as the shelf's
+    /// file checks: a handful of stuck reads, never one per tile.
+    private static var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
 
     /// The last thumbnail made for this file at this size, whatever its date.
     func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }
@@ -767,10 +768,11 @@ final class ShelfThumbnails {
     /// A thumbnail of the file as it is now, or nil when it has none (the tile keeps its icon).
     func thumbnail(for key: ThumbnailKey, side: CGFloat, scale: CGFloat) async -> NSImage? {
         guard !Task.isCancelled else { return nil }
-        guard await Self.gate.acquire() else { return nil }
-        defer { Self.gate.release() }
-        guard !Task.isCancelled else { return nil }
         let path = key.path
+        let gate = Self.gates.gate(for: path)
+        guard await gate.acquire() else { return nil }
+        defer { gate.release() }
+        guard !Task.isCancelled else { return nil }
         let modified = await Self.modificationDate(of: path)
         guard !Task.isCancelled else { return nil }
         if let image = cache.image(for: key, modified: modified) { return image }

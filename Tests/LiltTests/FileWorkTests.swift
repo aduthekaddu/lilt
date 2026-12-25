@@ -58,6 +58,22 @@ struct FileWorkTests {
         for tile in tiles { #expect(await tile.value != nil) }
     }
 
+    @Test func iconsStuckOnOneDiskDoNotHoldUpAnother() async {
+        let disk = SlowDisk()
+        let slowRead = disk.read
+        let icons = await FileIconCache(read: { $0.hasPrefix("/Volumes/Slow/") ? slowRead($0) : (NSImage(size: NSSize(width: 1, height: 1)), true) })
+        let tiles = (0..<20).map { index in Task { await icons.icon(for: "/Volumes/Slow/\(index)") } }
+        #expect(await onAThread { wait(10) { disk.reading >= ShelfLedger.maximumChecksInFlight } })
+        for path in ["/Users/someone/a.txt", "/Volumes/Backup/a.txt"] {
+            let read = DispatchSemaphore(value: 0)
+            Task { if await icons.icon(for: path) != nil { read.signal() } }
+            #expect(await onAThread { read.wait(timeout: .now() + 2) == .success }, "\(path)")
+        }
+        #expect(disk.mostAtOnce == ShelfLedger.maximumChecksInFlight)
+        disk.recover()
+        for tile in tiles { #expect(await tile.value != nil) }
+    }
+
     /// Closing the shelf must not leave reads behind for tiles that are gone, nor hand a tile that
     /// now shows another file the old file's icon.
     @Test func aTileThatGoesAwayGetsNoIconAndStartsNoRead() async {
