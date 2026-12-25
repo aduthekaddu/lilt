@@ -157,6 +157,28 @@ struct NowPlayingPageTests {
         island.expectShowsLastReport(in: peeks ? .peek : .compact)
     }
 
+    /// The island was left on Home. A player that starts, or changes track, while it is closed is
+    /// what the next open shows, long after its peek has gone.
+    @Test func aTrackThatStartedSinceTheIslandClosedIsWhatOpens() {
+        let island = Island()
+        func openAndClose(on page: ExpandedPage) {
+            island.send(.command(.expand))
+            #expect(island.model.expansion.page == page)
+            island.send(.selectPage(.home))
+            island.send(.command(.collapse))
+        }
+        openAndClose(on: .home)
+        island.play(.springConstant, after: 1)
+        island.send(.swipe(.up))
+        openAndClose(on: .activity(NowPlayingSource.activityID))
+        island.play(.springConstant, playing: false, elapsed: 8, after: 8)
+        openAndClose(on: .home)
+        island.skip(to: .interruptible, after: 2)
+        island.send(.swipe(.up))
+        island.send(.command(.expand))
+        island.expectShowsLastReport(in: .expanded)
+    }
+
     /// Pausing, playing and seeking change the controls and the clock, not the track.
     @Test(arguments: everyMotion)
     func pausePlayAndSeek(motion: MotionSystem) {

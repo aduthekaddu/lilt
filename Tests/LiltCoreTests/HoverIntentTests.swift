@@ -4,8 +4,8 @@ import Testing
 
 private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-private func activity(_ id: String, startedAt: Date = t0) -> Activity {
-    Activity(id: ActivityID(id), source: "test", priority: .active,
+private func activity(_ id: String, _ priority: ActivityPriority = .active, startedAt: Date = t0) -> Activity {
+    Activity(id: ActivityID(id), source: "test", priority: priority,
              content: .generic(GenericContent(title: id, symbol: "star")), startedAt: startedAt)
 }
 
@@ -508,6 +508,198 @@ struct PageMemoryTests {
         p.send(.escape)
         p.send(.clicked)
         #expect(p.model.expansion.page == .activity("b"))
+    }
+}
+
+/// What is live beats page memory: an activity that started or alerted while the island was
+/// closed is what the next open shows.
+@Suite("Opening on what is new")
+struct OpeningPageTests {
+    /// "a" and "b" are live, "b" ranks first, and the user left the island on Home.
+    private func closedOnHome() -> HoverRig {
+        var p = HoverRig()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.upsert(activity("b", startedAt: t0.addingTimeInterval(1)), alert: false))
+        p.send(.clicked)
+        p.send(.selectPage(.home))
+        p.send(.clicked)
+        return p
+    }
+
+    private func shelf(_ names: [String]) -> Activity {
+        Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                 content: .shelf(ShelfContent(items: names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) })),
+                 startedAt: t0)
+    }
+
+    /// The report: hover with nothing playing, start a player, let the peek end, hover again.
+    @Test func musicThatStartedSinceBeatsTheRememberedHome() {
+        var p = HoverRig()
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        p.fire(.peek)
+        p.time += 10
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func anAlertFromALiveActivityIsNew() {
+        // A new track, or a timer that finished, updates an activity that was already there.
+        var p = closedOnHome()
+        p.send(.upsert(activity("a"), alert: true))
+        p.fire(.peek)
+        p.send(.command(.expand))
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func aStartWithoutAPeekIsNew() {
+        // Track peeks can be off, and a script can ask for none.
+        var p = closedOnHome()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func aQuietUpdateIsNotNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("a"), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func theUsualRankingPicksAmongSeveralNewOnes() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer", startedAt: t0.addingTimeInterval(2)), alert: true))
+        p.send(.upsert(activity("drive", startedAt: t0.addingTimeInterval(3)), alert: true))
+        p.send(.upsert(activity("battery", .ambient, startedAt: t0.addingTimeInterval(4)), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("drive"))
+    }
+
+    @Test func openingClearsWhatWasNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer"), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("timer"))
+        p.send(.selectPage(.activity("a")))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("a"))
+    }
+
+    @Test func aStartWhileTheIslandIsOpenIsNotNew() {
+        var p = closedOnHome()
+        p.send(.clicked)
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func somethingNewThatHasEndedLeavesPageMemoryInCharge() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("battery"), alert: true))
+        p.send(.end("battery"))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func whatHappenedInFullscreenIsNewAfterwards() {
+        var p = closedOnHome()
+        p.send(.suppress(.fullscreen, true))
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.suppress(.fullscreen, false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("timer"))
+    }
+
+    @Test func theShelfComingBackIsNotNew() {
+        // At launch, or when a file check finds the shelf's volume again, the shelf starts quietly.
+        var p = closedOnHome()
+        p.send(.upsert(shelf(["a.pdf"]), alert: false))
+        p.send(.upsert(shelf(["a.pdf", "b.pdf"]), alert: false))
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func aBackgroundScriptThatAsksForAPeekIsNew() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("backup", .background), alert: true))
+        p.fire(.peek)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("backup"))
+    }
+
+    /// Music stops while its page is open, so the island goes Home by itself. Music comes back
+    /// before the island closes. The next open is music, not the Home nobody chose.
+    @Test func aPageTheIslandFellBackToIsNotRemembered() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        p.send(.end("music"))
+        #expect(p.model.expansion.page == .home)
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func homeShownBecauseNothingWasLiveIsNotRemembered() {
+        var p = HoverRig()
+        p.send(.clicked)
+        p.send(.upsert(activity("music"), alert: true))
+        #expect(p.model.expansion.page == .home)
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity("music"))
+    }
+
+    @Test func aFallbackThatTheUserThenPicksIsRemembered() {
+        var p = HoverRig()
+        p.send(.upsert(activity("music"), alert: false))
+        p.send(.clicked)
+        p.send(.end("music"))
+        p.send(.selectPage(.home))
+        p.send(.upsert(activity("music"), alert: true))
+        p.send(.clicked)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .home)
+    }
+
+    @Test func aDragThatDropsNothingChangesNeitherMemoryNorWhatIsNew() {
+        // A drag near the notch opens the drop zone by itself and then shows the shelf as it closes.
+        func passingDrag(_ p: inout HoverRig) {
+            p.send(.dragEntered)
+            p.send(.dragExited)
+            p.fire(.collapse)
+        }
+        var remembered = closedOnHome()
+        remembered.send(.upsert(shelf(["a.pdf"]), alert: false))
+        passingDrag(&remembered)
+        remembered.send(.clicked)
+        #expect(remembered.model.expansion.page == .home)
+
+        var new = closedOnHome()
+        new.send(.upsert(shelf(["a.pdf"]), alert: false))
+        new.send(.upsert(activity("timer"), alert: true))
+        passingDrag(&new)
+        new.send(.clicked)
+        #expect(new.model.expansion.page == .activity("timer"))
+    }
+
+    @Test func theShelfIsRememberedAfterADrop() {
+        var p = closedOnHome()
+        p.send(.upsert(activity("timer"), alert: true))
+        p.send(.dragEntered)
+        p.send(.upsert(shelf(["a.pdf"]), alert: false))
+        p.send(.dropped)
+        p.fire(.collapse)
+        p.send(.clicked)
+        #expect(p.model.expansion.page == .activity(IslandModel.shelfID))
     }
 }
 

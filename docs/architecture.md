@@ -83,7 +83,8 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the active HUD;
 - the active peek;
 - the pointer (`outside` or `inside`; hover intent and clicks arrive as events, not pointer states);
-- the user's expansion (`collapsed` or `expanded(page:origin:)`) and the page last viewed;
+- the user's expansion (`collapsed` or `expanded(page:origin:)`), the page last viewed and when a hover opened it;
+- which activities are new since the island last closed;
 - whether a file drag is over the island and whether a page menu is open;
 - suppressions (fullscreen, user-hidden, no display);
 - the behaviour settings (hover delays, haptics and the like);
@@ -95,13 +96,30 @@ The presentation follows a fixed order. A suppressed island is hidden. Otherwise
 
 ### Opening the island
 
-The rules for what opens the island are stated here and applied in `IslandModel`.
+The rules for what opens the island, and on which page, are stated here and applied in `IslandModel`.
 
 - **A pointer that comes to rest on it opens it** (`HoverIntent` decides what a rest is, see [Windows and input](#windows-and-input)). Resting on a peek opens the page the peek came from. Resting on a peek's action button does not, since the button is about to be pressed. Resting on a HUD does not either.
 - **A pointer that only passes through opens nothing.** A peek or HUD under it is held, and its dismiss timer restarts when the pointer leaves.
 - **An island that closed under the pointer does not reopen by hover** until the pointer has left and come back.
 - **A click opens it at once**, whether or not the hover delay has passed. A hover delay that ends later changes nothing.
 - **A click within 0.7 s after a hover opened it confirms the open.** The click was aimed at the closed island. The island stays open and now counts as opened by a click, so it takes the keyboard and Escape closes it. Every click in that time does the same, so a double click also leaves it open. After that, or if the clock went backwards, a click on empty space closes it.
+
+However it is opened, except by a drag, it shows the first of these that exists:
+
+1. the activity peeking now;
+2. an activity that is new since the island last closed. New means it started or it alerted (a new track, a timer that started or finished, a drive that mounted, a script's activity). When several are new, the highest in the store's ranking wins;
+3. the page last viewed, if the island closed less than five minutes ago;
+4. the highest-ranked activity;
+5. Home.
+
+What counts as new:
+
+- Opening on a page, picking one or dropping files makes everything old. A drag that drops nothing does not.
+- An update without an alert is not new. With track peeks turned off, that includes a new track in a player already showing.
+- Nothing that happens while the island is open is new.
+- A `background` activity that starts without an alert is not new. That covers the shelf, which is published at launch and again when a file check finds its files.
+
+What counts as viewed is the page the island opened on, one the user picked, or the shelf after a drop. A page the island falls back to by itself is not remembered: the next page when an activity ends, Home when nothing is live, or the shelf after a drag that dropped nothing.
 
 ### Motion
 
@@ -124,7 +142,7 @@ Content morphs with the shape instead of cross-fading through it. Elements an ac
 - Hover uses an `NSTrackingArea` on the island's bounds, so Lilt hears about the pointer only while it is over the island. There are no global mouse monitors. An outside-click monitor exists only while expanded.
 - Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested` and applies the rules in [Opening the island](#opening-the-island). The open island stays open across brief exits (collapse delay).
 - The tracking area is replaced whenever the island's rectangle changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each area, ignores events from replaced ones, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A page menu opened from the island holds it open until the menu closes, then reconciles the same way.
-- Pages change with buttons in the header's right wing, not sideways swipes, which fired by accident. Two-finger swipes are vertical only (down opens, up dismisses) and can be turned off. Opening without a peek returns to the last viewed page if the island closed less than five minutes ago.
+- Pages change with buttons in the header's right wing, not sideways swipes, which fired by accident. Two-finger swipes are vertical only (down opens, up dismisses) and can be turned off. [Opening the island](#opening-the-island) says which page it opens on.
 
 ### Extensibility
 

@@ -200,8 +200,13 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var behavior: IslandBehavior
     public private(set) var timers: [TimerSlot: UInt64] = [:]
     public private(set) var isDragging = false
-    /// The page shown when the island last closed, reopened if the island opens again soon.
+    /// The page the user was last on when the island closed, reopened if the island opens again soon.
     public private(set) var lastPage: PageMemory?
+    /// The page the open island was opened on, or that the user chose or dropped files on since.
+    /// It becomes `lastPage`. A page the island falls back to by itself is not put here.
+    private var viewedPage: ExpandedPage?
+    /// Activities that started or alerted while the island was closed and have not been opened since.
+    private var newActivities: Set<ActivityID> = []
     /// False after the island closes under the pointer, so resting there cannot reopen it
     /// until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
@@ -299,11 +304,16 @@ public struct IslandModel: Equatable, Sendable {
         case .upsert(let activity, let alert):
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
-            let stored = activities.upsert(activity).stored
+            let (stored, previous) = activities.upsert(activity)
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
             } else if timers[.expiry(stored.id)] != nil {
                 cancel(.expiry(stored.id), &effects)
+            }
+            // A background activity that starts quietly is not news: the shelf does at launch, and
+            // when a file check finds its files again.
+            if !isExpanded, alert || (previous == nil && stored.priority > .background) {
+                newActivities.insert(stored.id)
             }
             if alert, !isExpanded, !isSuppressed {
                 peek = stored.id
@@ -368,7 +378,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .selectPage(let page):
             if !isDragging, case .expanded(_, let origin) = expansion, pages.contains(page) {
-                expansion = .expanded(page: page, origin: origin)
+                view(page, origin: origin)
             }
 
         case .dragEntered:
@@ -394,7 +404,7 @@ public struct IslandModel: Equatable, Sendable {
             isDragging = false
             isHeldAfterMenu = false
             if case .expanded(_, let origin) = expansion {
-                expansion = .expanded(page: shelfPage, origin: origin)
+                view(shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
                 if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
@@ -418,7 +428,11 @@ public struct IslandModel: Equatable, Sendable {
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {
         if activities[Self.shelfID] != nil { return .activity(Self.shelfID) }
-        return activities.primary.map { .activity($0.id) } ?? .home
+        return topActivityPage ?? .home
+    }
+
+    private var topActivityPage: ExpandedPage? {
+        activities.primary.map { .activity($0.id) }
     }
 
     // MARK: - Transitions
@@ -439,6 +453,14 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
+    /// What the closed island opens on (docs/architecture.md, "Opening the island"), or nil for
+    /// Home when nothing is live.
+    private func openingPage(now: Date) -> ExpandedPage? {
+        if let peek, activities[peek] != nil { return .activity(peek) }
+        if let new = activities.ranked.first(where: { newActivities.contains($0.id) }) { return .activity(new.id) }
+        return rememberedPage(now: now) ?? topActivityPage
+    }
+
     private func rememberedPage(now: Date) -> ExpandedPage? {
         guard let lastPage else { return nil }
         // A negative interval means the clock went backwards; the memory can't be trusted.
@@ -455,27 +477,27 @@ public struct IslandModel: Equatable, Sendable {
 
     private mutating func expand(origin: ExpansionOrigin, now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
-        let page: ExpandedPage
-        if let peek, activities[peek] != nil {
-            page = .activity(peek)
-        } else if let remembered = rememberedPage(now: now) {
-            page = remembered
-        } else if let primary = activities.primary {
-            page = .activity(primary.id)
+        if let page = openingPage(now: now) {
+            view(page, origin: origin)
         } else {
-            page = .home
+            expansion = .expanded(page: .home, origin: origin)
         }
         clearPeek(&effects)
         isHeldAfterMenu = false
         if origin == .hover { hoverOpenedAt = now }
+    }
+
+    /// Shows a page in answer to the user, so it is the one to come back to and nothing is new any more.
+    private mutating func view(_ page: ExpandedPage, origin: ExpansionOrigin) {
         expansion = .expanded(page: page, origin: origin)
+        viewedPage = page
+        newActivities = []
     }
 
     private mutating func collapse(now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
-        if let page = expansion.page, pages.contains(page) {
-            lastPage = PageMemory(page: page, closedAt: now)
-        }
+        if let viewedPage { lastPage = PageMemory(page: viewedPage, closedAt: now) }
+        viewedPage = nil
         if pointer == .inside { restCanOpen = false }
         isDragging = false
         isHeldAfterMenu = false
@@ -505,11 +527,11 @@ public struct IslandModel: Equatable, Sendable {
 
     private mutating func removeActivity(_ id: ActivityID, _ effects: inout [IslandEffect]) {
         guard activities.remove(id) != nil else { return }
+        newActivities.remove(id)
         if timers[.expiry(id)] != nil { cancel(.expiry(id), &effects) }
         if peek == id { clearPeek(&effects) }
         if case .expanded(.activity(id), let origin) = expansion {
-            let fallback = activities.primary.map { ExpandedPage.activity($0.id) } ?? .home
-            expansion = .expanded(page: fallback, origin: origin)
+            expansion = .expanded(page: topActivityPage ?? .home, origin: origin)
         }
     }
 

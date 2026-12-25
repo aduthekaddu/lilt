@@ -495,6 +495,13 @@ struct EventStormTests {
             if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
+            // However it got here, opening shows a page that exists, and a peek opens on its own page.
+            if !model.isExpanded, !model.isSuppressed {
+                var opened = model
+                _ = opened.reduce(.command(.expand), now: now)
+                #expect(opened.expansion.page.map(opened.pages.contains) == true)
+                if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
+            }
             if model.isMenuOpen { #expect(model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
