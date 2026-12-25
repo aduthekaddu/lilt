@@ -32,7 +32,7 @@ final class GlobalHotKey {
         self.register = register
     }
 
-    var isRecording: Bool { recording != nil }
+    var isRecording: Bool { if case .recording = status { true } else { false } }
 
     /// Replaces the shortcut; nil turns it off.
     func set(_ shortcut: IslandShortcut?) {

@@ -75,6 +75,12 @@ struct GlobalHotKeyTests {
         hotKey.record { recorded.append($0) }
         #expect(hotKey.pressed(try key(37, "l", [.control, .option])))
         #expect(recorded == [controlOptionL])
+        // The recorder's button is drawn from this, so the end of a recording has to be announced.
+        hotKey.record { recorded.append($0) }
+        var announced = false
+        withObservationTracking { #expect(hotKey.isRecording) } onChange: { announced = true }
+        hotKey.stopRecording()
+        #expect(announced && !hotKey.isRecording)
         // Not recording: keys go where they were going.
         #expect(!hotKey.pressed(try key(37, "l", [.control, .option])))
     }
