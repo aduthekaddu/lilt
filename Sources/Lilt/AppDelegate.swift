@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
+        actions.undoTimer = { [weak self] in self?.timers.undo() }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
         actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }

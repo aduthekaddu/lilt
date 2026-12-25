@@ -103,7 +103,12 @@ final class TimerSource: ActivitySource {
         send(.cancel(id))
     }
 
-    /// Whether `id` is a timer, running, paused or finished a moment ago.
+    /// Brings back the timer cancelled a moment ago.
+    func undo() {
+        send(.undo)
+    }
+
+    /// Whether `id` is a timer, also one that finished or was stopped a moment ago.
     func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
     private func send(_ event: TimerEvent) {
@@ -118,6 +123,11 @@ final class TimerSource: ActivitySource {
             host?.end(id)
         case .chime:
             if playsSound { NSSound(named: "Glass")?.play() }
+        case .expireUndo(let number, let delay):
+            // A length of time on screen, so it pauses while the Mac sleeps.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            }
         case .wake(let date):
             wake(at: date)
         case .save(let timers):

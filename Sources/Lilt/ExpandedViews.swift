@@ -410,37 +410,70 @@ struct TimerExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
+        let name = PageLabel(page: .activity(activity.id), activity: activity).title
         HStack(spacing: OpenSpacing(openSize).gap(16)) {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
             VStack(alignment: .leading, spacing: 2) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
-                InPlaceSwap(key: status) {
-                    Text(status)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
+                InPlaceSwap(key: name + (state ?? "")) {
+                    HStack(spacing: 0) {
+                        Text(name).truncationMode(.tail)
+                        if let state { Text(" · \(state)").fixedSize() }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
                 }
             }
-            Spacer(minLength: 8)
-            if !timer.isFinished {
-                Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
-                    .buttonStyle(IslandButtonStyle(size: 32))
-                    .help("Add a minute")
-                Button { actions?.toggleTimer(activity.id) } label: {
-                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                }
-                .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
+            Spacer(minLength: 0)
+            switch timer.phase {
+            case .running:
+                adjusting(name, isRunning: true)
+            case .paused:
+                adjusting(name, isRunning: false)
+            case .finished:
+                EmptyView()
+            case .stopped:
+                Button("Undo") { actions?.undoTimer() }
+                    .buttonStyle(PillButtonStyle())
+                    .fixedSize()
+                    .accessibilityLabel("Undo stopping \(name)")
             }
+            // It keeps its place on a stopped timer, dimmed, and takes a second press, which
+            // changes nothing: without it that press would reach the island and close it.
             Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
                 .buttonStyle(IslandButtonStyle(size: 32))
-                .help("Stop")
+                .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                .opacity(isStopped ? 0.4 : 1)
+                .accessibilityHidden(isStopped)
         }
     }
 
-    private var isPaused: Bool { if case .paused = timer.phase { true } else { false } }
-
-    private var status: String {
-        timer.isFinished ? "Finished" : (isPaused ? "Paused" : timer.label)
+    @ViewBuilder private func adjusting(_ name: String, isRunning: Bool) -> some View {
+        Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
+            .buttonStyle(IslandButtonStyle(size: 32))
+            .help("Add a minute to \(name)")
+            .accessibilityLabel("Add a minute to \(name)")
+        let toggle = isRunning ? "Pause \(name)" : "Resume \(name)"
+        Button { actions?.toggleTimer(activity.id) } label: { Image(systemName: isRunning ? "pause.fill" : "play.fill") }
+            .buttonStyle(IslandButtonStyle(size: 32, prominent: true))
+            .help(toggle)
+            .accessibilityLabel(toggle)
     }
+
+    /// What the timer does, unless it simply runs.
+    private var state: String? {
+        switch timer.phase {
+        case .running: nil
+        case .paused: "Paused"
+        case .finished: "Finished"
+        case .stopped: "Stopped"
+        }
+    }
+
+    private var isStopped: Bool { if case .stopped = timer.phase { true } else { false } }
 }
 
 struct BatteryExpanded: View {

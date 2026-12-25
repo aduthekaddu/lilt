@@ -110,6 +110,9 @@ final class PointedIsland {
         actions.clearShelf = { shelf.clear() }
         actions.removeShelfItem = { shelf.remove($0) }
         actions.undoShelf = { shelf.undo() }
+        actions.toggleTimer = { timers.toggle($0) }
+        actions.endActivity = { timers.cancel($0) }
+        actions.undoTimer = { timers.undo() }
         timers.playsSound = false
         self.shelf = shelf
         self.timers = timers

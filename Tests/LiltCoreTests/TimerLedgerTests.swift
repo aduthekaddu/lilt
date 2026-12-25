@@ -13,6 +13,8 @@ private final class Harness {
     private(set) var island: [ActivityID: Activity] = [:]
     private(set) var wakeUp: Date?
     private(set) var saved: [SavedTimer]
+    /// The latest offer to undo, and when its time is up.
+    private(set) var offer: (number: Int, until: Date)?
 
     init(saved: [SavedTimer] = [], at now: Date = t0) {
         self.saved = saved
@@ -29,6 +31,7 @@ private final class Harness {
             case .end(let id): island[id] = nil
             case .wake(let date): wakeUp = date
             case .save(let timers): saved = timers
+            case .expireUndo(let number, let delay): offer = (number, now.addingTimeInterval(delay))
             case .chime: break
             }
         }
@@ -41,13 +44,18 @@ private final class Harness {
         return id
     }
 
-    /// Lets time pass, running each wake-up at its moment.
+    /// Lets time pass, running each wake-up and the end of an offer at its moment.
     func wait(_ seconds: TimeInterval) {
         let end = now.addingTimeInterval(seconds)
-        while let due = wakeUp, due <= end {
+        while let due = [wakeUp, offer?.until].compactMap({ $0 }).min(), due <= end {
             now = max(now, due)
-            wakeUp = nil
-            send(.checkClock)
+            if let number = offer?.number, offer?.until == due {
+                offer = nil
+                send(.undoExpired(number: number))
+            } else {
+                wakeUp = nil
+                send(.checkClock)
+            }
         }
         now = end
     }
@@ -176,13 +184,114 @@ struct TimerLedgerTests {
         #expect(lilt.chimes == 0)
     }
 
-    @Test func aStoppedTimerLeavesTheIslandAndIsNotSaved() {
+    // MARK: - Stopping and undo
+
+    @Test func aStoppedTimerIsNotSavedAndLeavesWhenItCanNoLongerBeUndone() {
+        let lilt = Harness()
+        let tea = lilt.start(300)
+        lilt.wait(100)
+        lilt.send(.cancel(tea))
+        #expect(lilt.timer(tea)?.phase == .stopped(remaining: 200))
+        #expect(lilt.island[tea]?.showsWhenClosed == false)
+        #expect(lilt.wakeUp == nil)
+        #expect(lilt.relaunched().island.isEmpty)
+        lilt.wait(5.9)
+        #expect(lilt.island[tea] != nil)
+        lilt.wait(0.2)
+        #expect(lilt.island.isEmpty)
+        #expect(lilt.send(.undo).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func undoPutsATimerBackAsItWas(paused: Bool) {
+        let lilt = Harness()
+        _ = lilt.start(600, "Roast")
+        let tea = lilt.start(300, "Tea")
+        _ = lilt.start(900, "Bread")
+        lilt.wait(100)
+        if paused { lilt.send(.toggle(tea)) }
+        let before = (island: lilt.island, saved: lilt.saved, wakeUp: lilt.wakeUp)
+        lilt.send(.cancel(tea))
+        lilt.wait(4)
+        lilt.send(.undo)
+        #expect(lilt.island == before.island)
+        #expect(lilt.saved == before.saved)
+        #expect(lilt.wakeUp == before.wakeUp)
+        #expect(lilt.peeked.isEmpty)
+        // The offer is spent: its time running out ends nothing.
+        lilt.wait(10)
+        #expect(lilt.island == before.island)
+    }
+
+    /// It would have rung by now, so it does, a few seconds late.
+    @Test func aTimerThatWouldHaveEndedFinishesOnUndo() {
+        let lilt = Harness()
+        let tea = lilt.start(300)
+        lilt.wait(298)
+        lilt.send(.cancel(tea))
+        lilt.wait(4)
+        #expect(lilt.chimes == 0)
+        lilt.send(.undo)
+        #expect(lilt.timer(tea)?.isFinished == true)
+        #expect(lilt.peeked == ["Tea"])
+        #expect(lilt.chimes == 1)
+        #expect(lilt.island[tea]?.expiresAt == lilt.now.addingTimeInterval(TimerLedger.finishedLinger))
+        #expect(lilt.saved.isEmpty)
+    }
+
+    /// The second half of a double-click on Stop.
+    @Test func stoppingAStoppedTimerAgainChangesNothing() {
         let lilt = Harness()
         let tea = lilt.start(300)
         lilt.send(.cancel(tea))
-        #expect(lilt.island.isEmpty)
-        #expect(lilt.wakeUp == nil)
-        #expect(lilt.relaunched().island.isEmpty)
+        #expect(lilt.send(.cancel(tea)).isEmpty)
+        #expect(lilt.send(.toggle(tea)).isEmpty)
+        #expect(lilt.send(.extend(tea, by: 60)).isEmpty)
+        lilt.send(.undo)
+        #expect(lilt.timer(tea)?.phase == .running(endsAt: t0.addingTimeInterval(300)))
+    }
+
+    @Test func onlyTheTimerStoppedLastCanBeBroughtBack() {
+        let lilt = Harness()
+        let tea = lilt.start(300, "Tea")
+        let eggs = lilt.start(300, "Eggs")
+        lilt.send(.cancel(tea))
+        lilt.wait(3)
+        lilt.send(.cancel(eggs))
+        #expect(lilt.names == ["Eggs"])
+        // The first offer's time is up; the second has its own.
+        lilt.send(.undoExpired(number: 1))
+        lilt.send(.undo)
+        #expect(lilt.names == ["Eggs"])
+        #expect(lilt.saved.map(\.label) == ["Eggs"])
+    }
+
+    @Test func aDismissedFinishedTimerIsNotOfferedBack() {
+        let lilt = Harness()
+        let tea = lilt.start(300)
+        lilt.wait(300)
+        #expect(lilt.send(.cancel(tea)) == [.end(tea)])
+        #expect(lilt.send(.undo).isEmpty)
+    }
+
+    /// Undo never makes a ninth: the new timer takes the place.
+    @Test func aNewTimerInTheLastPlaceEndsTheOffer() {
+        let lilt = Harness()
+        let all = (1...TimerLedger.maximumTimers).map { _ in lilt.start(300) }
+        lilt.send(.cancel(all[0]))
+        _ = lilt.start(600, "New")
+        #expect(lilt.island[all[0]] == nil)
+        #expect(lilt.send(.undo).isEmpty)
+        #expect(lilt.saved.count == TimerLedger.maximumTimers)
+    }
+
+    @Test func aStoppedTimerKeepsItsNameWhileItCanBeBroughtBack() {
+        let lilt = Harness()
+        lilt.send(.cancel(lilt.start(300, "5 min")))
+        _ = lilt.start(300, "5 min")
+        lilt.send(.undo)
+        #expect(lilt.names == ["5 min", "5 min 2"])
+        #expect(lilt.saved.map(\.label) == ["5 min", "5 min 2"])
     }
 
     @Test func aWakeUpThatComesEarlyIsSetAgain() {
@@ -326,16 +435,17 @@ struct TimerLedgerTests {
         let lilt = Harness()
         var started: [ActivityID] = []
         for _ in 0..<200 {
-            lilt.wait(TimeInterval(Int.random(in: 0...90, using: &random)))
+            lilt.wait(TimeInterval(Int.random(in: Bool.random(using: &random) ? 0...5 : 0...90, using: &random)))
             let id = started.randomElement(using: &random) ?? "timer.none"
-            switch Int.random(in: 0..<6, using: &random) {
+            switch Int.random(in: 0..<8, using: &random) {
             case 0, 1: if lilt.ledger.nextID != nil { started.append(lilt.start(TimeInterval(Int.random(in: 1...600, using: &random)))) }
             case 2: lilt.send(.toggle(id))
             case 3: lilt.send(.extend(id, by: 60))
-            case 4: lilt.send(.cancel(id))
+            case 4, 5: lilt.send(.cancel(id))
+            case 6: lilt.send(.undo)
             default: lilt.send(.checkClock)
             }
-            let unfinished = lilt.timers.filter { !$0.isFinished }
+            let unfinished = lilt.timers.filter { if case .stopped = $0.phase { false } else { !$0.isFinished } }
             let next = lilt.relaunched()
             #expect(Self.shown(next.timers, at: lilt.now) == Self.shown(unfinished, at: lilt.now))
             #expect(next.wakeUp == lilt.wakeUp)

@@ -62,6 +62,10 @@ public enum TimerEvent: Equatable, Sendable {
     case toggle(ActivityID)
     case extend(ActivityID, by: TimeInterval)
     case cancel(ActivityID)
+    /// Brings back the timer cancelled last, while it is offered.
+    case undo
+    /// The time to take back offer `number` is up (`TimerEffect.expireUndo`).
+    case undoExpired(number: Int)
     /// The wake-up went off (it may be early; the ledger decides), or the system clock was set.
     case checkClock
 }
@@ -70,8 +74,10 @@ public enum TimerEvent: Equatable, Sendable {
 public enum TimerEffect: Equatable, Sendable {
     /// Show this timer. `alert` makes it peek.
     case publish(Activity, alert: Bool)
-    /// End this timer's activity: the user stopped it.
+    /// End this timer's activity: the user dismissed it, or can no longer bring it back.
     case end(ActivityID)
+    /// Send `undoExpired` with this number after so many seconds.
+    case expireUndo(number: Int, after: TimeInterval)
     /// Play the finished sound, once however many timers finished together.
     case chime
     /// Send `checkClock` at this wall-clock time, replacing any earlier wake-up. Nil: nothing to wait for.
@@ -94,6 +100,11 @@ public enum TimerEffect: Equatable, Sendable {
 ///   past the timer's duration, so it is cut to the duration.
 /// - Identity: every timer gets its ID here, restored ones included, from one count. IDs are not
 ///   saved, so a restored timer cannot take the ID of a new one.
+/// - Undo: the timer cancelled last is offered back for a few seconds (`UndoOffer`). It stays on
+///   the island as stopped, and is neither saved nor counted. Undo puts it back at its place, with
+///   the end it had or the time it had left. If that end has passed meanwhile it finishes there
+///   and then, since it would have rung by now. A new timer that takes the last free place ends
+///   the offer.
 /// - Names: no two timers on the island have the same name. A new one whose name is taken gets the
 ///   first free number after it ("5 min 2"), which stays with it until it leaves the island.
 public struct TimerLedger: Sendable {
@@ -102,19 +113,25 @@ public struct TimerLedger: Sendable {
     public static let missedLimit: TimeInterval = 86_400
 
     private struct Entry: Equatable, Sendable {
-        let id: ActivityID
+        /// Its place among all timers of this launch.
+        let number: Int
         var timer: SavedTimer
 
-        /// What the island shows; `finishedAt` is nil until the timer has finished.
-        func activity(finishedAt: Date? = nil) -> Activity {
-            let phase: TimerContent.Phase = switch timer.clock {
-            case _ where finishedAt != nil: .finished
+        var id: ActivityID { TimerLedger.id(number) }
+
+        /// The phase of a timer that is neither finished nor stopped.
+        var phase: TimerContent.Phase {
+            switch timer.clock {
             case .running(let endsAt): .running(endsAt: endsAt)
             case .paused(let remaining): .paused(remaining: remaining)
             }
-            return Activity(id: id, source: "timer", priority: finishedAt == nil ? .active : .urgent,
-                            content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase)),
-                            startedAt: timer.startedAt, expiresAt: finishedAt?.addingTimeInterval(finishedLinger))
+        }
+
+        /// What the island shows.
+        func activity(_ phase: TimerContent.Phase, until: Date? = nil) -> Activity {
+            Activity(id: id, source: "timer", priority: phase == .finished ? .urgent : .active,
+                     content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase)),
+                     startedAt: timer.startedAt, expiresAt: until)
         }
     }
 
@@ -128,6 +145,7 @@ public struct TimerLedger: Sendable {
     /// Unfinished timers, oldest first.
     private var entries: [Entry] = []
     private var finished: [Finished] = []
+    private var undo = UndoOffer<Entry>()
     private var count = 0
     /// The list last saved, or read at launch.
     private var persisted: [SavedTimer] = []
@@ -137,11 +155,16 @@ public struct TimerLedger: Sendable {
     public init() {}
 
     /// The timers on the island.
-    public var ids: [ActivityID] { entries.map(\.id) + finished.map(\.id) }
+    public var ids: [ActivityID] { (entries + offered).map(\.id) + finished.map(\.id) }
+
+    /// The timer Undo would bring back.
+    private var offered: [Entry] { undo.removed.map { [$0] } ?? [] }
+
+    private static func id(_ number: Int) -> ActivityID { ActivityID("timer.\(number)") }
 
     /// The ID the next timer gets, or nil when there are already `maximumTimers`.
     public var nextID: ActivityID? {
-        entries.count < Self.maximumTimers ? ActivityID("timer.\(count + 1)") : nil
+        entries.count < Self.maximumTimers ? Self.id(count + 1) : nil
     }
 
     public mutating func reduce(_ event: TimerEvent, now: Date) -> [TimerEffect] {
@@ -156,10 +179,11 @@ public struct TimerLedger: Sendable {
         entries.removeAll { ended.contains($0) }
         for entry in entries where !before.contains(entry) {
             let isNew = !before.contains { $0.id == entry.id }
-            effects.append(.publish(entry.activity(), alert: isNew && event.isStart))
+            effects.append(.publish(entry.activity(entry.phase), alert: isNew && event.isStart))
         }
-        finished += ended.map { Finished(id: $0.id, label: $0.timer.label, until: now.addingTimeInterval(Self.finishedLinger)) }
-        for entry in ended { effects.append(.publish(entry.activity(finishedAt: now), alert: true)) }
+        let until = now.addingTimeInterval(Self.finishedLinger)
+        finished += ended.map { Finished(id: $0.id, label: $0.timer.label, until: until) }
+        for entry in ended { effects.append(.publish(entry.activity(.finished, until: until), alert: true)) }
         if !ended.isEmpty { effects.append(.chime) }
 
         let nextEnd = entries.compactMap { if case .running(let endsAt) = $0.timer.clock { endsAt } else { nil } }.min()
@@ -184,6 +208,7 @@ public struct TimerLedger: Sendable {
 
         case .start(let duration, let label):
             add(SavedTimer(label: label, duration: duration, startedAt: now, clock: .running(endsAt: now.addingTimeInterval(duration))))
+            if entries.count == Self.maximumTimers { return endOffer() }
 
         case .toggle(let id):
             guard let index = entries.firstIndex(where: { $0.id == id }) else { break }
@@ -206,9 +231,25 @@ public struct TimerLedger: Sendable {
             }
 
         case .cancel(let id):
-            entries.removeAll { $0.id == id }
-            finished.removeAll { $0.id == id }
-            return [.end(id)]
+            if let index = entries.firstIndex(where: { $0.id == id }) {
+                let entry = entries.remove(at: index)
+                let replaced = endOffer()
+                undo.offer(entry)
+                return replaced + [.publish(entry.activity(.stopped(remaining: entry.timer.remaining(at: now))), alert: false),
+                                   .expireUndo(number: undo.number, after: undo.duration)]
+            }
+            // A finished one is dismissed. One already stopped stays on offer.
+            if let index = finished.firstIndex(where: { $0.id == id }) {
+                finished.remove(at: index)
+                return [.end(id)]
+            }
+
+        case .undo:
+            guard let entry = undo.take() else { break }
+            entries.insert(entry, at: entries.firstIndex { $0.number > entry.number } ?? entries.endIndex)
+
+        case .undoExpired(let number):
+            return undo.expire(number).map { [.end($0.id)] } ?? []
 
         case .checkClock:
             // The wake-up is spent, or was set by a clock that has since changed: ask again.
@@ -218,16 +259,20 @@ public struct TimerLedger: Sendable {
     }
 
     private mutating func add(_ timer: SavedTimer) {
-        guard let id = nextID else { return }
+        guard entries.count < Self.maximumTimers else { return }
         count += 1
         var timer = timer
         timer.label = freeName(timer.label)
-        entries.append(Entry(id: id, timer: timer))
+        entries.append(Entry(number: count, timer: timer))
+    }
+
+    private mutating func endOffer() -> [TimerEffect] {
+        undo.take().map { [.end($0.id)] } ?? []
     }
 
     /// `name`, with the first free number after it if a timer on the island has it.
     private func freeName(_ name: String) -> String {
-        let taken = Set(entries.map(\.timer.label) + finished.map(\.label))
+        let taken = Set((entries + offered).map(\.timer.label) + finished.map(\.label))
         guard taken.contains(name) else { return name }
         var number = 2
         while taken.contains("\(name) \(number)") { number += 1 }
@@ -242,6 +287,13 @@ extension TimerEvent {
 extension SavedTimer {
     fileprivate func hasEnded(at now: Date) -> Bool {
         if case .running(let endsAt) = clock { endsAt <= now } else { false }
+    }
+
+    fileprivate func remaining(at now: Date) -> TimeInterval {
+        switch clock {
+        case .running(let endsAt): max(0, endsAt.timeIntervalSince(now))
+        case .paused(let remaining): remaining
+        }
     }
 
     fileprivate func wasMissed(at now: Date) -> Bool {

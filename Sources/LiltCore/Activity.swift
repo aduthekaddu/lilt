@@ -44,7 +44,8 @@ public struct Activity: Equatable, Sendable, Identifiable {
     public var showsWhenClosed: Bool {
         switch content {
         case .shelf(let shelf): !shelf.items.isEmpty
-        case .nowPlaying, .timer, .battery, .generic: true
+        case .timer(let timer): if case .stopped = timer.phase { false } else { true }
+        case .nowPlaying, .battery, .generic: true
         }
     }
 }
@@ -183,6 +184,8 @@ public struct TimerContent: Equatable, Sendable {
         case running(endsAt: Date)
         case paused(remaining: TimeInterval)
         case finished
+        /// Cancelled with this much left, and offered back for a moment.
+        case stopped(remaining: TimeInterval)
     }
 
     public var label: String
@@ -205,7 +208,7 @@ public struct TimerContent: Equatable, Sendable {
     public func remaining(at date: Date) -> TimeInterval {
         switch phase {
         case .running(let endsAt): max(0, endsAt.timeIntervalSince(date))
-        case .paused(let remaining): remaining
+        case .paused(let remaining), .stopped(let remaining): remaining
         case .finished: 0
         }
     }
