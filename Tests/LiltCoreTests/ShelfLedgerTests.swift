@@ -716,9 +716,19 @@ struct ShelfLedgerTests {
         let names = (0..<(ShelfContent.maximumItems + 5)).map { "f\($0)" }
         h.send(.drop(names.map(item)))
         h.send(.drop([item("f10")]))
-        #expect(h.ledger.shelf.items.count == ShelfContent.maximumItems)
-        #expect(h.names.first == "f5")
-        #expect(h.names.last == names.last)
+        #expect(h.names == names.dropFirst(5).filter { $0 != "f10" } + ["f10"])
+    }
+
+    /// The shelf opens on its newest files, so a file dropped again is not left where nobody looks.
+    @Test func aFileDroppedAgainMovesToTheNewestPlace() throws {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c", "d"].map(item)))
+        _ = h.revalidate()
+        try h.answer("b", nowCalled: "b")
+        h.send(.drop([item("b"), item("x"), item("a")]))
+        #expect(h.names == ["c", "d", "b", "x", "a"])
+        // What was known about it goes with it.
+        #expect(h.savedRecords == [record("c"), record("d"), record("b", bookmark: bookmark("b")), record("x"), record("a")])
     }
 
     @Test func anEmptyShelfEndsTheActivity() {

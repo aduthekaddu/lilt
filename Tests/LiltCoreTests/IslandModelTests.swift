@@ -661,9 +661,9 @@ struct ShelfContentTests {
         names.map { ShelfItem(path: "/tmp/\($0)", name: $0, isDirectory: false) }
     }
 
-    @Test func addingSkipsFilesAlreadyThere() {
-        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["b", "c", "c"]))
-        #expect(shelf.items.map(\.name) == ["a", "b", "c"])
+    @Test func addingAFileAlreadyThereMovesItToTheNewestEnd() {
+        let shelf = ShelfContent(items: items(["a", "b"])).adding(items(["a", "c", "c"]))
+        #expect(shelf.items.map(\.name) == ["b", "a", "c"])
     }
 
     @Test func addingKeepsTheNewest() {
