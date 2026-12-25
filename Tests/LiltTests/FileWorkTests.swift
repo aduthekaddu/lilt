@@ -71,12 +71,12 @@ struct FileWorkTests {
         #expect(disk.started == ShelfLedger.maximumChecksInFlight)
     }
 
-    @Test @MainActor func aReadIconIsKeptButAMissingFilesIsNot() async {
-        let icons = FileIconCache { path in (NSImage(size: NSSize(width: 1, height: 1)), path == "/there") }
-        let there = await icons.icon(for: "/there")
-        #expect(there != nil && icons.cached("/there") === there)
-        #expect(await icons.icon(for: "/gone") != nil)
-        #expect(icons.cached("/gone") == nil)
+    @Test @MainActor func aFilesIconIsKeptButAMissingFilesIsNot() async {
+        let icons = FileIconCache()
+        let there = await icons.icon(for: "/bin/ls")
+        #expect(there != nil && icons.cached("/bin/ls") === there)
+        #expect(await icons.icon(for: "/bin/not-there") != nil)
+        #expect(icons.cached("/bin/not-there") == nil)
     }
 
     /// Files come and go for as long as Lilt runs. Their icons do not all stay.
