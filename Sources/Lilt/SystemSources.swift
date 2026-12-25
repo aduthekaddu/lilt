@@ -551,7 +551,7 @@ final class BrightnessSource: ActivitySource {
 /// plans its writes (`KeyPlan`), checks the default output is still the snapshot's device, and
 /// submits the writes in order; there is no undo (`WriteOutcome`). The output's name
 /// and capabilities come from the snapshot.
-final class LevelKeys {
+final class LevelKeys: MediaKeyApplying {
     private var output = LevelKeyPlanner()
     private var brightness = LevelKeyPlanner()
     private var stretches = 0
@@ -559,7 +559,6 @@ final class LevelKeys {
     /// The tap's clock (system uptime), the one observations are stamped with.
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// A value a listener observed, drained from the inbox before the next key.
     func observe(_ observation: LevelObservation) {
         switch observation.control {
         case .output: output.observe(observation)
