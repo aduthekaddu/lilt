@@ -35,6 +35,24 @@ struct ShakeTests {
         #expect(shakes(samples) == 1)
     }
 
+    /// The drag starts in the middle of the shake: no leg goes far from where the button went down,
+    /// but every leg is long enough.
+    @Test(arguments: ShakeSensitivity.allCases)
+    func aShakeAroundTheStartIsDetected(_ sensitivity: ShakeSensitivity) {
+        let reach = sensitivity.legLength * 0.8
+        let samples = drag(for: 0.8) { t in (500 - reach + zigzag(t + 0.04, amplitude: 2 * reach, leg: 0.08), 400) }
+        #expect(abs(samples[0].x - 500) < 1)
+        #expect(shakes(samples, sensitivity) == 1)
+    }
+
+    /// A shake whose legs are all too short stays one, wherever it starts.
+    @Test(arguments: ShakeSensitivity.allCases)
+    func shortLegsAroundTheStartAreNotAShake(_ sensitivity: ShakeSensitivity) {
+        let reach = sensitivity.legLength * 0.45
+        let samples = drag(for: 0.8) { t in (500 - reach + zigzag(t + 0.04, amplitude: 2 * reach, leg: 0.08), 400) }
+        #expect(shakes(samples, sensitivity) == 0)
+    }
+
     @Test func straightDragIsNotAShake() {
         let samples = drag(for: 1.2) { t in (100 + 600 * t, 200 + 250 * t) }
         #expect(shakes(samples, .high) == 0)
@@ -183,5 +201,24 @@ struct FloatingPlacementTests {
         #expect(corner == CGRect(x: 8, y: 944 - 8 - 210, width: 230, height: 210))
         let other = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 1510, y: 2), within: screen)
         #expect(other == CGRect(x: 1512 - 8 - 230, y: 8, width: 230, height: 210))
+    }
+
+    /// With less room than the inset asks for, the panel still ends inside the bounds.
+    @Test func aPanelThatJustFitsStaysInside() {
+        for room in [0.0, 6, 15] {
+            let bounds = CGRect(x: 20, y: 30, width: size.width + room, height: size.height + room)
+            for point in [CGPoint(x: 0, y: 0), CGPoint(x: 900, y: 900)] {
+                let frame = FloatingPlacement.frame(size: size, centeredOn: point, within: bounds)
+                #expect(bounds.contains(frame), "\(room) pt of room: \(frame) in \(bounds)")
+            }
+        }
+    }
+
+    /// A display that is going away can report a visible frame with no room for the inset, or none at all.
+    @Test func boundsWithoutRoomForTheInsetStillPlaceThePanel() {
+        let sliver = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 100, y: 5), within: CGRect(x: 0, y: 0, width: 1512, height: 10))
+        #expect(sliver == CGRect(x: 8, y: 10 - 210, width: 230, height: 210))
+        let nothing = FloatingPlacement.frame(size: size, centeredOn: .zero, within: CGRect(x: 40, y: 30, width: 0, height: 0))
+        #expect(nothing == CGRect(x: 40, y: 30 - 210, width: 230, height: 210))
     }
 }

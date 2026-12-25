@@ -709,6 +709,19 @@ struct ShelfContentTests {
         #expect(shelf.items.map(\.name) == ["c", "d", "e"])
     }
 
+    @Test func aFileDroppedAgainIsNotPushedOutByTheRestOfItsDrop() {
+        let shelf = ShelfContent(items: items(["a", "b", "c"])).adding(items(["a", "d"]), limit: 3)
+        #expect(shelf.items.map(\.name) == ["a", "c", "d"])
+        // Among more files than fit, only the newest of the drop stay.
+        let overfull = ShelfContent(items: items(["a", "b", "c"])).adding(items(["a", "d", "b", "e", "f"]), limit: 3)
+        #expect(overfull.items.map(\.name) == ["b", "e", "f"])
+    }
+
+    @Test func noRoomKeepsNothing() {
+        #expect(ShelfContent(items: items(["a"])).adding(items(["b"]), limit: 0).items.isEmpty)
+        #expect(ShelfContent(items: items(["a"])).adding(items(["b"]), limit: -1).items.isEmpty)
+    }
+
     @Test func aHugeDropStaysWithinTheLimit() {
         let names = (0..<10_000).map { "f\($0)" }
         let shelf = ShelfContent(items: []).adding(items(names))

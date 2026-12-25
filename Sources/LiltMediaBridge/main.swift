@@ -70,6 +70,8 @@ private final class Bridge {
     /// Which playhead samples are worth publishing, including a seek this process sent.
     private var playhead = PlayheadWatch()
     private var lastWasEmpty = false
+    /// Whether a player that gives no words has an item.
+    private var unnamed = UnnamedItem()
     private var sentArtworkID: String?
     private var artworkCache: (source: Data, id: String, encoded: String)?
     /// Retries left while a new track waits for its artwork, so the island never flashes a placeholder.
@@ -130,12 +132,21 @@ private final class Bridge {
     }
 
     private func publish(info: NSDictionary?, playing: Bool, bundle: String?) {
-        let title = info?[InfoKey.title] as? String ?? ""
-        guard let info, !title.isEmpty else {
+        let info = info ?? [:]
+        let title = info[InfoKey.title] as? String ?? ""
+        let artist = info[InfoKey.artist] as? String ?? ""
+        let album = info[InfoKey.album] as? String ?? ""
+        // Lilt finds the app's name; here it is enough that there is an app.
+        let finding = unnamed.reported(isNamed: TrackNames(title: title, artist: artist, album: album, app: { nil }) != nil,
+                                       app: info.count > 0 ? bundle : nil, playing: playing, at: ProcessInfo.processInfo.systemUptime)
+        if case .nothing(let lookAgainIn) = finding {
             if !lastWasEmpty {
                 lastWasEmpty = true
                 last = nil
                 emit(.empty)
+            }
+            if let lookAgainIn {
+                queue.asyncAfter(deadline: .now() + lookAgainIn) { [weak self] in self?.refresh() }
             }
             return
         }
@@ -154,9 +165,7 @@ private final class Bridge {
             }
         }
         let report = PlayerReport(
-            playing: playing, bundle: bundle, title: title,
-            artist: info[InfoKey.artist] as? String ?? "",
-            album: info[InfoKey.album] as? String ?? "",
+            playing: playing, bundle: bundle, title: title, artist: artist, album: album,
             duration: info[InfoKey.duration] as? Double,
             elapsed: info[InfoKey.elapsedTime] as? Double,
             timestamp: (info[InfoKey.timestamp] as? Date)?.timeIntervalSince1970,

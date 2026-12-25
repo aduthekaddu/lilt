@@ -63,6 +63,21 @@ struct BubblePointerTests {
         #expect(rig.controller.model.expansion == .expanded(page: .activity("nowplaying"), origin: .hover))
     }
 
+    /// The bubble still grows and holds a peek when resting opens nothing.
+    @Test func theBubbleIsFoundByItsClearCornerWithoutHoverToOpen() throws {
+        let rig = try Self.rig()
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(expandOnHover: false, haptics: false)))
+        rig.host.behaviorChanged()
+        let centre = try Self.centre(of: rig)
+        rig.jump(to: NSPoint(x: centre.x - 12.8, y: centre.y + 12.8))
+        #expect(rig.controller.model.pointer == .outside)
+        rig.jump(to: centre)
+        #expect(rig.controller.model.pointer == .onBubble)
+        rig.moveSlowly(for: 0.6, speed: 10)
+        #expect(rig.controller.model.expansion == .collapsed)
+    }
+
     @Test func aBubbleThatGoesAwayUnderThePointerIsLeft() throws {
         let rig = try Self.rig()
         defer { rig.close() }

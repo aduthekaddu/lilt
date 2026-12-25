@@ -106,9 +106,10 @@ final class IslandHostView: NSView {
         deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
     }
 
-    /// Mouse-moved samples only matter while resting could open the island.
+    /// Mouse-moved samples matter while resting could open the island, and next to a bubble: its
+    /// tracking area is a square, so only moves tell when the pointer crosses the circle's edge.
     private var wantsMoves: Bool {
-        controller.model.behavior.expandOnHover && controller.state.presentation.kind != .expanded
+        (controller.model.behavior.expandOnHover || target.bubble != nil) && controller.state.presentation.kind != .expanded
     }
 
     /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
