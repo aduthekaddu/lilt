@@ -42,7 +42,7 @@ struct PageShown: Equatable, CustomStringConvertible {
         kind = presentation.kind
         let activity: Activity? = switch presentation {
         case .expanded(_, let activity): activity
-        case .peek(let activity): activity
+        case .peek(let activity, _): activity
         case .compact(let primary, _): primary
         case .hidden, .dormant, .hud: nil
         }

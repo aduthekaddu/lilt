@@ -99,7 +99,7 @@ extension Presentation {
     var wings: (activity: Activity, peeking: Bool)? {
         switch self {
         case .compact(let primary, _): (primary, false)
-        case .peek(let activity): (activity, true)
+        case .peek(let activity, _): (activity, true)
         default: nil
         }
     }
@@ -252,7 +252,7 @@ struct SharedElement: View {
     }
 }
 
-private struct TimerRing: View {
+struct TimerRing: View {
     let timer: TimerContent
     let stage: MorphStage
     @Environment(\.islandAccent) private var accent

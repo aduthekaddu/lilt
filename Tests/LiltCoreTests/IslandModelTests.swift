@@ -361,6 +361,45 @@ struct ActivityFlowTests {
         #expect(h.pending[.peek] == nil)
     }
 
+    @Test func whatIsRemovedLeavesTheBubble() {
+        var h = Harness()
+        var timer = activity("timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .running(endsAt: t0.addingTimeInterval(300))))
+        h.send(.upsert(timer, alert: false))
+        h.send(.upsert(activity("music", startedAt: t0.addingTimeInterval(5)), alert: false))
+        #expect(h.model.presentation.bubble?.id == "timer")
+        timer.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .stopped(remaining: 299)))
+        h.send(.upsert(timer, alert: false))
+        #expect(h.model.presentation.bubble == nil)
+    }
+
+    @Test func dismissingAPeekLeavesTheActivityAndTheNextOneStillPeeks() {
+        for dismiss in [IslandEvent.swipe(.up), .dismissPeek] {
+            var h = Harness()
+            h.send(.upsert(activity("music"), alert: true))
+            h.send(.pointerEntered)
+            h.send(dismiss)
+            #expect(h.model.presentation.kind == .compact)
+            #expect(h.model.activities["music"] != nil)
+            #expect(h.pending[.peek] == nil)
+            // The pointer came to send the peek away, not to open the island.
+            h.send(.pointerRested)
+            #expect(!h.model.isExpanded)
+            h.send(.upsert(activity("music"), alert: true))
+            #expect(h.model.presentation.kind == .peek)
+        }
+    }
+
+    @Test func thePeeksCloseButtonWorksWithSwipesTurnedOff() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(swipeGestures: false)))
+        h.send(.upsert(activity("music"), alert: true))
+        h.send(.swipe(.up))
+        #expect(h.model.presentation.kind == .peek)
+        h.send(.dismissPeek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
     @Test func activityCountIsBounded() {
         var h = Harness()
         for i in 0..<(IslandModel.maximumActivities + 10) {
@@ -499,7 +538,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 25 {
+            switch rng.next() % 28 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -524,6 +563,9 @@ struct EventStormTests {
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
             case 19: event = .editing(rng.next() % 2 == 0)
+            case 20: event = .pointerEnteredBubble
+            case 21: event = .clickedBubble
+            case 22: event = .dismissPeek
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -545,6 +587,14 @@ struct EventStormTests {
             }
             if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
                 #expect(model.presentation == .dormant)
+            }
+            // The bubble and the wings never show the same activity, and only the closed island has a bubble.
+            switch model.presentation {
+            case .compact(let shown, let second), .peek(let shown, let second):
+                #expect(second?.id != shown.id)
+                #expect((second == nil) == (model.activities.count == 1))
+            default:
+                #expect(model.presentation.bubble == nil)
             }
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }

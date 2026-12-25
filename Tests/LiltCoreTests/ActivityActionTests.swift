@@ -116,4 +116,17 @@ struct ActivityActionTests {
         #expect(frame.y + frame.height <= peek.height)
         #expect(frame.width == IslandLayout.peekActionSize.width)
     }
+
+    /// It covers no words and leaves the action button alone.
+    @Test func thePeeksCloseButtonFitsLeftOfTheText() {
+        let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+        let layout = IslandLayout(notch: notch)
+        let frame = layout.peekDismissFrame()
+        let peek = layout.geometry(for: .peek(generic("a", actions: [eject])))
+        #expect(frame.x > -peek.width / 2)
+        #expect(frame.x + frame.width <= -peek.width / 2 + IslandLayout.peekInset)
+        // Above the rounded bottom corner.
+        #expect(frame.y >= notch.height && frame.y + frame.height / 2 <= peek.height - peek.bottomRadius)
+        #expect(frame.x + frame.width < layout.peekActionFrame().x)
+    }
 }
