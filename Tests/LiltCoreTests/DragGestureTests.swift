@@ -202,4 +202,12 @@ struct FloatingPlacementTests {
         let other = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 1510, y: 2), within: screen)
         #expect(other == CGRect(x: 1512 - 8 - 230, y: 8, width: 230, height: 210))
     }
+
+    /// A display that is going away can report a visible frame with no room for the inset, or none at all.
+    @Test func boundsWithoutRoomForTheInsetStillPlaceThePanel() {
+        let sliver = FloatingPlacement.frame(size: size, centeredOn: CGPoint(x: 100, y: 5), within: CGRect(x: 0, y: 0, width: 1512, height: 10))
+        #expect(sliver == CGRect(x: 8, y: 5 - 210, width: 230, height: 210))
+        let nothing = FloatingPlacement.frame(size: size, centeredOn: .zero, within: CGRect(x: 40, y: 30, width: 0, height: 0))
+        #expect(nothing == CGRect(x: 40, y: 30 - 210, width: 230, height: 210))
+    }
 }
