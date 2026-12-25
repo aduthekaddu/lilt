@@ -4,6 +4,17 @@ import Testing
 
 @Suite("Admission gate")
 struct AdmissionGateTests {
+    @Test func eachDiskHasItsOwnGate() {
+        var gates = DiskGates(limit: 4)
+        let backup = gates.gate(for: "/Volumes/Backup/a.txt")
+        #expect(backup.limit == 4)
+        #expect(gates.gate(for: "/Volumes/Backup/folder/b.txt") === backup)
+        #expect(gates.gate(for: "/Volumes/Backup 2/a.txt") !== backup)
+        let main = gates.gate(for: "/Users/someone/a.txt")
+        #expect(main !== backup)
+        #expect(gates.gate(for: "/Applications/Volumes/Backup/a.txt") === main)
+    }
+
     @Test func theLimitRunsAndTheRestWait() async {
         let gate = AdmissionGate(limit: 2)
         #expect(await gate.acquire())

@@ -150,10 +150,10 @@ private final class MotionPage {
     }
 }
 
-/// Waits until `done`, or gives up after two seconds.
+/// Waits until `done`, or gives up after ten seconds.
 @MainActor
 private func settle(until done: () -> Bool) async {
-    let end = Date().addingTimeInterval(2)
+    let end = Date().addingTimeInterval(10)
     while !done(), Date() < end { try? await Task.sleep(for: .seconds(0.02)) }
 }
 

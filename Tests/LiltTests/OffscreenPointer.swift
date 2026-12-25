@@ -116,7 +116,7 @@ final class PointedIsland {
 
     init() {
         // A click anywhere else on the Mac would close the island.
-        _ = ClickShield.shared.begin()
+        controller.watchClicks = { _ in nil }
         let actions = IslandActions()
         let defaults = MemoryDefaults()
         let shelf = ShelfSource(defaults: defaults)
@@ -146,7 +146,6 @@ final class PointedIsland {
         timers.stop()
         controller.send(.command(.collapse))
         pointer.close()
-        ClickShield.shared.end()
     }
 
     /// Opens the island and waits until its page is laid out.

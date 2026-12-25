@@ -107,6 +107,25 @@ public final class AdmissionGate: @unchecked Sendable {
     }
 }
 
+/// One gate for each disk, so that a disk which does not answer holds up only its own files. The
+/// disk is taken from the path, because asking the system for it would wait for that disk too.
+public struct DiskGates: Sendable {
+    private let limit: Int
+    private var gates: [String: AdmissionGate] = [:]
+
+    /// `limit` jobs at once on each disk.
+    public init(limit: Int) { self.limit = limit }
+
+    public mutating func gate(for path: String) -> AdmissionGate {
+        let parts = path.split(separator: "/", maxSplits: 2)
+        let disk = parts.count > 1 && parts[0] == "Volumes" ? String(parts[1]) : ""
+        if let gate = gates[disk] { return gate }
+        let gate = AdmissionGate(limit: limit)
+        gates[disk] = gate
+        return gate
+    }
+}
+
 /// Whether a cancellable request may be handed to its worker. Submit and cancel run on
 /// different threads and can overlap. A cancel before the hand-off skips the submit. A cancel
 /// during the hand-off is applied once the hand-off returns, including when the caller has
