@@ -99,7 +99,7 @@ The presentation follows a fixed order. A suppressed island is hidden. Otherwise
 
 The rules for what opens the island, and on which page, are stated here and applied in `IslandModel`.
 
-- **A pointer that comes to rest on it opens it** (`HoverIntent` decides what a rest is, see [Windows and input](#windows-and-input)). Resting on a peek opens the page the peek came from. Resting on a peek's action button does not, since the button is about to be pressed. Resting on a HUD does not either.
+- **A pointer that comes to rest on it opens it** (`HoverIntent` decides what a rest is, see [Windows and input](#windows-and-input)). Resting on a peek opens the page the peek came from. Resting on a peek's action button does not, since the button is about to be pressed; moving off it and resting does. Resting on a HUD does not either.
 - **A pointer that only passes through opens nothing.** A peek or HUD under it is held, and its dismiss timer restarts when the pointer leaves.
 - **An island that closed under the pointer does not reopen by hover** until the pointer has left and come back.
 - **A click opens it at once**, whether or not the hover delay has passed. A hover delay that ends later changes nothing.

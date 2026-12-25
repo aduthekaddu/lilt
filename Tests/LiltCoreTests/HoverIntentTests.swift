@@ -89,6 +89,30 @@ private struct HoverRig {
 
 @Suite("Hover intent")
 struct HoverIntentTests {
+    @Test func aWithdrawnRestLeavesRoomForAnotherInTheSameSlowMovement() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        var rests: [TimeInterval] = []
+        for i in 1...120 where intent.move(x: Double(i) * 40 / 120, y: 0, at: Double(i) / 120) {
+            rests.append(Double(i) / 120)
+            if rests.count == 1 { intent.withdrawRest() }
+        }
+        #expect(rests.count == 2)
+    }
+
+    /// A pointer that stopped where its rest was withdrawn does not rest again until it moves.
+    @Test func aWithdrawnRestDoesNotRepeatWithoutMovement() {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.enter(x: 0, y: 0, at: 0)
+        _ = intent.move(x: 1, y: 0, at: 0.1)
+        let rested = intent.check(at: 0.5)
+        #expect(rested)
+        intent.withdrawRest()
+        #expect(intent.deadline == nil)
+        let restedAgain = intent.check(at: 5)
+        #expect(!restedAgain)
+    }
+
     @Test func slowMovementThenStillnessRests() {
         var intent = HoverIntent(restDuration: 0.35)
         var rested = false

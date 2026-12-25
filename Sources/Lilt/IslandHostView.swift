@@ -159,10 +159,14 @@ final class IslandHostView: NSView {
     }
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
-    /// A rest on a peek's action button is not sent: the user is about to press the button, and
-    /// opening the island would take it away.
+    /// A rest on a peek's action button is withdrawn: the user is about to press the button, and
+    /// opening the island would take it away. Moving off the button can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if let event, !(event == .pointerRested && isPointerOnPeekAction) { controller.send(event) }
+        if event == .pointerRested, isPointerOnPeekAction {
+            tracker.withdrawRest()
+        } else if let event {
+            controller.send(event)
+        }
         if tracker.deadline == nil {
             restCheck?.cancel()
             restCheck = nil

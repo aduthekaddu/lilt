@@ -41,6 +41,21 @@ struct PeekHoverTests {
         rig.moveSlowly(for: 0.6)
         #expect(rig.controller.model.expansion == .expanded(page: .activity(PeekRig.id), origin: .hover))
     }
+
+    /// The rest that the button swallowed must not use up the only one a slow, unbroken movement gets.
+    @Test func driftingOffTheButtonOntoThePeekOpensIt() throws {
+        let rig = try PeekRig(below: 20)
+        defer { rig.close() }
+        rig.controller.send(.upsert(PeekRig.activity(actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")]), alert: true))
+        let button = rig.controller.layout.peekActionFrame()
+        rig.jump(to: NSPoint(x: rig.host.bounds.midX + button.x + 20,
+                             y: rig.host.bounds.maxY - button.y - button.height / 2))
+        // Leaves the button's left edge after 0.5 s, later than the first rest.
+        rig.moveSlowly(for: 0.45, speed: -40)
+        #expect(rig.controller.state.presentation.kind == .peek)
+        rig.moveSlowly(for: 0.5, speed: -40)
+        #expect(rig.controller.model.expansion == .expanded(page: .activity(PeekRig.id), origin: .hover))
+    }
 }
 
 @MainActor
@@ -81,11 +96,12 @@ private final class PeekRig {
         send()
     }
 
-    /// Drifts right at 40 pt/s, well under the speed that counts as moving through.
-    func moveSlowly(for duration: TimeInterval) {
+    /// Drifts sideways without a pause, by default right at 40 pt/s, well under the speed that
+    /// counts as moving through.
+    func moveSlowly(for duration: TimeInterval, speed: Double = 40) {
         for _ in 0..<Int((duration * 120).rounded()) {
             time += 1.0 / 120
-            point.x += 40.0 / 120
+            point.x += speed / 120
             send()
         }
     }
