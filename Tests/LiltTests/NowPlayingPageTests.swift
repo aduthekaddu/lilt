@@ -46,6 +46,20 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track?.title == "Notch")
     }
 
+    /// A live stream reports an endless duration. It shows like any other track, with nothing to seek within.
+    @Test func aLiveStreamShowsWithoutADuration() {
+        let island = Island()
+        var stream = Track.springConstant
+        stream.duration = .infinity
+        island.play(stream, elapsed: 40)
+        island.openNowPlaying()
+        island.expectUpToDate()
+        #expect(island.page.shown.kind == .expanded)
+        #expect(island.page.shown.track?.title == "Spring Constant")
+        #expect(island.page.shown.track?.elapsed == 40)
+        #expect(island.page.shown.track?.duration == nil)
+    }
+
     /// A player that changes tracks without reporting nothing in between.
     @Test(arguments: everyMotion)
     func nextWithoutAGap(motion: MotionSystem) {

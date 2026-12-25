@@ -60,6 +60,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow)
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
+  MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
 
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
