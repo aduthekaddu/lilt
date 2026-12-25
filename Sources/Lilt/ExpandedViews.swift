@@ -41,14 +41,14 @@ struct ExpandedView: View {
     private var pageBody: some View {
         Group {
             if page == .dropZone {
-                ShelfExpanded(items: activity.flatMap { if case .shelf(let s) = $0.content { s.items } else { nil } } ?? [], dropping: true)
+                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(items: shelf.items, dropping: false)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
                 }
             } else {
                 HomeExpanded()
@@ -484,43 +484,49 @@ extension EnvironmentValues {
 /// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
 /// page away, behind the chevron on the left.
 struct ShelfExpanded: View {
-    let items: [ShelfItem]
+    let shelf: ShelfContent
     let dropping: Bool
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
 
-    /// Pages count from the newest files backwards. While dropping, one slot holds the target.
-    private var perPage: Int { dropping ? 3 : 4 }
-
     var body: some View {
-        let lastPage = max(0, (items.count - 1) / perPage)
-        let shown = min(page, lastPage)
-        let end = items.count - shown * perPage
-        let start = max(0, end - perPage)
+        // While dropping, one slot holds the target.
+        let shown = ShelfPage(turned: page, files: shelf.items.count, perPage: dropping ? 3 : 4)
         let spacing = OpenSpacing(openSize)
         VStack(alignment: .leading, spacing: spacing.gap(8)) {
-            HStack {
-                Text(dropping ? "Drop to keep it here" : "\(items.count) \(items.count == 1 ? "item" : "items") · drag out to use")
+            HStack(spacing: spacing.gap(6)) {
+                Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(LiltStyle.secondary)
-                Spacer()
-                if !dropping, !items.isEmpty {
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if !dropping {
+                    if shelf.removed > 0 {
+                        Button("Undo") { actions?.undoShelf() }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                    }
+                    // On an empty shelf it stays, dimmed, and takes a second press: without it, or
+                    // disabled, that press would reach the island behind it and close it.
                     Button("Clear") { actions?.clearShelf() }
                         .buttonStyle(PillButtonStyle())
                         .fixedSize()
+                        .help("Remove every file from the shelf. The files stay where they are.")
+                        .opacity(shelf.items.isEmpty ? 0.4 : 1)
+                        .accessibilityHidden(shelf.items.isEmpty)
                 }
             }
             HStack(spacing: spacing.gap(8)) {
-                if start > 0 {
-                    pager("chevron.left", help: "\(start) older") { turn(to: shown + 1) }
+                if shown.number < shown.count {
+                    pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
-                ForEach(items[start..<end]) { item in
+                ForEach(shelf.items[shown.items]) { item in
                     ShelfItemView(item: item)
                 }
-                if shown > 0 {
-                    pager("chevron.right", help: "Newer") { turn(to: shown - 1) }
+                if shown.number > 1 {
+                    pager("chevron.right", help: "Newer") { turn(to: shown.number - 2) }
                 }
                 if dropping {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)

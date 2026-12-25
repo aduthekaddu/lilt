@@ -187,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
         actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
+        actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.shelf.add(urls) ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }

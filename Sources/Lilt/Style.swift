@@ -38,6 +38,8 @@ final class IslandActions {
     var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
     var removeShelfItem: (String) -> Void = { _ in }
     var clearShelf: () -> Void = {}
+    /// Puts back the files just removed.
+    var undoShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
     /// Pops up a menu of these pages at the pointer, marking the current one.

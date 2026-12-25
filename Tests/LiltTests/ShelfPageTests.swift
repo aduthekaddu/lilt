@@ -65,10 +65,43 @@ struct ShelfPageTests {
         #expect(done == (isAvailable ? ["open report.txt", "show report.txt"] : []) + ["remove /tmp/lilt-no-such-file.txt"])
     }
 
+    /// "Clear" and "Undo" are pills in the page's first row, "Undo" on the left.
+    @Test func clearingIsUndoneInPlaceAndASecondPressOfClearIsNot() async throws {
+        let island = PointedIsland()
+        defer { island.close() }
+        let names = ["a", "b", "c", "d", "e"].map { "lilt-no-such-file-\($0).txt" }
+        island.shelf.add(names.map { URL(fileURLWithPath: "/tmp/\($0)") })
+        await island.open()
+        let shelfPage = island.controller.model.expansion.page
+        #expect(shelfPage == .activity(IslandModel.shelfID))
+        let clear = island.body(fromRight: 26, fromTop: 13)
+        let undo = island.body(fromRight: 26 + 60, fromTop: 13)
+
+        await island.controller.isStillOpen(after: { await island.pointer.click(clear) })
+        #expect(island.shelf.shelf == ShelfContent(items: [], removed: 5))
+        await island.controller.isStillOpen(after: { await island.pointer.click(clear) })
+        #expect(island.shelf.shelf == ShelfContent(items: [], removed: 5))
+        #expect(island.controller.model.expansion.page == shelfPage)
+
+        await island.pointer.settle(0.2)
+        await island.pointer.click(undo)
+        #expect(island.shelf.shelf.items.map(\.name) == names)
+        #expect(island.shelf.shelf.removed == 0)
+        #expect(island.controller.model.expansion.page == shelfPage)
+    }
+
     /// Lilt is never the active app, and AppKit shows an inactive app's tooltips only if asked to.
     @Test func tooltipsShowWhileAnotherAppIsActive() {
         let panel = IslandPanel(frame: NSRect(x: -30000, y: -30000, width: 10, height: 10))
         defer { panel.close() }
         #expect(panel.allowsToolTipsWhenApplicationIsInactive)
+    }
+}
+
+extension IslandController {
+    /// A click that no control takes closes the island.
+    fileprivate func isStillOpen(after action: () async -> Void, sourceLocation: SourceLocation = #_sourceLocation) async {
+        await action()
+        #expect(model.isExpanded, sourceLocation: sourceLocation)
     }
 }

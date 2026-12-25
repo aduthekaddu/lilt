@@ -43,6 +43,10 @@ public enum ShelfEvent: Equatable, Sendable {
     case drop([ShelfItem])
     case remove(path: String)
     case clear
+    /// Puts back what was removed or cleared, while it is offered.
+    case undo
+    /// The time to take back offer `number` is up (`ShelfEffect.expireUndo`).
+    case undoExpired(number: Int)
     /// A request to check where shelved files are.
     case revalidate
     /// A check returned: the file at its path or wherever it is now, nil if it was not found.
@@ -57,8 +61,10 @@ public enum ShelfEffect: Equatable, Sendable {
     case save([ShelfRecord])
     /// Show the shelf activity with this content.
     case publish(ShelfContent)
-    /// End the shelf activity: the shelf is empty.
+    /// End the shelf activity: the shelf is empty, with nothing to undo.
     case end
+    /// Send `undoExpired` with this number after so many seconds.
+    case expireUndo(number: Int, after: TimeInterval)
     /// Find the file of this one path, following `bookmark` when nothing is at the path, in its
     /// own background task, then send `checkReturned` with this generation. Send `checkTimedOut`
     /// if it has not returned after `ShelfLedger.checkTimeout` seconds.
@@ -90,6 +96,11 @@ public enum ShelfEffect: Equatable, Sendable {
 /// - Order: every file has a place, and the shelf is always in that order. A drop takes the
 ///   newest places, also for files already on the shelf. Saved files have older places than any
 ///   drop, in saved order.
+/// - Undo: files taken off the shelf are offered back for a few seconds (`UndoOffer`). Files
+///   removed one after another in that time are offered together, since a second press on the
+///   first one's button can remove its neighbour. Until the offer ends, the ledger remembers their
+///   places and what it knew about them, and Undo puts each back at its place, except one the
+///   user dropped again meanwhile. What is saved never waits for the offer.
 /// - Launch restore: the saved paths are checked one by one; each joins the shelf at its place
 ///   when its check returns, or times out (not available until it returns). A file dropped
 ///   meanwhile no longer waits, and a later restore result for it changes nothing. Edits always
@@ -126,6 +137,7 @@ public struct ShelfLedger: Sendable {
     /// Each shelved or waiting file's place in the order, older files lower.
     private var places: [String: Int] = [:]
     private var newestPlace = 0
+    private var undo = UndoOffer<[ShelfItem]>()
     /// Shelved paths waiting for a slot to be checked, in shelf order.
     private var revalidationQueue: [String] = []
     /// Orders confirmations against check starts.
@@ -138,7 +150,7 @@ public struct ShelfLedger: Sendable {
 
     /// Applies `event`. Saving and publishing are decided here, once for every event: `.save`
     /// whenever `savedRecords` changed, even if the shelf did not; `.publish` or `.end` only when
-    /// the shelf changed. An event that changes neither emits only its checks, if any.
+    /// the shelf changed. An event that changes neither emits only its other work, if any.
     public mutating func reduce(_ event: ShelfEvent, now: Date) -> [ShelfEffect] {
         let shelfBefore = shelf
         if case .launch(let saved) = event { persisted = saved }
@@ -150,11 +162,11 @@ public struct ShelfLedger: Sendable {
             persisted = records
             effects.append(.save(records))
         }
-        if shelf != shelfBefore { effects.append(shelf.items.isEmpty ? .end : .publish(shelf)) }
+        if shelf != shelfBefore { effects.append(shelf.isEmpty ? .end : .publish(shelf)) }
         return effects + work
     }
 
-    /// Changes the state for `event` and returns the checks to start, or an ignored result.
+    /// Changes the state for `event` and returns the work to start, or an ignored result.
     private mutating func apply(_ event: ShelfEvent, now: Date) -> [ShelfEffect] {
         switch event {
         case .launch(let saved):
@@ -190,15 +202,18 @@ public struct ShelfLedger: Sendable {
             return []
 
         case .remove(let path):
-            waiting.removeAll { $0.path == path }
-            shelf.items.removeAll { $0.path == path }
-            revalidationQueue.removeAll { $0 == path }
-            return []
+            return takeOff { $0.path == path }
 
         case .clear:
-            waiting.removeAll()
-            shelf.items.removeAll()
-            revalidationQueue.removeAll()
+            return takeOff { _ in true }
+
+        case .undo:
+            putBack(undoable)
+            _ = undo.take()
+            return []
+
+        case .undoExpired(let number):
+            _ = undo.expire(number)
             return []
 
         case .revalidate:
@@ -224,6 +239,24 @@ public struct ShelfLedger: Sendable {
             giveUpWaiting(for: path)
             return []
         }
+    }
+
+    /// Takes files off the shelf and out of the launch restore, and offers them back.
+    private mutating func takeOff(_ isTaken: (ShelfItem) -> Bool) -> [ShelfEffect] {
+        let taken = (shelf.items + waiting).filter(isTaken)
+        guard !taken.isEmpty else { return [] }
+        shelf.items.removeAll(where: isTaken)
+        waiting.removeAll(where: isTaken)
+        let paths = Set(taken.map(\.path))
+        revalidationQueue.removeAll(where: paths.contains)
+        undo.offer((undo.removed ?? []).filter { !paths.contains($0.path) } + taken)
+        return [.expireUndo(number: undo.number, after: undo.duration)]
+    }
+
+    /// The files Undo would put back now: those offered that the user has not dropped again.
+    private var undoable: [ShelfItem] {
+        let onShelf = Set(shelf.items.map(\.path))
+        return (undo.removed ?? []).filter { !onShelf.contains($0.path) }
     }
 
     /// Marks a path whose check is overdue. A restore stops waiting for it.
@@ -312,9 +345,11 @@ public struct ShelfLedger: Sendable {
         }
     }
 
-    /// Forgets what was known about files that are gone.
+    /// Shows whether there is something to undo, and forgets what was known about files that are gone.
     private mutating func settle() {
-        let known = Set((shelf.items + waiting).map(\.path))
+        let undoable = undoable
+        shelf.removed = undoable.count
+        let known = Set((shelf.items + waiting + undoable).map(\.path))
         confirmedAt = confirmedAt.filter { known.contains($0.key) }
         bookmarks = bookmarks.filter { known.contains($0.key) }
         places = places.filter { known.contains($0.key) }

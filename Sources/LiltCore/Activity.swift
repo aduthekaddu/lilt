@@ -38,6 +38,15 @@ public struct Activity: Equatable, Sendable, Identifiable {
         self.startedAt = startedAt
         self.expiresAt = expiresAt
     }
+
+    /// Whether the closed island may show it. What the user just removed is live only so that its
+    /// page can offer Undo.
+    public var showsWhenClosed: Bool {
+        switch content {
+        case .shelf(let shelf): !shelf.items.isEmpty
+        case .nowPlaying, .timer, .battery, .generic: true
+        }
+    }
 }
 
 public enum ActivityContent: Equatable, Sendable {
@@ -112,11 +121,17 @@ public struct NowPlayingContent: Equatable, Sendable {
 public struct ShelfContent: Equatable, Sendable {
     /// Oldest first.
     public var items: [ShelfItem]
+    /// How many files Undo would put back now.
+    public var removed: Int
     public static let maximumItems = 50
 
-    public init(items: [ShelfItem]) {
+    public init(items: [ShelfItem], removed: Int = 0) {
         self.items = items
+        self.removed = removed
     }
+
+    /// No files, and none to put back.
+    public var isEmpty: Bool { items.isEmpty && removed == 0 }
 
     /// Puts items at the newest end, those already on the shelf included, and keeps the newest
     /// `limit`. Only the last `limit` distinct items are ever looked at, so a huge drop costs no

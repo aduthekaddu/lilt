@@ -575,6 +575,25 @@ struct DragTests {
         #expect(h.model.isExpanded)
     }
 
+    /// Until its time to undo is up, a cleared shelf has a page and nothing else.
+    @Test func aClearedShelfOffersUndoOnItsPageAndLeavesTheClosedIsland() {
+        var h = Harness()
+        let page = ExpandedPage.activity(IslandModel.shelfID)
+        h.send(.upsert(shelf(["a.pdf"]), alert: false))
+        h.send(.command(.expand))
+        var cleared = shelf([])
+        cleared.content = .shelf(ShelfContent(items: [], removed: 1))
+        h.send(.upsert(cleared, alert: false))
+        #expect(h.model.expansion.page == page)
+        h.send(.command(.collapse))
+        #expect(h.model.presentation == .dormant)
+        // Opened again in that time, it is still there to undo.
+        h.send(.command(.expand))
+        #expect(h.model.expansion.page == page)
+        h.send(.end(IslandModel.shelfID))
+        #expect(h.model.expansion.page == .home)
+    }
+
     @Test func suppressedIslandIgnoresDrags() {
         var h = Harness()
         h.send(.suppress(.fullscreen, true))

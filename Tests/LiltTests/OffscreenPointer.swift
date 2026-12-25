@@ -1,4 +1,5 @@
 import AppKit
+import LiltCore
 import SwiftUI
 @testable import Lilt
 
@@ -6,21 +7,27 @@ import SwiftUI
 /// SwiftUI takes clicks only in a window that is on screen, so the panel is ordered in, but far
 /// off every display, fully transparent and never key. Points are the view's own, from its top left.
 @MainActor
-final class OffscreenPointer<Content: View> {
-    let hosting: FirstMouseHostingView<Content>
+final class OffscreenPointer {
     let panel: IslandPanel
+    private let hosting: NSView
     private let size: CGSize
     private var isInside = false
 
-    init(_ view: Content, size: CGSize) {
+    convenience init<Content: View>(_ view: Content, size: CGSize) {
+        let hosting = FirstMouseHostingView(rootView: view)
+        self.init(hosting, hosting: hosting, size: size)
+    }
+
+    /// `hosting` is the SwiftUI view inside `content`, which gets the pointer's moves from AppKit.
+    init(_ content: NSView, hosting: NSView, size: CGSize) {
         _ = NSApplication.shared
         self.size = size
-        hosting = FirstMouseHostingView(rootView: view)
+        self.hosting = hosting
         panel = IslandPanel(frame: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size))
-        panel.contentView = hosting
+        panel.contentView = content
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        hosting.layoutSubtreeIfNeeded()
+        content.layoutSubtreeIfNeeded()
     }
 
     func close() {
@@ -79,5 +86,60 @@ final class OffscreenPointer<Content: View> {
     private func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent? {
         NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+}
+
+/// The real island with the real shelf and timers behind it, preferences in memory, and an
+/// `OffscreenPointer` to use it with. It opens as `lilt open` does, which takes no keyboard.
+@MainActor
+final class PointedIsland {
+    let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
+                                      behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+    let shelf: ShelfSource
+    let timers: TimerSource
+    let pointer: OffscreenPointer
+    private let size: CGSize
+
+    init() {
+        // A click anywhere else on the Mac would close the island.
+        _ = ClickShield.shared.begin()
+        let actions = IslandActions()
+        let defaults = MemoryDefaults()
+        let shelf = ShelfSource(defaults: defaults)
+        let timers = TimerSource(defaults: defaults)
+        actions.clearShelf = { shelf.clear() }
+        actions.removeShelfItem = { shelf.remove($0) }
+        actions.undoShelf = { shelf.undo() }
+        timers.playsSound = false
+        self.shelf = shelf
+        self.timers = timers
+        size = controller.canvasSize
+        let host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
+        pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
+        let activities = ActivityHost(controller: controller)
+        shelf.start(activities)
+        timers.start(activities)
+    }
+
+    func close() {
+        shelf.stop()
+        timers.stop()
+        controller.send(.command(.collapse))
+        pointer.close()
+        ClickShield.shared.end()
+    }
+
+    /// Opens the island and waits until its page is laid out.
+    func open() async {
+        controller.send(.command(.expand))
+        await pointer.settle(0.1)
+    }
+
+    /// A point on the open page, from the top right corner of the room its body has.
+    func body(fromRight x: CGFloat, fromTop y: CGFloat) -> CGPoint {
+        let spacing = OpenSpacing(.standard)
+        let geometry = controller.layout.geometry(for: controller.model.presentation)
+        return CGPoint(x: size.width / 2 + geometry.width / 2 - spacing.horizontal - x,
+                       y: controller.layout.notch.height + spacing.top + y)
     }
 }
