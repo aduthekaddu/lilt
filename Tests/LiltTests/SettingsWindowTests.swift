@@ -47,6 +47,18 @@ struct SettingsWindowTests {
         #expect(again.title == SettingsPage.motion.title)
     }
 
+    @Test func closingTheWindowEndsTheRecordingOfAShortcut() async throws {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        rig.controller.state.page = .general
+        let window = rig.controller.makeWindow()
+        await settle { window.title == SettingsPage.general.title }
+        rig.hotKey.record { _ in }
+        window.close()
+        await settle { !rig.hotKey.isRecording }
+        #expect(rig.hotKey.status == .off)
+    }
+
     @Test func theWindowOpensWhereItWasClosed() {
         let rig = SettingsRig()
         defer { rig.close() }
@@ -125,7 +137,8 @@ private final class MotionPage {
         defaults = UserDefaults(suiteName: suite)!
         preferences = Preferences(defaults: defaults)
         state.page = .motion
-        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(), state: state,
+        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(),
+                                hotKey: GlobalHotKey(), state: state,
                                 loginItems: .live(debugInterface: false))
         window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: SettingsView.width, height: 500),
                           styleMask: [.titled], backing: .buffered, defer: false)
@@ -152,6 +165,7 @@ private func settle(until done: () -> Bool) async {
 @MainActor
 private final class SettingsRig {
     let controller: SettingsWindowController
+    let hotKey = GlobalHotKey { _, _ in NSObject() }
     let preferences: Preferences
     private let suite = "lilt-settings-tests-\(UUID().uuidString)"
     private let defaults: UserDefaults
@@ -160,7 +174,7 @@ private final class SettingsRig {
         _ = NSApplication.shared
         defaults = UserDefaults(suiteName: suite)!
         preferences = Preferences(defaults: defaults)
-        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement())
+        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKey: hotKey)
     }
 
     func close() {

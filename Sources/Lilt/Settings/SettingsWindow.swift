@@ -12,6 +12,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
+    private let hotKey: GlobalHotKey
     private let loginItems: LoginItemActions
     let state = SettingsState()
 
@@ -20,9 +21,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static let initialHeight: CGFloat = 640
     private static let frameName = "Settings"
 
-    init(preferences: Preferences, hudReplacement: SystemHUDReplacement) {
+    init(preferences: Preferences, hudReplacement: SystemHUDReplacement, hotKey: GlobalHotKey) {
         self.preferences = preferences
         self.hudReplacement = hudReplacement
+        self.hotKey = hotKey
         self.loginItems = .live(debugInterface: preferences.debugInterface)
     }
 
@@ -45,7 +47,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     @discardableResult
     func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement,
-                                                                 state: state, loginItems: loginItems))
+                                                                 hotKey: hotKey, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
@@ -72,6 +74,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         state.isOnScreen = window?.occlusionState.contains(.visible) == true
+    }
+
+    /// Keys now go to another window, so a shortcut being recorded would wait for ever.
+    func windowDidResignKey(_ notification: Notification) {
+        hotKey.stopRecording()
     }
 
     func windowWillClose(_ notification: Notification) {

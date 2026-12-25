@@ -1,0 +1,109 @@
+import AppKit
+import Carbon.HIToolbox
+import Testing
+@testable import Lilt
+import LiltCore
+
+@MainActor
+@Suite("Global hot key")
+struct GlobalHotKeyTests {
+    private let controlOptionL = IslandShortcut(keyCode: 37, modifiers: [.control, .option])!
+
+    /// Carbon refuses a combination that is already registered, in this process too.
+    @Test func recordingAShortcutThatFailedTriesItAgain() throws {
+        let other = GlobalHotKey()
+        let hotKey = GlobalHotKey()
+        other.set(controlOptionL)
+        #expect(other.status == .active)
+        hotKey.set(controlOptionL)
+        #expect(hotKey.status == .failed(.usedByAnotherApp))
+        other.set(nil)
+        #expect(other.status == .off)
+        hotKey.record { hotKey.set($0) }
+        #expect(hotKey.pressed(try key(37, "l", [.control, .option])))
+        #expect(hotKey.status == .active)
+        hotKey.set(nil)
+    }
+
+    /// macOS answers a press with an event that carries the registered ID, sent to this process.
+    @Test func aPressOfTheShortcutIsReported() throws {
+        let hotKey = GlobalHotKey()
+        var presses = 0
+        hotKey.onPress = { presses += 1 }
+        hotKey.set(IslandShortcut(keyCode: 90, modifiers: [.control, .option, .shift, .command]))
+        try #require(hotKey.status == .active)
+        var event: EventRef?
+        #expect(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr)
+        var id = EventHotKeyID(signature: 0x4C_49_4C_54, id: 1)
+        #expect(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                  MemoryLayout<EventHotKeyID>.size, &id) == noErr)
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        #expect(presses == 1)
+        hotKey.set(nil)
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        #expect(presses == 1)
+        ReleaseEvent(event)
+    }
+
+    @Test func aRefusalIsNotBlamedOnAnotherApp() {
+        let hotKey = GlobalHotKey { _, _ throws(GlobalHotKey.Problem) in throw .refused }
+        hotKey.set(controlOptionL)
+        #expect(hotKey.status == .failed(.refused))
+    }
+
+    @Test func theKeysInUseCanBeRecordedAndEscapeKeepsThem() throws {
+        var registered: [IslandShortcut] = []
+        let hotKey = GlobalHotKey { shortcut, _ in
+            registered.append(shortcut)
+            return NSObject()
+        }
+        hotKey.set(controlOptionL)
+        var recorded: [IslandShortcut] = []
+
+        hotKey.record { recorded.append($0) }
+        #expect(hotKey.status == .recording(needsModifier: false))
+        // Another setting changed meanwhile; the app sets the same shortcut again.
+        hotKey.set(controlOptionL)
+        #expect(hotKey.status == .recording(needsModifier: false))
+        #expect(hotKey.pressed(try key(37, "l")))
+        #expect(hotKey.status == .recording(needsModifier: true))
+        #expect(hotKey.pressed(try key(53, "\u{1B}")))
+        #expect(recorded.isEmpty)
+        #expect(hotKey.status == .active)
+        #expect(registered == [controlOptionL, controlOptionL])
+
+        hotKey.record { recorded.append($0) }
+        #expect(hotKey.pressed(try key(37, "l", [.control, .option])))
+        #expect(recorded == [controlOptionL])
+        // Not recording: keys go where they were going.
+        #expect(!hotKey.pressed(try key(37, "l", [.control, .option])))
+    }
+
+    @Test func aShortcutIsNamedAsOnTheKeyboard() throws {
+        let space = try #require(IslandShortcut(stored: "controlOptionSpace"))
+        #expect(space.title == "⌃⌥Space")
+        #expect(space.spokenTitle == "Control Option Space")
+        #expect(IslandShortcut(keyCode: 122, modifiers: [.command, .shift])?.title == "⇧⌘F1")
+        #expect(IslandShortcut(keyCode: 90, modifiers: .option)?.title == "⌥F20")
+    }
+
+    @Test func theShortcutIsKeptInTheOldPlaceAndReadsTheOldValues() throws {
+        let suite = "lilt-shortcut-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(Preferences(defaults: defaults).shortcut == nil)
+        defaults.set("controlOptionL", forKey: "shortcut")
+        let preferences = Preferences(defaults: defaults)
+        #expect(preferences.shortcut == controlOptionL)
+        preferences.shortcut = IslandShortcut(keyCode: 49, modifiers: .command)
+        #expect(Preferences(defaults: defaults).shortcut == IslandShortcut(keyCode: 49, modifiers: .command))
+        preferences.shortcut = nil
+        #expect(defaults.string(forKey: "shortcut") == "none")
+    }
+
+    private func key(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                      context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                      isARepeat: false, keyCode: code))
+    }
+}
