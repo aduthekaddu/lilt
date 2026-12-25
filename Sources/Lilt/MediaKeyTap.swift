@@ -334,10 +334,22 @@ private final class TapSession: @unchecked Sendable {
     }
 }
 
+/// What the key tap asks of macOS. Tests replace it, so no test asks for a permission.
+struct KeyTapSystem {
+    /// Whether Lilt has the Accessibility permission.
+    var isTrusted: () -> Bool = { AXIsProcessTrusted() }
+    /// Has macOS show its Accessibility prompt.
+    var askForTrust: () -> Void = {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+}
+
 /// The opt-in replacement of the system volume and brightness HUD. It runs the key tap while
 /// the setting is on and Lilt has the Accessibility permission; otherwise Lilt observes changes
 /// and its HUD appears beside the system's. Lilt never grants itself the permission: it asks
-/// macOS to prompt once, when the setting is turned on, and points to System Settings.
+/// macOS to prompt when the user turns the setting on, never at launch, and points to System
+/// Settings.
 @MainActor @Observable
 final class SystemHUDReplacement {
     enum Status: String, Equatable {
@@ -351,21 +363,21 @@ final class SystemHUDReplacement {
     private(set) var status: Status = .off
     @ObservationIgnored private(set) var isWanted = false
     @ObservationIgnored let tap = MediaKeyTap()
+    @ObservationIgnored private let system: KeyTapSystem
 
     static let accessibilitySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
-    init() {
+    init(system: KeyTapSystem = KeyTapSystem()) {
+        self.system = system
         tap.onLost = { [weak self] in self?.refresh() }
     }
 
-    /// Turning the setting on asks macOS to show its Accessibility prompt.
-    func setWanted(_ wanted: Bool) {
+    /// With `mayAsk`, which only the user changing the settings passes, turning the replacement on
+    /// has macOS show its Accessibility prompt. Without it a missing permission only shows in `status`.
+    func setWanted(_ wanted: Bool, mayAsk: Bool) {
         let turnedOn = wanted && !isWanted
         isWanted = wanted
-        if turnedOn {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        }
+        if turnedOn, mayAsk { system.askForTrust() }
         refresh()
     }
 
@@ -374,7 +386,7 @@ final class SystemHUDReplacement {
         let next: Status
         if !isWanted {
             next = .off
-        } else if !AXIsProcessTrusted() {
+        } else if !system.isTrusted() {
             next = .needsAccessibility
         } else {
             next = tap.start() ? .active : .unavailable
