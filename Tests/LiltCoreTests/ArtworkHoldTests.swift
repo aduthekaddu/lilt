@@ -180,10 +180,20 @@ struct CoverTurnTests {
         #expect(turn.weights(at: later(5)) == [c: 1])
     }
 
-    @Test func theSpringEstimateMatchesTheStepResponse() {
-        for t in stride(from: 0.0, to: 1.5, by: 0.05) {
-            for spring in [flip, MotionSystem.base(.open), SpringSpec(response: 0.4, dampingRatio: 1.3)] {
-                #expect(abs(1 + spring.released(offset: -1, velocity: 0, after: t).offset - spring.value(at: t)) < 1e-9)
+    /// Against a damped spring integrated step by step, below, at and past critical damping.
+    @Test func aSpringFollowsItsEquationOfMotion() {
+        for spring in [flip, MotionSystem.base(.open), SpringSpec(response: 0.4, dampingRatio: 1.3)] {
+            let w = spring.angularFrequency
+            func pull(_ x: Double, _ v: Double) -> Double { -w * w * (x - 1) - 2 * spring.dampingRatio * w * v }
+            var x = 0.0, v = 0.0
+            let dt = 0.0005
+            for step in 1...3_000 {
+                let v2 = v + dt / 2 * pull(x, v), a2 = pull(x + dt / 2 * v, v2)
+                x += dt * v2
+                v += dt * a2
+                let t = Double(step) * dt
+                #expect(abs(spring.value(at: t) - x) < 1e-3, "\(spring) at \(t)")
+                #expect(abs(spring.released(offset: -1, velocity: 0, after: t).velocity - v) < 1e-2, "\(spring) at \(t)")
             }
         }
     }

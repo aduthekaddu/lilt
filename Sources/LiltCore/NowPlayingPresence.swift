@@ -15,7 +15,7 @@ public struct NowPlayingPresence: Equatable, Sendable {
         self.pausedLinger = pausedLinger
     }
 
-    /// A state with a title arrived. It always keeps the activity, even if a deadline has
+    /// A state with a track arrived. It always keeps the activity, even if a deadline has
     /// just passed and its tick has not run yet.
     public mutating func received(playing: Bool, at now: Date) {
         isShown = true
