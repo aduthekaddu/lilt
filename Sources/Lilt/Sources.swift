@@ -147,7 +147,8 @@ final class TimerSource: ActivitySource {
 @MainActor
 final class ExternalActivityReceiver: NSObject, ActivitySource {
     private var host: ActivityHost?
-    private var lastAccepted: [ActivityID: Date] = [:]
+    /// When each activity was last updated, in system uptime.
+    private var lastAccepted: [ActivityID: TimeInterval] = [:]
     private var live: Set<ActivityID> = []
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
     var onReject: ((String) -> Void)?
@@ -174,10 +175,10 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
         handle(payload)
     }
 
-    func handle(_ payload: String) {
-        let now = Date()
+    /// `now` dates the activity. The limits run on `uptime`, which setting the clock does not move.
+    func handle(_ payload: String, now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         // A global budget before any parsing: a flood from one process costs a few comparisons.
-        guard budget.take(now: now) else {
+        guard budget.take(at: uptime) else {
             onReject?("rate limited")
             return
         }
@@ -185,20 +186,20 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             let request = try ExternalActivityRequest.decode(payload)
             let id = try request.activityID()
             live = live.filter { host?.activity($0) != nil }
-            lastAccepted = lastAccepted.filter { now.timeIntervalSince($0.value) < 1 }
+            lastAccepted = lastAccepted.filter { uptime - $0.value < 1 }
             switch request.action {
             case .end:
                 host?.end(id)
                 live.remove(id)
             case .upsert:
                 // At most 20 updates a second per activity; extra updates would only burn energy.
-                if let last = lastAccepted[id], now.timeIntervalSince(last) < 0.05 { return }
+                if let last = lastAccepted[id], uptime - last < 0.05 { return }
                 guard live.contains(id) || live.count < Self.maximumLive else {
                     onReject?("too many live external activities")
                     return
                 }
                 let activity = try request.activity(now: now)
-                lastAccepted[id] = now
+                lastAccepted[id] = uptime
                 live.insert(id)
                 host?.upsert(activity, alert: request.alert ?? (host?.activity(id) == nil))
             }
@@ -208,12 +209,12 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     }
 }
 
-/// Allows short bursts but bounds the sustained rate.
+/// Allows short bursts but bounds the sustained rate. Times are system uptime, which only goes forward.
 struct TokenBucket {
     let capacity: Double
     let refillPerSecond: Double
     private var tokens: Double
-    private var last: Date?
+    private var last: TimeInterval?
 
     init(capacity: Double, refillPerSecond: Double) {
         self.capacity = capacity
@@ -221,9 +222,9 @@ struct TokenBucket {
         tokens = capacity
     }
 
-    mutating func take(now: Date) -> Bool {
-        if let last { tokens = min(capacity, tokens + now.timeIntervalSince(last) * refillPerSecond) }
-        last = now
+    mutating func take(at time: TimeInterval) -> Bool {
+        if let last { tokens = min(capacity, tokens + (time - last) * refillPerSecond) }
+        last = time
         guard tokens >= 1 else { return false }
         tokens -= 1
         return true
