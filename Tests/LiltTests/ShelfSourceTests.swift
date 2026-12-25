@@ -138,13 +138,6 @@ struct ShelfSourceTests {
     }
 }
 
-/// Defaults in memory. A suite, even a removed one, leaves a file in the user's Preferences.
-private final class MemoryDefaults: UserDefaults {
-    private var values: [String: Any] = [:]
-    override func object(forKey name: String) -> Any? { values[name] }
-    override func set(_ value: Any?, forKey name: String) { values[name] = value }
-}
-
 @MainActor
 private final class ShelfRig {
     private(set) var shelf: ShelfSource
