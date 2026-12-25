@@ -1,0 +1,171 @@
+import AppKit
+import LiltCore
+import SwiftUI
+import Testing
+@testable import Lilt
+
+/// The tests that click, one at a time: SwiftUI drops a press when a press in another window of
+/// the process comes between its down and its up.
+@Suite("Pointer", .serialized)
+enum PointerTests {}
+
+/// One of Lilt's views in the island's panel, with a pointer that exists only in this process.
+/// SwiftUI takes clicks only in a window that is on screen, so the panel is ordered in, but far
+/// off every display, fully transparent and never key. Points are the view's own, from its top left.
+@MainActor
+final class OffscreenPointer {
+    let panel: IslandPanel
+    private let hosting: NSView
+    private let size: CGSize
+    private var isInside = false
+
+    convenience init<Content: View>(_ view: Content, size: CGSize) {
+        let hosting = FirstMouseHostingView(rootView: view)
+        self.init(hosting, hosting: hosting, size: size)
+    }
+
+    /// `hosting` is the SwiftUI view inside `content`, which gets the pointer's moves from AppKit.
+    init(_ content: NSView, hosting: NSView, size: CGSize) {
+        _ = NSApplication.shared
+        self.size = size
+        self.hosting = hosting
+        panel = IslandPanel(frame: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size))
+        panel.contentView = content
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
+    }
+
+    /// Lets SwiftUI take in what just happened.
+    func settle(_ seconds: TimeInterval = 0.01) async {
+        try? await Task.sleep(for: .seconds(seconds))
+        hosting.layoutSubtreeIfNeeded()
+    }
+
+    func move(to point: CGPoint) async {
+        if !isInside, let area = hosting.trackingAreas.first(where: { $0.owner === hosting && $0.options.contains(.mouseMoved) }),
+           let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: location(point), modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                                context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil) {
+            isInside = true
+            hosting.mouseEntered(with: entered)
+        }
+        if let moved = event(.mouseMoved, at: point) { hosting.mouseMoved(with: moved) }
+        await settle()
+    }
+
+    func click(_ point: CGPoint) async {
+        await move(to: point)
+        if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
+        await settle()
+        if let up = event(.leftMouseUp, at: point) { panel.sendEvent(up) }
+        await settle()
+    }
+
+    /// The menu a right-click at `point` opens, without putting it on screen.
+    func contextMenu(at point: CGPoint) -> NSMenu? {
+        event(.rightMouseDown, at: point).flatMap(hosting.menu(for:))
+    }
+
+    func press(_ characters: String, code: UInt16, command: Bool = false) {
+        guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                                          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+        else { return }
+        // The order `NSApplication` tries them in.
+        if command, panel.performKeyEquivalent(with: down) { return }
+        panel.sendEvent(down)
+    }
+
+    func type(_ text: String) async {
+        for character in text { press(String(character), code: 0) }
+        await settle()
+    }
+
+    /// What is drawn now.
+    var picture: Data? {
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return nil }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private func location(_ point: CGPoint) -> NSPoint { NSPoint(x: point.x, y: size.height - point.y) }
+
+    private func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+}
+
+/// The real island with the real shelf and timers behind it, preferences in memory, and an
+/// `OffscreenPointer` to use it with. It opens as `lilt open` does, which takes no keyboard.
+@MainActor
+final class PointedIsland {
+    let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
+                                      behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+    let shelf: ShelfSource
+    let timers: TimerSource
+    let pointer: OffscreenPointer
+    private let size: CGSize
+
+    init() {
+        // A click anywhere else on the Mac would close the island.
+        _ = ClickShield.shared.begin()
+        let actions = IslandActions()
+        let defaults = MemoryDefaults()
+        let shelf = ShelfSource(defaults: defaults)
+        let timers = TimerSource(defaults: defaults)
+        actions.clearShelf = { shelf.clear() }
+        actions.removeShelfItem = { shelf.remove($0) }
+        actions.undoShelf = { shelf.undo() }
+        actions.toggleTimer = { timers.toggle($0) }
+        actions.endActivity = { timers.cancel($0) }
+        actions.undoTimer = { timers.undo() }
+        actions.renameTimer = { timers.rename($0, to: $1) }
+        timers.playsSound = false
+        self.shelf = shelf
+        self.timers = timers
+        size = controller.canvasSize
+        let host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
+        pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
+        pointer.panel.keyContent = host.focusTarget
+        pointer.panel.isTyping = { [controller] in controller.model.isEditing }
+        let activities = ActivityHost(controller: controller)
+        shelf.start(activities)
+        timers.start(activities)
+    }
+
+    func close() {
+        shelf.stop()
+        timers.stop()
+        controller.send(.command(.collapse))
+        pointer.close()
+        ClickShield.shared.end()
+    }
+
+    /// Opens the island and waits until its page is laid out.
+    func open() async {
+        controller.send(.command(.expand))
+        await pointer.settle(0.1)
+    }
+
+    /// Waits for `condition`, for a few seconds at most: other tests share the main thread.
+    func until(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { await pointer.settle(0.02) }
+    }
+
+    /// A point on the open page, from the top right corner of the room its body has.
+    func body(fromRight x: CGFloat, fromTop y: CGFloat) -> CGPoint {
+        let spacing = OpenSpacing(.standard)
+        let geometry = controller.layout.geometry(for: controller.model.presentation)
+        return CGPoint(x: size.width / 2 + geometry.width / 2 - spacing.horizontal - x,
+                       y: controller.layout.notch.height + spacing.top + y)
+    }
+}

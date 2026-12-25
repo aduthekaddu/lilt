@@ -272,7 +272,7 @@ private final class MonitorStandIn: NSObject {}
 
 /// While a fixture is alive, the island's outside-click mask does not install a monitor.
 /// Other masks still do. The real controller is otherwise unchanged.
-private final class ClickShield: @unchecked Sendable {
+final class ClickShield: @unchecked Sendable {
     static let shared = ClickShield()
     private let lock = NSLock()
     private var depth = 0
