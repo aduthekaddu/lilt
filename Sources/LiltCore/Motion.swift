@@ -15,18 +15,7 @@ public struct SpringSpec: Equatable, Sendable, Codable {
 
     /// Normalized step response: position at time `t` moving from 0 to 1 from rest.
     public func value(at t: Double) -> Double {
-        guard t > 0 else { return 0 }
-        let w = angularFrequency
-        let z = dampingRatio
-        if z < 1 {
-            let wd = w * (1 - z * z).squareRoot()
-            return 1 - exp(-z * w * t) * (cos(wd * t) + (z * w / wd) * sin(wd * t))
-        }
-        if z == 1 {
-            return 1 - exp(-w * t) * (1 + w * t)
-        }
-        let wd = w * (z * z - 1).squareRoot()
-        return 1 - exp(-z * w * t) * (cosh(wd * t) + (z * w / wd) * sinh(wd * t))
+        1 + released(offset: -1, velocity: 0, after: max(0, t)).offset
     }
 
     /// Peak overshoot past the target as a fraction of the distance travelled.

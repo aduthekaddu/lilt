@@ -25,7 +25,7 @@ public struct NowPlayingSession: Equatable, Sendable {
         case start
         case launched
         case launchFailed
-        /// A state with a title, already decoded and sanitized.
+        /// A state with a track, already decoded and sanitized.
         case state(NowPlayingContent)
         case empty
         case helperDied

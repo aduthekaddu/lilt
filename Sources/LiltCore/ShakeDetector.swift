@@ -99,7 +99,10 @@ public struct ShakeDetector: Sendable {
 /// come back from it by a full leg length, so jitter never counts and every leg is long enough.
 struct AxisLegs: Sendable {
     let legLength: Double
-    private var origin: Double?
+    /// How far the pointer has been each way before the first leg is long enough. That leg may
+    /// start at either end, not only where the drag began.
+    private var low = Double.infinity
+    private var high = -Double.infinity
     /// +1 or -1 once the first leg is long enough.
     private var direction: Double = 0
     private var extreme = 0.0
@@ -113,13 +116,11 @@ struct AxisLegs: Sendable {
 
     /// Returns true when this position confirms a new reversal.
     mutating func add(_ position: Double, at time: TimeInterval) -> Bool {
-        guard let origin else {
-            self.origin = position
-            return false
-        }
         if direction == 0 {
-            guard abs(position - origin) >= legLength else { return false }
-            direction = position > origin ? 1 : -1
+            low = min(low, position)
+            high = max(high, position)
+            guard high - low >= legLength else { return false }
+            direction = position == high ? 1 : -1
             extreme = position
             extremeTime = time
             return false

@@ -89,8 +89,6 @@ final class FloatingTray {
     private var orderOutWork: DispatchWorkItem?
     private var outsideClickMonitor: Any?
 
-    var isVisible: Bool { panel?.isVisible == true && state.isShown }
-
     func show(at point: CGPoint) {
         let panel = self.panel ?? makePanel()
         drops.present()
@@ -146,9 +144,10 @@ final class FloatingTray {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
-    /// The drag that summoned the tray is over. Without a drop on the tray, it leaves.
+    /// The drag that summoned the tray is over. Without a drop on the tray, it leaves, even if the
+    /// button came up before the tray's first frame.
     func dragEnded() {
-        guard isVisible else { return }
+        guard presence.isShown else { return }
         let current = drops.presentation
         // The drop itself can arrive just after the mouse up that ended the drag.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in

@@ -23,7 +23,8 @@ public enum CommandAddress {
         switch value {
         case let text as String:
             return parse(text)
-        case let number as NSNumber:
+        // `true` is an NSNumber too, and reads as 1.
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID():
             let pid = number.int64Value
             return Double(pid) == number.doubleValue && pid > 0 && pid <= Int64(Int32.max) ? Int32(pid) : nil
         default:
