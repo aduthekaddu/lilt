@@ -532,7 +532,7 @@ struct ShelfExpanded: View {
             }
         }
         .task {
-            // Files can disappear while the shelf is open; a few dozen checks every few seconds
+            // Files can move or disappear while the shelf is open; a few dozen checks every few seconds
             // cost nothing measurable, and only while the shelf is on screen.
             while !Task.isCancelled {
                 actions?.revalidateShelf()
@@ -575,8 +575,11 @@ final class FileIconCache {
 
     func icon(for path: String) async -> NSImage {
         if let image = cached(path) { return image }
-        let image = await Task.detached(priority: .utility) { NSWorkspace.shared.icon(forFile: path) }.value
-        cache.setObject(image, forKey: path as NSString)
+        let (image, exists) = await Task.detached(priority: .utility) {
+            (NSWorkspace.shared.icon(forFile: path), FileManager.default.fileExists(atPath: path))
+        }.value
+        // A missing file's icon is a blank page. It is not kept, so the file has its own once it is back.
+        if exists { cache.setObject(image, forKey: path as NSString) }
         return image
     }
 }
@@ -736,18 +739,20 @@ private final class ThumbnailJob: @unchecked Sendable {
 }
 
 /// The file's name under a tile: one line when it fits, otherwise two, with an ellipsis only
-/// in the middle of the second line.
+/// in the middle of the second line. A file that is not available has "Not found" as its second line.
 private struct ShelfNameCaption: View {
-    let name: String
+    let item: ShelfItem
 
     private static let font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
     /// A point inside the frame, so SwiftUI's own rounding cannot clip the line we measured.
     private static let width = ShelfItemView.tileSize.width - 6
 
+    private static func fits(_ text: String) -> Bool {
+        (text as NSString).size(withAttributes: [.font: font]).width <= width - 1
+    }
+
     private var lines: [String] {
-        ShelfName.lines(name) { text in
-            (text as NSString).size(withAttributes: [.font: Self.font]).width <= Self.width - 1
-        }
+        item.isAvailable ? ShelfName.lines(item.name, fits: Self.fits) : [ShelfName.shortened(item.name, fits: Self.fits)]
     }
 
     var body: some View {
@@ -757,6 +762,9 @@ private struct ShelfNameCaption: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
             }
+            if !item.isAvailable {
+                Text(ShelfFile.notFound).lineLimit(1).foregroundStyle(LiltStyle.warning)
+            }
         }
         .font(.system(size: 9.5, weight: .medium))
         .foregroundStyle(LiltStyle.secondary)
@@ -765,8 +773,20 @@ private struct ShelfNameCaption: View {
     }
 }
 
+/// What a drag of a shelved file carries: the file itself, by URL, so Finder copies it under its
+/// own name. `NSItemProvider(contentsOf:)` offers the file's content first, and SwiftUI turns that
+/// into a file promise named after the type ("rich text (RTF).rtf"). Reads nothing from disk.
+enum ShelfDrag {
+    static func provider(for item: ShelfItem) -> NSItemProvider {
+        // An empty provider starts no drag.
+        guard item.isAvailable else { return NSItemProvider() }
+        return NSItemProvider(object: URL(fileURLWithPath: item.path, isDirectory: item.isDirectory) as NSURL)
+    }
+}
+
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
-/// lines. VoiceOver reads the name and kind; the path is only the tooltip.
+/// lines. VoiceOver reads the name and kind; the path is only the tooltip. A file that is not
+/// available keeps the picture it had, dimmed, and nothing is read from its path.
 struct ShelfItemView: View {
     let item: ShelfItem
     @Environment(\.islandActions) private var actions
@@ -783,12 +803,12 @@ struct ShelfItemView: View {
         _icon = LocalState(initialValue: FileIconCache.shared.cached(item.path))
     }
 
-    private var wantsThumbnail: Bool { ShelfFile.wantsThumbnail(name: item.name, isDirectory: item.isDirectory) }
+    private var wantsThumbnail: Bool { item.isAvailable && ShelfFile.wantsThumbnail(name: item.name, isDirectory: item.isDirectory) }
     private var thumbnailKey: ThumbnailKey { ThumbnailKey(path: item.path, side: Self.imageSide, scale: displayScale) }
 
     var body: some View {
         // A thumbnail made before shows at once (turning shelf pages, reopening) while a current one is checked for.
-        let picture = wantsThumbnail ? thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey) : nil
+        let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
         VStack(spacing: 3) {
             Group {
                 if let picture {
@@ -805,7 +825,8 @@ struct ShelfItemView: View {
                 }
             }
             .frame(width: Self.imageSide, height: Self.imageSide)
-            ShelfNameCaption(name: item.name)
+            .opacity(item.isAvailable ? 1 : 0.45)
+            ShelfNameCaption(item: item)
         }
         .padding(.top, 5)
         .frame(width: Self.tileSize.width, height: Self.tileSize.height, alignment: .top)
@@ -821,25 +842,24 @@ struct ShelfItemView: View {
             }
         }
         .onHover { hovering = $0 }
-        .task(id: item.path) { icon = await FileIconCache.shared.icon(for: item.path) }
-        .task(id: thumbnailKey) {
+        // Asked for again when the file comes back.
+        .task(id: item) {
+            guard item.isAvailable else { return }
+            icon = await FileIconCache.shared.icon(for: item.path)
+        }
+        .task(id: wantsThumbnail ? thumbnailKey : nil) {
             guard wantsThumbnail else { return }
             let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: Self.imageSide, scale: displayScale)
             if !Task.isCancelled { thumbnail = made }
         }
-        .onDrag {
-            if let provider = NSItemProvider(contentsOf: URL(fileURLWithPath: item.path)) { return provider }
-            // The file moved or was deleted since it was shelved.
-            actions?.revalidateShelf()
-            return NSItemProvider()
-        }
+        .onDrag { ShelfDrag.provider(for: item) }
         // One element named by the file's name and kind. Its children (and their tooltips) are not
         // read, so the path is never spoken as the label; removing works without the hover button.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(ShelfFile.spokenLabel(name: item.name, isDirectory: item.isDirectory)))
+        .accessibilityLabel(Text(ShelfFile.spokenLabel(for: item)))
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(Text("drag out to use"))
+        .accessibilityHint(Text(item.isAvailable ? "drag out to use" : ""))
         .accessibilityAction(named: Text("Remove from the shelf")) { actions?.removeShelfItem(item.path) }
-        .help(item.path)
+        .help(item.isAvailable ? item.path : "\(ShelfFile.notFound). Last seen at \(item.path)")
     }
 }

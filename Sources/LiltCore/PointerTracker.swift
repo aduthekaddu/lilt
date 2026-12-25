@@ -70,4 +70,9 @@ public struct PointerTracker: Equatable, Sendable {
     public mutating func check(at time: TimeInterval) -> IslandEvent? {
         intent.check(at: time) ? .pointerRested : nil
     }
+
+    /// Call instead of sending on a `.pointerRested` the island must not act on.
+    public mutating func withdrawRest() {
+        intent.withdrawRest()
+    }
 }

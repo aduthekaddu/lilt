@@ -233,15 +233,18 @@ struct TokenBucket {
 /// Files dropped on the island, kept across launches. A thin adapter around `ShelfLedger`,
 /// which holds every rule: this class saves to UserDefaults, runs the per-path file checks the
 /// ledger asks for off the main thread, times them out, and publishes the shelf. A drop does no file
-/// system work (the drag source vouches for its files); existence checks run on launch and
-/// every few seconds while the shelf is open.
+/// system work on the main thread (the drag source vouches for its files); checks run on launch,
+/// after a drop and every few seconds while the shelf is open.
 @MainActor
 final class ShelfSource: ActivitySource {
     private var host: ActivityHost?
     private var ledger = ShelfLedger()
     var shelf: ShelfContent { ledger.shelf }
     private let defaults: UserDefaults
-    private static let key = "shelfPaths"
+    /// The shelf's paths, oldest first: all that Lilt 1.0.0 reads and writes.
+    private static let pathsKey = "shelfPaths"
+    /// What else is known about those files (`ShelfRecord`), as a property list.
+    private static let recordsKey = "shelfRecords"
     private var stopped = false
     private var watchdogs: [Int: Task<Void, Never>] = [:]
 
@@ -252,7 +255,8 @@ final class ShelfSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         stopped = false
-        send(.launch(saved: defaults.stringArray(forKey: Self.key) ?? []))
+        let records = defaults.data(forKey: Self.recordsKey).flatMap { try? PropertyListDecoder().decode([ShelfRecord].self, from: $0) }
+        send(.launch(saved: ShelfRecord.saved(paths: defaults.stringArray(forKey: Self.pathsKey) ?? [], records: records ?? [])))
     }
 
     func stop() {
@@ -268,6 +272,9 @@ final class ShelfSource: ActivitySource {
         }
         guard !items.isEmpty else { return false }
         send(.drop(items))
+        // Each new file gets its bookmark now, so it can be followed even if it is renamed before
+        // the shelf is opened.
+        revalidate()
         return true
     }
 
@@ -279,7 +286,8 @@ final class ShelfSource: ActivitySource {
         send(.clear)
     }
 
-    /// Forgets files that were moved or deleted since they were shelved.
+    /// Follows files that were renamed or moved since they were shelved, and marks those that
+    /// cannot be found.
     func revalidate() {
         send(.revalidate)
     }
@@ -290,8 +298,9 @@ final class ShelfSource: ActivitySource {
 
     private func perform(_ effect: ShelfEffect) {
         switch effect {
-        case .save(let paths):
-            defaults.set(paths, forKey: Self.key)
+        case .save(let records):
+            defaults.set(records.map(\.path), forKey: Self.pathsKey)
+            defaults.set(try? PropertyListEncoder().encode(records), forKey: Self.recordsKey)
         case .publish(let content):
             guard !stopped else { return }
             host?.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
@@ -299,7 +308,7 @@ final class ShelfSource: ActivitySource {
         case .end:
             guard !stopped else { return }
             host?.end(IslandModel.shelfID)
-        case .check(let path, let generation):
+        case .check(let path, let bookmark, let generation):
             // A hung file system call (a dead network volume) never returns; the watchdog lets
             // the ledger mark the path unreachable without waiting for it.
             watchdogs[generation] = Task { [weak self] in
@@ -309,7 +318,7 @@ final class ShelfSource: ActivitySource {
                 self.send(.checkTimedOut(path: path, generation: generation))
             }
             Task { [weak self] in
-                let found = await Self.item(at: path)
+                let found = await ShelfFinder.find(path, bookmark: bookmark)
                 guard let self else { return }
                 self.watchdogs.removeValue(forKey: generation)?.cancel()
                 self.send(.checkReturned(path: path, generation: generation, found: found))
@@ -318,19 +327,45 @@ final class ShelfSource: ActivitySource {
             break
         }
     }
+}
 
-    /// The item for `path` if its file exists. Runs on a Dispatch queue rather than the Swift
-    /// concurrency pool, so checks stuck on hung paths (at most `ShelfLedger.maximumChecksInFlight`)
-    /// cannot starve the pool's few threads.
-    nonisolated private static func item(at path: String) async -> ShelfItem? {
+/// Finds a shelved file on disk.
+private enum ShelfFinder {
+    /// The file at `path`, or the one `bookmark` leads to when nothing is there. Runs on a Dispatch
+    /// queue rather than the Swift concurrency pool, so checks stuck on hung paths (at most
+    /// `ShelfLedger.maximumChecksInFlight`) cannot starve the pool's few threads.
+    static func find(_ path: String, bookmark: Data?) async -> ShelfFinding? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                var isDirectory: ObjCBool = false
-                let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-                continuation.resume(returning: exists
-                    ? ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
-                    : nil)
+                continuation.resume(returning: locate(path, bookmark: bookmark))
             }
         }
+    }
+
+    private static func locate(_ path: String, bookmark: Data?) -> ShelfFinding? {
+        // Never asks the user anything and never mounts a volume.
+        var isStale = false
+        let followed = bookmark.flatMap {
+            try? URL(resolvingBookmarkData: $0, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale).path
+        }
+        var found = item(at: path)
+        // A file at the shelved path is the shelved file, even if it is not the one the bookmark
+        // was made for: many apps save by putting a new file in the old one's place. A rename that
+        // changes only the name's case leaves the old path working, so that one is followed too.
+        if let followed, followed != path, !ShelfFile.isInTrash(followed),
+           found == nil || followed.caseInsensitiveCompare(path) == .orderedSame {
+            found = item(at: followed)
+        }
+        guard let item = found else { return nil }
+        if followed != nil, !isStale, item.path == path { return ShelfFinding(item: item, bookmark: bookmark) }
+        // Lilt is not sandboxed, so the bookmark needs no security scope.
+        let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
+        return ShelfFinding(item: item, bookmark: (try? url.bookmarkData(options: .withoutImplicitSecurityScope)) ?? bookmark)
+    }
+
+    private static func item(at path: String) -> ShelfItem? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
+        return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
     }
 }

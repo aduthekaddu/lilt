@@ -72,6 +72,22 @@ struct KeyboardFocusTests {
         #expect(h.effects.last == .watchOutsideClicks(false))
     }
 
+    @Test func aClickThatConfirmsAHoverOpenAsksForFocusOnce() {
+        var h = FocusHarness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+        h.effects.removeAll()
+        h.now += 0.2
+        h.send(.clicked)
+        #expect(h.effects == [.claimKeyboardFocus])
+        h.send(.clicked)
+        #expect(h.effects == [.claimKeyboardFocus])
+        h.send(.escape)
+        #expect(!h.model.isExpanded)
+        #expect(h.effects.contains(.releaseKeyboardFocus))
+    }
+
     @Test func scriptOpenAndToggleNeverAskForFocus() {
         var h = FocusHarness()
         h.send(.command(.expand))
