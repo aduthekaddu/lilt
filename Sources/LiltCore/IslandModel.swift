@@ -467,7 +467,7 @@ public struct IslandModel: Equatable, Sendable {
         }
         clearPeek(&effects)
         isHeldAfterMenu = false
-        hoverOpenedAt = origin == .hover ? now : nil
+        if origin == .hover { hoverOpenedAt = now }
         expansion = .expanded(page: page, origin: origin)
     }
 
