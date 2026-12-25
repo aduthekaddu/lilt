@@ -128,15 +128,11 @@ struct MotionPreviewTests {
 private final class MotionPage {
     let state = SettingsState()
     let meter = RenderMeter()
-    let preferences: Preferences
+    let preferences = Preferences(defaults: MemoryDefaults())
     private let window: NSWindow
-    private let suite = "lilt-motion-page-tests-\(UUID().uuidString)"
-    private let defaults: UserDefaults
 
     init() {
         _ = NSApplication.shared
-        defaults = UserDefaults(suiteName: suite)!
-        preferences = Preferences(defaults: defaults)
         state.page = .motion
         let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(),
                                 hotKey: GlobalHotKey(), state: state,
@@ -151,7 +147,6 @@ private final class MotionPage {
     func close() {
         window.contentView = nil
         window.close()
-        defaults.removePersistentDomain(forName: suite)
     }
 }
 
@@ -167,20 +162,15 @@ private func settle(until done: () -> Bool) async {
 private final class SettingsRig {
     let controller: SettingsWindowController
     let hotKey = GlobalHotKey { _, _ in NSObject() }
-    let preferences: Preferences
-    private let suite = "lilt-settings-tests-\(UUID().uuidString)"
-    private let defaults: UserDefaults
+    let preferences = Preferences(defaults: MemoryDefaults())
 
     init() {
         _ = NSApplication.shared
-        defaults = UserDefaults(suiteName: suite)!
-        preferences = Preferences(defaults: defaults)
         controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKey: hotKey)
     }
 
     func close() {
         controller.window?.close()
         UserDefaults.standard.removeObject(forKey: "NSWindow Frame Settings")
-        defaults.removePersistentDomain(forName: suite)
     }
 }

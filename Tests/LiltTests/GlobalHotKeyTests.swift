@@ -93,10 +93,8 @@ struct GlobalHotKeyTests {
         #expect(IslandShortcut(keyCode: 90, modifiers: .option)?.title == "⌥F20")
     }
 
-    @Test func theShortcutIsKeptInTheOldPlaceAndReadsTheOldValues() throws {
-        let suite = "lilt-shortcut-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    @Test func theShortcutIsKeptInTheOldPlaceAndReadsTheOldValues() {
+        let defaults = MemoryDefaults()
         #expect(Preferences(defaults: defaults).shortcut == nil)
         defaults.set("controlOptionL", forKey: "shortcut")
         let preferences = Preferences(defaults: defaults)
