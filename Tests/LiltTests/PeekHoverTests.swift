@@ -12,9 +12,9 @@ import LiltCore
 struct PeekHoverTests {
     /// The peek grows under a pointer that sat just below the notch. It opens only once the pointer moves and rests.
     @Test func aPeekThatGrewUnderThePointerOpensOnceThePointerMovesAndRests() throws {
-        let rig = try PeekRig(below: 20)
+        let rig = try PointerRig(below: 20)
         defer { rig.close() }
-        rig.controller.send(.upsert(PeekRig.activity(actions: []), alert: true))
+        rig.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
         #expect(rig.controller.state.presentation.kind == .peek)
         #expect(rig.controller.model.pointer == .inside)
         // Growing under a still pointer is not movement: no hover delay is running.
@@ -23,14 +23,14 @@ struct PeekHoverTests {
         #expect(rig.controller.state.presentation.kind == .peek)
         #expect(rig.host.pendingWorkCount == 1)
         rig.moveSlowly(for: 0.2)
-        #expect(rig.controller.model.expansion == .expanded(page: .activity(PeekRig.id), origin: .hover))
+        #expect(rig.controller.model.expansion == .expanded(page: .activity(PointerRig.id), origin: .hover))
     }
 
     /// Opening would take the button away just before it is pressed.
     @Test func restingOnThePeeksButtonLeavesItThereToPress() throws {
-        let rig = try PeekRig(below: 20)
+        let rig = try PointerRig(below: 20)
         defer { rig.close() }
-        rig.controller.send(.upsert(PeekRig.activity(actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")]), alert: true))
+        rig.controller.send(.upsert(PointerRig.activity(actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")]), alert: true))
         let button = rig.controller.layout.peekActionFrame()
         rig.jump(to: NSPoint(x: rig.host.bounds.midX + button.x + button.width / 2 - 8,
                              y: rig.host.bounds.maxY - button.y - button.height / 2))
@@ -39,14 +39,14 @@ struct PeekHoverTests {
         // Off the button, the same peek opens.
         rig.jump(to: NSPoint(x: rig.host.bounds.midX - 40, y: rig.host.bounds.maxY - button.y - button.height / 2))
         rig.moveSlowly(for: 0.6)
-        #expect(rig.controller.model.expansion == .expanded(page: .activity(PeekRig.id), origin: .hover))
+        #expect(rig.controller.model.expansion == .expanded(page: .activity(PointerRig.id), origin: .hover))
     }
 
     /// The rest that the button swallowed must not use up the only one a slow, unbroken movement gets.
     @Test func driftingOffTheButtonOntoThePeekOpensIt() throws {
-        let rig = try PeekRig(below: 20)
+        let rig = try PointerRig(below: 20)
         defer { rig.close() }
-        rig.controller.send(.upsert(PeekRig.activity(actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")]), alert: true))
+        rig.controller.send(.upsert(PointerRig.activity(actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject.fill")]), alert: true))
         let button = rig.controller.layout.peekActionFrame()
         rig.jump(to: NSPoint(x: rig.host.bounds.midX + button.x + 20,
                              y: rig.host.bounds.maxY - button.y - button.height / 2))
@@ -54,17 +54,18 @@ struct PeekHoverTests {
         rig.moveSlowly(for: 0.45, speed: -40)
         #expect(rig.controller.state.presentation.kind == .peek)
         rig.moveSlowly(for: 0.5, speed: -40)
-        #expect(rig.controller.model.expansion == .expanded(page: .activity(PeekRig.id), origin: .hover))
+        #expect(rig.controller.model.expansion == .expanded(page: .activity(PointerRig.id), origin: .hover))
     }
 }
 
+/// The island's real panel and host view, off screen, with a pointer the test moves.
 @MainActor
-private final class PeekRig {
+final class PointerRig {
     static let id: ActivityID = "drive"
 
     let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
                                       behavior: IslandBehavior(haptics: false), motion: MotionSystem())
-    private let window: IslandWindow
+    let window: IslandWindow
     private let pointer = PointerStandIn()
     private var point: NSPoint
     private var time = ProcessInfo.processInfo.systemUptime
@@ -78,7 +79,7 @@ private final class PeekRig {
     }
 
     /// The pointer starts this far below the resting island, on its centre line.
-    init(below distance: CGFloat) throws {
+    init(below distance: CGFloat = 20) throws {
         _ = NSApplication.shared
         window = IslandWindow(controller: controller, actions: IslandActions(), artwork: ArtworkProvider())
         window.panel.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -88,6 +89,16 @@ private final class PeekRig {
         place()
         host.updateTrackingAreas()
         try #require(controller.model.pointer == .outside)
+    }
+
+    /// Presses the button where the pointer is, on the view AppKit would give the press to.
+    /// (A panel that is not on screen passes no mouse events on itself.)
+    func press() {
+        time = max(time + 0.01, ProcessInfo.processInfo.systemUptime)
+        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: host.convert(point, to: nil), modifierFlags: [],
+                                       timestamp: time, windowNumber: window.panel.windowNumber, context: nil,
+                                       eventNumber: 1, clickCount: 1, pressure: 1)
+        if let event { host.hitTest(host.convert(point, to: host.superview))?.mouseDown(with: event) }
     }
 
     func jump(to destination: NSPoint) {

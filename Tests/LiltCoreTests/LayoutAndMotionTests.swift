@@ -39,7 +39,7 @@ struct LayoutTests {
 
     @Test func breathingIsSmallAndOnlyGrows() {
         let rest = layout.geometry(for: .dormant)
-        let hover = layout.geometry(for: .dormant, breathing: true)
+        let hover = layout.geometry(for: .dormant, hover: .inside)
         #expect(hover.width > rest.width && hover.width - rest.width <= 16)
         #expect(hover.height > rest.height && hover.height - rest.height <= 4)
     }
@@ -52,7 +52,7 @@ struct LayoutTests {
             .expanded(page: .activity("music"), activity: playing("x", elapsed: 0)),
         ]
         for presentation in shapes {
-            let g = layout.geometry(for: presentation, breathing: true)
+            let g = layout.geometry(for: presentation, hover: .inside)
             let overshoot = 1 + MotionSystem(preset: .lively).spring(.open).overshoot
             #expect(g.width * overshoot + 40 <= canvas.width)
             #expect(g.height * overshoot + 30 <= canvas.height)

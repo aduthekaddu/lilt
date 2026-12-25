@@ -53,7 +53,7 @@ struct ObservedStateTests {
         expectStoredFirst(\.presentation, .peek(activity))
         expectStoredFirst(\.geometry, IslandGeometry(width: 400, height: 180, topRadius: 10, bottomRadius: 32, shadow: 1))
         expectStoredFirst(\.contentSize, CGSize(width: 400, height: 180))
-        expectStoredFirst(\.isBreathing, true)
+        expectStoredFirst(\.hover, .inside)
         expectStoredFirst(\.openHUD, HUDState(kind: .volume, level: 0.5))
         expectStoredFirst(\.pages, [PageLabel(page: .home, activity: nil)])
         expectStoredFirst(\.visualizerMode, .still)

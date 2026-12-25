@@ -40,8 +40,6 @@ public struct ActivityStore: Equatable, Sendable {
 
     public var primary: Activity? { ranked.first }
 
-    public var secondary: Activity? {
-        let ranked = ranked
-        return ranked.count > 1 ? ranked[1] : nil
-    }
+    /// The highest-ranked activity other than `shown`: the one beside it in the closed island.
+    public func next(to shown: ActivityID) -> Activity? { ranked.first { $0.id != shown } }
 }

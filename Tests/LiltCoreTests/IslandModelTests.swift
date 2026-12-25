@@ -442,7 +442,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 24 {
+            switch rng.next() % 26 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -466,6 +466,8 @@ struct EventStormTests {
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
+            case 19: event = .pointerEnteredBubble
+            case 20: event = .clickedBubble
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -487,6 +489,14 @@ struct EventStormTests {
             }
             if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
                 #expect(model.presentation == .dormant)
+            }
+            // The bubble and the wings never show the same activity, and only the closed island has a bubble.
+            switch model.presentation {
+            case .compact(let shown, let second), .peek(let shown, let second):
+                #expect(second?.id != shown.id)
+                #expect((second == nil) == (model.activities.count == 1))
+            default:
+                #expect(model.presentation.bubble == nil)
             }
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }

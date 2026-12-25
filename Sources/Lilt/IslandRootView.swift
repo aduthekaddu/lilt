@@ -13,6 +13,8 @@ struct IslandRootView: View {
         let shape = IslandShape(geometry)
         let kind = state.presentation.kind
         ZStack(alignment: .top) {
+            // Under the island, so a bubble on its way out or in is hidden by the wing it comes from.
+            BubbleLayer(state: state, send: send)
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
                           glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
             IslandContentView(state: state, send: send)
@@ -39,6 +41,30 @@ struct IslandRootView: View {
         .modifier(MorphFrameRecorder(state: state))
         .opacity(geometry.opacity)
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// The second activity's bubble. It is always there, waiting behind the wing while no activity
+/// needs it, so it comes out and goes back on the silhouette's spring. With Reduce Motion nothing
+/// travels: it is there only while needed, and fades in place.
+///
+/// A view of its own, so it renders in the spring's transaction only. The root view also renders
+/// for `contentSize`, which changes without animation and would take the bubble's content with it.
+private struct BubbleLayer: View {
+    let state: IslandViewState
+    let send: (IslandEvent) -> Void
+
+    var body: some View {
+        let geometry = state.geometry
+        let bubble = geometry.bubble
+        ZStack(alignment: .top) {
+            if !state.motion.reduceMotion || bubble != nil {
+                ActivityBubble(activity: state.presentation.bubble, notch: state.notch,
+                               geometry: bubble ?? .tucked(behind: geometry, notch: state.notch),
+                               highContrast: state.highContrast) { send(.clickedBubble) }
+                    .transition(.opacity)
+            }
+        }
     }
 }
 
