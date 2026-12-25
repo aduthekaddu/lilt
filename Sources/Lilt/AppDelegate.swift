@@ -337,7 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func screensChanged() {
-        brightness.refreshAvailability()
+        brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return

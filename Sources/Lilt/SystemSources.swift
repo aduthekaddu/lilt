@@ -438,16 +438,80 @@ private let anyInputEventType = CGEventType(rawValue: ~0)!
 /// `NSEvent.EventType.systemDefined` (14), the type brightness and volume keys arrive as.
 private let systemDefinedEventType = CGEventType(rawValue: 14)!
 
+/// The displays as the brightness source needs them. Tests replace it.
+struct BrightnessDisplays {
+    private typealias Register = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback?) -> Int32
+    private typealias Unregister = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
+
+    /// The built-in display while it is online: not with the lid closed and another display attached.
+    var builtIn: () -> CGDirectDisplayID? = DisplayBrightness.builtInDisplay
+    var main: () -> CGDirectDisplayID = CGMainDisplayID
+    /// Has DisplayServices call back with each change of the display's brightness. False if it
+    /// refused, or its private symbols are missing.
+    var register: (CGDirectDisplayID, UnsafeRawPointer, @escaping CFNotificationCallback) -> Bool = { display, observer, callback in
+        guard let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return false }
+        return unsafeBitCast(symbol, to: Register.self)(display, observer, callback) == 0
+    }
+    var unregister: (CGDirectDisplayID, UnsafeRawPointer) -> Void = { display, observer in
+        guard let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return }
+        _ = unsafeBitCast(symbol, to: Unregister.self)(display, observer)
+    }
+}
+
+/// What DisplayServices calls, on its own thread, with each brightness change. It never says when
+/// its last call has ended, which can be after the unregister and after the source is gone, so a
+/// relay is never freed: one small object per source, and the app makes one source.
+private final class BrightnessRelay: @unchecked Sendable {
+    private let keyPasses: BrightnessKeyPasses
+    private let observations: ObservationInbox
+    /// Main thread only.
+    weak var source: BrightnessSource?
+
+    init(keyPasses: BrightnessKeyPasses, observations: ObservationInbox) {
+        self.keyPasses = keyPasses
+        self.observations = observations
+    }
+
+    static let callback: CFNotificationCallback = { _, observer, _, _, userInfo in
+        guard let observer else { return }
+        let relay = Unmanaged<BrightnessRelay>.fromOpaque(observer).takeUnretainedValue()
+        relay.changed((userInfo as NSDictionary?)?["value"] as? Float)
+    }
+
+    private func changed(_ value: Float?) {
+        // Sampled here, not on the main thread: a delay on the way must not age a real press.
+        // The media key age is the precise signal, the any-input age its fallback (see
+        // `ObservedBrightness` for why both).
+        let mediaKeyAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: systemDefinedEventType)
+        let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
+        let tap = keyPasses.read()
+        let time = ProcessInfo.processInfo.systemUptime
+        // For the key tap, sample the brightness now rather than trust the notification's value,
+        // which was taken at some earlier moment: the observation's time must be its sample's.
+        if observations.isCollecting, let display = DisplayBrightness.builtInDisplay(),
+           let sampled = DisplayBrightness.get(display) {
+            observations.post(LevelObservation(.brightness, device: display, .level(element: 0, Double(sampled)), time: time))
+        }
+        let sample = BrightnessSource.ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: time,
+                                                     tapRunning: tap.running, lastPassedKey: tap.lastPass)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.source?.changed(value, sample) }
+        }
+    }
+}
+
 /// Shows the brightness HUD when the user changes the built-in display's brightness, through
 /// DisplayServices' change notifications. If the private symbols are missing it does nothing.
 /// It also tells the key tap whether brightness keys can be taken.
 @MainActor
 final class BrightnessSource: ActivitySource {
-    private typealias Register = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback?) -> Int32
-    private typealias Unregister = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
+    private let displays: BrightnessDisplays
     private var host: ActivityHost?
-    private var display: CGDirectDisplayID = 0
-    private var registered = false
+    /// The display DisplayServices reports to `observer`: while running the built-in one, or the
+    /// main one while no built-in display is online.
+    private var watched: CGDirectDisplayID?
+    /// The source's `BrightnessRelay`, as DisplayServices is given it.
+    private let observer: UnsafeRawPointer
     private var lastValue: Float?
     /// False once stopped, so a change already queued on the main thread shows no HUD.
     private var isRunning = false
@@ -457,67 +521,56 @@ final class BrightnessSource: ActivitySource {
     var onKeyDisplayChange: ((CGDirectDisplayID?) -> Void)?
     /// When the key tap last passed a brightness key to macOS, shared with the tap's thread.
     nonisolated let keyPasses: BrightnessKeyPasses
-    /// Where the DisplayServices callback posts each value it reports for the key tap.
-    nonisolated let observations: ObservationInbox
 
-    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses(), observations: ObservationInbox = ObservationInbox()) {
+    /// The DisplayServices callback posts each value it reports to `observations`, for the key tap.
+    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses(), observations: ObservationInbox = ObservationInbox(),
+         displays: BrightnessDisplays = BrightnessDisplays()) {
+        self.displays = displays
         self.keyPasses = keyPasses
-        self.observations = observations
+        let relay = BrightnessRelay(keyPasses: keyPasses, observations: observations)
+        observer = UnsafeRawPointer(Unmanaged.passRetained(relay).toOpaque())
+        relay.source = self
+    }
+
+    deinit {
+        if let watched { displays.unregister(watched, observer) }
     }
 
     func start(_ host: ActivityHost) {
         self.host = host
         guard !isRunning else { return }
         isRunning = true
-        display = DisplayBrightness.builtInDisplay() ?? CGMainDisplayID()
-        refreshAvailability()
-        guard let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesRegisterForBrightnessChangeNotifications") else { return }
-        let register = unsafeBitCast(symbol, to: Register.self)
-        let observer = UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
-        registered = register(display, observer, { _, observer, _, _, userInfo in
-            guard let observer else { return }
-            // Sampled here, not on the main thread: a delay on the way must not age a real press.
-            // The media key age is the precise signal, the any-input age its fallback (see
-            // `ObservedBrightness` for why both).
-            let mediaKeyAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: systemDefinedEventType)
-            let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
-            let value = (userInfo as NSDictionary?)?["value"] as? Float
-            let source = Unmanaged<BrightnessSource>.fromOpaque(observer).takeUnretainedValue()
-            let tap = source.keyPasses.read()
-            let time = ProcessInfo.processInfo.systemUptime
-            // For the key tap, sample the brightness now rather than trust the notification's value,
-            // which was taken at some earlier moment: the observation's time must be its sample's.
-            if source.observations.isCollecting, let display = DisplayBrightness.builtInDisplay(),
-               let sampled = DisplayBrightness.get(display) {
-                source.observations.post(LevelObservation(.brightness, device: display, .level(element: 0, Double(sampled)), time: time))
-            }
-            let sample = ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: time,
-                                        tapRunning: tap.running, lastPassedKey: tap.lastPass)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { source.changed(value, sample) }
-            }
-        }) == 0
+        displaysChanged()
     }
 
     func stop() {
         isRunning = false
-        refreshAvailability()
-        guard registered, let symbol = dlsym(DisplayBrightness.handle, "DisplayServicesUnregisterForBrightnessChangeNotifications") else { return }
-        _ = unsafeBitCast(symbol, to: Unregister.self)(display, UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()))
-        registered = false
+        displaysChanged()
     }
 
-    func refreshAvailability() {
-        let display = isRunning && DisplayBrightness.isAvailable ? DisplayBrightness.builtInDisplay() : nil
+    /// Watches the display to report now. With another display attached, the built-in one goes
+    /// when the lid closes and comes back when it opens.
+    func displaysChanged() {
+        let builtIn = isRunning ? displays.builtIn() : nil
+        watch(isRunning ? builtIn ?? displays.main() : nil)
+        let display = DisplayBrightness.isAvailable ? builtIn : nil
         guard display != keyDisplay else { return }
         keyDisplay = display
         onKeyDisplayChange?(display)
     }
 
+    private func watch(_ display: CGDirectDisplayID?) {
+        guard display != watched else { return }
+        if let watched { displays.unregister(watched, observer) }
+        watched = nil
+        lastValue = nil
+        if let display, displays.register(display, observer, BrightnessRelay.callback) { watched = display }
+    }
+
     private var recency = ObservedBrightness()
 
     /// What DisplayServices' callback sampled when it reported a change.
-    private struct ObservedChange {
+    fileprivate struct ObservedChange {
         let mediaKeyAge: TimeInterval
         let inputAge: TimeInterval
         let time: TimeInterval
@@ -525,7 +578,7 @@ final class BrightnessSource: ActivitySource {
         let lastPassedKey: TimeInterval?
     }
 
-    private func changed(_ value: Float?, _ sample: ObservedChange) {
+    fileprivate func changed(_ value: Float?, _ sample: ObservedChange) {
         guard isRunning, let value else { return }
         defer { lastValue = value }
         if let lastValue, abs(lastValue - value) < 0.001 { return }
