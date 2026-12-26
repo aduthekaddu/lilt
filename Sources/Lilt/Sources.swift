@@ -21,6 +21,10 @@ protocol ActionHandling: AnyObject {
 @MainActor
 final class ActivityHost {
     private let controller: IslandController
+    /// When an activity with its buttons on screen last left the island, in system uptime.
+    private var buttonsLeft = -TimeInterval.infinity
+    /// Tests replace it.
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     init(controller: IslandController) {
         self.controller = controller
@@ -31,6 +35,7 @@ final class ActivityHost {
     }
 
     func end(_ id: ActivityID) {
+        if showsButtons(of: id) { buttonsLeft = uptime() }
         controller.send(.end(id))
     }
 
@@ -50,6 +55,10 @@ final class ActivityHost {
     func showsButtons(of id: ActivityID) -> Bool {
         controller.model.peek == id || controller.model.expansion.page == .activity(id)
     }
+
+    /// How long the buttons on screen have been there, for an activity that came at `start`:
+    /// those of another one may have been in their place until later than that.
+    func buttonsAge(since start: TimeInterval) -> TimeInterval { uptime() - max(start, buttonsLeft) }
 }
 
 /// Countdown timers started from the island or the CLI, kept across launches. A thin adapter

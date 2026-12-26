@@ -43,8 +43,9 @@ struct QuestionSourceTests {
     init() throws {
         asker = try Asker()
         source.reply = { [replies] in replies.sent.append(($0, $1)) }
-        source.uptime = { [replies] in replies.now }
-        source.start(ActivityHost(controller: controller))
+        let host = ActivityHost(controller: controller)
+        host.uptime = { [replies] in replies.now }
+        source.start(host)
     }
 
     private func ask(_ title: String = "Deploy?", symbol: String? = nil, request: String = UUID().uuidString,
