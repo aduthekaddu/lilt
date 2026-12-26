@@ -234,7 +234,7 @@ public enum LiltCommand {
             return Delivery(name: notificationName, object: "timers", unanswered: tooOldToAnswer)
 
         case "timer" where positional.dropFirst().first == "cancel":
-            guard positional.count == 3 else {
+            guard positional.count == 3, !positional[2].allSatisfy(\.isWhitespace) else {
                 throw Refusal(message: "timer cancel needs one id, as lilt timer list shows it", status: usageStatus)
             }
             return Delivery(name: notificationName, object: "cancel-timer:\(positional[2])", unanswered: tooOldToAnswer)

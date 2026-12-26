@@ -249,6 +249,8 @@ struct LiltCommandTests {
         ["timer", "list", "extra"],
         ["timer", "cancel"],
         ["timer", "cancel", "timer.1", "timer.2"],
+        ["timer", "cancel", ""],
+        ["timer", "cancel", " \t"],
         ["nope"],
     ])
     func aWrongCommandIsAUsageErrorEvenWhenNoLiltIsRunning(arguments: [String]) {
