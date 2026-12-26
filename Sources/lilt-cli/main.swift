@@ -83,7 +83,7 @@ func post(_ delivery: LiltCommand.Delivery, heard: @escaping (CommandReply.Outco
 /// in time: a Lilt may be busy, or from before it answered.
 func send(_ delivery: LiltCommand.Delivery, to listeners: Int, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
     var answers: [CommandReply.Outcome] = []
-    let observer = post(delivery) { answers.append($0) }
+    let observer = post(delivery) { if delivery.isAnswered(by: $0) { answers.append($0) } }
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
 
     let deadline = Date().addingTimeInterval(timeout)

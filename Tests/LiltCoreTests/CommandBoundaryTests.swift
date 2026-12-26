@@ -187,15 +187,16 @@ struct CommandBoundaryTests {
     }
 
     /// Runs `lilt` with `arguments`. `pid` is passed as `--pid` when set. `environmentPID` is
-    /// `LILT_PID` when set, and the variable is removed otherwise.
+    /// `LILT_PID` when set, and the variable is removed otherwise. `variables` go on top of this
+    /// process's environment.
     static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil,
-                    home: URL? = nil) throws -> BoundedProcess.Output {
+                    variables: [String: String] = [:]) throws -> BoundedProcess.Output {
         guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
             throw CommandMissing(path: commandURL.path)
         }
         var environment = ProcessInfo.processInfo.environment
         environment[CommandAddress.environmentVariable] = environmentPID
-        if let home { environment["CFFIXED_USER_HOME"] = home.path }
+        environment.merge(variables) { $1 }
         var commandArguments = arguments
         if let pid { commandArguments = ["--pid", pid] + arguments }
         return try BoundedProcess.run(commandURL, commandArguments, environment: environment, timeout: deadline)
@@ -343,13 +344,14 @@ struct CommandBoundaryTests {
 /// so a real Lilt on this Mac ignores it.
 @Suite("lilt command answers", .serialized)
 struct CommandAnswerBoundaryTests {
-    private static func run(_ arguments: [String], answering outcome: CommandReply.Outcome?) throws -> BoundedProcess.Output {
-        try run(arguments) { _ in outcome }
+    private static func run(_ arguments: [String], variables: [String: String] = [:],
+                            answering outcomes: CommandReply.Outcome...) throws -> BoundedProcess.Output {
+        try run(arguments, variables: variables) { _ in outcomes }
     }
 
-    /// `answer` is given the pid it answers for. `home` replaces the command's home folder.
-    private static func run(_ arguments: [String], home: URL? = nil,
-                            answer: @escaping (Int32) -> CommandReply.Outcome?) throws -> BoundedProcess.Output {
+    /// `answer` is given the pid it answers for.
+    private static func run(_ arguments: [String], variables: [String: String] = [:],
+                            answer: @escaping (Int32) -> [CommandReply.Outcome]) throws -> BoundedProcess.Output {
         var output: BoundedProcess.Output?
         try StandInProcess.run(named: LiltProcesses.executableName) { process in
             let pid = process.processIdentifier
@@ -357,14 +359,16 @@ struct CommandAnswerBoundaryTests {
             let observers = ["dev.lilt.command", "dev.lilt.debug", ExternalActivityRequest.notificationName].map { name in
                 center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { request in
                     guard request.userInfo?[CommandAddress.key] != nil, CommandAddress.isFor(pid, userInfo: request.userInfo),
-                          let outcome = answer(pid), let id = CommandReply.requestID(in: request.userInfo) else { return }
-                    DistributedNotificationCenter.default().postNotificationName(
-                        Notification.Name(CommandReply.notificationName), object: id,
-                        userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
+                          let id = CommandReply.requestID(in: request.userInfo) else { return }
+                    for outcome in answer(pid) {
+                        DistributedNotificationCenter.default().postNotificationName(
+                            Notification.Name(CommandReply.notificationName), object: id,
+                            userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
+                    }
                 }
             }
             defer { observers.forEach(center.removeObserver) }
-            output = try CommandBoundaryTests.run(arguments, pid: String(pid), home: home)
+            output = try CommandBoundaryTests.run(arguments, pid: String(pid), variables: variables)
         }
         return try #require(output)
     }
@@ -416,9 +420,9 @@ struct CommandAnswerBoundaryTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let folder = home.appendingPathComponent("Library/Caches/dev.lilt.Lilt")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let output = try Self.run(["state"], home: home) { pid in
+        let output = try Self.run(["state"], variables: ["CFFIXED_USER_HOME": home.path]) { pid in
             try? Data("{\"pid\":\(pid + pidOffset)}".utf8).write(to: folder.appendingPathComponent("debug-state.json"))
-            return nil
+            return []
         }
         let text = String(decoding: output.standardOutput, as: UTF8.self)
         #expect(output.status == (pidOffset == 0 ? 0 : 1))
@@ -426,7 +430,7 @@ struct CommandAnswerBoundaryTests {
     }
 
     @Test func aStateThatNeverComesSaysWhyInPlainWords() throws {
-        let output = try Self.run(["state"], answering: nil)
+        let output = try Self.run(["state"])
         #expect(output.status == 1)
         #expect(output.standardOutput.isEmpty)
         #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
@@ -436,7 +440,7 @@ struct CommandAnswerBoundaryTests {
 
     /// Lilt 1.0.0 has no list to give. Printing nothing would read as "no timers".
     @Test func aListThatNeverComesExitsWithOne() throws {
-        let output = try Self.run(["timer", "list"], answering: nil)
+        let output = try Self.run(["timer", "list"])
         #expect(output.status == 1)
         #expect(output.standardOutput.isEmpty)
         #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
@@ -444,9 +448,29 @@ struct CommandAnswerBoundaryTests {
 
     /// Lilt 1.0.0 does not answer. The command then does what it did before.
     @Test func aLiltThatNeverAnswersStillExitsZero() throws {
-        let output = try Self.run(["open"], answering: nil)
+        let output = try Self.run(["open"])
         #expect(output.status == 0)
         #expect(output.standardOutput.isEmpty)
         #expect(output.standardError.isEmpty)
+    }
+
+    /// Printing nothing, as this answer would have it, reads as "no timers".
+    @Test(arguments: [["timer", "list"], ["timer", "list", "--json"], ["state"]])
+    func anAnswerOfAnotherKindIsNoAnswer(arguments: [String]) throws {
+        let output = try Self.run(arguments, answering: .accepted())
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
+    }
+
+    @Test func theRightAnswerIsWaitedForAfterAnotherKind() throws {
+        let list = try Self.run(["timer", "list"], answering: .accepted(), .pressed(0),
+                                .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .running)]))
+        #expect(list.status == 0)
+        #expect(String(decoding: list.standardOutput, as: UTF8.self) == "timer.1  1:30  running   Tea\n")
+        let refused = try Self.run(["open"], answering: .state("{}"), .refused(reason: "not now"))
+        #expect(refused.status == 1)
+        #expect(refused.standardOutput.isEmpty)
+        #expect(refused.errorText == "lilt: not now\n")
     }
 }
