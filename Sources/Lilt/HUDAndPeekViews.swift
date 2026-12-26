@@ -181,18 +181,21 @@ struct PeekDetail: View {
                 Text(lines.0)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(LiltStyle.primary)
+                    .multilineTextAlignment(.center)
             }
             .morphTitle(activity)
+            // A question is there to be read whole, if there is room.
+            .lineLimit(activity.holdsPeek && lines.1 == nil ? 2 : 1)
             if let second = lines.1 {
                 InPlaceSwap(key: second, alignment: lineAlignment) {
                     Text(second)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(LiltStyle.secondary)
+                        .lineLimit(1)
                 }
                 .transition(.textReplace(motion ?? MotionSystem()))
             }
         }
-        .lineLimit(1)
         .truncationMode(.tail)
         // Read as one element; the action beside it stays a separate button.
         .accessibilityElement(children: .ignore)
@@ -222,6 +225,21 @@ struct PeekDetail: View {
 
     private static func duration(_ minutes: Int) -> String {
         minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+    }
+}
+
+/// The buttons of a peek that waits for an answer, in a row below its line of detail. They sit in
+/// the frames of `IslandLayout.peekActionFrames`, which the host view hit-tests.
+struct PeekAnswers: View {
+    let activity: Activity
+    let notch: NotchMetrics
+
+    var body: some View {
+        HStack(spacing: IslandLayout.peekAnswerGap) {
+            ForEach(activity.peekAnswers) { ActionButton(activityID: activity.id, action: $0, compact: true) }
+        }
+        .padding(.horizontal, IslandLayout.peekInset)
+        .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekActionSize.height)
     }
 }
 

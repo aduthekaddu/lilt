@@ -21,6 +21,8 @@ final class IslandViewState {
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
     var pages: [PageLabel] = []
+    /// The action button the keyboard is on.
+    var selectedAction: String?
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -87,6 +89,8 @@ final class IslandController {
     var onModelChange: ((IslandModel) -> Void)?
     /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
     var onKeyboardFocus: ((Bool) -> Void)?
+    /// The keyboard pressed one of an activity's action buttons.
+    var onAction: ((ActivityID, String) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -185,6 +189,7 @@ final class IslandController {
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
         if state.openHUD != openHUD { state.openHUD = openHUD }
+        if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
@@ -296,6 +301,8 @@ final class IslandController {
                 onKeyboardFocus?(true)
             case .releaseKeyboardFocus:
                 onKeyboardFocus?(false)
+            case .performAction(let id, let action):
+                onAction?(id, action)
             }
         }
     }

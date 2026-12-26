@@ -2,7 +2,8 @@ import Foundation
 
 /// What Lilt answers to one request from the `lilt` command. The command puts a one-time id in
 /// its request under `requestKey`, and Lilt posts a distributed notification whose object is that
-/// id, so only the command that asked hears it. Both sides use this type; it travels as JSON.
+/// id, so only the command that asked hears it. A request has one answer, except a question, which
+/// has `asking` and then its end. Both sides use this type; it travels as JSON.
 ///
 /// Old and new versions work together: a Lilt from before replies ignores the id and stays
 /// silent, and a request without an id, which an older command sends, is not answered.
@@ -15,6 +16,13 @@ public struct CommandReply: Codable, Equatable, Sendable {
         case timers([Timer])
         /// The answer to `lilt state`: what the island shows, as JSON text.
         case state(String)
+        /// Lilt has put the question of `lilt ask` to the user. `process` is that Lilt, whose end
+        /// means that no answer will come. `pressed` or `dismissed` follows under the same id.
+        case asking(process: Int32, warning: String? = nil)
+        /// The user pressed the button with this place among the question's buttons, from 0.
+        case pressed(Int)
+        /// The user closed the question without an answer.
+        case dismissed
     }
 
     /// One timer, as `lilt timer list` shows it. `--json` prints these fields.

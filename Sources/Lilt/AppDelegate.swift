@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
+    private let questions = QuestionSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
@@ -57,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external, nowPlaying, battery, shelf, calendar]
+        sources = [timers, external, questions, nowPlaying, battery, shelf, calendar]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
         for source in sources { source.start(host) }
@@ -203,12 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { return }
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
+        controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
     }
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
-        [DriveSource.source: drives, CalendarSource.source: calendar]
+        [DriveSource.source: drives, CalendarSource.source: calendar, QuestionRequest.source: questions]
     }
 
     /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.

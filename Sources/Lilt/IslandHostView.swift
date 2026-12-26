@@ -238,12 +238,12 @@ final class IslandHostView: NSView {
         return super.hitTest(point)
     }
 
-    /// The peek's close button and, when it has one, its action button, in this view's
-    /// coordinates. Empty without a peek.
+    /// The peek's close button and the action buttons it has, in this view's coordinates.
+    /// Empty without a peek.
     private var peekButtonRects: [NSRect] {
         guard case .peek(let activity, _) = controller.state.presentation else { return [] }
         let layout = controller.layout
-        let frames = [layout.peekDismissFrame()] + (activity.peekAction == nil ? [] : [layout.peekActionFrame()])
+        let frames = [layout.peekDismissFrame()] + layout.peekActionFrames(for: activity)
         return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 
@@ -436,6 +436,7 @@ struct IslandEnvironment: View {
             .environment(\.islandActions, actions)
             .environment(\.artwork, artwork)
             .environment(\.islandPages, state.pages)
+            .environment(\.selectedAction, state.selectedAction)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })

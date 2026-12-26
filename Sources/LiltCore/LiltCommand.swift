@@ -13,6 +13,9 @@ public enum LiltCommand {
     /// No Lilt is running, or Lilt refused the request. Different from `usageStatus`, so a script
     /// can tell a wrong command from one Lilt could not carry out.
     public static let failureStatus: Int32 = 1
+    /// `lilt ask` has no answer, for whatever reason. It has a status of its own because 1 is an
+    /// answer there: any button but the first.
+    public static let unansweredStatus: Int32 = 3
     /// The notifications Lilt listens for, besides `ExternalActivityRequest.notificationName`.
     public static let notificationName = "dev.lilt.command"
     public static let debugNotificationName = "dev.lilt.debug"
@@ -35,14 +38,17 @@ public enum LiltCommand {
         }
     }
 
-    /// What a command that worked prints: `output` on stdout, `warning` on stderr.
+    /// What a command that worked prints, `output` on stdout and `warning` on stderr, and the
+    /// status it exits with.
     public struct Report: Equatable, Sendable {
         public var output: String?
         public var warning: String?
+        public var status: Int32
 
-        public init(output: String? = nil, warning: String? = nil) {
+        public init(output: String? = nil, warning: String? = nil, status: Int32 = 0) {
             self.output = output
             self.warning = warning
+            self.status = status
         }
     }
 
@@ -79,9 +85,91 @@ public enum LiltCommand {
         case .accepted(let warning): return Report(warning: warning)
         case .timers(let timers): return Report(output: options["json"] == nil ? text(timers) : json(timers))
         case .state(let text): return Report(output: text)
+        // Only `ask` is answered with these.
+        case .asking, .pressed, .dismissed: return Report()
         case nil:
             if let message = delivery.unanswered { throw Refusal(message: message, status: failureStatus) }
             return Report()
+        }
+    }
+
+    /// A question ready to be sent.
+    public struct Question: Equatable, Sendable {
+        public var delivery: Delivery
+        public var buttons: Int
+        /// How long the user has to answer. Nil is as long as it takes.
+        public var timeout: TimeInterval?
+        /// How many Lilts it goes to.
+        public var listeners: Int
+    }
+
+    /// `lilt ask`: validates the question and hands it to `wait`, which sends it and returns how
+    /// the wait for the user ended. `process` is the asking process. The report prints the label
+    /// of the button that was pressed, as the script wrote it.
+    public static func ask(_ arguments: CommandLineOptions, process: Int32, target: Int32?, lookup: () -> LiltLookup, now: Date,
+                           wait: (Question) -> QuestionWait.End) throws(Refusal) -> Report {
+        guard arguments.positional.count == 2 else {
+            throw Refusal(message: arguments.positional.count < 2 ? "ask needs a question, such as lilt ask \"Deploy?\" --button Yes --button No"
+                                       : "unexpected argument '\(arguments.positional[2])'; put the question in quotes", status: usageStatus)
+        }
+        let timeout = arguments.options["timeout"].map { CommandDuration.parse($0) ?? .nan }
+        if let timeout, !(1...86_400).contains(timeout) {
+            throw Refusal(message: "timeout: must be 1 second to 24 hours", status: usageStatus)
+        }
+        let labels = arguments.buttons.isEmpty ? ["OK"] : arguments.buttons
+        let request = QuestionRequest(title: arguments.positional[1], subtitle: arguments.options["subtitle"],
+                                      symbol: arguments.options["symbol"], accent: arguments.options["accent"],
+                                      buttons: labels, process: process)
+        let payload: String
+        do {
+            _ = try request.activity(for: "check", now: now)
+            payload = try request.encoded()
+        } catch {
+            throw Refusal(message: String(describing: error), status: usageStatus)
+        }
+        let audience = LiltAudience.resolve(target: target, lookup: lookup())
+        if let message = audience.refusal { throw Refusal(message: message, status: unansweredStatus) }
+
+        let delivery = Delivery(name: QuestionRequest.notificationName, userInfo: [ExternalActivityRequest.payloadKey: payload])
+        let reason: String
+        switch wait(Question(delivery: delivery, buttons: labels.count, timeout: timeout, listeners: audience.listeners)) {
+        case .pressed(let index): return Report(output: labels[index], status: index == 0 ? 0 : 1)
+        case .dismissed: reason = "the question was closed without an answer"
+        case .timedOut: reason = "no answer within \(arguments.options["timeout"] ?? "the time given")"
+        case .liltEnded: reason = "Lilt quit before the question was answered"
+        case .refused(let why): reason = why
+        case .noReply: reason = tooOldToAnswer
+        }
+        throw Refusal(message: reason, status: unansweredStatus)
+    }
+
+    /// `lilt run`: tells Lilt about the command that this process is about to become. Throws only
+    /// for a wrong command. Whatever is the matter with Lilt, the command must run, so that comes
+    /// back as a warning. `send` waits for the answer, but not long (`CommandRun.replyTimeout`).
+    public static func announceRun(_ arguments: CommandLineOptions, process: Int32, target: Int32?, lookup: () -> LiltLookup, now: Date,
+                                   send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> String? {
+        guard arguments.positional.count == 1, let name = arguments.command?.first else {
+            throw Refusal(message: "run needs -- and then a command, such as lilt run -- make test", status: usageStatus)
+        }
+        // A title the script chose is checked. The command's own name is made to fit.
+        let ownName = String((name as NSString).lastPathComponent.prefix(ExternalActivityRequest.maximumTitleLength))
+        let title = arguments.options["title"] ?? (ownName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Command" : ownName)
+        let request = ExternalActivityRequest(action: .run, id: UUID().uuidString, client: "run", title: title, subtitle: "Running",
+                                              symbol: arguments.options["symbol"] ?? CommandRun.symbol, process: process)
+        let payload: String
+        do {
+            _ = try request.activity(now: now)
+            payload = try request.encoded()
+        } catch {
+            throw Refusal(message: String(describing: error), status: usageStatus)
+        }
+        let audience = LiltAudience.resolve(target: target, lookup: lookup())
+        if case .absent = audience { return "Lilt is not running, so it does not show this command" }
+        let delivery = Delivery(name: ExternalActivityRequest.notificationName, userInfo: [ExternalActivityRequest.payloadKey: payload])
+        switch send(delivery, audience.listeners) {
+        case .refused(let reason): return reason
+        case .accepted(let warning): return warning
+        default: return nil
         }
     }
 

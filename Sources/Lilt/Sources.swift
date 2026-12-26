@@ -45,6 +45,11 @@ final class ActivityHost {
     func activity(_ id: ActivityID) -> Activity? {
         controller.model.activities[id]
     }
+
+    /// Whether its buttons are on screen, in its peek or on its page.
+    func showsButtons(of id: ActivityID) -> Bool {
+        controller.model.peek == id || controller.model.expansion.page == .activity(id)
+    }
 }
 
 /// Countdown timers started from the island or the CLI, kept across launches. A thin adapter
@@ -169,6 +174,8 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
     /// When each activity was last updated, in system uptime.
     private var lastAccepted: [ActivityID: TimeInterval] = [:]
     private var live: Set<ActivityID> = []
+    /// The commands of `lilt run` that are still going, and when each was announced.
+    private var commands: [ActivityID: (watch: ProcessWatch, since: ContinuousClock.Instant)] = [:]
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
     static let maximumLive = 16
 
@@ -204,6 +211,7 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             let request = try ExternalActivityRequest.decode(payload)
             let id = try request.activityID()
             live = live.filter { host?.activity($0) != nil }
+            commands = commands.filter { host?.activity($0.key) != nil }
             lastAccepted = lastAccepted.filter { uptime - $0.value < 1 }
             let isShown = host?.activity(id) != nil
             var warning: String?
@@ -215,7 +223,8 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
             case .end:
                 host?.end(id)
                 live.remove(id)
-            case .upsert:
+                commands[id] = nil
+            case .upsert, .run:
                 if let last = lastAccepted[id], uptime - last < ExternalActivityRequest.minimumUpdateInterval {
                     return .refused(reason: "activity '\(request.id)' was updated less than \(ExternalActivityRequest.minimumUpdateInterval) s ago")
                 }
@@ -223,20 +232,46 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
                     return .refused(reason: "Lilt already shows \(Self.maximumLive) activities from scripts; end one first")
                 }
                 var activity = try request.activity(now: now)
-                if case .generic(var content) = activity.content,
-                   NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil) == nil {
-                    warning = (warning.map { $0 + ". " } ?? "") + "macOS has no symbol '\(content.symbol)'; the activity shows '\(ExternalActivityRequest.defaultSymbol)'"
-                    content.symbol = ExternalActivityRequest.defaultSymbol
-                    activity.content = .generic(content)
+                if let missing = activity.replaceMissingSymbol(with: ExternalActivityRequest.defaultSymbol) {
+                    warning = (warning.map { $0 + ". " } ?? "") + missing
+                }
+                commands[id] = nil
+                if request.action == .run {
+                    guard let watch = ProcessWatch(request.process ?? 0, onEnd: { [weak self] end in
+                        MainActor.assumeIsolated { self?.commandEnded(id, end) }
+                    }) else { return .refused(reason: "the command is not running") }
+                    commands[id] = (watch, .now)
                 }
                 lastAccepted[id] = uptime
                 live.insert(id)
-                host?.upsert(activity, alert: request.alert ?? !isShown)
+                // A command that starts is no news to whoever started it. Its result is.
+                host?.upsert(activity, alert: request.action == .run ? false : request.alert ?? !isShown)
             }
             return .accepted(warning: warning)
         } catch {
             return .refused(reason: String(describing: error))
         }
+    }
+
+    /// Shows how the command of `lilt run` ended, unless the user has closed its activity.
+    private func commandEnded(_ id: ActivityID, _ end: ProcessEnd) {
+        guard let command = commands.removeValue(forKey: id), let running = host?.activity(id) else { return }
+        let duration = (ContinuousClock.now - command.since) / .seconds(1)
+        host?.upsert(CommandRun.result(of: running, end: end, after: duration, now: Date()), alert: true)
+    }
+}
+
+extension Activity {
+    /// Shows `symbol` when macOS does not have the one a script named, and returns the words that
+    /// tell the script so.
+    mutating func replaceMissingSymbol(with symbol: String) -> String? {
+        guard case .generic(var generic) = content,
+              NSImage(systemSymbolName: generic.symbol, accessibilityDescription: nil) == nil else { return nil }
+        defer {
+            generic.symbol = symbol
+            content = .generic(generic)
+        }
+        return "macOS has no symbol '\(generic.symbol)'; the activity shows '\(symbol)'"
     }
 }
 

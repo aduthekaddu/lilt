@@ -34,4 +34,16 @@ public struct IslandKeyChord: Equatable, Sendable {
         default: return false
         }
     }
+
+    /// What the key does on a page with action buttons: Tab and the arrow keys walk them, Return
+    /// and Space press the one reached. The island does this itself, because SwiftUI moves its
+    /// focus only in the active app and Lilt never is.
+    public var actionEvent: IslandEvent? {
+        guard forwardsToControls else { return nil }
+        switch code {
+        case 36, 49: return .pressSelectedAction
+        case 123, 126: return .selectAction(forward: false)
+        default: return .selectAction(forward: !shift)
+        }
+    }
 }

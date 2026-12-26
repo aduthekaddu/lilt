@@ -9,8 +9,15 @@ extension Notification {
 
     /// Tells the `lilt` command that sent this what became of it, if it asked.
     func answer(_ outcome: CommandReply.Outcome) {
-        guard let id = CommandReply.requestID(in: userInfo), let reply = try? CommandReply(outcome).userInfo() else { return }
-        DistributedNotificationCenter.default().postNotificationName(Notification.Name(CommandReply.notificationName), object: id,
+        if let id = CommandReply.requestID(in: userInfo) { CommandReply.post(outcome, to: id) }
+    }
+}
+
+extension CommandReply {
+    /// Answers the request with this one-time id.
+    static func post(_ outcome: Outcome, to request: String) {
+        guard let reply = try? CommandReply(outcome).userInfo() else { return }
+        DistributedNotificationCenter.default().postNotificationName(Notification.Name(notificationName), object: request,
                                                                      userInfo: reply, deliverImmediately: true)
     }
 }
@@ -126,6 +133,8 @@ final class DebugInterface: NSObject {
         case .shortcut: name = "shortcut"
         case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
+        case .selectAction: name = "selectAction"
+        case .pressSelectedAction: name = "pressSelectedAction"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"

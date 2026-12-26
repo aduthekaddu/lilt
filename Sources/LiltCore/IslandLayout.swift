@@ -174,8 +174,9 @@ public struct IslandLayout: Equatable, Sendable {
             geometry = IslandGeometry(width: notch.width + 2 * wing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
-        case .peek:
-            geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48, topRadius: 8, bottomRadius: 24, shadow: 0.6)
+        case .peek(let activity, _):
+            let answers = activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight
+            geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48 + answers, topRadius: 8, bottomRadius: 24, shadow: 0.6)
         case .expanded(let page, let activity):
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
