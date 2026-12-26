@@ -473,4 +473,16 @@ struct CommandAnswerBoundaryTests {
         #expect(refused.standardOutput.isEmpty)
         #expect(refused.errorText == "lilt: not now\n")
     }
+
+    /// Any program of the user can post an answer.
+    @Test func theWordsOfAnAnswerStayOnOneShortLine() throws {
+        let words = "no\u{1B}[2J\u{9B}2J\n" + String(repeating: "e\u{301}", count: 5000)
+        for (outcome, prefix) in [(CommandReply.Outcome.refused(reason: words), "lilt: no "), (.accepted(warning: words), "lilt: warning: no ")] {
+            let text = try Self.run(["open"], answering: outcome).errorText
+            #expect(text.hasPrefix(prefix))
+            #expect(text.hasSuffix("\n"))
+            #expect(!text.dropLast().unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
+            #expect(text.utf8.count < 2000)
+        }
+    }
 }

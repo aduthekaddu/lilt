@@ -6,7 +6,7 @@ import Testing
 struct CommandReplyTests {
     @Test(arguments: [
         CommandReply.Outcome.accepted(),
-        .accepted(warning: "the symbol is \"unknown\"\n"),
+        .accepted(warning: "the symbol is \"unknown\""),
         .refused(reason: "no such activity"),
         .state("{\n  \"presentation\" : \"dormant\"\n}"),
         .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .paused)]),
@@ -20,6 +20,13 @@ struct CommandReplyTests {
         #expect(Self.read(#"{"version":1,"outcome":{"accepted":{}}}"#) == .accepted())
         #expect(Self.read(#"{"version":1,"outcome":{"accepted":{"warning":"w","later":1}},"later":2}"#) == .accepted(warning: "w"))
         #expect(Self.read(#"{"version":1,"outcome":{"refused":{"reason":"r"}}}"#) == .refused(reason: "r"))
+    }
+
+    /// They go to the terminal, and any process of the user can make them up.
+    @Test func reasonsAndWarningsArriveOnOneLineWithoutControlCharacters() {
+        #expect(Self.read(#"{"version":1,"outcome":{"refused":{"reason":"a\u001b[2J\nb"}}}"#) == .refused(reason: "a [2J b"))
+        #expect(Self.read(#"{"version":1,"outcome":{"accepted":{"warning":"a\u009b2J\u2028b"}}}"#) == .accepted(warning: "a 2J b"))
+        #expect(Self.read(#"{"version":1,"outcome":{"asking":{"process":7,"warning":"a\u007f\tb"}}}"#) == .asking(process: 7, warning: "a  b"))
     }
 
     @Test func aReplyThisVersionCannotReadIsNoAnswer() {

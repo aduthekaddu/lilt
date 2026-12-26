@@ -193,20 +193,20 @@ public enum LiltCommand {
     }
 
     /// One line a timer: id, time left, state and label. Nil, and so no line at all, without timers.
+    /// Any local process can name a timer, or make up a list, so nothing in it spoils the table.
     private static func text(_ timers: [CommandReply.Timer]) -> String? {
         guard !timers.isEmpty else { return nil }
         let rows = timers.map { timer in
-            let (hours, minutes, seconds) = (timer.remainingSeconds / 3600, timer.remainingSeconds / 60 % 60, timer.remainingSeconds % 60)
-            let left = hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
-            // Any local process can name a timer. Its label stays on its line and sends the
-            // terminal no control codes.
-            let label = timer.label.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ")
-            return (id: timer.id, left: left, state: timer.state.rawValue, label: label)
+            let time = max(0, timer.remainingSeconds)
+            let (hours, minutes, seconds) = (time / 3600, time / 60 % 60, time % 60)
+            let left = hours > 0 ? String(format: "%ld:%02ld:%02ld", hours, minutes, seconds) : String(format: "%ld:%02ld", minutes, seconds)
+            return (id: CommandReply.printable(timer.id, upTo: 24), left: left, state: timer.state.rawValue,
+                    label: CommandReply.printable(timer.label))
         }
         let idWidth = rows.map(\.id.count).max() ?? 0
         let leftWidth = rows.map(\.left.count).max() ?? 0
         return rows.map { row in
-            row.id.padding(toLength: idWidth, withPad: " ", startingAt: 0) + "  "
+            row.id + String(repeating: " ", count: idWidth - row.id.count) + "  "
                 + String(repeating: " ", count: leftWidth - row.left.count) + row.left + "  "
                 + row.state.padding(toLength: CommandReply.Timer.State.finished.rawValue.count, withPad: " ", startingAt: 0) + "  "
                 + row.label

@@ -89,12 +89,26 @@ public struct CommandReply: Codable, Equatable, Sendable {
     }
 
     /// The outcome a reply notification carries, or nil when this version cannot read it. That
-    /// counts as no answer.
+    /// counts as no answer. A reason and a warning are for the terminal, so they come out
+    /// `printable`.
     public static func outcome(in userInfo: [AnyHashable: Any]?) -> Outcome? {
         guard let text = userInfo?[payloadKey] as? String,
               let reply = try? JSONDecoder().decode(CommandReply.self, from: Data(text.utf8)),
               reply.version == currentVersion else { return nil }
-        return reply.outcome
+        switch reply.outcome {
+        case .refused(let reason): return .refused(reason: printable(reason))
+        case .accepted(let warning): return .accepted(warning: warning.map { printable($0) })
+        case .asking(let process, let warning): return .asking(process: process, warning: warning.map { printable($0) })
+        case .timers, .state, .pressed, .dismissed: return reply.outcome
+        }
+    }
+
+    /// `text` as the command prints it: on one line, without control characters, and cut to
+    /// `length`. Any process of the user can make up an answer. The length is in Unicode scalars,
+    /// because one character can hold any number of them. Lilt's own words fit the default.
+    static func printable(_ text: String, upTo length: Int = 400) -> String {
+        let line = text.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ").unicodeScalars
+        return line.count <= length ? String(line) : String(line.prefix(length - 1)) + "…"
     }
 
     /// What `answers` settle so far for a request sent to `listeners` Lilts, or nil while it is

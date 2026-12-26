@@ -208,6 +208,40 @@ struct LiltCommandTests {
         #expect(outcome.report?.warning == nil)
     }
 
+    /// Any program of the user can post a list. Lilt's own ids are "timer.1", "timer.2" and so on.
+    private static let madeUp: [CommandReply.Timer] = [
+        .init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .running),
+        .init(id: String(repeating: "x", count: 100_000), label: "Long", remainingSeconds: -5, state: .running),
+        .init(id: "a\u{1B}[2J\u{9B}2J\nb", label: "e" + String(repeating: "\u{301}", count: 100_000), remainingSeconds: .min, state: .paused),
+        .init(id: "e\u{301}", label: "Combined", remainingSeconds: .max, state: .paused),
+    ]
+
+    @Test func aMadeUpListKeepsTheTableInShape() throws {
+        let output = try #require(Self.run(["timer", "list"], lookup: .known([8]), answer: .timers(Self.madeUp)).report?.output)
+        let lines = output.components(separatedBy: "\n")
+        let long = "2562047788015215:30:07"
+        #expect(lines.count == 4)
+        #expect(lines[0] == "timer.1                   " + String(repeating: " ", count: long.count - 4) + "1:30  running   Tea")
+        #expect(lines[1] == String(repeating: "x", count: 23) + "…  " + String(repeating: " ", count: long.count - 4) + "0:00  running   Long")
+        #expect(lines[2].hasPrefix("a [2J 2J b                " + String(repeating: " ", count: long.count - 4) + "0:00  paused    "))
+        #expect(lines[2].unicodeScalars.count < 500)
+        #expect(lines[3] == "e\u{301}" + String(repeating: " ", count: 25) + long + "  paused    Combined")
+        #expect(!lines.joined().unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
+    }
+
+    /// Lilt takes names of 40 characters, and one character may be many scalars.
+    @Test func theLongestNameLiltTakesIsListedWhole() {
+        let name = String(repeating: "\u{0928}\u{093F}", count: TimerLedger.maximumNameLength)
+        let timer = CommandReply.Timer(id: "timer.12345678", label: name, remainingSeconds: 86_400, state: .finished)
+        #expect(Self.run(["timer", "list"], lookup: .known([8]), answer: .timers([timer])).report?.output
+            == "timer.12345678  24:00:00  finished  \(name)")
+    }
+
+    @Test func aMadeUpListIsJSONWithItsRealValues() throws {
+        let output = try #require(Self.run(["timer", "list", "--json"], lookup: .known([8]), answer: .timers(Self.madeUp)).report?.output)
+        #expect(try JSONDecoder().decode([CommandReply.Timer].self, from: Data(output.utf8)) == Self.madeUp)
+    }
+
     @Test func timersAreListedAsJSON() throws {
         let outcome = Self.run(["timer", "list", "--json"], lookup: .known([8]), answer: .timers(Self.running))
         let output = try #require(outcome.report?.output)
