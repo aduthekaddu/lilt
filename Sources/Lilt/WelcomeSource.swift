@@ -69,10 +69,12 @@ final class WelcomeSource: ActivitySource, ActionHandling {
         host?.upsert(step.activity(opensOnHover: opensOnHover(), now: Date()), alert: alert)
     }
 
-    /// The time runs only while the island is closed and on screen. Opening it is not doing
-    /// nothing, and a welcome behind a full-screen app has not been seen.
+    /// The time runs only while the island is closed, on screen and not showing another activity's
+    /// pop-up. Opening it is not doing nothing, and a welcome behind a full-screen app or a
+    /// question has not been seen.
     private func islandChanged(_ model: IslandModel) {
-        if model.isExpanded || model.isSuppressed { stopTimer() } else { startTimer() }
+        let isCovered = model.peek.map { $0 != WelcomeStep.activityID } ?? false
+        if model.isExpanded || model.isSuppressed || isCovered { stopTimer() } else { startTimer() }
         if case .expanded(_, let origin) = model.expansion { send(.opened(origin)) }
     }
 

@@ -88,7 +88,7 @@ struct WelcomeSourceTests {
 
         send(.shortcut)
         welcome.send(.shortcutPressed)
-        #expect(title == "That is all")
+        #expect(title == "You’re all set")
         send(.shortcut)
         // Read on the open page, so it does not pop up again.
         #expect(presentation.kind == .compact)
@@ -102,7 +102,7 @@ struct WelcomeSourceTests {
         welcome.show()
         dropFile()
         #expect(peeking == WelcomeStep.activityID)
-        #expect(title == "That is all")
+        #expect(title == "You’re all set")
     }
 
     @Test func skipEndsItAtOnce() async throws {
@@ -183,6 +183,22 @@ struct WelcomeSourceTests {
         shortcut = nil
         welcome.settingsChanged()
         #expect(welcome.step == .farewell)
+    }
+
+    @Test func itsTimeStandsStillBehindAnotherPopUpThatWaits() async throws {
+        welcome.timeLimit = { _ in 0.05 }
+        let question = GenericContent(title: "Deploy?", symbol: "questionmark", actions: [ActivityAction(id: "0", title: "Yes", symbol: nil)])
+        host.upsert(Activity(id: "question", source: "test", priority: .active, content: .generic(question),
+                             startedAt: Date(), holdsPeek: true), alert: true)
+        welcome.show()
+        #expect(peeking == "question")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(welcome.step == .open)
+        #expect(!welcome.isWaiting)
+        host.end("question")
+        #expect(peeking == WelcomeStep.activityID)
+        try await until { welcome.step == nil }
+        try await expectNothingLeft()
     }
 
     /// The model's rules: the first peek that waits stays, and the next one has its turn after it.

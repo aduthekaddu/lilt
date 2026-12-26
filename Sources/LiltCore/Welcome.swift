@@ -64,7 +64,7 @@ extension WelcomeStep {
             GenericContent(title: "Press \(keys)", subtitle: "It opens and closes Lilt from any app.",
                            symbol: "keyboard", actions: [Self.skip])
         case .farewell:
-            GenericContent(title: "That is all", subtitle: "Right-click here for Settings.", symbol: "checkmark")
+            GenericContent(title: "You’re all set", subtitle: "Right-click here for Settings.", symbol: "checkmark")
         }
         return Activity(id: Self.activityID, source: Self.source, priority: .active, content: .generic(content),
                         startedAt: now, holdsPeek: true)
