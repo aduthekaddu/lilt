@@ -112,10 +112,12 @@ public struct CommandReply: Codable, Equatable, Sendable {
     }
 
     /// What `answers` settle so far for a request sent to `listeners` Lilts, or nil while it is
-    /// still open. One Lilt that took the request is enough; a refusal counts once every one
-    /// has answered.
-    public static func settled(_ answers: [Outcome], listeners: Int) -> Outcome? {
+    /// still open. One Lilt that took the request is enough. A refusal counts once every one has
+    /// answered, because a silent one may have taken the request. When nobody knows how many
+    /// there are (`listeners` is nil), it counts once answers are overdue, as all that is known.
+    public static func settled(_ answers: [Outcome], listeners: Int?, isOverdue: Bool = false) -> Outcome? {
         if let taken = answers.first(where: { if case .refused = $0 { false } else { true } }) { return taken }
-        return answers.count >= listeners ? answers.first : nil
+        let isComplete = listeners.map { answers.count >= $0 } ?? isOverdue
+        return isComplete ? answers.first : nil
     }
 }

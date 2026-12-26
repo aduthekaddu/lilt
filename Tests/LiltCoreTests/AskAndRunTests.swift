@@ -65,7 +65,7 @@ struct QuestionRequestTests {
 
 @Suite("Waiting for the answer to a question")
 struct QuestionWaitTests {
-    private func end(buttons: Int = 2, listeners: Int = 1, _ events: QuestionWait.Event...) -> QuestionWait.End? {
+    private func end(buttons: Int = 2, listeners: Int? = 1, _ events: QuestionWait.Event...) -> QuestionWait.End? {
         var wait = QuestionWait(buttons: buttons, listeners: listeners)
         for event in events { if let end = wait.hear(event) { return end } }
         return nil
@@ -95,6 +95,15 @@ struct QuestionWaitTests {
     @Test func aLiltThatSaysNothingEndsIt() {
         #expect(end(.replyOverdue) == .noReply)
         #expect(end(.reply(.refused(reason: "full"))) == .refused("full"))
+    }
+
+    /// Nobody knows how many Lilts there are, so one that refuses may not be the only one.
+    @Test func aRefusalWaitsWhileAnotherLiltMayAsk() {
+        let listeners = LiltAudience.unknown.listeners
+        #expect(end(listeners: listeners, .reply(.refused(reason: "full"))) == nil)
+        #expect(end(listeners: listeners, .reply(.refused(reason: "full")), .reply(.asking(process: 8)), .replyOverdue) == nil)
+        #expect(end(listeners: listeners, .reply(.refused(reason: "full")), .reply(.asking(process: 8)), .reply(.pressed(0))) == .pressed(0))
+        #expect(end(listeners: listeners, .reply(.refused(reason: "full")), .replyOverdue) == .refused("full"))
     }
 
     @Test func itLastsWhileAnyLiltStillAsks() {

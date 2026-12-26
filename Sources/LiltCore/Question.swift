@@ -85,7 +85,7 @@ public struct QuestionWait: Equatable, Sendable {
     }
 
     private let buttons: Int
-    private let listeners: Int
+    private let listeners: Int?
     private var asking: Set<Int32> = []
     private var refusals: [String] = []
     /// How many Lilts have said whether they ask.
@@ -93,8 +93,8 @@ public struct QuestionWait: Equatable, Sendable {
     private var isOverdue = false
     private var oneEnded = false
 
-    /// `listeners` is how many Lilts the question went to.
-    public init(buttons: Int, listeners: Int) {
+    /// `listeners` is how many Lilts the question went to, or nil when nobody knows.
+    public init(buttons: Int, listeners: Int?) {
         self.buttons = buttons
         self.listeners = listeners
     }
@@ -120,7 +120,7 @@ public struct QuestionWait: Equatable, Sendable {
             isOverdue = true
         }
         // Over when no Lilt asks and none can still say that it does.
-        guard asking.isEmpty, isOverdue || replies >= listeners else { return nil }
+        guard asking.isEmpty, isOverdue || listeners.map({ replies >= $0 }) == true else { return nil }
         return oneEnded ? .liltEnded : refusals.first.map(End.refused) ?? .noReply
     }
 }

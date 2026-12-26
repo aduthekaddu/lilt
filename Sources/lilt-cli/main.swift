@@ -94,11 +94,12 @@ func wait<Result>(atMost timeout: TimeInterval?, for result: () -> Result?) -> R
 
 /// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
 /// in time: a Lilt may be busy, or from before it answered.
-func send(_ delivery: LiltCommand.Delivery, to listeners: Int, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
+func send(_ delivery: LiltCommand.Delivery, to listeners: Int?, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
     var answers: [CommandReply.Outcome] = []
     let observer = post(delivery) { if delivery.isAnswered(by: $0) { answers.append($0) } }
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
     return wait(atMost: timeout) { CommandReply.settled(answers, listeners: listeners) }
+        ?? CommandReply.settled(answers, listeners: listeners, isOverdue: true)
 }
 
 /// Lilt 1.0.0 writes its state to a file instead of answering. Nil unless a Lilt this command is
@@ -113,7 +114,7 @@ func writtenState(since sent: Date) -> CommandReply.Outcome? {
     return .state(String(decoding: data, as: UTF8.self))
 }
 
-func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int?) -> CommandReply.Outcome? {
     let sent = Date()
     if let outcome = send(delivery, to: listeners) {
         // The next command in a script may update the same activity. Leaving any earlier

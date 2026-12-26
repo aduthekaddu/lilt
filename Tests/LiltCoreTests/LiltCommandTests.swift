@@ -10,7 +10,7 @@ private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 struct LiltCommandTests {
     private struct Outcome {
         var sent: [LiltCommand.Delivery] = []
-        /// How many Lilts the request was sent to.
+        /// How many Lilts the request was sent to. Nil also when nobody knows.
         var listeners: Int?
         var report: LiltCommand.Report?
         var refusal: LiltCommand.Refusal?
@@ -267,7 +267,9 @@ struct LiltCommandTests {
     @Test func everyLiltTheRequestGoesToIsWaitedFor() {
         #expect(Self.run(["open"], lookup: .known([8, 9])).listeners == 2)
         #expect(Self.run(["open"], target: 8, lookup: .known([8, 9])).listeners == 1)
-        #expect(Self.run(["open"], lookup: .unknown).listeners == 1)
+        let unknown = Self.run(["open"], lookup: .unknown)
+        #expect(unknown.sent.count == 1)
+        #expect(unknown.listeners == nil)
     }
 
     // MARK: A wrong command still wins
@@ -381,14 +383,15 @@ struct LiltProcessTests {
         #expect(LiltProcesses.lookup(target: nil, list: .ids([5, 6]), executable: exec) == .unknown)
         #expect(LiltProcesses.lookup(target: nil, list: .ids([6]), executable: exec) == .known([]))
         #expect(LiltProcesses.lookup(target: nil, list: .ids([]), executable: { _ in .unread }) == .known([]))
-        #expect(LiltProcesses.lookup(target: nil, list: .ids([4, 5]), executable: exec) == .known([4]))
+        // A Lilt was found, and the one that cannot be read may be a second.
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([4, 5]), executable: exec) == .unknown)
         #expect(LiltProcesses.lookup(target: 4, list: .unavailable, executable: exec) == .known([4]))
         #expect(LiltProcesses.lookup(target: 5, list: .ids([4]), executable: exec) == .unknown)
         #expect(LiltProcesses.lookup(target: 6, list: .unavailable, executable: exec) == .known([]))
         #expect(LiltProcesses.lookup(target: 7, list: .unavailable, executable: exec) == .known([]))
         // A name stands in for a path that is gone.
         #expect(LiltProcesses.lookup(target: nil, list: .ids([6, 9]), executable: exec) == .known([]))
-        #expect(LiltProcesses.lookup(target: nil, list: .ids([5, 8, 9]), executable: exec) == .known([8]))
+        #expect(LiltProcesses.lookup(target: nil, list: .ids([6, 8, 9]), executable: exec) == .known([8]))
         #expect(LiltProcesses.lookup(target: 9, list: .unavailable, executable: exec) == .known([]))
 
         var asked: [Int32] = []

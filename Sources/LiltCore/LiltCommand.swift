@@ -89,12 +89,13 @@ public enum LiltCommand {
     /// without sending. `lookup` is asked after validation, so a wrong command never depends on
     /// which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
     ///
-    /// `send` is given how many Lilts the request goes to and returns what they answered
-    /// (`Delivery.isAnswered(by:)`), or nil when no answer came. A Lilt from before replies never
-    /// answers, so silence is a failure only for a request that says so (`Delivery.unanswered`).
+    /// `send` is given how many Lilts the request goes to, or nil when nobody knows, and returns
+    /// what they answered (`Delivery.isAnswered(by:)`), or nil when no answer came. A Lilt from
+    /// before replies never answers, so silence is a failure only for a request that says so
+    /// (`Delivery.unanswered`).
     public static func run(positional: [String], options: [String: String], target: Int32?, lookup: () -> LiltLookup,
                            now: Date, usage: String,
-                           send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> Report {
+                           send: (Delivery, Int?) -> CommandReply.Outcome?) throws(Refusal) -> Report {
         let delivery = try delivery(for: positional, options: options, now: now, usage: usage)
         let audience = LiltAudience.resolve(target: target, lookup: lookup())
         if let message = audience.refusal {
@@ -118,8 +119,8 @@ public enum LiltCommand {
         public var buttons: Int
         /// How long the user has to answer. Nil is as long as it takes.
         public var timeout: TimeInterval?
-        /// How many Lilts it goes to.
-        public var listeners: Int
+        /// How many Lilts it goes to. Nil when nobody knows.
+        public var listeners: Int?
     }
 
     /// `lilt ask`: validates the question and hands it to `wait`, which sends it and returns how
@@ -166,7 +167,7 @@ public enum LiltCommand {
     /// for a wrong command. Whatever is the matter with Lilt, the command must run, so that comes
     /// back as a warning. `send` waits for the answer, but not long (`CommandRun.replyTimeout`).
     public static func announceRun(_ arguments: CommandLineOptions, process: Int32, target: Int32?, lookup: () -> LiltLookup, now: Date,
-                                   send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> String? {
+                                   send: (Delivery, Int?) -> CommandReply.Outcome?) throws(Refusal) -> String? {
         guard arguments.positional.count == 1, let name = arguments.command?.first else {
             throw Refusal(message: "run needs -- and then a command, such as lilt run -- make test", status: usageStatus)
         }
