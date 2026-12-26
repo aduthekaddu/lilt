@@ -12,12 +12,8 @@ enum StandInProcess {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let executable = root.appendingPathComponent(name)
-        let source = root.appendingPathComponent("echo.c")
-        try "#include <unistd.h>\nint main(void) { char c; while (read(0, &c, 1) == 1) write(1, &c, 1); return 0; }\n"
-            .write(to: source, atomically: true, encoding: .utf8)
-        let compiler = try Process.run(URL(fileURLWithPath: "/usr/bin/cc"), arguments: ["-o", executable.path, source.path])
-        compiler.waitUntilExit()
-        try #require(compiler.terminationStatus == 0)
+        try compile("#include <unistd.h>\nint main(void) { char c; while (read(0, &c, 1) == 1) write(1, &c, 1); return 0; }\n",
+                    to: executable)
 
         let process = Process()
         let input = Pipe()
@@ -43,5 +39,14 @@ enum StandInProcess {
         try #require(output.fileHandleForReading.availableData == Data("!".utf8))
         if unlinked { try FileManager.default.removeItem(at: executable) }
         try body(process)
+    }
+
+    /// Builds a C program, or with `-dynamiclib` a library. Its source stays beside it.
+    static func compile(_ program: String, to product: URL, options: [String] = []) throws {
+        let source = product.appendingPathExtension("c")
+        try program.write(to: source, atomically: true, encoding: .utf8)
+        let compiler = try Process.run(URL(fileURLWithPath: "/usr/bin/cc"), arguments: options + ["-o", product.path, source.path])
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
     }
 }

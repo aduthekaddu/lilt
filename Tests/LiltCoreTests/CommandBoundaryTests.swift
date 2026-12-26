@@ -485,4 +485,39 @@ struct CommandAnswerBoundaryTests {
             #expect(text.utf8.count < 2000)
         }
     }
+
+    /// The clock goes back an hour while the command waits. It still waits its one second, not an
+    /// hour more: a run that does not end in time throws.
+    @Test func settingTheClockBackDoesNotMakeTheWaitLonger() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-clock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = root.appendingPathComponent("clock.dylib")
+        // Replaces both calls that read the clock, for the one process that loads it.
+        try StandInProcess.compile("""
+            #include <sys/time.h>
+            #include <time.h>
+            static unsigned long long loaded;
+            __attribute__((constructor)) static void load(void) { loaded = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+            static time_t back(void) {
+                return loaded && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - loaded > 500000000 ? 3600 : 0;
+            }
+            static int day(struct timeval *now, void *zone) {
+                int result = gettimeofday(now, zone);
+                if (now) now->tv_sec -= back();
+                return result;
+            }
+            static int get(clockid_t id, struct timespec *now) {
+                int result = clock_gettime(id, now);
+                if (id == CLOCK_REALTIME) now->tv_sec -= back();
+                return result;
+            }
+            __attribute__((used, section("__DATA,__interpose"))) static const struct { const void *new, *old; } calls[] = {
+                { (void *)day, (void *)gettimeofday }, { (void *)get, (void *)clock_gettime },
+            };
+            """, to: clock, options: ["-dynamiclib"])
+        let output = try Self.run(["open"], variables: ["DYLD_INSERT_LIBRARIES": clock.path])
+        #expect(output.status == 0)
+        #expect(output.standardError.isEmpty)
+    }
 }

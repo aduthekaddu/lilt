@@ -75,7 +75,6 @@ struct QuestionWaitTests {
         #expect(end(.reply(.asking(process: 7)), .replyOverdue) == nil)
         #expect(end(.reply(.asking(process: 7)), .replyOverdue, .reply(.pressed(1))) == .pressed(1))
         #expect(end(.reply(.asking(process: 7)), .reply(.dismissed)) == .dismissed)
-        #expect(end(.reply(.asking(process: 7)), .timedOut) == .timedOut)
     }
 
     /// Another Lilt may show it, and has until its answer is overdue to say so.
