@@ -39,6 +39,15 @@ struct WelcomeTests {
         #expect(steps([.opened(.drag), .fileLanded]) == [.open, .pressShortcut(Self.keys)])
     }
 
+    @Test func theShortcutStepFollowsTheShortcut() {
+        let step = WelcomeStep.pressShortcut(Self.keys)
+        #expect(step.next(after: .shortcutChanged, shortcut: "⌥Space") == .pressShortcut("⌥Space"))
+        #expect(step.next(after: .shortcutChanged, shortcut: nil) == .farewell)
+        for other in [WelcomeStep.open, .dropFile, .farewell] {
+            #expect(other.next(after: .shortcutChanged, shortcut: "⌥Space") == other)
+        }
+    }
+
     @Test func whatBelongsToAnotherStepChangesNothing() {
         #expect(WelcomeStep.open.next(after: .shortcutPressed, shortcut: Self.keys) == .open)
         #expect(WelcomeStep.dropFile.next(after: .shortcutPressed, shortcut: Self.keys) == .dropFile)

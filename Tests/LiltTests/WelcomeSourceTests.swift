@@ -169,6 +169,22 @@ struct WelcomeSourceTests {
         #expect(welcome.step == .dropFile)
     }
 
+    @Test func theKeysFollowTheSettingWhileTheyAreShown() {
+        defer { welcome.stop() }
+        var shortcut: String? = "⌃⌥L"
+        welcome.shortcut = { shortcut }
+        welcome.show()
+        send(.clicked, .command(.collapse))
+        dropFile()
+        #expect(title == "Press ⌃⌥L")
+        shortcut = "⌥Space"
+        welcome.settingsChanged()
+        #expect(title == "Press ⌥Space")
+        shortcut = nil
+        welcome.settingsChanged()
+        #expect(welcome.step == .farewell)
+    }
+
     /// The model's rules: the first peek that waits stays, and the next one has its turn after it.
     @Test func aQuestionWaitsBesideItAndAsksNext() throws {
         let questions = QuestionSource()
@@ -239,6 +255,7 @@ struct WelcomeSourceTests {
         }
         let skip = taker(x: frames[0].x + frames[0].width / 2, y: frames[0].y + frames[0].height / 2)
         #expect(skip != nil && skip !== window.host)
+        #expect(taker(x: frames[0].x - 12, y: frames[0].y + frames[0].height / 2) === window.host)
         #expect(taker(x: 0, y: 50) === window.host)
     }
 

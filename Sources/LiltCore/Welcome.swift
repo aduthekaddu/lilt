@@ -14,6 +14,7 @@ public enum WelcomeStep: Equatable, Sendable {
         /// A file is on the shelf, dropped on the island or kept from the tray.
         case fileLanded
         case shortcutPressed
+        case shortcutChanged
         case skipped
         case timeRanOut
     }
@@ -32,6 +33,8 @@ public enum WelcomeStep: Equatable, Sendable {
             shortcut.map(Self.pressShortcut) ?? .farewell
         case (.pressShortcut, .shortcutPressed):
             .farewell
+        case (.pressShortcut, .shortcutChanged):
+            shortcut.map(Self.pressShortcut) ?? .farewell
         default:
             self
         }

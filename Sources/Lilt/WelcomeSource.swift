@@ -41,6 +41,7 @@ final class WelcomeSource: ActivitySource, ActionHandling {
 
     /// The words follow the settings.
     func settingsChanged() {
+        send(.shortcutChanged)
         if let step { publish(step, alert: false) }
     }
 
