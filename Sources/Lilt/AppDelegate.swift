@@ -3,7 +3,7 @@ import CoreAudio
 import LiltCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    @objc private func openSettings() {
+    @objc func openSettings() {
         settings.show()
     }
 
@@ -356,28 +356,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Lilt")
-        item.button?.image?.isTemplate = true
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Open Island", action: #selector(openIsland), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
-        hide.target = self
-        menu.addItem(hide)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        item.button?.image = MenuBarItem.icon()
+        item.menu = MenuBarItem.menu(target: self)
         statusItem = item
     }
 
-    @objc private func openIsland() {
+    @objc func openIsland() {
         controller.send(.command(.expand))
     }
 
-    @objc private func toggleHidden(_ sender: NSMenuItem) {
-        let hidden = !controller.model.suppressions.contains(.userHidden)
-        controller.send(.suppress(.userHidden, hidden))
-        sender.title = hidden ? "Show Island" : "Hide Island"
+    @objc func toggleHidden(_ sender: NSMenuItem) {
+        controller.send(.suppress(.userHidden, !isHiddenByUser))
+    }
+
+    private var isHiddenByUser: Bool { controller.model.suppressions.contains(.userHidden) }
+
+    /// Hide Island is in two menus, so its title follows the island each time one of them opens.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        return true
+    }
+
+    @objc func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 }
 
