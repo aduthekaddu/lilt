@@ -5,12 +5,12 @@ import Testing
 @Suite("Menu bar item")
 @MainActor
 struct MenuBarItemTests {
-    @Test func theMenuOffersAbout() throws {
+    @Test func theMenuOffersTheWelcomeAndAbout() throws {
         let delegate = AppDelegate()
         let menu = MenuBarItem.menu(target: delegate)
         #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-            == ["Open Island", "Settings…", "Hide Island", "About Lilt", "Quit Lilt"])
-        for title in ["About Lilt"] {
+            == ["Open Island", "Settings…", "Hide Island", "Welcome to Lilt", "About Lilt", "Quit Lilt"])
+        for title in ["Welcome to Lilt", "About Lilt"] {
             let item = try #require(menu.item(withTitle: title))
             #expect(item.target === delegate)
             #expect(delegate.responds(to: item.action))

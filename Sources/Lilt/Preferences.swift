@@ -13,6 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, openSize, shortcut
+        case welcomeSeen
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -60,9 +61,15 @@ final class Preferences {
     /// Opens and closes the island from any app; nil for none.
     var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
     let debugInterface: Bool
+    /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
+    /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
+    let isFirstLaunch: Bool
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // The stored values alone, without the fallbacks below and what the command line sets.
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
         defaults.register(defaults: [
             Key.expandOnHover.rawValue: true,
             Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
@@ -158,6 +165,11 @@ final class Preferences {
     var motion: MotionSystem {
         let preset = MotionPreset.all.first { $0.name == motionPresetName } ?? .balanced
         return MotionSystem(preset: preset, reduceMotion: reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    /// Called as the welcome starts, so quitting or crashing in the middle does not bring it back.
+    func welcomeStarted() {
+        defaults.set(true, forKey: Key.welcomeSeen.rawValue)
     }
 
     private func save(_ key: Key, _ value: Any) {

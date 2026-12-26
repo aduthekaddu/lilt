@@ -32,6 +32,7 @@ enum MenuBarItem {
         add("Settings…", #selector(AppDelegate.openSettings), key: ",")
         add("Hide Island", #selector(AppDelegate.toggleHidden(_:)))
         menu.addItem(.separator())
+        add("Welcome to Lilt", #selector(AppDelegate.showWelcome))
         add("About Lilt", #selector(AppDelegate.showAbout))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

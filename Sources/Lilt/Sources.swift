@@ -59,6 +59,9 @@ final class ActivityHost {
     /// How long the buttons on screen have been there, for an activity that came at `start`:
     /// those of another one may have been in their place until later than that.
     func buttonsAge(since start: TimeInterval) -> TimeInterval { uptime() - max(start, buttonsLeft) }
+
+    /// Tells one source, after every event, what the island holds. Nil ends it.
+    func follow(_ onChange: ((IslandModel) -> Void)?) { controller.onFollow = onChange }
 }
 
 /// Countdown timers started from the island or the CLI, kept across launches. A thin adapter
