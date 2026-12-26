@@ -60,6 +60,17 @@ struct QuestionRequestTests {
         #expect(frames.allSatisfy { $0.x >= -island.width / 2 + IslandLayout.peekInset && $0.x + $0.width <= island.width / 2 - IslandLayout.peekInset })
         #expect(frames.allSatisfy { $0.y >= layout.notch.height + IslandLayout.peekDetailHeight && $0.y + $0.height < island.height })
         for (left, right) in zip(frames, frames.dropFirst()) { #expect(left.x + left.width < right.x) }
+        let first = try #require(frames.first), last = try #require(frames.last)
+        #expect(abs(first.x + last.x + last.width) < 0.001)
+    }
+
+    /// The rest of its row stays free to open the island.
+    @Test func aButtonAloneDoesNotFillTheRow() throws {
+        let layout = IslandLayout(notch: NotchMetrics(width: 185, height: 32, hasNotch: true))
+        func width(_ buttons: [String]) throws -> Double {
+            try #require(layout.peekActionFrames(for: try question(buttons: buttons).activity(for: request, now: now)).first).width
+        }
+        #expect(try width(["OK"]) == width(["Yes", "No"]))
     }
 }
 

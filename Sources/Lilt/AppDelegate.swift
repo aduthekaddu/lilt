@@ -3,7 +3,7 @@ import CoreAudio
 import LiltCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
+    private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
@@ -58,7 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host = ActivityHost(controller: controller)
         wireActions()
         let external = ExternalActivityReceiver()
-        sources = [timers, external, questions, nowPlaying, battery, shelf, calendar]
+        welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
+        welcome.shortcut = { [preferences] in preferences.shortcut?.title }
+        sources = [timers, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
         for source in sources { source.start(host) }
@@ -101,8 +104,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey.onPress = { [weak self] in
             guard let self, !self.controller.model.isSuppressed else { return }
             self.controller.send(.shortcut)
+            self.welcome.send(.shortcutPressed)
         }
         hotKey.set(preferences.shortcut)
+        if preferences.isFirstLaunch {
+            preferences.welcomeStarted()
+            welcome.show()
+        }
+    }
+
+    /// Keeps files dropped on the island or on the tray.
+    private func keep(_ urls: [URL]) -> Bool {
+        guard shelf.add(urls) else { return false }
+        welcome.send(.fileLanded)
+        return true
     }
 
     /// Drags of files from other apps: a shake summons the tray, and coming near the notch
@@ -110,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
     /// decides when the drag has left; without its events the island behaves as before.
     private func wireDragWatcher() {
-        tray.keep = { [weak self] urls in self?.shelf.add(urls) ?? false }
+        tray.keep = { [weak self] urls in self?.keep(urls) ?? false }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
         dragWatcher.dropZone = { [weak self] in
             guard let self, self.placement != nil else { return nil }
@@ -187,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
-        window.host.onDrop = { [weak self] urls in self?.shelf.add(urls) ?? false }
+        window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
@@ -210,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
-        [DriveSource.source: drives, CalendarSource.source: calendar, QuestionRequest.source: questions]
+        [DriveSource.source: drives, CalendarSource.source: calendar, QuestionRequest.source: questions, WelcomeStep.source: welcome]
     }
 
     /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.
@@ -294,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
         controller.updateOpenSize(preferences.openSize)
         hotKey.set(preferences.shortcut)
+        welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
     }
 
@@ -322,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    @objc private func openSettings() {
+    @objc func openSettings() {
         settings.show()
     }
 
@@ -356,28 +372,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Lilt")
-        item.button?.image?.isTemplate = true
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Open Island", action: #selector(openIsland), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
-        hide.target = self
-        menu.addItem(hide)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        item.button?.image = MenuBarItem.icon()
+        item.menu = MenuBarItem.menu(target: self)
         statusItem = item
     }
 
-    @objc private func openIsland() {
+    @objc func openIsland() {
         controller.send(.command(.expand))
     }
 
-    @objc private func toggleHidden(_ sender: NSMenuItem) {
-        let hidden = !controller.model.suppressions.contains(.userHidden)
-        controller.send(.suppress(.userHidden, hidden))
-        sender.title = hidden ? "Show Island" : "Hide Island"
+    @objc func toggleHidden(_ sender: NSMenuItem) {
+        controller.send(.suppress(.userHidden, !isHiddenByUser))
+    }
+
+    private var isHiddenByUser: Bool { controller.model.suppressions.contains(.userHidden) }
+
+    /// Hide Island is in two menus, and Welcome to Lilt shows a hidden island too, so its title
+    /// follows the island each time a menu opens.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        return true
+    }
+
+    /// The welcome is on the closed island, so an open or hidden one makes way for it.
+    @objc func showWelcome() {
+        controller.send(.suppress(.userHidden, false))
+        controller.send(.command(.collapse))
+        welcome.show()
+    }
+
+    @objc func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 }
 
