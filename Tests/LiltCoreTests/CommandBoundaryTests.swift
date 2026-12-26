@@ -277,14 +277,17 @@ struct CommandBoundaryTests {
         #expect(text.contains("2   the command is wrong"))
     }
 
-    /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
-    @Test(arguments: [["version", "extra"], ["version", "--bogus", "x"], ["--version", "--title", "x"]])
+    @Test(arguments: [["version", "extra"], ["version", "--bogus", "x"], ["--version", "--title", "x"], ["--version", "--version"],
+                      ["version", "--version"], ["version", "--pid", "42"], ["--pid", "42", "--version"]])
     func aVersionRequestWithAnythingElseIsWrong(arguments: [String]) throws {
-        let output = try Self.run(arguments)
+        let output = try Self.run(arguments, pid: nil)
         #expect(output.status == 2)
         #expect(output.standardOutput.isEmpty)
+        // It is a command, only not with these.
+        #expect(!output.errorText.contains("unknown command"))
     }
 
+    /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
     @Test(arguments: ["version", "--version"])
     func theVersionIsThatOfTheAppTheCommandShipsIn(argument: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-version-\(UUID().uuidString)")

@@ -260,6 +260,9 @@ public enum LiltCommand {
                             unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "
                                 + "turned on; the README says how.")
 
+        case "version":
+            throw Refusal(message: "version takes no arguments or options", status: usageStatus)
+
         default:
             throw Refusal(message: "unknown command '\(positional.joined(separator: " "))'\n\n\(usage)", status: usageStatus)
         }
