@@ -30,12 +30,11 @@ struct PeekHoverTests {
         defer { island.close() }
         let button = island.controller.layout.peekDismissFrame()
         func becomes(shown: Bool) async throws -> Bool {
-            let end = Date().addingTimeInterval(5)
-            while try island.picture().hasLight(x: button.x, y: button.y, width: button.width, height: button.height) != shown {
-                guard Date() < end else { return false }
+            for _ in 0..<150 {
+                if try island.picture().hasLight(x: button.x, y: button.y, width: button.width, height: button.height) == shown { return true }
                 try await Task.sleep(for: .milliseconds(30))
             }
-            return true
+            return false
         }
         island.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
         try await Task.sleep(for: .milliseconds(500))

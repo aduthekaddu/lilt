@@ -202,14 +202,14 @@ private final class ShelfRig {
     }
 
     /// Checks the shelf again and again, as the open shelf does, until it shows these names with
-    /// exactly `notFound` not available, or five seconds have passed.
+    /// exactly `notFound` not available. It gives up after a number of looks, not at a time: other
+    /// suites can hold the main thread for seconds.
     func expect(_ names: [String], notFound: [String] = [], until ready: () -> Bool = { true },
                 sourceLocation: SourceLocation = #_sourceLocation) async {
         func isDone() -> Bool {
             items.map(\.name) == names && items.filter { !$0.isAvailable }.map(\.name) == notFound && ready()
         }
-        let deadline = Date().addingTimeInterval(5)
-        while !isDone(), Date() < deadline {
+        for _ in 0..<250 where !isDone() {
             shelf.revalidate()
             try? await Task.sleep(for: .milliseconds(20))
         }

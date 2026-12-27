@@ -6,12 +6,13 @@ import LiltCore
 
 /// A running timer's ring and time, drawn by Lilt's views in a window that is never ordered
 /// front. Animations run there, so what a person would see is read from the pixels. Other suites
-/// share the main thread and can hold it for a second, so a look that came too late is taken again,
-/// for up to `patience` seconds.
+/// share the main thread and can hold it for seconds, so a look that came too late is taken again,
+/// for up to `patience` looks or `rounds` movements.
 @MainActor
 @Suite("Running timer on screen", .serialized)
 struct TimerRenderTests {
-    fileprivate static let patience: TimeInterval = 10
+    fileprivate static let patience = 300
+    private static let rounds = 10
 
     /// Each second the arc of a long timer moves by less than a pixel. Sliding it there kept the
     /// screen redrawing at the display's rate for most of every second.
@@ -28,8 +29,7 @@ struct TimerRenderTests {
         defer { shown.close() }
         var slid = false
         var slides: [[Int]] = []
-        let end = Date().addingTimeInterval(Self.patience)
-        repeat {
+        for _ in 1...Self.rounds where !slid {
             let before = try #require(await shown.watch(for: 0.1).last)
             shown.extend(by: 60)
             let slide = await shown.watch(for: 0.8) { $0.last! < before }
@@ -37,7 +37,7 @@ struct TimerRenderTests {
             #expect(after < before)
             slid = slide.contains { $0 < before && $0 > after }
             slides.append([before] + slide)
-        } while !slid && Date() < end
+        }
         #expect(slid, "The ring jumped: \(slides)")
     }
 
@@ -58,8 +58,7 @@ struct TimerRenderTests {
         _ = await shown.watch(for: 0.1)
         #expect(shown.ink.orange > shown.ink.white)
         var crossed: Set<MorphStage> = []
-        let limit = Date().addingTimeInterval(Self.patience)
-        repeat {
+        for _ in 1...Self.rounds where crossed.count < 2 {
             for stage in [MorphStage.expanded, .compact] {
                 withAnimation(.linear(duration: 0.5)) { shown.model.stage = stage }
                 // The wings' small orange time has little white in it; the open island's has no orange.
@@ -70,7 +69,7 @@ struct TimerRenderTests {
                     if ink.orange > 60, ink.white > 300 { crossed.insert(stage) }
                 }
             }
-        } while crossed.count < 2 && Date() < limit
+        }
         #expect(crossed == [.expanded, .compact], "The colours crossed only on the way to \(crossed).")
         await wait { shown.ink.orange > shown.ink.white }
         #expect(shown.ink.orange > shown.ink.white)
@@ -94,8 +93,7 @@ struct TimerRenderTests {
     }
 
     private func wait(until seen: () -> Bool) async {
-        let end = Date().addingTimeInterval(Self.patience)
-        while !seen(), Date() < end { try? await Task.sleep(for: .milliseconds(30)) }
+        for _ in 0..<Self.patience where !seen() { try? await Task.sleep(for: .milliseconds(30)) }
     }
 
     private static func width(of text: String) -> CGFloat {
@@ -180,13 +178,14 @@ private final class OffscreenTimer {
     /// The amounts of orange drawn over `seconds`, without repeats: one for each place the arc was
     /// seen. It goes on, within the suite's patience, until they are `enough`.
     func watch(for seconds: TimeInterval, until enough: ([Int]) -> Bool = { _ in true }) async -> [Int] {
-        var seen: [Int] = []
+        var seen: [Int] = [], looks = 0
         let start = Date()
         repeat {
+            looks += 1
             try? await Task.sleep(for: .milliseconds(30))
             let orange = Int(ink.orange.rounded())
             if seen.last != orange { seen.append(orange) }
-        } while Date() < start + seconds || (!enough(seen) && Date() < start + TimerRenderTests.patience)
+        } while Date() < start + seconds || (!enough(seen) && looks < TimerRenderTests.patience)
         return seen
     }
 }

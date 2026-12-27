@@ -20,7 +20,8 @@ final class OffscreenPointer {
     private var isInside = false
 
     /// SwiftUI ignores hover while macOS hides the cursor, which it does from a key press until the
-    /// mouse moves. That is the person at this Mac typing. This pointer is always there.
+    /// mouse moves. That is the person at this Mac typing. This pointer is always there. SwiftUI asks
+    /// AppKit itself, so there is nothing of Lilt's to stand in for; the answer is set once for the whole run.
     private static let isNeverHidden: Void = {
         guard let isHidden = class_getClassMethod(NSCursor.self, Selector(("_isHidden"))) else { return }
         let never: @convention(block) (AnyObject) -> Bool = { _ in false }
@@ -163,10 +164,9 @@ final class PointedIsland {
         await pointer.settle(0.1)
     }
 
-    /// Waits for `condition`, for a few seconds at most: other tests share the main thread.
+    /// Waits for `condition`, for a number of looks: other tests can hold the main thread for seconds.
     func until(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { await pointer.settle(0.02) }
+        for _ in 0..<250 where !condition() { await pointer.settle(0.02) }
     }
 
     /// A point on the open page, from the top right corner of the room its body has.

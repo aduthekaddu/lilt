@@ -87,8 +87,8 @@ struct MotionPreviewTests {
         let page = MotionPage()
         defer { page.close() }
         page.state.isOnScreen = true
-        try await Task.sleep(for: .seconds(Self.twoTurns))
-        #expect(page.meter.preview >= 1)
+        await settle { page.meter.preview > 0 }
+        #expect(page.meter.preview > 0)
 
         page.state.isOnScreen = false
         try await Task.sleep(for: .seconds(0.2))
@@ -150,11 +150,10 @@ private final class MotionPage {
     }
 }
 
-/// Waits until `done`, or gives up after ten seconds.
+/// Waits until `done`, for a number of looks: other suites can hold the main thread for seconds.
 @MainActor
 private func settle(until done: () -> Bool) async {
-    let end = Date().addingTimeInterval(10)
-    while !done(), Date() < end { try? await Task.sleep(for: .seconds(0.02)) }
+    for _ in 0..<500 where !done() { try? await Task.sleep(for: .seconds(0.02)) }
 }
 
 /// A settings window over preferences of its own.

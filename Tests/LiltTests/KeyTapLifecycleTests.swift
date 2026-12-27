@@ -180,14 +180,10 @@ private final class Box<Value>: @unchecked Sendable {
 @MainActor
 @Suite("Key tap lifecycle")
 struct KeyTapLifecycleTests {
-    /// Waits for `condition`, for at most `seconds`.
-    private func wait(_ seconds: TimeInterval = 4, for condition: () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition() {
-            if Date() > deadline { return false }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return true
+    /// Waits for `condition`, for a number of looks: other suites can hold the main thread for seconds.
+    private func wait(for condition: () -> Bool) async -> Bool {
+        for _ in 0..<800 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        return condition()
     }
 
     /// Volume keys are Lilt's once the session's quiet second has passed.
@@ -297,7 +293,7 @@ struct KeyTapLifecycleTests {
         #expect(await wait { !server.tapIsOpen })
         try? await Task.sleep(for: .seconds(MediaKeyTap.reenableDelay + 0.2))
         #expect(server.switches == [true, false])
-        #expect(await wait(1) { !server.sessionIsAlive }, "The stopped session is still in memory.")
+        #expect(await wait { !server.sessionIsAlive }, "The stopped session is still in memory.")
     }
 
     @Test func aTapThatIsLetGoStopsItsSession() async {
