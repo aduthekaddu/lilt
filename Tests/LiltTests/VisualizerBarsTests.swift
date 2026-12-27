@@ -38,8 +38,7 @@ struct VisualizerBarsTests {
                 window = shown
             }
         }
-        let deadline = Date().addingTimeInterval(5)
-        while bars != nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        await until { bars == nil }
         #expect(bars == nil)
         window?.close()
     }

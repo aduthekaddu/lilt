@@ -19,7 +19,7 @@ import LiltCore
 /// `TimelineView`'s date, so the check is the title.
 ///
 /// A click anywhere else on the Mac would collapse the open island, so the fixture's controller
-/// does not watch for one. Each pass stops after `OffscreenIsland.passLimit` seconds.
+/// does not watch for one.
 @MainActor
 @Suite("Rendered Now Playing page")
 struct NowPlayingRenderedPageTests {
@@ -28,10 +28,9 @@ struct NowPlayingRenderedPageTests {
         for _ in 1...4 {
             let page = OffscreenIsland()
             defer { page.close() }
-            let deadline = Date().addingTimeInterval(OffscreenIsland.passLimit)
-            try await page.open(showing: .springConstant, until: deadline)
-            try await page.change(to: .interruptible, until: deadline)
-            try await page.change(to: .springConstant, until: deadline)
+            try await page.open(showing: .springConstant)
+            try await page.change(to: .interruptible)
+            try await page.change(to: .springConstant)
         }
     }
 }
@@ -39,9 +38,6 @@ struct NowPlayingRenderedPageTests {
 /// Real island views in a window that stays off screen and is never ordered front.
 @MainActor
 final class OffscreenIsland {
-    /// Opening, the cover pause, and both track changes share this budget.
-    static let passLimit: TimeInterval = 8
-
     let window: NSWindow
     let hosting: NSHostingView<IslandEnvironment>
     let controller: IslandController
@@ -97,26 +93,26 @@ final class OffscreenIsland {
     }
 
     /// Show `track` on the open Now Playing page and wait until the page has drawn its title.
-    func open(showing track: Track, until deadline: Date) async throws {
+    func open(showing track: Track) async throws {
         feed(track)
         controller.send(.command(.expand))
         controller.send(.pointerEntered)
         controller.send(.selectPage(.activity(NowPlayingSource.activityID)))
         try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
-        try await expectRendered(track.title, until: deadline)
+        try await expectRendered(track.title)
         // The cover is mounted with the page. Give its `onChange` a moment to be in place,
         // and let the opening fade finish, before the track change that has to flush.
-        await pump(0.6, until: deadline)
+        await pump(0.6)
         try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
     }
 
     /// One bridge line: the new track and, when the cover id changed, its image. Then the
     /// page must draw the new title. Waiting does not repair a page that rendered the old one.
-    func change(to track: Track, until deadline: Date) async throws {
+    func change(to track: Track) async throws {
         feed(track)
         try #require(modelTitle() == track.title, "The source did not apply \(track.title). Model is \(modelTitle()).")
-        await pump(0.45, until: deadline)
-        try await expectRendered(track.title, until: deadline)
+        await pump(0.45)
+        try await expectRendered(track.title)
         try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
     }
 
@@ -131,10 +127,12 @@ final class OffscreenIsland {
         return content.title
     }
 
-    private func expectRendered(_ title: String, until deadline: Date) async throws {
+    /// Waits until the page draws `title`. It gives up after a number of looks, not at a time:
+    /// other suites can hold the main thread for seconds.
+    private func expectRendered(_ title: String) async throws {
         let wanted = try TitleInk(of: title, in: titleBand().size)
         var drawn: TitleInk?
-        while Date() < deadline {
+        for _ in 1...100 {
             hosting.layoutSubtreeIfNeeded()
             let ink = try TitleInk(in: titleBand(), of: hosting)
             if ink.matches(wanted) {
@@ -142,7 +140,7 @@ final class OffscreenIsland {
                 return
             }
             drawn = ink
-            await pump(0.05, until: deadline)
+            await pump(0.05)
         }
         var note = "The page never drew \(title). The model holds \(modelTitle())."
         if let shownTitle, let drawn, drawn.matches(try TitleInk(of: shownTitle, in: titleBand().size)) {
@@ -157,9 +155,8 @@ final class OffscreenIsland {
     }
 
     /// Sleeps so the main actor can apply SwiftUI updates. A plain run-loop spin does not.
-    /// The sleep stops at `deadline`, so a pass cannot run past `passLimit`.
-    private func pump(_ seconds: TimeInterval, until deadline: Date) async {
-        let end = min(deadline, Date().addingTimeInterval(seconds))
+    private func pump(_ seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             let slice = min(0.02, end.timeIntervalSinceNow)
             if slice <= 0 { break }

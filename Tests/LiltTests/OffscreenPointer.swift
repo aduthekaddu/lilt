@@ -19,6 +19,15 @@ final class OffscreenPointer {
     private let size: CGSize
     private var isInside = false
 
+    /// SwiftUI ignores hover while macOS hides the cursor, which it does from a key press until the
+    /// mouse moves. That is the person at this Mac typing. This pointer is always there. SwiftUI asks
+    /// AppKit itself, so there is nothing of Lilt's to stand in for; the answer is set once for the whole run.
+    private static let isNeverHidden: Void = {
+        guard let isHidden = class_getClassMethod(NSCursor.self, Selector(("_isHidden"))) else { return }
+        let never: @convention(block) (AnyObject) -> Bool = { _ in false }
+        method_setImplementation(isHidden, imp_implementationWithBlock(never))
+    }()
+
     convenience init<Content: View>(_ view: Content, size: CGSize) {
         let hosting = FirstMouseHostingView(rootView: view)
         self.init(hosting, hosting: hosting, size: size)
@@ -27,6 +36,7 @@ final class OffscreenPointer {
     /// `hosting` is the SwiftUI view inside `content`, which gets the pointer's moves from AppKit.
     init(_ content: NSView, hosting: NSView, size: CGSize) {
         _ = NSApplication.shared
+        _ = Self.isNeverHidden
         self.size = size
         self.hosting = hosting
         panel = IslandPanel(frame: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size))
@@ -154,10 +164,12 @@ final class PointedIsland {
         await pointer.settle(0.1)
     }
 
-    /// Waits for `condition`, for a few seconds at most: other tests share the main thread.
+    /// As the shared `until`, with the page laid out before each new look.
     func until(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { await pointer.settle(0.02) }
+        for _ in 0..<250 {
+            if condition() { return }
+            await pointer.settle(0.02)
+        }
     }
 
     /// A point on the open page, from the top right corner of the room its body has.

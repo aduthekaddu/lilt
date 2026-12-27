@@ -22,8 +22,7 @@ struct OpenPageEnergyTests {
         let host = OpenPageHost(playing: true, title: "Spring Constant")
         defer { host.close() }
         await host.settle()
-        host.meter.zero()
-        await host.pump(Self.window)
+        await host.measure(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, "The clock did not run. \(note)")
@@ -59,8 +58,7 @@ struct OpenPageEnergyTests {
         let host = OpenPageHost(playing: true, title: "Interruptible Transitions (Extended Mix)", width: 240)
         defer { host.close() }
         await host.settle()
-        host.meter.zero()
-        await host.pump(Self.window)
+        await host.measure(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, note)
@@ -138,12 +136,26 @@ private final class OpenPageHost {
 
     func settle() async { await pump(0.45) }
 
-    func pump(_ seconds: TimeInterval) async {
+    /// Returns how often the main thread was free to look.
+    @discardableResult
+    func pump(_ seconds: TimeInterval) async -> Int {
         let end = Date().addingTimeInterval(seconds)
+        var looks = 0
         while Date() < end {
             let slice = min(0.05, end.timeIntervalSinceNow)
             if slice <= 0 { break }
             try? await Task.sleep(for: .seconds(slice))
+            looks += 1
+        }
+        return looks
+    }
+
+    /// Counts what the page does in `seconds`. If another test holds the main thread for a good part
+    /// of that time, the count says nothing about the clock, so it is taken again.
+    func measure(_ seconds: TimeInterval) async {
+        for _ in 1...10 {
+            meter.zero()
+            if await pump(seconds) >= Int(seconds / 0.05) * 3 / 4 { return }
         }
     }
 }

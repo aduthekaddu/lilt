@@ -16,7 +16,7 @@ struct LevelBarTests {
     private static let width: CGFloat = 160
     /// The bar settles well inside this, on every preset.
     private static let settle: TimeInterval = 0.6
-    private static let rounds = 6
+    private static let rounds = 20
 
     private static func volume(_ level: Double, muted: Bool = false, stretch: HUDStretch? = nil) -> HUDState {
         HUDState(kind: .volume, level: level, isMuted: muted, stretch: stretch)
@@ -27,13 +27,15 @@ struct LevelBarTests {
         defer { bar.close() }
         #expect(await bar.settles(at: 80))
         for muted in [true, false] {
-            var between = 0
-            for _ in 1...Self.rounds where between < 3 {
+            // From the first to the last frame seen on the way: a slow Mac draws few, but as far apart.
+            var glide: TimeInterval = 0
+            for _ in 1...Self.rounds where glide < 0.04 {
                 await bar.show(Self.volume(0.5, muted: !muted), for: Self.settle)
-                between = await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
-                    .filter { $0.length > 8 && $0.length < 72 }.count
+                let between = await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
+                    .filter { $0.length > 8 && $0.length < 72 }.map(\.time)
+                glide = (between.last ?? 0) - (between.first ?? 0)
             }
-            #expect(between >= 3, "The bar jumped when \(muted ? "muted" : "unmuted").")
+            #expect(glide >= 0.04, "The bar jumped when \(muted ? "muted" : "unmuted").")
             #expect(await bar.settles(at: muted ? 0 : 80))
         }
     }
@@ -66,23 +68,24 @@ struct LevelBarTests {
         let bar = HostedBar(Self.volume(1), width: Self.width)
         defer { bar.close() }
         let full = Self.width + CGFloat(HUDStretch.distance)
-        var held = false
-        for round in 1...Self.rounds where !held {
-            var slowest: TimeInterval = 0
-            var out: [CGFloat] = []
-            for press in 1...8 {
-                let began = Date()
-                let frames = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: round * 100 + press)), for: 0.08)
-                slowest = max(slowest, Date().timeIntervalSince(began))
-                if press > 2 { out += frames.map(\.end) }
+        var repeats = 0
+        // On a Mac with little time to spare many presses come late.
+        for press in 1...1000 where repeats < 8 {
+            let began = Date()
+            let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.08).map(\.end)
+            // Another test held up the next press for too long to be a repeat of this one, or took all of
+            // this one's frames: the key is held anew.
+            guard Date().timeIntervalSince(began) < 0.11, let nearest = ends.min() else {
+                repeats = 0
+                continue
             }
-            #expect(await bar.settles(at: Self.width), "The stretch stayed out.")
-            // A stalled test is not a held key: its presses came too far apart.
-            guard slowest < 0.11 else { continue }
-            held = (out.min() ?? 0) > full - 1
-            #expect(held, "The bar fell back to \((out.min() ?? 0) - Self.width) pt between repeats.")
+            repeats += 1
+            // The first two bring the bar out, and take longer than one press alone holds it there.
+            guard repeats > 2 else { continue }
+            #expect(nearest > full - 1, "The bar fell back to \(nearest - Self.width) pt between repeats.")
         }
-        #expect(held)
+        #expect(repeats == 8, "The key was never held.")
+        #expect(await bar.settles(at: Self.width), "The stretch stayed out.")
     }
 
     @Test func theStretchReturnsWhenTheLevelMovesOffTheLimit() async {
@@ -138,6 +141,8 @@ private final class HostedBar {
         var length: CGFloat = 0
         /// The whole bar's length.
         var track: CGFloat = 0
+        /// When it was drawn, in seconds.
+        var time = ProcessInfo.processInfo.systemUptime
     }
 
     private let shown: ShownHUD
@@ -169,7 +174,8 @@ private final class HostedBar {
         var frames: [Frame] = []
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
-            try? await Task.sleep(for: .milliseconds(12))
+            // The last wait is cut short, so a press that follows is not late.
+            try? await Task.sleep(for: .seconds(min(0.012, max(0, end.timeIntervalSinceNow))))
             frames.append(frame)
         }
         return frames
@@ -177,14 +183,11 @@ private final class HostedBar {
 
     /// Whether the fill comes to rest with its right end `end` points along.
     func settles(at end: CGFloat) async -> Bool {
-        let deadline = Date().addingTimeInterval(4)
         var still = 0
-        while still < 10 {
-            if Date() > deadline { return false }
-            try? await Task.sleep(for: .milliseconds(10))
+        return await until(looks: 400, every: .milliseconds(10)) {
             still = abs(frame.end - end) < 0.3 ? still + 1 : 0
+            return still == 10
         }
-        return true
     }
 
     var frame: Frame {
