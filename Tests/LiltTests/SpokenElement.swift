@@ -54,6 +54,7 @@ struct SpokenElement {
         node.responds(to: action) && (node as AnyObject).isAccessibilitySelectorAllowed?(action) == true
     }
 
+    func press() { _ = (node as AnyObject).accessibilityPerformPress?() }
     func increase() { _ = (node as AnyObject).accessibilityPerformIncrement?() }
     func decrease() { _ = (node as AnyObject).accessibilityPerformDecrement?() }
 }

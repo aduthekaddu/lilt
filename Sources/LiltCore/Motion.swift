@@ -288,7 +288,7 @@ public struct MotionSystem: Equatable, Sendable {
         ContentSwap(blur: reduceMotion ? 0 : 2, exit: 0.1, enterDelay: 0.05, enter: 0.2)
     }
 
-    /// How a progress ring or bar moves to a new value; nil sets it at once. With Reduce Motion a ring
+    /// How a progress ring moves to a new value; nil sets it at once. With Reduce Motion a ring
     /// that ticks every second would otherwise never stop moving.
     public var progressSpring: SpringSpec? {
         reduceMotion ? nil : SpringSpec(response: 0.4, dampingRatio: 1)

@@ -56,6 +56,20 @@ struct SymbolChange: ViewModifier {
     }
 }
 
+extension View {
+    /// With Reduce Motion this takes its new place and size at once, whatever spring the change came
+    /// with. It goes inside the view's own `animation`, which would otherwise have the last word.
+    func jumpsWithReduceMotion() -> some View { modifier(ReduceMotionJump()) }
+}
+
+private struct ReduceMotionJump: ViewModifier {
+    @Environment(\.islandMotion) private var motion
+
+    func body(content: Content) -> some View {
+        content.transaction { if motion?.reduceMotion == true { $0.animation = nil } }
+    }
+}
+
 extension HUDState {
     var symbol: String {
         switch kind {
@@ -75,7 +89,7 @@ extension HUDState {
 
 /// A HUD's level bar. A press against the limit changed nothing: the bar reaches past the
 /// pressed end, keeping its far end, stays there while a held key repeats, and springs back
-/// (`HUDStretch`). With Reduce Motion it does not reach.
+/// (`HUDStretch`). With Reduce Motion it does not reach, and shows a new level at once.
 struct StretchingLevelBar: View {
     let hud: HUDState
     let width: CGFloat
@@ -90,6 +104,7 @@ struct StretchingLevelBar: View {
             .frame(width: width + abs(reach), height: height)
             .offset(x: reach / 2)
             .frame(width: width, height: height)
+            .jumpsWithReduceMotion()
             .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: hud.shownLevel)
             .onChange(of: hud.stretch, initial: true) { _, stretch in
                 guard let stretch, motion?.reduceMotion != true else { return }

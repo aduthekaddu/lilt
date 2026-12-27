@@ -163,14 +163,13 @@ struct PageButtons: View {
                     }
                 }
             }
+            .jumpsWithReduceMotion()
             .animation(slide, value: selected)
         }
     }
 
-    private var slide: Animation? {
-        let motion = motion ?? MotionSystem()
-        guard !motion.reduceMotion else { return nil }
-        let spring = motion.spring(.shift)
+    private var slide: Animation {
+        let spring = (motion ?? MotionSystem()).spring(.shift)
         return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
     }
 }
@@ -417,7 +416,6 @@ struct ActionPillStyle: ButtonStyle {
 struct ProgressBar: View {
     let progress: Double
     let color: Color
-    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         GeometryReader { proxy in
@@ -426,8 +424,8 @@ struct ProgressBar: View {
                 Capsule().fill(color).frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
             }
         }
-        .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) },
-                   value: progress)
+        .jumpsWithReduceMotion()
+        .animation(.spring(response: 0.45, dampingFraction: 1), value: progress)
     }
 }
 
@@ -535,6 +533,7 @@ private struct EditableName: View {
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
             .help("Rename \(name)")
+            .accessibilityLabel("Rename \(name)")
         }
     }
 
@@ -705,6 +704,7 @@ struct ShelfExpanded: View {
                 }
                 Spacer(minLength: 0)
             }
+            .jumpsWithReduceMotion()
         }
         .task {
             // Files can move or disappear while the shelf is open; a few dozen checks every few seconds

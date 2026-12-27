@@ -204,7 +204,6 @@ struct Scrubber: View {
     let seek: (TimeInterval) -> Void
     /// The finger's place, and whether the drag is still open. See `ScrubberDrag`.
     @LocalState private var drag = ScrubberDrag()
-    @Environment(\.islandMotion) private var motion
     @Environment(\.renderMeter) private var meter
 
     /// The time labels' frames. The hit target uses the same widths, so it sits on the bar.
@@ -294,8 +293,8 @@ struct Scrubber: View {
                         .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
                 }
                 .frame(maxHeight: .infinity)
-                // With Reduce Motion the bar is at the finger, and as thick, at once.
-                .animation(motion?.reduceMotion == true ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
+                .jumpsWithReduceMotion()
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
                 .frame(width: Self.remainingWidth, alignment: .trailing)
@@ -342,7 +341,8 @@ private struct SpokenPosition: NSViewRepresentable {
         private static let trust: TimeInterval = 1
 
         private func content(at now: Date) -> NowPlayingContent? {
-            if let step, now.timeIntervalSince(step.elapsedAnchor) < Self.trust { step } else { reported }
+            // A clock set back would make the step look new for as long as it was set back.
+            if let step, (0..<Self.trust).contains(now.timeIntervalSince(step.elapsedAnchor)) { step } else { reported }
         }
 
         private var duration: TimeInterval? { reported?.duration.flatMap { $0 > 0 ? $0 : nil } }

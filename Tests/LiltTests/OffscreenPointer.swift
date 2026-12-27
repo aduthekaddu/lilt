@@ -123,12 +123,15 @@ final class OffscreenPointer {
         return ink
     }
 
-    /// The ink of every frame looked at in the next `seconds`.
-    func frames(of area: CGRect, above least: UInt8 = 12, for seconds: TimeInterval) async -> [Ink] {
+    /// The ink of every frame looked at until the drawing rests at something other than `start`. Counted
+    /// in looks, so a test that holds the main thread does not end it early.
+    func frames(of area: CGRect, above least: UInt8 = 12, after start: Ink) async -> [Ink] {
         var frames: [Ink] = []
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            frames.append(ink(in: area, above: least))
+        var still = 0
+        while frames.count < 400, still < 15 {
+            let frame = ink(in: area, above: least)
+            still = frame != start && frame == frames.last ? still + 1 : 0
+            frames.append(frame)
             try? await Task.sleep(for: .milliseconds(8))
         }
         return frames

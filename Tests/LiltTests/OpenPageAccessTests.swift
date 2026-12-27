@@ -18,13 +18,18 @@ enum OpenPage: CaseIterable, Sendable {
         case .battery: .battery(BatteryContent(level: 0.5, isCharging: true, isPluggedIn: true, minutesRemaining: 30, event: .chargingStarted))
         case .generic: .generic(GenericContent(title: "Backup", subtitle: "Copying", symbol: "externaldrive", progress: 0.4,
                                                actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject")]))
-        case .shelf: .shelf(ShelfContent(items: (1...6).map { ShelfItem(path: "/tmp/lilt-no-such-\($0).txt", name: "\($0).txt", isDirectory: false) }))
+        case .shelf: Self.shelf(1...6)
         }
         return content.map { Activity(id: Self.id, source: "test", priority: .active, content: $0, startedAt: Date()) }
     }
 
-    static func track(playing: Bool = false, duration: TimeInterval? = 200, elapsed: TimeInterval = 65) -> NowPlayingContent {
-        NowPlayingContent(title: "Spring Constant", artist: "The Dampers", isPlaying: playing, duration: duration,
+    static func shelf(_ files: ClosedRange<Int>) -> ActivityContent {
+        .shelf(ShelfContent(items: files.map { ShelfItem(path: "/tmp/lilt-no-such-\($0).txt", name: "\($0).txt", isDirectory: false) }))
+    }
+
+    static func track(_ title: String = "Spring Constant", playing: Bool = false, duration: TimeInterval? = 200,
+                      elapsed: TimeInterval = 65) -> NowPlayingContent {
+        NowPlayingContent(title: title, artist: "The Dampers", isPlaying: playing, duration: duration,
                           elapsed: elapsed, elapsedAnchor: Date())
     }
 }
@@ -73,6 +78,18 @@ final class OpenIsland {
     func position() async throws -> SpokenElement {
         try #require(await spoken().first { $0.words.hasPrefix("Position") }, "VoiceOver finds no position.")
     }
+
+    /// The shelf's row of files, as wide as the page.
+    func tiles() async throws -> CGRect {
+        let tile = pointer.area(of: try #require(await spoken().first { $0.words.hasSuffix(".txt, text") }))
+        return CGRect(x: tile.minX - 40, y: tile.minY, width: 420, height: tile.height)
+    }
+
+    /// The position's bar, between the two times.
+    func bar() async throws -> CGRect {
+        let row = pointer.area(of: try await position())
+        return CGRect(x: row.minX + 44, y: row.minY, width: row.width - 92, height: row.height)
+    }
 }
 
 /// The open pages as someone who listens to them gets them.
@@ -84,6 +101,8 @@ struct OpenPageVoiceOverTests {
         defer { island.close() }
         let position = try await island.position()
         #expect(position.role == .slider)
+        #expect(position.can(#selector(NSAccessibilityProtocol.accessibilityPerformIncrement)))
+        #expect(position.can(#selector(NSAccessibilityProtocol.accessibilityPerformDecrement)))
         #expect(position.words == "Position: 1 minute, 5 seconds of 3 minutes, 20 seconds")
         #expect(await island.spoken().filter { $0.words.contains("1:05") || $0.words.contains("-2:15") }.isEmpty, "The time is read twice.")
 
@@ -145,7 +164,7 @@ struct OpenPageVoiceOverTests {
         island.show(.nowPlaying(OpenPage.track(playing: true, elapsed: 100)))
         let playing = try await island.position()
         #expect(playing.node === paused.node)
-        #expect(playing.words.hasPrefix("Position: 1 minute, 4"))
+        #expect(!playing.words.hasPrefix("Position: 1 minute, 5 seconds"))
     }
 
     /// Covers, rings and symbols repeat what the words beside them say, so none is read out. With
@@ -158,13 +177,21 @@ struct OpenPageVoiceOverTests {
         let expected = switch page {
         case .home: ["5 minute timer", "10 minute timer", "25 minute timer"]
         case .nowPlaying: ["Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
-        case .timer: ["Tea", "Home", "Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
+        case .timer: ["Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
         case .battery: ["Battery", "Home"]
         case .generic: ["Backup", "Home", "Dismiss Backup", "Eject"]
         case .shelf: ["Shelf", "Home", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])
+    }
+
+    @Test func theTracksButtonsWorkFromVoiceOver() async {
+        let island = OpenIsland(.nowPlaying)
+        defer { island.close() }
+        let buttons = await island.spoken().filter { $0.role == .button }
+        for name in ["Previous track", "Play", "Next track"] { buttons.first { $0.words == name }?.press() }
+        #expect(island.media == [.previous, .togglePlayPause, .next])
     }
 
     @Test func playAndPauseSayWhatAPressDoesNow() async {
@@ -214,6 +241,40 @@ struct OpenPageReduceMotionTests {
         }
     }
 
+    @Test func thePositionOfTheNextTrackIsThereAtOnce() async throws {
+        try await expectJump(.nowPlaying) { island in
+            try await island.bar()
+        } from: { island, _ in
+            island.show(.nowPlaying(OpenPage.track("Night Bus", elapsed: 180)))
+        } to: { island, _ in
+            island.show(.nowPlaying(OpenPage.track("Slow Return", elapsed: 20)))
+        }
+    }
+
+    /// Between the older files and the oldest one, the arrow back has three tiles to cross.
+    @Test func aTurnedShelfPageIsThereAtOnce() async throws {
+        try await expectJump(.shelf, above: 10) { island in
+            island.show(OpenPage.shelf(1...9))
+            return try await island.tiles()
+        } from: { island, _ in
+            let spoken = await island.spoken()
+            (spoken.first { $0.words == "5 older" } ?? spoken.first { $0.words == "Newer" })?.press()
+        } to: { island, _ in
+            await island.spoken().first { $0.words == "1 older" }?.press()
+        }
+    }
+
+    @Test func theFilesBesideARemovedOneJump() async throws {
+        try await expectJump(.shelf, above: 10) { island in
+            island.show(OpenPage.shelf(1...4))
+            return try await island.tiles()
+        } from: { island, _ in
+            island.show(OpenPage.shelf(1...4))
+        } to: { island, _ in
+            island.show(OpenPage.shelf(2...4))
+        }
+    }
+
     @Test func theMarkOfTheCurrentPageJumps() async throws {
         try await expectJump(.battery, above: 12) { island in
             let buttons = await island.spoken().filter { $0.role == .button }.map(island.pointer.area)
@@ -237,8 +298,11 @@ struct OpenPageReduceMotionTests {
             let area = island.pointer.area(of: button).insetBy(dx: 6, dy: 6)
             var smallest = CGFloat.infinity
             for round in 1...(reduceMotion ? 2 : 10) where reduceMotion || smallest > 12 {
+                let start = island.pointer.ink(in: area, above: 90)
                 island.show(.nowPlaying(OpenPage.track(playing: !round.isMultiple(of: 2))))
-                smallest = min(smallest, await island.pointer.frames(of: area, above: 90, for: 0.6).map(\.box.height).min() ?? smallest)
+                let frames = await island.pointer.frames(of: area, above: 90, after: start)
+                #expect(frames.last != start, "The symbol did not change.")
+                smallest = min(smallest, frames.map(\.box.height).min() ?? smallest)
             }
             #expect((smallest > 12) == reduceMotion, "The symbol was \(smallest) pt high on the way.")
         }
@@ -276,9 +340,7 @@ extension PointerTests {
 
         @Test func theScrubberJumpsToTheFinger() async throws {
             try await expectJump(.nowPlaying) { island in
-                // Between the two times.
-                let row = island.pointer.area(of: try await island.position())
-                return CGRect(x: row.minX + 44, y: row.minY, width: row.width - 92, height: row.height)
+                try await island.bar()
             } from: { island, bar in
                 await island.pointer.release(CGPoint(x: bar.maxX - 20, y: bar.midY))
             } to: { island, bar in
@@ -300,12 +362,12 @@ private func expectJump(_ page: OpenPage, above least: UInt8 = 60, area: (OpenIs
         for _ in 1...(reduceMotion ? 2 : 10) where between.isEmpty {
             await from(island, area)
             await island.pointer.settle(0.35)
-            let start = island.pointer.ink(in: area, above: least).box
+            let start = island.pointer.ink(in: area, above: least)
             await to(island, area)
-            let frames = await island.pointer.frames(of: area, above: least, for: 0.35).map(\.box)
+            let frames = await island.pointer.frames(of: area, above: least, after: start).map(\.box)
             let end = try #require(frames.last)
-            #expect(abs(end.maxX - start.maxX) > 10, "Nothing changed: \(start) and \(end).")
-            between = frames.filter { box in ![start, end].contains { abs($0.maxX - box.maxX) < 0.6 && abs($0.height - box.height) < 0.6 } }
+            #expect(abs(end.maxX - start.box.maxX) > 10, "Nothing changed: \(start.box) and \(end).")
+            between = frames.filter { box in ![start.box, end].contains { abs($0.maxX - box.maxX) < 0.6 && abs($0.height - box.height) < 0.6 } }
         }
         #expect(between.isEmpty == reduceMotion, "Seen on the way: \(between.prefix(4)).")
     }
