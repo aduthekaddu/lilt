@@ -349,11 +349,12 @@ private struct SpokenPosition: NSViewRepresentable {
             content?.spokenPosition(at: Date())
         }
 
-        /// Moves by a twentieth of the track, so twenty steps cross any length.
+        /// Moves by a twentieth of the track, so twenty steps cross any length, but by a second at least:
+        /// the position is read in whole seconds.
         private func move(by steps: Double) -> Bool {
             let now = Date()
             guard let duration, var moved = content else { return false }
-            moved.elapsed = min(duration, max(0, moved.position(at: now) + steps * duration / 20))
+            moved.elapsed = min(duration, max(0, moved.position(at: now) + steps * max(1, duration / 20)))
             moved.elapsedAnchor = now
             seek(moved.elapsed)
             step = (moved, .now)

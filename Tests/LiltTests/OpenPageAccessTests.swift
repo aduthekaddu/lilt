@@ -79,10 +79,10 @@ final class OpenIsland {
         try #require(await spoken().first { $0.words.hasPrefix("Position") }, "VoiceOver finds no position.")
     }
 
-    /// The shelf's row of files, as wide as the page.
+    /// A strip through the shelf's row of files, as wide as the page.
     func tiles() async throws -> CGRect {
         let tile = pointer.area(of: try #require(await spoken().first { $0.words.hasSuffix(".txt, text") }))
-        return CGRect(x: tile.minX - 40, y: tile.minY, width: 420, height: tile.height)
+        return CGRect(x: tile.minX - 40, y: tile.midY, width: 420, height: 8)
     }
 
     /// The position's bar, between the two times.
@@ -124,6 +124,17 @@ struct OpenPageVoiceOverTests {
         island.show(.nowPlaying(OpenPage.track(elapsed: 197)))
         try await island.position().increase()
         #expect(island.media == [.seek(0), .seek(200)])
+    }
+
+    /// The position is read in whole seconds, so a smaller step would sound like none.
+    @Test func aStepInAShortClipIsHeard() async throws {
+        let island = OpenIsland(.nowPlaying)
+        defer { island.close() }
+        island.show(.nowPlaying(OpenPage.track(duration: 5, elapsed: 0)))
+        let position = try await island.position()
+        position.increase()
+        #expect(island.media == [.seek(1)])
+        #expect(position.words == "Position: 1 second of 5 seconds")
     }
 
     /// The player's word counts, also when it did not follow the step.
@@ -298,7 +309,7 @@ struct OpenPageReduceMotionTests {
             let area = island.pointer.area(of: button).insetBy(dx: 6, dy: 6)
             var smallest = CGFloat.infinity
             for round in 1...(reduceMotion ? 2 : 10) where reduceMotion || smallest > 12 {
-                let start = island.pointer.ink(in: area, above: 90)
+                let start = await island.pointer.rest(of: area, above: 90)
                 island.show(.nowPlaying(OpenPage.track(playing: !round.isMultiple(of: 2))))
                 let frames = await island.pointer.frames(of: area, above: 90, after: start)
                 #expect(frames.last != start, "The symbol did not change.")
@@ -323,11 +334,9 @@ extension PointerTests {
                 let area = island.pointer.area(of: button)
                 let middle = CGPoint(x: area.midX, y: area.midY)
                 await island.pointer.move(to: middle)
-                await island.pointer.settle(0.2)
-                let resting = island.pointer.ink(in: area, above: 6)
+                let resting = await island.pointer.rest(of: area, above: 6)
                 await island.pointer.press(middle)
-                await island.pointer.settle(0.4)
-                let pressed = island.pointer.ink(in: area, above: 6)
+                let pressed = await island.pointer.rest(of: area, above: 6, after: resting)
                 await island.pointer.release(middle)
                 if reduceMotion {
                     #expect(pressed.box == resting.box, "\(name) moved.")
@@ -361,8 +370,7 @@ private func expectJump(_ page: OpenPage, above least: UInt8 = 60, area: (OpenIs
         var between: [CGRect] = []
         for _ in 1...(reduceMotion ? 2 : 10) where between.isEmpty {
             await from(island, area)
-            await island.pointer.settle(0.35)
-            let start = island.pointer.ink(in: area, above: least)
+            let start = await island.pointer.rest(of: area, above: least)
             await to(island, area)
             let frames = await island.pointer.frames(of: area, above: least, after: start).map(\.box)
             let end = try #require(frames.last)
