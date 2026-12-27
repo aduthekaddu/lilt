@@ -131,6 +131,7 @@ func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int?) -> CommandRep
 /// Lilt that asks wake the run loop. When this process ends first, however it does, Lilt sees that
 /// and takes the question away.
 func wait(for question: LiltCommand.Question) -> QuestionWait.End {
+    let asked = ProcessInfo.processInfo.systemUptime
     var progress = QuestionWait(buttons: question.buttons, listeners: question.listeners)
     var end: QuestionWait.End?
     var lilts: [ProcessWatch] = []
@@ -150,7 +151,7 @@ func wait(for question: LiltCommand.Question) -> QuestionWait.End {
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
     if let end = wait(atMost: CommandReply.timeout, for: { end }) { return end }
     hear(.replyOverdue)
-    return wait(atMost: question.timeout.map { $0 - CommandReply.timeout }, for: { end }) ?? .timedOut
+    return wait(atMost: question.timeout.map { asked + $0 - ProcessInfo.processInfo.systemUptime }, for: { end }) ?? .timedOut
 }
 
 /// Turns this process into the command, which so has its process id, its terminal, its files and

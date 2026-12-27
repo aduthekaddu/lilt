@@ -494,6 +494,13 @@ struct CommandAnswerBoundaryTests {
         }
     }
 
+    /// The state keeps its lines, and nothing else that moves the terminal.
+    @Test func aStateSendsTheTerminalNoControlCodes() throws {
+        let output = try Self.run(["state"], answering: .state("{\n  \"a\" : \u{1B}[2J\u{9B}2J\r1\n}"))
+        #expect(output.status == 0)
+        #expect(String(decoding: output.standardOutput, as: UTF8.self) == "{\n  \"a\" :  [2J 2J 1\n}\n")
+    }
+
     /// The clock goes back an hour while the command waits. It still waits its one second, not an
     /// hour more: a run that does not end in time throws.
     @Test func settingTheClockBackDoesNotMakeTheWaitLonger() throws {

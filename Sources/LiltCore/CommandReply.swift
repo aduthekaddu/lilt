@@ -90,7 +90,7 @@ public struct CommandReply: Codable, Equatable, Sendable {
 
     /// The outcome a reply notification carries, or nil when this version cannot read it. That
     /// counts as no answer. A reason and a warning are for the terminal, so they come out
-    /// `printable`.
+    /// `printable`. A state keeps its lines and its length.
     public static func outcome(in userInfo: [AnyHashable: Any]?) -> Outcome? {
         guard let text = userInfo?[payloadKey] as? String,
               let reply = try? JSONDecoder().decode(CommandReply.self, from: Data(text.utf8)),
@@ -99,7 +99,9 @@ public struct CommandReply: Codable, Equatable, Sendable {
         case .refused(let reason): return .refused(reason: printable(reason))
         case .accepted(let warning): return .accepted(warning: warning.map { printable($0) })
         case .asking(let process, let warning): return .asking(process: process, warning: warning.map { printable($0) })
-        case .timers, .state, .pressed, .dismissed: return reply.outcome
+        case .state(let text):
+            return .state(text.split(separator: "\n", omittingEmptySubsequences: false).map { printable(String($0), upTo: .max) }.joined(separator: "\n"))
+        case .timers, .pressed, .dismissed: return reply.outcome
         }
     }
 
