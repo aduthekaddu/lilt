@@ -87,6 +87,8 @@ final class IslandController {
     var onEvent: ((IslandEvent) -> Void)?
     /// Called after every event with the new model.
     var onModelChange: ((IslandModel) -> Void)?
+    /// Called after it, while a source follows the island (`ActivityHost.follow`).
+    var onFollow: ((IslandModel) -> Void)?
     /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
     var onKeyboardFocus: ((Bool) -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
@@ -121,6 +123,7 @@ final class IslandController {
             perform(effects)
             render()
             onModelChange?(model)
+            onFollow?(model)
         }
     }
 

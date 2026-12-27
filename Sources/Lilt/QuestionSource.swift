@@ -17,16 +17,13 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     private var host: ActivityHost?
     private var questions: [ActivityID: Question] = [:]
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
-    /// When the question on screen last left the island, in system uptime.
-    private var lastClosed = -TimeInterval.infinity
     static let maximumQuestions = 8
-    /// A press this soon after a question came, or took the place of another, was aimed at what was
-    /// there before: the second half of a double click must not answer the next question.
+    /// A press this soon after a question came, or took the place of another activity's buttons, was
+    /// aimed at what was there before: the second half of a double click must not answer the next question.
     static let pressDelay: TimeInterval = 0.5
 
-    /// Tests replace these two.
+    /// Tests replace it.
     var reply: (CommandReply.Outcome, String) -> Void = { CommandReply.post($0, to: $1) }
-    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     func start(_ host: ActivityHost) {
         self.host = host
@@ -47,7 +44,8 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func handle(_ payload: String, request: String) -> CommandReply.Outcome {
-        guard budget.take(at: uptime()) else {
+        guard let host else { return .refused(reason: "Lilt is starting") }
+        guard budget.take(at: host.uptime()) else {
             return .refused(reason: "too many requests at once; Lilt takes about \(Int(budget.refillPerSecond)) a second")
         }
         let id = QuestionRequest.activityID(for: request)
@@ -62,9 +60,9 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
             guard let asker = ProcessWatch(question.process, onEnd: { [weak self] _ in
                 MainActor.assumeIsolated { _ = self?.close(id) }
             }) else { return .refused(reason: "the process that asks is not running") }
-            host?.upsert(activity, alert: true)
-            guard host?.activity(id) != nil else { return .refused(reason: "the island is full") }
-            questions[id] = Question(request: request, asker: asker, askedAt: uptime())
+            host.upsert(activity, alert: true)
+            guard host.activity(id) != nil else { return .refused(reason: "the island is full") }
+            questions[id] = Question(request: request, asker: asker, askedAt: host.uptime())
             return .asking(process: ProcessInfo.processInfo.processIdentifier, warning: warning)
         } catch {
             return .refused(reason: String(describing: error))
@@ -72,8 +70,8 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func perform(_ action: String, on id: ActivityID) {
-        guard let button = Int(action), let question = questions[id],
-              uptime() - max(question.askedAt, lastClosed) >= Self.pressDelay else { return }
+        guard let button = Int(action), let host, let question = questions[id],
+              host.buttonsAge(since: question.askedAt) >= Self.pressDelay else { return }
         close(id)
         reply(.pressed(button), question.request)
     }
@@ -87,7 +85,6 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     @discardableResult
     private func close(_ id: ActivityID) -> Question? {
         guard let question = questions.removeValue(forKey: id) else { return nil }
-        if host?.showsButtons(of: id) == true { lastClosed = uptime() }
         host?.end(id)
         return question
     }
