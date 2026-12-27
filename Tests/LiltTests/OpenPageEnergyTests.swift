@@ -23,8 +23,7 @@ struct OpenPageEnergyTests {
         defer { host.close() }
         await host.settle()
         host.meter.zero()
-        await host.pump(Self.window)
-        await host.catchUp()
+        await host.watchTheClock(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, "The clock did not run. \(note)")
@@ -61,8 +60,7 @@ struct OpenPageEnergyTests {
         defer { host.close() }
         await host.settle()
         host.meter.zero()
-        await host.pump(Self.window)
-        await host.catchUp()
+        await host.watchTheClock(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, note)
@@ -140,17 +138,26 @@ private final class OpenPageHost {
 
     func settle() async { await pump(0.45) }
 
-    func pump(_ seconds: TimeInterval) async {
+    /// Returns how often the main thread was free to look.
+    @discardableResult
+    func pump(_ seconds: TimeInterval) async -> Int {
         let end = Date().addingTimeInterval(seconds)
+        var looks = 0
         while Date() < end {
             let slice = min(0.05, end.timeIntervalSinceNow)
             if slice <= 0 { break }
             try? await Task.sleep(for: .seconds(slice))
+            looks += 1
         }
+        return looks
     }
 
-    /// Gives the clock a second more to tick: another test can hold the main thread for the whole of `pump`.
-    func catchUp() async { await until(looks: 20, every: .milliseconds(50)) { meter.clock > 0 } }
+    /// Pumps for `seconds`. Another test can hold the main thread for all of that time, so a clock
+    /// that has not ticked then gets the looks it missed.
+    func watchTheClock(_ seconds: TimeInterval) async {
+        let missed = Int(seconds / 0.05) - (await pump(seconds))
+        await until(looks: max(0, missed), every: .milliseconds(50)) { meter.clock > 0 }
+    }
 }
 
 private struct MeteredOpenPage: View {

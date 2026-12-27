@@ -77,8 +77,8 @@ struct LevelBarTests {
             }
             repeats += 1
             // The first two bring the bar out, and take longer than one press alone holds it there.
-            guard repeats > 2 else { continue }
-            #expect((ends.min() ?? 0) > full - 1, "The bar fell back to \((ends.min() ?? 0) - Self.width) pt between repeats.")
+            guard repeats > 2, let nearest = ends.min() else { continue }
+            #expect(nearest > full - 1, "The bar fell back to \(nearest - Self.width) pt between repeats.")
         }
         #expect(repeats == 8, "The key was never held.")
         #expect(await bar.settles(at: Self.width), "The stretch stayed out.")

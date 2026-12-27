@@ -34,7 +34,7 @@ struct TimerRenderTests {
             shown.extend(by: 60)
             let slide = await shown.watch(for: 0.8) { $0.last! < before }
             let after = try #require(slide.last)
-            #expect(after < before)
+            try #require(after < before)
             slid = slide.contains { $0 < before && $0 > after }
             slides.append([before] + slide)
         }

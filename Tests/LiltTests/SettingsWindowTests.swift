@@ -87,9 +87,7 @@ struct MotionPreviewTests {
         let page = MotionPage()
         defer { page.close() }
         page.state.isOnScreen = true
-        try await Task.sleep(for: .seconds(Self.twoTurns))
-        // Another test can hold the main thread for all of that time.
-        #expect(await until(looks: 50) { page.meter.preview > 0 })
+        #expect(await until(looks: Int(Self.twoTurns / 0.02)) { page.meter.preview > 0 })
 
         page.state.isOnScreen = false
         try await Task.sleep(for: .seconds(0.2))

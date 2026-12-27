@@ -143,13 +143,10 @@ struct BubbleRenderTests {
         for event in [IslandEvent.upsert(Self.script, alert: false), .hud(HUDState(kind: .volume, level: 0.5)), .swipe(.up),
                       .clickedBubble, .command(.collapse), .end(Self.script.id)] {
             island.controller.send(event)
-            let end = Date().addingTimeInterval(0.4)
-            var looks = 0
-            // Another test can hold the main thread for all of that time. A next event that comes after
-            // one look meets a page still open, whose cover passes the island's own rounded edge.
-            while looks < 12 || Date() < end {
+            // At least 0.4 seconds, in looks: another test can hold the main thread for longer. A next event
+            // that comes after one look meets a page still open, whose cover passes the island's own rounded edge.
+            for _ in 0..<27 {
                 #expect(try island.picture().greenOffBlack == 0, "\(event)")
-                looks += 1
                 try await Task.sleep(for: .milliseconds(15))
             }
         }
