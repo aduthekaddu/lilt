@@ -185,16 +185,16 @@ struct QuestionSourceTests {
         #expect(replies.sent.map(\.0) == [.pressed(0)])
     }
 
-    /// Its buttons are not on screen, however long those of the first one have been.
-    @Test func aQuestionBehindAnotherTakesNoPress() throws {
+    /// VoiceOver offers the answers on the closed island too, once the pop-up has been put away.
+    @Test func aQuestionPutAwayIsAnsweredFromTheClosedIsland() throws {
         defer { source.stop() }
-        let shown = try ask("First?"), behind = try ask("Second?")
-        try #require(peeking == shown.id)
-        replies.now += 5
-        press(0, on: behind.id)
-        #expect(replies.sent.isEmpty)
-        press(0, on: shown.id)
-        #expect(replies.sent.map(\.request) == [shown.request])
+        let question = try ask()
+        controller.send(.dismissPeek)
+        try #require(peeking == nil && !controller.model.isExpanded)
+        #expect(controller.model.activities[question.id]?.actions.isEmpty == false)
+        replies.now += 0.5
+        press(0, on: question.id)
+        #expect(replies.sent.map(\.outcome) == [.pressed(0)])
     }
 
     @Test func aPressAsTheQuestionComesIsNotAnAnswer() throws {

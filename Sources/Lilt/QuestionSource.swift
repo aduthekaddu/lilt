@@ -69,7 +69,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func perform(_ action: String, on id: ActivityID) {
-        guard let button = Int(action), let host, let question = questions[id], host.buttonsAge(of: id) >= Self.pressDelay else { return }
+        guard let button = Int(action), let host, let question = questions[id], host.buttonsAge >= Self.pressDelay else { return }
         close(id)
         reply(.pressed(button), question.request)
     }
