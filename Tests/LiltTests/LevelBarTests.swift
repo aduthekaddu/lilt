@@ -27,13 +27,15 @@ struct LevelBarTests {
         defer { bar.close() }
         #expect(await bar.settles(at: 80))
         for muted in [true, false] {
-            var between = 0
-            for _ in 1...Self.rounds where between < 3 {
+            // From the first to the last frame seen on the way: a slow Mac draws few, but as far apart.
+            var glide: TimeInterval = 0
+            for _ in 1...Self.rounds where glide < 0.04 {
                 await bar.show(Self.volume(0.5, muted: !muted), for: Self.settle)
-                between = await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
-                    .filter { $0.length > 8 && $0.length < 72 }.count
+                let between = await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
+                    .filter { $0.length > 8 && $0.length < 72 }.map(\.time)
+                glide = (between.last ?? 0) - (between.first ?? 0)
             }
-            #expect(between >= 3, "The bar jumped when \(muted ? "muted" : "unmuted").")
+            #expect(glide >= 0.04, "The bar jumped when \(muted ? "muted" : "unmuted").")
             #expect(await bar.settles(at: muted ? 0 : 80))
         }
     }
@@ -139,6 +141,8 @@ private final class HostedBar {
         var length: CGFloat = 0
         /// The whole bar's length.
         var track: CGFloat = 0
+        /// When it was drawn, in seconds.
+        var time = ProcessInfo.processInfo.systemUptime
     }
 
     private let shown: ShownHUD
