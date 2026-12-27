@@ -19,6 +19,14 @@ final class OffscreenPointer {
     private let size: CGSize
     private var isInside = false
 
+    /// SwiftUI ignores hover while macOS hides the cursor, which it does from a key press until the
+    /// mouse moves. That is the person at this Mac typing. This pointer is always there.
+    private static let isNeverHidden: Void = {
+        guard let isHidden = class_getClassMethod(NSCursor.self, Selector(("_isHidden"))) else { return }
+        let never: @convention(block) (AnyObject) -> Bool = { _ in false }
+        method_setImplementation(isHidden, imp_implementationWithBlock(never))
+    }()
+
     convenience init<Content: View>(_ view: Content, size: CGSize) {
         let hosting = FirstMouseHostingView(rootView: view)
         self.init(hosting, hosting: hosting, size: size)
@@ -27,6 +35,7 @@ final class OffscreenPointer {
     /// `hosting` is the SwiftUI view inside `content`, which gets the pointer's moves from AppKit.
     init(_ content: NSView, hosting: NSView, size: CGSize) {
         _ = NSApplication.shared
+        _ = Self.isNeverHidden
         self.size = size
         self.hosting = hosting
         panel = IslandPanel(frame: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size))
