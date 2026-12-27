@@ -185,6 +185,18 @@ struct QuestionSourceTests {
         #expect(replies.sent.map(\.0) == [.pressed(0)])
     }
 
+    /// Its buttons are not on screen, however long those of the first one have been.
+    @Test func aQuestionBehindAnotherTakesNoPress() throws {
+        defer { source.stop() }
+        let shown = try ask("First?"), behind = try ask("Second?")
+        try #require(peeking == shown.id)
+        replies.now += 5
+        press(0, on: behind.id)
+        #expect(replies.sent.isEmpty)
+        press(0, on: shown.id)
+        #expect(replies.sent.map(\.request) == [shown.request])
+    }
+
     @Test func aPressAsTheQuestionComesIsNotAnAnswer() throws {
         defer { source.stop() }
         let question = try ask()
