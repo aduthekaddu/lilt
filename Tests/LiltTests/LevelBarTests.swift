@@ -67,7 +67,8 @@ struct LevelBarTests {
         defer { bar.close() }
         let full = Self.width + CGFloat(HUDStretch.distance)
         var repeats = 0
-        for press in 1...400 where repeats < 8 {
+        // On a Mac with little time to spare many presses come late.
+        for press in 1...1000 where repeats < 8 {
             let began = Date()
             let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.08).map(\.end)
             // Another test held up the next press for too long to be a repeat of this one, or took all of
@@ -169,7 +170,8 @@ private final class HostedBar {
         var frames: [Frame] = []
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
-            try? await Task.sleep(for: .milliseconds(12))
+            // The last wait is cut short, so a press that follows is not late.
+            try? await Task.sleep(for: .seconds(min(0.012, max(0, end.timeIntervalSinceNow))))
             frames.append(frame)
         }
         return frames
