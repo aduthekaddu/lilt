@@ -119,6 +119,18 @@ private final class FakeWindowServer: @unchecked Sendable {
                                        data1: MediaKey.soundUp.rawValue << 16 | 0xA << 8, data2: -1)!.cgEvent!
         send(CGEventType(rawValue: UInt32(NSEvent.EventType.systemDefined.rawValue))!, event, answer: answer)
     }
+
+    /// Presses Volume Up and holds this thread until the session answers: whether it consumed the key.
+    func answerToVolumeUp() -> Bool? {
+        let answer = Box<Bool?>(nil)
+        let answered = DispatchSemaphore(value: 0)
+        pressVolumeUp {
+            answer.value = $0
+            answered.signal()
+        }
+        _ = answered.wait(timeout: .now() + MediaKeyTap.reenableDelay / 2)
+        return answer.value
+    }
 }
 
 /// Applies nothing: a press runs the test's own work and reports the level as changed.
@@ -268,8 +280,9 @@ struct KeyTapLifecycleTests {
         let owner = Box<KeyOwner?>(nil)
         server.onSwitch { _ in owner.value = tap.keyOwners()?[.output] }
         server.send(.tapDisabledByTimeout, CGEvent(source: nil)!)
-        #expect(await wait { server.switches == [true, true] })
+        #expect(await wait { owner.value != nil })
         #expect(owner.value == .macOS(.quiet))
+        #expect(server.switches == [true, true])
     }
 
     @Test func aReenableThatComesAfterAStopFreesTheSession() async {
@@ -277,9 +290,9 @@ struct KeyTapLifecycleTests {
         let tap = MediaKeyTap(system: server.system)
         #expect(tap.start())
         server.send(.tapDisabledByTimeout, CGEvent(source: nil)!)
-        let answer = Box<Bool?>(nil)
-        server.pressVolumeUp { answer.value = $0 }
-        #expect(await wait { answer.value == false })
+        // The answer comes after the session has the timeout. No other test gets the main thread
+        // before the stop: it could keep it past the re-enable.
+        #expect(server.answerToVolumeUp() == false)
         tap.stop()
         #expect(await wait { !server.tapIsOpen })
         try? await Task.sleep(for: .seconds(MediaKeyTap.reenableDelay + 0.2))
