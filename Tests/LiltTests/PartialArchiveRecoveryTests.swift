@@ -1777,7 +1777,9 @@ private final class PriorManager {
     var isRetired: Bool {
         guard ledger == nil else { return false }
         guard let lease else { return true }
-        let fd = open(lease.path, O_RDWR | O_CLOEXEC)
+        // Close-on-fork: a process that another test starts just now shares this look's lock until it
+        // runs its program, and the next ledger would find the lease taken.
+        let fd = open(lease.path, O_RDWR | O_CLOEXEC | O_CLOFORK)
         guard fd >= 0 else { return errno == ENOENT }
         defer { close(fd) }
         return flock(fd, LOCK_EX | LOCK_NB) == 0
