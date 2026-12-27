@@ -197,6 +197,39 @@ struct QuestionSourceTests {
         #expect(replies.sent.map(\.outcome) == [.pressed(0)])
     }
 
+    /// Both have been put away, and the other one's answers take the place of the pressed one's.
+    @Test func aSecondPressOnTheClosedIslandDoesNotAnswerTheNextQuestion() throws {
+        defer { source.stop() }
+        let asked = [try ask("First?"), try ask("Second?")]
+        controller.send(.dismissPeek)
+        controller.send(.dismissPeek)
+        try #require(peeking == nil && !controller.model.isExpanded)
+        let shown = try #require(asked.first { $0.id == controller.model.activities.primary?.id })
+        let next = try #require(asked.first { $0.id != shown.id })
+        replies.now += 5
+        press(0, on: shown.id)
+        press(0, on: next.id)
+        #expect(replies.sent.map(\.request) == [shown.request])
+        replies.now += 0.5
+        press(0, on: next.id)
+        #expect(replies.sent.map(\.request) == [shown.request, next.request])
+    }
+
+    /// The first half of the double click opened the page, and only that put a button under the pointer.
+    @Test func aDoubleClickOnTheClosedIslandIsNotAnAnswer() throws {
+        defer { source.stop() }
+        let question = try ask()
+        controller.send(.dismissPeek)
+        replies.now += 5
+        controller.send(.clicked)
+        try #require(controller.model.expansion.page == .activity(question.id))
+        press(0, on: question.id)
+        #expect(replies.sent.isEmpty)
+        replies.now += 0.5
+        press(0, on: question.id)
+        #expect(replies.sent.map(\.outcome) == [.pressed(0)])
+    }
+
     @Test func aPressAsTheQuestionComesIsNotAnAnswer() throws {
         defer { source.stop() }
         let question = try ask()

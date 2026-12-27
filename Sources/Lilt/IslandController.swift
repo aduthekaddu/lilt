@@ -106,14 +106,18 @@ final class IslandController {
     /// can report the pointer) wait their turn, so each one sees a settled model.
     private var queued: [IslandEvent] = []
     private var isSending = false
-    /// The activity whose buttons are on screen, in its peek or on its page.
-    private var inFront: ActivityID? {
-        if let peek = model.peek { return peek }
-        if case .activity(let id) = model.expansion.page { return id }
-        return nil
+    /// The activity whose buttons can be pressed: drawn in its peek or on its page, or only offered
+    /// to VoiceOver by the wings.
+    private enum Offer: Equatable { case none, drawn(ActivityID), spoken(ActivityID) }
+    private var offer: Offer {
+        switch model.presentation {
+        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id)
+        case .compact(let activity, _): .spoken(activity.id)
+        case .hidden, .dormant, .hud, .expanded: .none
+        }
     }
-    /// Since when it has been that one, in system uptime.
-    private(set) var inFrontSince = -TimeInterval.infinity
+    /// Since when it has been that offer, in system uptime.
+    private(set) var offeredSince = -TimeInterval.infinity
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Times the island has opened, for the debug interface.
@@ -127,10 +131,10 @@ final class IslandController {
         while !queued.isEmpty {
             let next = queued.removeFirst()
             onEvent?(next)
-            let wasExpanded = model.isExpanded, wasInFront = inFront
+            let wasExpanded = model.isExpanded, oldOffer = offer
             let effects = model.reduce(next, now: Date())
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
-            if inFront != wasInFront { inFrontSince = uptime() }
+            if offer != oldOffer { offeredSince = uptime() }
             perform(effects)
             render()
             onModelChange?(model)

@@ -55,10 +55,9 @@ final class ActivityHost {
         controller.model.peek == id || controller.model.expansion.page == .activity(id)
     }
 
-    /// How long the activity whose buttons are on screen has been in front. Another one's may have
-    /// been in their place before. On the closed island, where VoiceOver offers the buttons, it is
-    /// the time since the last ones on screen went.
-    var buttonsAge: TimeInterval { uptime() - controller.inFrontSince }
+    /// How long the island has offered the buttons it offers now. Another activity's may have been in
+    /// their place before.
+    var buttonsAge: TimeInterval { uptime() - controller.offeredSince }
 
     /// Tells one source, after every event, what the island holds. Nil ends it.
     func follow(_ onChange: ((IslandModel) -> Void)?) { controller.onFollow = onChange }
