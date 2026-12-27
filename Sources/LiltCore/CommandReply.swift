@@ -89,19 +89,43 @@ public struct CommandReply: Codable, Equatable, Sendable {
     }
 
     /// The outcome a reply notification carries, or nil when this version cannot read it. That
-    /// counts as no answer.
+    /// counts as no answer. A reason and a warning are for the terminal, so they come out
+    /// `printable`. A state keeps its lines and its length.
     public static func outcome(in userInfo: [AnyHashable: Any]?) -> Outcome? {
         guard let text = userInfo?[payloadKey] as? String,
               let reply = try? JSONDecoder().decode(CommandReply.self, from: Data(text.utf8)),
               reply.version == currentVersion else { return nil }
-        return reply.outcome
+        switch reply.outcome {
+        case .refused(let reason): return .refused(reason: printable(reason))
+        case .accepted(let warning): return .accepted(warning: warning.map { printable($0) })
+        case .asking(let process, let warning): return .asking(process: process, warning: warning.map { printable($0) })
+        case .state(let text):
+            return .state(text.split(separator: "\n", omittingEmptySubsequences: false).map { printable(String($0), upTo: .max) }.joined(separator: "\n"))
+        case .timers, .pressed, .dismissed: return reply.outcome
+        }
     }
 
+    /// `text` as the command prints it: on one line, without control characters, and cut to
+    /// `length`. Any process of the user can make up an answer. The length is in Unicode scalars,
+    /// because one character can hold any number of them. Lilt's own words, and every name that it
+    /// takes, fit the default.
+    static func printable(_ text: String, upTo length: Int = 1000) -> String {
+        let line = text.components(separatedBy: unprintable).joined(separator: " ").unicodeScalars
+        return line.count <= length ? String(line) : String(line.prefix(length - 1)) + "…"
+    }
+
+    /// Foundation counts the invisible joiners and tags inside emoji and Persian words as control
+    /// characters. They move nothing on the terminal.
+    private static let unprintable = CharacterSet.controlCharacters.union(.newlines)
+        .subtracting(CharacterSet(charactersIn: "\u{200C}\u{200D}")).subtracting(CharacterSet(charactersIn: "\u{E0020}"..."\u{E007F}"))
+
     /// What `answers` settle so far for a request sent to `listeners` Lilts, or nil while it is
-    /// still open. One Lilt that took the request is enough; a refusal counts once every one
-    /// has answered.
-    public static func settled(_ answers: [Outcome], listeners: Int) -> Outcome? {
+    /// still open. One Lilt that took the request is enough. A refusal counts once every one has
+    /// answered, because a silent one may have taken the request. When nobody knows how many
+    /// there are (`listeners` is nil), it counts once answers are overdue, as all that is known.
+    public static func settled(_ answers: [Outcome], listeners: Int?, isOverdue: Bool = false) -> Outcome? {
         if let taken = answers.first(where: { if case .refused = $0 { false } else { true } }) { return taken }
-        return answers.count >= listeners ? answers.first : nil
+        let isComplete = listeners.map { answers.count >= $0 } ?? isOverdue
+        return isComplete ? answers.first : nil
     }
 }

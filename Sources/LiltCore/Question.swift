@@ -61,6 +61,7 @@ public struct QuestionRequest: Codable, Equatable, Sendable {
 }
 
 /// How `lilt ask` waits. It is told everything the command hears and says when the wait is over.
+/// The time the script gave the user is not its business: the command ends the wait then.
 /// The question may be on the island of more than one Lilt. The first answer from any of them
 /// ends the wait; without one, the wait lasts while any Lilt still asks.
 public struct QuestionWait: Equatable, Sendable {
@@ -70,13 +71,12 @@ public struct QuestionWait: Equatable, Sendable {
         case liltEnded(Int32)
         /// Lilt had `CommandReply.timeout` to say that it asks the question.
         case replyOverdue
-        /// The time the script gave the user is over.
-        case timedOut
     }
 
     public enum End: Equatable, Sendable {
         case pressed(Int)
         case dismissed
+        /// The time the script gave the user is over.
         case timedOut
         case liltEnded
         case refused(String)
@@ -85,7 +85,7 @@ public struct QuestionWait: Equatable, Sendable {
     }
 
     private let buttons: Int
-    private let listeners: Int
+    private let listeners: Int?
     private var asking: Set<Int32> = []
     private var refusals: [String] = []
     /// How many Lilts have said whether they ask.
@@ -93,8 +93,8 @@ public struct QuestionWait: Equatable, Sendable {
     private var isOverdue = false
     private var oneEnded = false
 
-    /// `listeners` is how many Lilts the question went to.
-    public init(buttons: Int, listeners: Int) {
+    /// `listeners` is how many Lilts the question went to, or nil when nobody knows.
+    public init(buttons: Int, listeners: Int?) {
         self.buttons = buttons
         self.listeners = listeners
     }
@@ -118,11 +118,9 @@ public struct QuestionWait: Equatable, Sendable {
             if asking.remove(process) != nil { oneEnded = true }
         case .replyOverdue:
             isOverdue = true
-        case .timedOut:
-            return .timedOut
         }
         // Over when no Lilt asks and none can still say that it does.
-        guard asking.isEmpty, isOverdue || replies >= listeners else { return nil }
+        guard asking.isEmpty, isOverdue || listeners.map({ replies >= $0 }) == true else { return nil }
         return oneEnded ? .liltEnded : refusals.first.map(End.refused) ?? .noReply
     }
 }

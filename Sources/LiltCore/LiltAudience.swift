@@ -3,9 +3,9 @@ import Foundation
 
 /// What a lookup of running Lilts could establish.
 ///
-/// `.known` means the lookup worked. Its set is every running Lilt that was found, and it
-/// may be empty. `.unknown` means the lookup could not tell, because listing processes failed
-/// or nothing about one could be read. A running Lilt may still be there.
+/// `.known` means the lookup worked. Its set is every running Lilt, and it may be empty.
+/// `.unknown` means the lookup could not tell, because listing processes failed or nothing about
+/// one could be read. A running Lilt, or one more, may still be there.
 public enum LiltLookup: Equatable, Sendable {
     case known(Set<Int32>)
     case unknown
@@ -21,7 +21,7 @@ public enum LiltAudience: Equatable, Sendable {
     case running(Set<Int32>)
     /// The lookup worked and found no Lilt. `pid` is the process that was named, or nil when none was.
     case absent(pid: Int32?)
-    /// The lookup could not tell whether a Lilt is running, so the request is sent.
+    /// The lookup could not tell which Lilts are running, so the request is sent.
     case unknown
 
     /// The line to print when the lookup worked and found no Lilt, without the `lilt:` prefix.
@@ -37,13 +37,13 @@ public enum LiltAudience: Equatable, Sendable {
         }
     }
 
-    /// How many Lilts a request goes to, and so how many answers to expect. One when the lookup
+    /// How many Lilts a request goes to, and so how many answers to expect. Nil when the lookup
     /// could not tell.
-    public var listeners: Int {
+    public var listeners: Int? {
         switch self {
         case .running(let pids): pids.count
         case .absent: 0
-        case .unknown: 1
+        case .unknown: nil
         }
     }
 
@@ -140,9 +140,8 @@ public enum LiltProcesses {
                 unread = true
             }
         }
-        // A process that could not be read may be a Lilt. An empty find is then not proof.
-        if found.isEmpty, unread { return .unknown }
-        return .known(found)
+        // A process that could not be read may be a Lilt, the only one or one more.
+        return unread ? .unknown : .known(found)
     }
 
     /// `ESRCH` is a process that is not there. Every other failure leaves the process unread.
