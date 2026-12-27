@@ -161,10 +161,10 @@ struct OpenPageVoiceOverTests {
         let island = OpenIsland(.nowPlaying)
         defer { island.close() }
         let paused = try await island.position()
-        island.show(.nowPlaying(OpenPage.track(playing: true, elapsed: 100)))
+        island.show(.nowPlaying(OpenPage.track(playing: true, elapsed: 122)))
         let playing = try await island.position()
         #expect(playing.node === paused.node)
-        #expect(!playing.words.hasPrefix("Position: 1 minute, 5 seconds"))
+        #expect(playing.words.hasPrefix("Position: 2 minutes, "))
     }
 
     /// Covers, rings and symbols repeat what the words beside them say, so none is read out. With

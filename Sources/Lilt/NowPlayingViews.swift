@@ -337,29 +337,26 @@ private struct SpokenPosition: NSViewRepresentable {
         }
         /// The latest step, as the player should report it soon. It counts for a second: VoiceOver reads
         /// the new position at once, and a quick second step goes on from there.
-        private var step: NowPlayingContent?
-        private static let trust: TimeInterval = 1
+        private var step: (content: NowPlayingContent, taken: ContinuousClock.Instant)?
 
-        private func content(at now: Date) -> NowPlayingContent? {
-            // A clock set back would make the step look new for as long as it was set back.
-            if let step, (0..<Self.trust).contains(now.timeIntervalSince(step.elapsedAnchor)) { step } else { reported }
+        private var content: NowPlayingContent? {
+            if let step, step.taken.duration(to: .now) < .seconds(1) { step.content } else { reported }
         }
 
         private var duration: TimeInterval? { reported?.duration.flatMap { $0 > 0 ? $0 : nil } }
 
         private var words: String? {
-            let now = Date()
-            return content(at: now)?.spokenPosition(at: now)
+            content?.spokenPosition(at: Date())
         }
 
         /// Moves by a twentieth of the track, so twenty steps cross any length.
         private func move(by steps: Double) -> Bool {
             let now = Date()
-            guard let duration, var moved = content(at: now) else { return false }
+            guard let duration, var moved = content else { return false }
             moved.elapsed = min(duration, max(0, moved.position(at: now) + steps * duration / 20))
             moved.elapsedAnchor = now
             seek(moved.elapsed)
-            step = moved
+            step = (moved, .now)
             NSAccessibility.post(element: self, notification: .valueChanged)
             return true
         }
@@ -370,8 +367,7 @@ private struct SpokenPosition: NSViewRepresentable {
         override func accessibilityRole() -> NSAccessibility.Role? { duration == nil ? .staticText : .slider }
         override func accessibilityLabel() -> String? { "Position" }
         override func accessibilityValue() -> Any? {
-            let now = Date()
-            return duration == nil ? words : content(at: now)?.position(at: now)
+            duration == nil ? words : content?.position(at: Date())
         }
         override func accessibilityValueDescription() -> String? { words }
         override func accessibilityMinValue() -> Any? { duration == nil ? nil : 0 }
