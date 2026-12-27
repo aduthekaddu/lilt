@@ -201,6 +201,23 @@ struct WelcomeSourceTests {
         try await expectNothingLeft()
     }
 
+    /// Otherwise opening the island now and then would keep the welcome in the wings for ever.
+    @Test func itsTimeGoesOnWhereItStopped() async throws {
+        var now: TimeInterval = 100
+        host.uptime = { now }
+        welcome.timeLimit = { _ in 60 }
+        welcome.show()
+        now += 30
+        send(.command(.expand))
+        now += 500
+        send(.command(.collapse))
+        #expect(welcome.step == .open)
+        now += 29.95
+        send(.command(.expand), .command(.collapse))
+        try await until { welcome.step == nil }
+        try await expectNothingLeft()
+    }
+
     /// The model's rules: the first peek that waits stays, and the next one has its turn after it.
     @Test func aQuestionWaitsBesideItAndAsksNext() throws {
         let questions = QuestionSource()

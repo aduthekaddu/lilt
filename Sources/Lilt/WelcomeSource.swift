@@ -9,6 +9,9 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     private var host: ActivityHost?
     private(set) var step: WelcomeStep?
     private var timer: DispatchSourceTimer?
+    /// What the step has left of its time, and since when the timer runs, in system uptime.
+    private var timeLeft: TimeInterval = 0
+    private var runningSince: TimeInterval = 0
 
     /// What the settings say now: whether resting the pointer opens the island, and the shortcut's keys.
     var opensOnHover: () -> Bool = { true }
@@ -61,6 +64,7 @@ final class WelcomeSource: ActivitySource, ActionHandling {
             host?.end(WelcomeStep.activityID)
             return
         }
+        timeLeft = timeLimit(next)
         // Whoever reads the last words on the open page needs no pop-up with them afterwards.
         publish(next, alert: next != .farewell || host?.showsButtons(of: WelcomeStep.activityID) != true)
     }
@@ -79,11 +83,12 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     }
 
     private func startTimer() {
-        guard timer == nil, let step else { return }
+        guard timer == nil, step != nil, let host else { return }
+        runningSince = host.uptime()
         // Not `asyncAfter`, whose cancelled work still wakes Lilt when its time comes. A length of
         // time on screen, so it pauses while the Mac sleeps.
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + timeLimit(step), leeway: .milliseconds(100))
+        timer.schedule(deadline: .now() + max(0, timeLeft), leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.send(.timeRanOut) }
         }
@@ -91,8 +96,11 @@ final class WelcomeSource: ActivitySource, ActionHandling {
         self.timer = timer
     }
 
+    /// The step keeps what is left of its time.
     private func stopTimer() {
-        timer?.cancel()
-        timer = nil
+        guard let timer, let host else { return }
+        timeLeft -= host.uptime() - runningSince
+        timer.cancel()
+        self.timer = nil
     }
 }
