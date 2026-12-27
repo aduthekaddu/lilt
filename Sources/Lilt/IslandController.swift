@@ -106,6 +106,16 @@ final class IslandController {
     /// can report the pointer) wait their turn, so each one sees a settled model.
     private var queued: [IslandEvent] = []
     private var isSending = false
+    /// The activity whose buttons are on screen, in its peek or on its page.
+    private var inFront: ActivityID? {
+        if let peek = model.peek { return peek }
+        if case .activity(let id) = model.expansion.page { return id }
+        return nil
+    }
+    /// Since when it has been that one, in system uptime.
+    private(set) var inFrontSince = -TimeInterval.infinity
+    /// Tests replace it.
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Times the island has opened, for the debug interface.
     private(set) var expansionCount = 0
 
@@ -117,9 +127,10 @@ final class IslandController {
         while !queued.isEmpty {
             let next = queued.removeFirst()
             onEvent?(next)
-            let wasExpanded = model.isExpanded
+            let wasExpanded = model.isExpanded, wasInFront = inFront
             let effects = model.reduce(next, now: Date())
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
+            if inFront != wasInFront { inFrontSince = uptime() }
             perform(effects)
             render()
             onModelChange?(model)

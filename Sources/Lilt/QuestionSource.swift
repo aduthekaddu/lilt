@@ -11,7 +11,6 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
         var request: String
         /// The kernel tells when the asking process ends, whatever ended it.
         var asker: ProcessWatch
-        var askedAt: TimeInterval
     }
 
     private var host: ActivityHost?
@@ -62,7 +61,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
             }) else { return .refused(reason: "the process that asks is not running") }
             host.upsert(activity, alert: true)
             guard host.activity(id) != nil else { return .refused(reason: "the island is full") }
-            questions[id] = Question(request: request, asker: asker, askedAt: host.uptime())
+            questions[id] = Question(request: request, asker: asker)
             return .asking(process: ProcessInfo.processInfo.processIdentifier, warning: warning)
         } catch {
             return .refused(reason: String(describing: error))
@@ -70,8 +69,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func perform(_ action: String, on id: ActivityID) {
-        guard let button = Int(action), let host, let question = questions[id],
-              host.buttonsAge(since: question.askedAt) >= Self.pressDelay else { return }
+        guard let button = Int(action), let host, let question = questions[id], host.buttonsAge >= Self.pressDelay else { return }
         close(id)
         reply(.pressed(button), question.request)
     }

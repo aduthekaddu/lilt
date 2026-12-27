@@ -120,6 +120,58 @@ struct QuestionSourceTests {
         #expect(replies.sent.map(\.request) == [deploy.request, delete.request])
     }
 
+    enum WayToLeave: CaseIterable { case putAway, pageCloses }
+
+    /// Its Eject button was there a moment ago.
+    @Test(arguments: WayToLeave.allCases)
+    func aPressAimedAtWhatWasInFrontIsNotAnAnswer(way: WayToLeave) throws {
+        defer { source.stop() }
+        let eject = GenericContent(title: "Backup", symbol: "externaldrive", actions: [ActivityAction(id: "eject", title: "Eject", symbol: nil)])
+        controller.send(.upsert(Activity(id: "drive", source: "test", priority: .active, content: .generic(eject), startedAt: Date(),
+                                         holdsPeek: way == .putAway), alert: true))
+        if way == .pageCloses { controller.send(.selectPage(.activity("drive"))); controller.send(.command(.expand)) }
+        let question = try ask()
+        try #require(peeking != question.id)
+        replies.now += 5
+        switch way {
+        case .putAway: controller.send(.dismissPeek)
+        case .pageCloses: controller.send(.command(.collapse))
+        }
+        try #require(peeking == question.id)
+        replies.now += 0.1
+        press(0, on: question.id)
+        #expect(replies.sent.isEmpty)
+        replies.now += 0.5
+        press(0, on: question.id)
+        #expect(replies.sent.map(\.outcome) == [.pressed(0)])
+    }
+
+    /// As when a full-screen app goes away.
+    @Test func aPressAsTheHiddenIslandComesBackIsNotAnAnswer() throws {
+        defer { source.stop() }
+        controller.send(.suppress(.fullscreen, true))
+        let question = try ask()
+        replies.now += 5
+        controller.send(.suppress(.fullscreen, false))
+        try #require(peeking == question.id)
+        press(0, on: question.id)
+        #expect(replies.sent.isEmpty)
+        replies.now += 0.5
+        press(0, on: question.id)
+        #expect(replies.sent.map(\.outcome) == [.pressed(0)])
+    }
+
+    /// The same buttons, only on the page now.
+    @Test func openingItsPageDoesNotHoldUpItsButtons() throws {
+        defer { source.stop() }
+        let question = try ask()
+        replies.now += 5
+        controller.send(.clicked)
+        #expect(controller.model.expansion.page == .activity(question.id))
+        press(0, on: question.id)
+        #expect(replies.sent.map(\.outcome) == [.pressed(0)])
+    }
+
     /// It was aimed at whatever the question covered.
     @Test func anotherQuestionThatLeavesDoesNotHoldUpTheOneOnScreen() async throws {
         defer { source.stop() }
