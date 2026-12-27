@@ -71,11 +71,67 @@ final class OffscreenPointer {
     }
 
     func click(_ point: CGPoint) async {
+        await press(point)
+        await release(point)
+    }
+
+    func press(_ point: CGPoint) async {
         await move(to: point)
         if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
         await settle()
+    }
+
+    func release(_ point: CGPoint) async {
         if let up = event(.leftMouseUp, at: point) { panel.sendEvent(up) }
         await settle()
+    }
+
+    /// What VoiceOver finds in the view.
+    func spoken() async -> [SpokenElement] { await SpokenElement.all(in: hosting) }
+
+    /// Where the element is in the view.
+    func area(of element: SpokenElement) -> CGRect {
+        let frame = panel.convertFromScreen(element.frame)
+        return CGRect(x: frame.minX, y: size.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// The pixels of `area` whose red is above `least`.
+    struct Ink: Equatable {
+        /// Where they are, to a quarter of a point; null when there are none.
+        var box = CGRect.null
+        /// How bright they are together.
+        var light = 0
+    }
+
+    func ink(in area: CGRect, above least: UInt8 = 12) -> Ink {
+        let scale: CGFloat = 4
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(area.width * scale), pixelsHigh: Int(area.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return Ink() }
+        rep.size = area.size
+        hosting.cacheDisplay(in: area, to: rep)
+        guard let bytes = rep.bitmapData else { return Ink() }
+        var ink = Ink()
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                let level = bytes[y * rep.bytesPerRow + x * 4]
+                guard level > least else { continue }
+                ink.box = ink.box.union(CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale, width: 1 / scale, height: 1 / scale))
+                ink.light += Int(level)
+            }
+        }
+        return ink
+    }
+
+    /// The ink of every frame looked at in the next `seconds`.
+    func frames(of area: CGRect, above least: UInt8 = 12, for seconds: TimeInterval) async -> [Ink] {
+        var frames: [Ink] = []
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            frames.append(ink(in: area, above: least))
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        return frames
     }
 
     /// The menu a right-click at `point` opens, without putting it on screen.

@@ -112,6 +112,17 @@ public struct NowPlayingContent: Equatable, Sendable {
         return max(0, value)
     }
 
+    /// What VoiceOver reads at `date`: "1 minute, 5 seconds of 3 minutes, 20 seconds", or only the
+    /// position when the length is not known. Whole seconds, as the time beside the bar.
+    public func spokenPosition(at date: Date) -> String {
+        func words(_ seconds: TimeInterval) -> String {
+            Duration.seconds(seconds.rounded(.down)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        }
+        let position = words(position(at: date))
+        guard let duration, duration > 0 else { return position }
+        return "\(position) of \(words(duration))"
+    }
+
     /// A visible scrubber schedules a one-second tick only while this is playing.
     /// Paused, the caller draws `position(at:)` at the moment the view is shown.
     public var showsMovingPlayhead: Bool { isPlaying }

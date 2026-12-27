@@ -119,7 +119,7 @@ struct ExpandedView: View {
 }
 
 /// One small button per page in the header's right wing. The current page sits in a capsule
-/// that slides between buttons. Pages that do not fit (`IslandLayout.pageButtonSlots`) are
+/// that slides between buttons, or jumps with Reduce Motion. Pages that do not fit (`IslandLayout.pageButtonSlots`) are
 /// listed in an overflow menu on the last button; the host pops it up so the island knows
 /// exactly how long it is open.
 struct PageButtons: View {
@@ -167,9 +167,26 @@ struct PageButtons: View {
         }
     }
 
-    private var slide: Animation {
-        let spring = (motion ?? MotionSystem()).spring(.shift)
+    private var slide: Animation? {
+        let motion = motion ?? MotionSystem()
+        guard !motion.reduceMotion else { return nil }
+        let spring = motion.spring(.shift)
         return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
+    }
+}
+
+/// How every button of the island takes a press: it dips. With Reduce Motion it dims where it is.
+private struct PressDip: ViewModifier {
+    let isPressed: Bool
+    let scale: CGFloat
+    @Environment(\.islandMotion) private var motion
+
+    func body(content: Content) -> some View {
+        let reduce = motion?.reduceMotion == true
+        content
+            .scaleEffect(isPressed && !reduce ? scale : 1)
+            .opacity(isPressed && reduce ? 0.5 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isPressed)
     }
 }
 
@@ -197,8 +214,7 @@ private struct PageButtonStyle: ButtonStyle {
                 .frame(width: width, height: height)
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
-                .scaleEffect(configuration.isPressed ? 0.88 : 1)
-                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
                 .animation(.easeOut(duration: 0.12), value: hovering)
                 .onHover { hovering = $0 }
         }
@@ -226,8 +242,7 @@ struct IslandButtonStyle: ButtonStyle {
                 .foregroundStyle(LiltStyle.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
-                .scaleEffect(configuration.isPressed ? 0.88 : 1)
-                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
                 .animation(.easeOut(duration: 0.12), value: hovering)
                 .onHover { hovering = $0 }
                 .contentShape(Circle())
@@ -243,8 +258,7 @@ struct PillButtonStyle: ButtonStyle {
             .padding(.horizontal, 11)
             .frame(height: 26)
             .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.11)))
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
     }
 }
 
@@ -278,6 +292,7 @@ struct HomeExpanded: View {
                         Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
                             .buttonStyle(PillButtonStyle())
                             .fixedSize()
+                            .accessibilityLabel("\(minutes) minute timer")
                     }
                 }
             }
@@ -329,10 +344,12 @@ struct GenericExpanded: View {
                 Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
                     .buttonStyle(IslandButtonStyle(size: 26))
                     .help("Dismiss")
+                    .accessibilityLabel("Dismiss \(content.title)")
             }
             if let progress = content.progress {
                 ProgressBar(progress: progress, color: accent ?? LiltStyle.accent(content.accent))
                     .frame(height: 5)
+                    .accessibilityRepresentation { ProgressView(value: min(1, max(0, progress))) }
             }
             if !activity.actions.isEmpty {
                 HStack(spacing: spacing.gap(8)) {
@@ -393,14 +410,14 @@ struct ActionPillStyle: ButtonStyle {
             .frame(maxWidth: compact ? .infinity : nil)
             .background(Capsule().fill((destructive ? LiltStyle.warning : Color.white).opacity(configuration.isPressed ? 0.26 : 0.14)))
             .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
     }
 }
 
 struct ProgressBar: View {
     let progress: Double
     let color: Color
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         GeometryReader { proxy in
@@ -409,7 +426,8 @@ struct ProgressBar: View {
                 Capsule().fill(color).frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 1), value: progress)
+        .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) },
+                   value: progress)
     }
 }
 
@@ -683,6 +701,7 @@ struct ShelfExpanded: View {
                         .foregroundStyle(LiltStyle.tertiary)
                         .frame(width: ShelfItemView.tileSize.width, height: ShelfItemView.tileSize.height)
                         .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(LiltStyle.secondary))
+                        .accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
             }

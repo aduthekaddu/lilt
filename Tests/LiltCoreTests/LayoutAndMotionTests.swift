@@ -301,6 +301,17 @@ struct ContentMathTests {
         #expect(content.position(at: now.addingTimeInterval(5)) == 10)
     }
 
+    @Test func thePositionIsSpokenInWholeSeconds() {
+        func spoken(_ elapsed: Double, of duration: Double?) -> String {
+            NowPlayingContent(title: "t", artist: "a", isPlaying: false, duration: duration, elapsed: elapsed, elapsedAnchor: now)
+                .spokenPosition(at: now)
+        }
+        #expect(spoken(65.9, of: 214.2) == "1 minute, 5 seconds of 3 minutes, 34 seconds")
+        #expect(spoken(0, of: 7200) == "0 seconds of 2 hours")
+        #expect(spoken(65, of: nil) == "1 minute, 5 seconds")
+        #expect(spoken(65, of: 0) == "0 seconds")
+    }
+
     @Test func timerProgressAndPause() {
         let running = TimerContent(label: "Tea", duration: 60, endsAt: now.addingTimeInterval(30))
         #expect(running.remaining(at: now) == 30)

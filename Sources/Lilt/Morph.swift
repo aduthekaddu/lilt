@@ -175,7 +175,6 @@ struct MorphLayer: View {
                     SharedElement(activity: subject.activity, role: id.role, stage: subject.stage)
                         .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
                         .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: false)
-                        .accessibilityHidden(subject.stage != .expanded)
                         // Without a counterpart (to or from a HUD, another activity or another page)
                         // it fades like the rest; on a page change, like the page body.
                         .transition(.morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
@@ -211,6 +210,9 @@ struct SharedElement: View {
     var body: some View {
         let size = MorphMetrics.frame(role, activity, stage)
         element.frame(width: size.width, height: size.height)
+            // The time left is read out on the open page. A cover, ring or symbol only repeats the
+            // words beside it, and the closed island speaks as one phrase (`WingsAccessibility`).
+            .accessibilityHidden(role != .remaining || stage != .expanded)
     }
 
     @ViewBuilder private var element: some View {
