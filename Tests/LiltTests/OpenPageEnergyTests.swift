@@ -22,8 +22,7 @@ struct OpenPageEnergyTests {
         let host = OpenPageHost(playing: true, title: "Spring Constant")
         defer { host.close() }
         await host.settle()
-        host.meter.zero()
-        await host.watchTheClock(Self.window)
+        await host.measure(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, "The clock did not run. \(note)")
@@ -59,8 +58,7 @@ struct OpenPageEnergyTests {
         let host = OpenPageHost(playing: true, title: "Interruptible Transitions (Extended Mix)", width: 240)
         defer { host.close() }
         await host.settle()
-        host.meter.zero()
-        await host.watchTheClock(Self.window)
+        await host.measure(Self.window)
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, note)
@@ -152,11 +150,13 @@ private final class OpenPageHost {
         return looks
     }
 
-    /// Pumps for `seconds`. Another test can hold the main thread for all of that time, so a clock
-    /// that has not ticked then gets the looks it missed.
-    func watchTheClock(_ seconds: TimeInterval) async {
-        let missed = Int(seconds / 0.05) - (await pump(seconds))
-        await until(looks: max(0, missed), every: .milliseconds(50)) { meter.clock > 0 }
+    /// Counts what the page does in `seconds`. If another test holds the main thread for a good part
+    /// of that time, the count says nothing about the clock, so it is taken again.
+    func measure(_ seconds: TimeInterval) async {
+        for _ in 1...10 {
+            meter.zero()
+            if await pump(seconds) >= Int(seconds / 0.05) * 3 / 4 { return }
+        }
     }
 }
 
