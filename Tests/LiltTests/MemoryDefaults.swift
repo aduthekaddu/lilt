@@ -21,5 +21,6 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     override func double(forKey key: String) -> Double { object(forKey: key) as? Double ?? 0 }
     override func set(_ value: Any?, forKey key: String) { lock.withLock { values[key] = value } }
     override func removeObject(forKey key: String) { lock.withLock { values[key] = nil } }
+    override func persistentDomain(forName domainName: String) -> [String: Any]? { lock.withLock { values } }
     override func synchronize() -> Bool { true }
 }

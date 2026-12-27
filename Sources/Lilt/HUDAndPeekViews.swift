@@ -235,10 +235,13 @@ struct PeekAnswers: View {
     let notch: NotchMetrics
 
     var body: some View {
+        let answers = activity.peekAnswers
         HStack(spacing: IslandLayout.peekAnswerGap) {
-            ForEach(activity.peekAnswers) { ActionButton(activityID: activity.id, action: $0, compact: true) }
+            ForEach(answers) {
+                ActionButton(activityID: activity.id, action: $0, compact: true)
+                    .frame(width: IslandLayout.peekAnswerWidth(count: answers.count, notchWidth: notch.width))
+            }
         }
-        .padding(.horizontal, IslandLayout.peekInset)
         .frame(width: notch.width + 2 * IslandLayout.peekWing, height: IslandLayout.peekActionSize.height)
     }
 }

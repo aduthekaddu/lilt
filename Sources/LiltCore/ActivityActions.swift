@@ -70,14 +70,20 @@ extension IslandLayout {
 
     /// The buttons of the peek of `activity`, in order, placed as `peekActionFrame` is.
     public func peekActionFrames(for activity: Activity) -> [(x: Double, y: Double, width: Double, height: Double)] {
-        let count = Double(activity.peekAnswers.count)
+        let count = activity.peekAnswers.count
         guard count > 0 else { return activity.peekAction == nil ? [] : [peekActionFrame()] }
-        let row = notch.width + 2 * (Self.peekWing - Self.peekInset)
-        let width = (row - (count - 1) * Self.peekAnswerGap) / count
-        return (0..<activity.peekAnswers.count).map { index in
-            (-row / 2 + Double(index) * (width + Self.peekAnswerGap), notch.height + Self.peekDetailHeight,
-             width, Self.peekActionSize.height)
+        let width = Self.peekAnswerWidth(count: count, notchWidth: notch.width), step = width + Self.peekAnswerGap
+        let left = -(Double(count) * step - Self.peekAnswerGap) / 2
+        return (0..<count).map { index in
+            (left + Double(index) * step, notch.height + Self.peekDetailHeight, width, Self.peekActionSize.height)
         }
+    }
+
+    /// The width of each of `count` buttons in a peek that stays. One alone is as wide as one of
+    /// two, so the island still opens from the rest of its row.
+    public static func peekAnswerWidth(count: Int, notchWidth: Double) -> Double {
+        let places = Double(max(count, 2))
+        return (notchWidth + 2 * (peekWing - peekInset) - (places - 1) * peekAnswerGap) / places
     }
 
     /// The peek's action button, in points from the island's horizontal centre (x) and its top

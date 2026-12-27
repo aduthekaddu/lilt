@@ -39,6 +39,8 @@ Or run this in Terminal, then open Lilt normally:
 xattr -dr com.apple.quarantine /Applications/Lilt.app
 ```
 
+The first time Lilt opens, the island comes out and shows what to do in two or three short steps: rest the pointer on it, drop a file on it and, if you have set a keyboard shortcut, press it. Skip ends that at once, and it leaves by itself if you do nothing. "Welcome to Lilt" in the menu bar item's menu shows it again.
+
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
 To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
