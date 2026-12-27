@@ -24,6 +24,7 @@ struct OpenPageEnergyTests {
         await host.settle()
         host.meter.zero()
         await host.pump(Self.window)
+        await host.tick()
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, "The clock did not run. \(note)")
@@ -61,6 +62,7 @@ struct OpenPageEnergyTests {
         await host.settle()
         host.meter.zero()
         await host.pump(Self.window)
+        await host.tick()
         let meter = host.meter
         let note = Comment(rawValue: "page \(meter.page) line \(meter.line) scrubber \(meter.scrubber) face \(meter.face) clock \(meter.clock) cover \(meter.cover) bars \(meter.bars)")
         #expect(meter.clock >= 1, note)
@@ -145,6 +147,12 @@ private final class OpenPageHost {
             if slice <= 0 { break }
             try? await Task.sleep(for: .seconds(slice))
         }
+    }
+
+    /// Waits until the clock has ticked. The suites share the main thread, so another test can hold
+    /// it for the whole of `pump`. That is also why this gives up after a number of looks, not at a time.
+    func tick() async {
+        for _ in 1...100 where meter.clock == 0 { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }
 
