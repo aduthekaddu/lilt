@@ -105,11 +105,17 @@ public struct CommandReply: Codable, Equatable, Sendable {
 
     /// `text` as the command prints it: on one line, without control characters, and cut to
     /// `length`. Any process of the user can make up an answer. The length is in Unicode scalars,
-    /// because one character can hold any number of them. Lilt's own words fit the default.
-    static func printable(_ text: String, upTo length: Int = 400) -> String {
-        let line = text.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ").unicodeScalars
+    /// because one character can hold any number of them. Lilt's own words, and every name that it
+    /// takes, fit the default.
+    static func printable(_ text: String, upTo length: Int = 1000) -> String {
+        let line = text.components(separatedBy: unprintable).joined(separator: " ").unicodeScalars
         return line.count <= length ? String(line) : String(line.prefix(length - 1)) + "…"
     }
+
+    /// Foundation counts the invisible joiners and tags inside emoji and Persian words as control
+    /// characters. They move nothing on the terminal.
+    private static let unprintable = CharacterSet.controlCharacters.union(.newlines)
+        .subtracting(CharacterSet(charactersIn: "\u{200C}\u{200D}")).subtracting(CharacterSet(charactersIn: "\u{E0020}"..."\u{E007F}"))
 
     /// What `answers` settle so far for a request sent to `listeners` Lilts, or nil while it is
     /// still open. One Lilt that took the request is enough. A refusal counts once every one has

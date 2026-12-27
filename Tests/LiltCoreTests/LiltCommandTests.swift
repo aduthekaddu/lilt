@@ -224,7 +224,7 @@ struct LiltCommandTests {
         #expect(lines[0] == "timer.1                   " + String(repeating: " ", count: long.count - 4) + "1:30  running   Tea")
         #expect(lines[1] == String(repeating: "x", count: 23) + "…  " + String(repeating: " ", count: long.count - 4) + "0:00  running   Long")
         #expect(lines[2].hasPrefix("a [2J 2J b                " + String(repeating: " ", count: long.count - 4) + "0:00  paused    "))
-        #expect(lines[2].unicodeScalars.count < 500)
+        #expect(lines[2].unicodeScalars.count < 1100)
         #expect(lines[3] == "e\u{301}" + String(repeating: " ", count: 25) + long + "  paused    Combined")
         #expect(!lines.joined().unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
     }

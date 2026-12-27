@@ -474,6 +474,14 @@ struct CommandAnswerBoundaryTests {
         #expect(refused.errorText == "lilt: not now\n")
     }
 
+    /// Emoji and some scripts join letters with an invisible character. The longest name that Lilt
+    /// takes has 40 characters, here of 11 code points each.
+    @Test(arguments: [String(repeating: "👨🏽\u{200D}👩🏽\u{200D}👧🏽\u{200D}👦🏽", count: 40), "می\u{200C}خواهم"])
+    func aNameThatLiltTakesIsPrintedWhole(label: String) throws {
+        let list = try Self.run(["timer", "list"], answering: .timers([.init(id: "timer.1", label: label, remainingSeconds: 90, state: .running)]))
+        #expect(String(decoding: list.standardOutput, as: UTF8.self) == "timer.1  1:30  running   \(label)\n")
+    }
+
     /// Any program of the user can post an answer.
     @Test func theWordsOfAnAnswerStayOnOneShortLine() throws {
         let words = "no\u{1B}[2J\u{9B}2J\n" + String(repeating: "e\u{301}", count: 5000)
