@@ -48,11 +48,7 @@ struct GlassSettleTests {
         #expect(controller.pendingWork == settles)
         #expect(controller.state.revision > revision)
 
-        // Other suites can hold the main thread for a second or more, so this counts looks, not
-        // seconds. The loop ends as soon as the glass is gone.
-        for _ in 0..<500 where controller.state.glassMounted || controller.pendingWork > 0 {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        await until(looks: 500) { !controller.state.glassMounted && controller.pendingWork == 0 }
         #expect(!controller.state.glassMounted)
         #expect(controller.pendingWork == 0)
         // `contentSize` is `CGFloat` and geometry is `Double`. Comparing the two types

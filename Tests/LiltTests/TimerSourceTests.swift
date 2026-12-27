@@ -86,9 +86,7 @@ struct TimerSourceTests {
 
         let second = launches.launch()
         #expect(second.controller.timers.map(\.isFinished) == [false])
-        for _ in 0..<250 where second.controller.timers.first?.isFinished == false {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await until { second.controller.timers.first?.isFinished != false }
         #expect(second.controller.timers.map(\.isFinished) == [true])
         #expect(second.controller.model.peek != nil)
     }

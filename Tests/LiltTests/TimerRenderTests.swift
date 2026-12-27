@@ -7,7 +7,7 @@ import LiltCore
 /// A running timer's ring and time, drawn by Lilt's views in a window that is never ordered
 /// front. Animations run there, so what a person would see is read from the pixels. Other suites
 /// share the main thread and can hold it for seconds, so a look that came too late is taken again,
-/// for up to `patience` looks or `rounds` movements.
+/// for up to `patience` looks at each of `rounds` movements.
 @MainActor
 @Suite("Running timer on screen", .serialized)
 struct TimerRenderTests {
@@ -71,7 +71,7 @@ struct TimerRenderTests {
             }
         }
         #expect(crossed == [.expanded, .compact], "The colours crossed only on the way to \(crossed).")
-        await wait { shown.ink.orange > shown.ink.white }
+        await until(looks: Self.patience, every: .milliseconds(30)) { shown.ink.orange > shown.ink.white }
         #expect(shown.ink.orange > shown.ink.white)
     }
 
@@ -81,7 +81,7 @@ struct TimerRenderTests {
         defer { shown.close() }
         #expect(abs(shown.width - Self.width(of: "10:00")) < 1)
         let narrower = Self.width(of: "9:59")
-        await wait { abs(shown.width - narrower) < 1 }
+        await until(looks: Self.patience, every: .milliseconds(30)) { abs(shown.width - narrower) < 1 }
         #expect(abs(shown.width - narrower) < 1)
     }
 
@@ -90,10 +90,6 @@ struct TimerRenderTests {
         let shown = OffscreenTimer(.remaining, duration: remaining, slot: true)
         defer { shown.close() }
         #expect(abs(shown.width - Self.width(of: text)) < 1)
-    }
-
-    private func wait(until seen: () -> Bool) async {
-        for _ in 0..<Self.patience where !seen() { try? await Task.sleep(for: .milliseconds(30)) }
     }
 
     private static func width(of text: String) -> CGFloat {

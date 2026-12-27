@@ -38,7 +38,7 @@ struct VisualizerBarsTests {
                 window = shown
             }
         }
-        for _ in 0..<250 where bars != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        await until { bars == nil }
         #expect(bars == nil)
         window?.close()
     }

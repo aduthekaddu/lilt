@@ -16,7 +16,7 @@ struct SettingsWindowTests {
         let size = window.frame.size
         for page in SettingsPage.allCases {
             rig.controller.state.page = page
-            await settle { window.title == page.title }
+            await until(looks: 500) { window.title == page.title }
             #expect(window.title == page.title)
             #expect(window.frame.size == size)
         }
@@ -39,12 +39,12 @@ struct SettingsWindowTests {
             #expect(made.performKeyEquivalent(with: commandW))
         }
         #expect(rig.controller.window == nil)
-        await settle { window == nil && content == nil }
+        await until(looks: 500) { window == nil && content == nil }
         #expect(window == nil)
         #expect(content == nil)
         // Opening again shows the page it was closed on.
         let again = rig.controller.makeWindow()
-        await settle { again.title == SettingsPage.motion.title }
+        await until(looks: 500) { again.title == SettingsPage.motion.title }
         #expect(again.title == SettingsPage.motion.title)
     }
 
@@ -53,10 +53,10 @@ struct SettingsWindowTests {
         defer { rig.close() }
         rig.controller.state.page = .general
         let window = rig.controller.makeWindow()
-        await settle { window.title == SettingsPage.general.title }
+        await until(looks: 500) { window.title == SettingsPage.general.title }
         rig.hotKey.record { _ in }
         window.close()
-        await settle { !rig.hotKey.isRecording }
+        await until(looks: 500) { !rig.hotKey.isRecording }
         #expect(rig.hotKey.status == .off)
     }
 
@@ -87,8 +87,9 @@ struct MotionPreviewTests {
         let page = MotionPage()
         defer { page.close() }
         page.state.isOnScreen = true
-        await settle { page.meter.preview > 0 }
-        #expect(page.meter.preview > 0)
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        // Another test can hold the main thread for all of that time.
+        #expect(await until(looks: 50) { page.meter.preview > 0 })
 
         page.state.isOnScreen = false
         try await Task.sleep(for: .seconds(0.2))
@@ -101,7 +102,7 @@ struct MotionPreviewTests {
         let page = MotionPage()
         defer { page.close() }
         page.state.isOnScreen = true
-        await settle { page.meter.preview > 0 }
+        await until(looks: 500) { page.meter.preview > 0 }
         #expect(page.meter.preview > 0)
         page.state.page = .general
         try await Task.sleep(for: .seconds(0.2))
@@ -118,7 +119,7 @@ struct MotionPreviewTests {
         try await Task.sleep(for: .seconds(Self.twoTurns))
         #expect(page.meter.preview == 0)
         page.preferences.reduceMotion = false
-        await settle { page.meter.preview > 0 }
+        await until(looks: 500) { page.meter.preview > 0 }
         #expect(page.meter.preview > 0)
     }
 }
@@ -148,12 +149,6 @@ private final class MotionPage {
         window.contentView = nil
         window.close()
     }
-}
-
-/// Waits until `done`, for a number of looks: other suites can hold the main thread for seconds.
-@MainActor
-private func settle(until done: () -> Bool) async {
-    for _ in 0..<500 where !done() { try? await Task.sleep(for: .seconds(0.02)) }
 }
 
 /// A settings window over preferences of its own.

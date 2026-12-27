@@ -120,7 +120,8 @@ private final class FakeWindowServer: @unchecked Sendable {
         send(CGEventType(rawValue: UInt32(NSEvent.EventType.systemDefined.rawValue))!, event, answer: answer)
     }
 
-    /// Presses Volume Up and holds this thread until the session answers: whether it consumed the key.
+    /// Presses Volume Up and holds this thread until the session answers, for half the re-enable's
+    /// delay at most. Returns whether it consumed the key, and nil without an answer.
     func answerToVolumeUp() -> Bool? {
         let answer = Box<Bool?>(nil)
         let answered = DispatchSemaphore(value: 0)
@@ -180,19 +181,13 @@ private final class Box<Value>: @unchecked Sendable {
 @MainActor
 @Suite("Key tap lifecycle")
 struct KeyTapLifecycleTests {
-    /// Waits for `condition`, for a number of looks: other suites can hold the main thread for seconds.
-    private func wait(for condition: () -> Bool) async -> Bool {
-        for _ in 0..<800 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
-        return condition()
-    }
-
     /// Volume keys are Lilt's once the session's quiet second has passed.
     private func ready(_ tap: MediaKeyTap) async {
         tap.updateSnapshot {
             $0.hudVisible = true
             $0.setOutput(.init(device: 7, elements: [0], hasMute: true, muteSettable: true), now: MediaKeyTap.now)
         }
-        #expect(await wait { tap.keyOwners()?[.output] == .lilt })
+        #expect(await until { tap.keyOwners()?[.output] == .lilt })
     }
 
     // MARK: Accessibility
@@ -231,7 +226,7 @@ struct KeyTapLifecycleTests {
         await ready(replacement.tap)
         let answer = Box<Bool?>(nil)
         server.pressVolumeUp { answer.value = $0 }
-        #expect(await wait { driver.isHoldingAKey })
+        #expect(await until { driver.isHoldingAKey })
 
         let toggling = ContinuousClock().measure {
             replacement.setWanted(false, mayAsk: true)
@@ -242,7 +237,7 @@ struct KeyTapLifecycleTests {
         #expect(server.sessions == 1)
 
         driver.finish()
-        #expect(await wait { replacement.status == .active }, "The tap never came back.")
+        #expect(await until { replacement.status == .active }, "The tap never came back.")
         #expect(server.sessions == 2)
         #expect(!server.hadTwoSessions)
         // The key in progress was Lilt's: it is consumed and shown, not handed to macOS a second time.
@@ -258,11 +253,11 @@ struct KeyTapLifecycleTests {
         await ready(tap)
         let answer = Box<Bool?>(nil)
         server.pressVolumeUp { answer.value = $0 }
-        #expect(await wait { driver.isHoldingAKey })
+        #expect(await until { driver.isHoldingAKey })
         tap.stop()
         #expect(tap.keyOwners() == nil)
         driver.finish()
-        #expect(await wait { answer.value != nil })
+        #expect(await until { answer.value != nil })
         #expect(tap.keyOwners() == nil, "A stopped session published who owns the keys.")
     }
 
@@ -276,7 +271,7 @@ struct KeyTapLifecycleTests {
         let owner = Box<KeyOwner?>(nil)
         server.onSwitch { _ in owner.value = tap.keyOwners()?[.output] }
         server.send(.tapDisabledByTimeout, CGEvent(source: nil)!)
-        #expect(await wait { owner.value != nil })
+        #expect(await until { owner.value != nil })
         #expect(owner.value == .macOS(.quiet))
         #expect(server.switches == [true, true])
     }
@@ -290,10 +285,10 @@ struct KeyTapLifecycleTests {
         // before the stop: it could keep it past the re-enable.
         #expect(server.answerToVolumeUp() == false)
         tap.stop()
-        #expect(await wait { !server.tapIsOpen })
+        #expect(await until { !server.tapIsOpen })
         try? await Task.sleep(for: .seconds(MediaKeyTap.reenableDelay + 0.2))
         #expect(server.switches == [true, false])
-        #expect(await wait { !server.sessionIsAlive }, "The stopped session is still in memory.")
+        #expect(await until { !server.sessionIsAlive }, "The stopped session is still in memory.")
     }
 
     @Test func aTapThatIsLetGoStopsItsSession() async {
@@ -303,7 +298,7 @@ struct KeyTapLifecycleTests {
         tap = nil
         let answer = Box<Bool?>(nil)
         server.pressVolumeUp { answer.value = $0 }
-        #expect(await wait { !server.tapIsOpen && !server.sessionIsAlive })
+        #expect(await until { !server.tapIsOpen && !server.sessionIsAlive })
         #expect(answer.value != true)
     }
 }

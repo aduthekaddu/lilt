@@ -16,7 +16,7 @@ struct LevelBarTests {
     private static let width: CGFloat = 160
     /// The bar settles well inside this, on every preset.
     private static let settle: TimeInterval = 0.6
-    private static let rounds = 6
+    private static let rounds = 20
 
     private static func volume(_ level: Double, muted: Bool = false, stretch: HUDStretch? = nil) -> HUDState {
         HUDState(kind: .volume, level: level, isMuted: muted, stretch: stretch)
@@ -30,8 +30,7 @@ struct LevelBarTests {
             var between = 0
             for _ in 1...Self.rounds where between < 3 {
                 await bar.show(Self.volume(0.5, muted: !muted), for: Self.settle)
-                // Added up over the rounds: a bar that jumps is never in between.
-                between += await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
+                between = await bar.show(Self.volume(0.5, muted: muted), for: Self.settle)
                     .filter { $0.length > 8 && $0.length < 72 }.count
             }
             #expect(between >= 3, "The bar jumped when \(muted ? "muted" : "unmuted").")
@@ -67,8 +66,8 @@ struct LevelBarTests {
         let bar = HostedBar(Self.volume(1), width: Self.width)
         defer { bar.close() }
         let full = Self.width + CGFloat(HUDStretch.distance)
-        var repeats = 0, seen = 0
-        for press in 1...100 where seen < 6 {
+        var repeats = 0
+        for press in 1...400 where repeats < 8 {
             let began = Date()
             let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.08).map(\.end)
             // Another test held up the next press for too long to be a repeat of this one: the key is held anew.
@@ -79,10 +78,9 @@ struct LevelBarTests {
             repeats += 1
             // The first two bring the bar out, and take longer than one press alone holds it there.
             guard repeats > 2 else { continue }
-            seen += 1
             #expect((ends.min() ?? 0) > full - 1, "The bar fell back to \((ends.min() ?? 0) - Self.width) pt between repeats.")
         }
-        #expect(seen == 6, "The key was never held.")
+        #expect(repeats == 8, "The key was never held.")
         #expect(await bar.settles(at: Self.width), "The stretch stayed out.")
     }
 
@@ -176,15 +174,13 @@ private final class HostedBar {
         return frames
     }
 
-    /// Whether the fill comes to rest with its right end `end` points along. It gives up after a
-    /// number of looks, not at a time: other suites can hold the main thread for seconds.
+    /// Whether the fill comes to rest with its right end `end` points along.
     func settles(at end: CGFloat) async -> Bool {
         var still = 0
-        for _ in 1...400 where still < 10 {
-            try? await Task.sleep(for: .milliseconds(10))
+        return await until(looks: 400, every: .milliseconds(10)) {
             still = abs(frame.end - end) < 0.3 ? still + 1 : 0
+            return still == 10
         }
-        return still == 10
     }
 
     var frame: Frame {

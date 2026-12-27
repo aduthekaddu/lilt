@@ -164,9 +164,12 @@ final class PointedIsland {
         await pointer.settle(0.1)
     }
 
-    /// Waits for `condition`, for a number of looks: other tests can hold the main thread for seconds.
+    /// As the shared `until`, with the page laid out before each new look.
     func until(_ condition: () -> Bool) async {
-        for _ in 0..<250 where !condition() { await pointer.settle(0.02) }
+        for _ in 0..<250 {
+            if condition() { return }
+            await pointer.settle(0.02)
+        }
     }
 
     /// A point on the open page, from the top right corner of the room its body has.
