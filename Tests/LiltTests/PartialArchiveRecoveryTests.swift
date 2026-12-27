@@ -1780,7 +1780,11 @@ private final class PriorManager {
         let fd = open(lease.path, O_RDWR | O_CLOEXEC)
         guard fd >= 0 else { return errno == ENOENT }
         defer { close(fd) }
-        return flock(fd, LOCK_EX | LOCK_NB) == 0
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
+        // A process that another test starts just now shares this lock until it runs its program.
+        // Closing would leave the lock with it, and the next ledger would find the lease taken.
+        flock(fd, LOCK_UN)
+        return true
     }
 }
 
