@@ -26,15 +26,35 @@ public enum LiltCommand {
         public var name: String
         public var object: String?
         public var userInfo: [String: String]
+        /// What a Lilt that takes the request sends back.
+        public var answer: Answer
         /// Why the command fails when no answer comes. Nil for a request that Lilt 1.0.0, which
         /// never answers, carries out all the same.
         public var unanswered: String?
 
-        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], unanswered: String? = nil) {
+        public enum Answer: Equatable, Sendable {
+            case accepted, timers, state
+        }
+
+        public init(name: String, object: String? = nil, userInfo: [String: String] = [:], answer: Answer = .accepted,
+                    unanswered: String? = nil) {
             self.name = name
             self.object = object
             self.userInfo = userInfo
+            self.answer = answer
             self.unanswered = unanswered
+        }
+
+        /// Whether `outcome` answers this request, as a refusal always does. One of another kind
+        /// counts as no answer.
+        public func isAnswered(by outcome: CommandReply.Outcome) -> Bool {
+            switch outcome {
+            case .refused: true
+            case .accepted: answer == .accepted
+            case .timers: answer == .timers
+            case .state: answer == .state
+            case .asking, .pressed, .dismissed: false
+            }
         }
     }
 
@@ -69,12 +89,13 @@ public enum LiltCommand {
     /// without sending. `lookup` is asked after validation, so a wrong command never depends on
     /// which processes exist. `target` is the pid from `--pid` or `LILT_PID`, already parsed.
     ///
-    /// `send` is given how many Lilts the request goes to and returns what they answered, or nil
-    /// when no answer came. A Lilt from before replies never answers, so silence is a failure
-    /// only for a request that says so (`Delivery.unanswered`).
+    /// `send` is given how many Lilts the request goes to, or nil when nobody knows, and returns
+    /// what they answered (`Delivery.isAnswered(by:)`), or nil when no answer came. A Lilt from
+    /// before replies never answers, so silence is a failure only for a request that says so
+    /// (`Delivery.unanswered`).
     public static func run(positional: [String], options: [String: String], target: Int32?, lookup: () -> LiltLookup,
                            now: Date, usage: String,
-                           send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> Report {
+                           send: (Delivery, Int?) -> CommandReply.Outcome?) throws(Refusal) -> Report {
         let delivery = try delivery(for: positional, options: options, now: now, usage: usage)
         let audience = LiltAudience.resolve(target: target, lookup: lookup())
         if let message = audience.refusal {
@@ -85,9 +106,8 @@ public enum LiltCommand {
         case .accepted(let warning): return Report(warning: warning)
         case .timers(let timers): return Report(output: options["json"] == nil ? text(timers) : json(timers))
         case .state(let text): return Report(output: text)
-        // Only `ask` is answered with these.
-        case .asking, .pressed, .dismissed: return Report()
-        case nil:
+        // Only `ask` is answered with the first three.
+        case .asking, .pressed, .dismissed, nil:
             if let message = delivery.unanswered { throw Refusal(message: message, status: failureStatus) }
             return Report()
         }
@@ -99,8 +119,8 @@ public enum LiltCommand {
         public var buttons: Int
         /// How long the user has to answer. Nil is as long as it takes.
         public var timeout: TimeInterval?
-        /// How many Lilts it goes to.
-        public var listeners: Int
+        /// How many Lilts it goes to. Nil when nobody knows.
+        public var listeners: Int?
     }
 
     /// `lilt ask`: validates the question and hands it to `wait`, which sends it and returns how
@@ -147,7 +167,7 @@ public enum LiltCommand {
     /// for a wrong command. Whatever is the matter with Lilt, the command must run, so that comes
     /// back as a warning. `send` waits for the answer, but not long (`CommandRun.replyTimeout`).
     public static func announceRun(_ arguments: CommandLineOptions, process: Int32, target: Int32?, lookup: () -> LiltLookup, now: Date,
-                                   send: (Delivery, Int) -> CommandReply.Outcome?) throws(Refusal) -> String? {
+                                   send: (Delivery, Int?) -> CommandReply.Outcome?) throws(Refusal) -> String? {
         guard arguments.positional.count == 1, let name = arguments.command?.first else {
             throw Refusal(message: "run needs -- and then a command, such as lilt run -- make test", status: usageStatus)
         }
@@ -174,20 +194,20 @@ public enum LiltCommand {
     }
 
     /// One line a timer: id, time left, state and label. Nil, and so no line at all, without timers.
+    /// Any local process can name a timer, or make up a list, so nothing in it spoils the table.
     private static func text(_ timers: [CommandReply.Timer]) -> String? {
         guard !timers.isEmpty else { return nil }
         let rows = timers.map { timer in
-            let (hours, minutes, seconds) = (timer.remainingSeconds / 3600, timer.remainingSeconds / 60 % 60, timer.remainingSeconds % 60)
-            let left = hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
-            // Any local process can name a timer. Its label stays on its line and sends the
-            // terminal no control codes.
-            let label = timer.label.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ")
-            return (id: timer.id, left: left, state: timer.state.rawValue, label: label)
+            let time = max(0, timer.remainingSeconds)
+            let (hours, minutes, seconds) = (time / 3600, time / 60 % 60, time % 60)
+            let left = hours > 0 ? String(format: "%ld:%02ld:%02ld", hours, minutes, seconds) : String(format: "%ld:%02ld", minutes, seconds)
+            return (id: CommandReply.printable(timer.id, upTo: 24), left: left, state: timer.state.rawValue,
+                    label: CommandReply.printable(timer.label))
         }
         let idWidth = rows.map(\.id.count).max() ?? 0
         let leftWidth = rows.map(\.left.count).max() ?? 0
         return rows.map { row in
-            row.id.padding(toLength: idWidth, withPad: " ", startingAt: 0) + "  "
+            row.id + String(repeating: " ", count: idWidth - row.id.count) + "  "
                 + String(repeating: " ", count: leftWidth - row.left.count) + row.left + "  "
                 + row.state.padding(toLength: CommandReply.Timer.State.finished.rawValue.count, withPad: " ", startingAt: 0) + "  "
                 + row.label
@@ -231,10 +251,10 @@ public enum LiltCommand {
             guard positional.count == 2 else {
                 throw Refusal(message: "unexpected argument '\(positional[2])'", status: usageStatus)
             }
-            return Delivery(name: notificationName, object: "timers", unanswered: tooOldToAnswer)
+            return Delivery(name: notificationName, object: "timers", answer: .timers, unanswered: tooOldToAnswer)
 
         case "timer" where positional.dropFirst().first == "cancel":
-            guard positional.count == 3 else {
+            guard positional.count == 3, !positional[2].allSatisfy(\.isWhitespace) else {
                 throw Refusal(message: "timer cancel needs one id, as lilt timer list shows it", status: usageStatus)
             }
             return Delivery(name: notificationName, object: "cancel-timer:\(positional[2])", unanswered: tooOldToAnswer)
@@ -256,9 +276,12 @@ public enum LiltCommand {
         case "settings":
             return Delivery(name: notificationName, object: "settings")
         case "state":
-            return Delivery(name: debugNotificationName, object: "state",
+            return Delivery(name: debugNotificationName, object: "state", answer: .state,
                             unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "
                                 + "turned on; the README says how.")
+
+        case "version":
+            throw Refusal(message: "version takes no arguments or options", status: usageStatus)
 
         default:
             throw Refusal(message: "unknown command '\(positional.joined(separator: " "))'\n\n\(usage)", status: usageStatus)

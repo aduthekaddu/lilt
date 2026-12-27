@@ -79,20 +79,27 @@ func post(_ delivery: LiltCommand.Delivery, heard: @escaping (CommandReply.Outco
     return observer
 }
 
+/// Waits until `result` has a value, or until `timeout` is over and returns nil. Nothing here
+/// polls: `result` is read again after whatever wakes the run loop. The time is system uptime,
+/// which setting the clock does not move.
+func wait<Result>(atMost timeout: TimeInterval?, for result: () -> Result?) -> Result? {
+    let start = ProcessInfo.processInfo.systemUptime
+    while true {
+        if let result = result() { return result }
+        let left = timeout.map { start + $0 - ProcessInfo.processInfo.systemUptime } ?? .infinity
+        if left <= 0 { return nil }
+        CFRunLoopRunInMode(.defaultMode, left, true)
+    }
+}
+
 /// Posts the request and waits for the answer of the Lilts it goes to. Nil when it is not settled
 /// in time: a Lilt may be busy, or from before it answered.
-func send(_ delivery: LiltCommand.Delivery, to listeners: Int, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
+func send(_ delivery: LiltCommand.Delivery, to listeners: Int?, timeout: TimeInterval = CommandReply.timeout) -> CommandReply.Outcome? {
     var answers: [CommandReply.Outcome] = []
-    let observer = post(delivery) { answers.append($0) }
+    let observer = post(delivery) { if delivery.isAnswered(by: $0) { answers.append($0) } }
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
-
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if let outcome = CommandReply.settled(answers, listeners: listeners) { return outcome }
-        RunLoop.current.run(mode: .default, before: deadline)
-    }
-    // Not every Lilt answered, and the silent one may have taken the request: nothing is certain.
-    return nil
+    return wait(atMost: timeout) { CommandReply.settled(answers, listeners: listeners) }
+        ?? CommandReply.settled(answers, listeners: listeners, isOverdue: true)
 }
 
 /// Lilt 1.0.0 writes its state to a file instead of answering. Nil unless a Lilt this command is
@@ -107,7 +114,7 @@ func writtenState(since sent: Date) -> CommandReply.Outcome? {
     return .state(String(decoding: data, as: UTF8.self))
 }
 
-func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandReply.Outcome? {
+func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int?) -> CommandReply.Outcome? {
     let sent = Date()
     if let outcome = send(delivery, to: listeners) {
         // The next command in a script may update the same activity. Leaving any earlier
@@ -120,15 +127,16 @@ func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int) -> CommandRepl
     return delivery.name == LiltCommand.debugNotificationName ? writtenState(since: sent) : nil
 }
 
-/// Posts the question and waits until there is an answer or can be none. Nothing here polls: a
-/// reply, the end of a Lilt that asks and each deadline wake the run loop. When this process ends
-/// first, however it does, Lilt sees that and takes the question away.
+/// Posts the question and waits until there is an answer or can be none. A reply and the end of a
+/// Lilt that asks wake the run loop. When this process ends first, however it does, Lilt sees that
+/// and takes the question away.
 func wait(for question: LiltCommand.Question) -> QuestionWait.End {
-    var wait = QuestionWait(buttons: question.buttons, listeners: question.listeners)
+    let asked = ProcessInfo.processInfo.systemUptime
+    var progress = QuestionWait(buttons: question.buttons, listeners: question.listeners)
     var end: QuestionWait.End?
     var lilts: [ProcessWatch] = []
     func hear(_ event: QuestionWait.Event) {
-        if end == nil { end = wait.hear(event) }
+        if end == nil { end = progress.hear(event) }
     }
     let observer = post(question.delivery) { outcome in
         hear(.reply(outcome))
@@ -141,19 +149,9 @@ func wait(for question: LiltCommand.Question) -> QuestionWait.End {
         }
     }
     defer { DistributedNotificationCenter.default().removeObserver(observer) }
-    // In system uptime, which setting the clock does not move.
-    let asked = ProcessInfo.processInfo.systemUptime
-    var deadlines = [(at: asked + CommandReply.timeout, event: QuestionWait.Event.replyOverdue)]
-    if let timeout = question.timeout { deadlines.append((asked + timeout, .timedOut)) }
-    while true {
-        if let end { return end }
-        let left = deadlines.first.map { $0.at - ProcessInfo.processInfo.systemUptime }
-        if let left, left <= 0 {
-            hear(deadlines.removeFirst().event)
-        } else {
-            RunLoop.main.run(mode: .default, before: left.map { Date(timeIntervalSinceNow: $0) } ?? .distantFuture)
-        }
-    }
+    if let end = wait(atMost: CommandReply.timeout, for: { end }) { return end }
+    hear(.replyOverdue)
+    return wait(atMost: question.timeout.map { asked + $0 - ProcessInfo.processInfo.systemUptime }, for: { end }) ?? .timedOut
 }
 
 /// Turns this process into the command, which so has its process id, its terminal, its files and

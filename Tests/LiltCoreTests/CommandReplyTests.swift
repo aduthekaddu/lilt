@@ -6,7 +6,7 @@ import Testing
 struct CommandReplyTests {
     @Test(arguments: [
         CommandReply.Outcome.accepted(),
-        .accepted(warning: "the symbol is \"unknown\"\n"),
+        .accepted(warning: "the symbol is \"unknown\""),
         .refused(reason: "no such activity"),
         .state("{\n  \"presentation\" : \"dormant\"\n}"),
         .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .paused)]),
@@ -20,6 +20,13 @@ struct CommandReplyTests {
         #expect(Self.read(#"{"version":1,"outcome":{"accepted":{}}}"#) == .accepted())
         #expect(Self.read(#"{"version":1,"outcome":{"accepted":{"warning":"w","later":1}},"later":2}"#) == .accepted(warning: "w"))
         #expect(Self.read(#"{"version":1,"outcome":{"refused":{"reason":"r"}}}"#) == .refused(reason: "r"))
+    }
+
+    /// They go to the terminal, and any process of the user can make them up.
+    @Test func reasonsAndWarningsArriveOnOneLineWithoutControlCharacters() {
+        #expect(Self.read(#"{"version":1,"outcome":{"refused":{"reason":"a\u001b[2J\nb"}}}"#) == .refused(reason: "a [2J b"))
+        #expect(Self.read(#"{"version":1,"outcome":{"accepted":{"warning":"a\u009b2J\u2028b"}}}"#) == .accepted(warning: "a 2J b"))
+        #expect(Self.read(#"{"version":1,"outcome":{"asking":{"process":7,"warning":"a\u007f\tb"}}}"#) == .asking(process: 7, warning: "a  b"))
     }
 
     @Test func aReplyThisVersionCannotReadIsNoAnswer() {
@@ -47,6 +54,22 @@ struct CommandReplyTests {
         #expect(CommandReply.settled([no], listeners: 2) == nil)
         #expect(CommandReply.settled([no, .accepted()], listeners: 3) == .accepted())
         #expect(CommandReply.settled([no, .refused(reason: "second")], listeners: 2) == no)
+    }
+
+    /// `lilt timer cancel timer.2` with two Lilts, one of which cannot be looked up. The other
+    /// answers first, and has no such timer.
+    @Test func aRefusalWaitsWhileAnotherLiltMayTakeTheRequest() {
+        let lilt = "/Applications/Lilt.app/Contents/MacOS/Lilt"
+        let lookup = LiltProcesses.lookup(target: nil, list: .ids([4, 5]), executable: { $0 == 4 ? .path(lilt) : .unread })
+        let listeners = LiltAudience.resolve(target: nil, lookup: lookup).listeners
+        let no = CommandReply.Outcome.refused(reason: "there is no timer 'timer.2'")
+        #expect(CommandReply.settled([no], listeners: listeners) == nil)
+        #expect(CommandReply.settled([no, .accepted()], listeners: listeners) == .accepted())
+        // Nothing more came in time, so the refusal is what is known.
+        #expect(CommandReply.settled([no], listeners: listeners, isOverdue: true) == no)
+        #expect(CommandReply.settled([], listeners: listeners, isOverdue: true) == nil)
+        // A second Lilt is there and silent. It may be an old one that did what was asked.
+        #expect(CommandReply.settled([no], listeners: 2, isOverdue: true) == nil)
     }
 
     private static func read(_ text: String) -> CommandReply.Outcome? {

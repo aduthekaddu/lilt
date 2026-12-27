@@ -187,15 +187,16 @@ struct CommandBoundaryTests {
     }
 
     /// Runs `lilt` with `arguments`. `pid` is passed as `--pid` when set. `environmentPID` is
-    /// `LILT_PID` when set, and the variable is removed otherwise.
+    /// `LILT_PID` when set, and the variable is removed otherwise. `variables` go on top of this
+    /// process's environment.
     static func run(_ arguments: [String], pid: String? = unusedProcessID, environmentPID: String? = nil,
-                    home: URL? = nil) throws -> BoundedProcess.Output {
+                    variables: [String: String] = [:]) throws -> BoundedProcess.Output {
         guard FileManager.default.isExecutableFile(atPath: commandURL.path) else {
             throw CommandMissing(path: commandURL.path)
         }
         var environment = ProcessInfo.processInfo.environment
         environment[CommandAddress.environmentVariable] = environmentPID
-        if let home { environment["CFFIXED_USER_HOME"] = home.path }
+        environment.merge(variables) { $1 }
         var commandArguments = arguments
         if let pid { commandArguments = ["--pid", pid] + arguments }
         return try BoundedProcess.run(commandURL, commandArguments, environment: environment, timeout: deadline)
@@ -277,14 +278,17 @@ struct CommandBoundaryTests {
         #expect(text.contains("2   the command is wrong"))
     }
 
-    /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
-    @Test(arguments: [["version", "extra"], ["version", "--bogus", "x"], ["--version", "--title", "x"]])
+    @Test(arguments: [["version", "extra"], ["version", "--bogus", "x"], ["--version", "--title", "x"], ["--version", "--version"],
+                      ["version", "--version"], ["version", "--pid", "42"], ["--pid", "42", "--version"]])
     func aVersionRequestWithAnythingElseIsWrong(arguments: [String]) throws {
-        let output = try Self.run(arguments)
+        let output = try Self.run(arguments, pid: nil)
         #expect(output.status == 2)
         #expect(output.standardOutput.isEmpty)
+        // It is a command, only not with these.
+        #expect(!output.errorText.contains("unknown command"))
     }
 
+    /// `lilt` as it ships, inside an app, and as a link to it on the PATH.
     @Test(arguments: ["version", "--version"])
     func theVersionIsThatOfTheAppTheCommandShipsIn(argument: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-version-\(UUID().uuidString)")
@@ -340,13 +344,14 @@ struct CommandBoundaryTests {
 /// so a real Lilt on this Mac ignores it.
 @Suite("lilt command answers", .serialized)
 struct CommandAnswerBoundaryTests {
-    private static func run(_ arguments: [String], answering outcome: CommandReply.Outcome?) throws -> BoundedProcess.Output {
-        try run(arguments) { _ in outcome }
+    private static func run(_ arguments: [String], variables: [String: String] = [:],
+                            answering outcomes: CommandReply.Outcome...) throws -> BoundedProcess.Output {
+        try run(arguments, variables: variables) { _ in outcomes }
     }
 
-    /// `answer` is given the pid it answers for. `home` replaces the command's home folder.
-    private static func run(_ arguments: [String], home: URL? = nil,
-                            answer: @escaping (Int32) -> CommandReply.Outcome?) throws -> BoundedProcess.Output {
+    /// `answer` is given the pid it answers for.
+    private static func run(_ arguments: [String], variables: [String: String] = [:],
+                            answer: @escaping (Int32) -> [CommandReply.Outcome]) throws -> BoundedProcess.Output {
         var output: BoundedProcess.Output?
         try StandInProcess.run(named: LiltProcesses.executableName) { process in
             let pid = process.processIdentifier
@@ -354,14 +359,16 @@ struct CommandAnswerBoundaryTests {
             let observers = ["dev.lilt.command", "dev.lilt.debug", ExternalActivityRequest.notificationName].map { name in
                 center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { request in
                     guard request.userInfo?[CommandAddress.key] != nil, CommandAddress.isFor(pid, userInfo: request.userInfo),
-                          let outcome = answer(pid), let id = CommandReply.requestID(in: request.userInfo) else { return }
-                    DistributedNotificationCenter.default().postNotificationName(
-                        Notification.Name(CommandReply.notificationName), object: id,
-                        userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
+                          let id = CommandReply.requestID(in: request.userInfo) else { return }
+                    for outcome in answer(pid) {
+                        DistributedNotificationCenter.default().postNotificationName(
+                            Notification.Name(CommandReply.notificationName), object: id,
+                            userInfo: try? CommandReply(outcome).userInfo(), deliverImmediately: true)
+                    }
                 }
             }
             defer { observers.forEach(center.removeObserver) }
-            output = try CommandBoundaryTests.run(arguments, pid: String(pid), home: home)
+            output = try CommandBoundaryTests.run(arguments, pid: String(pid), variables: variables)
         }
         return try #require(output)
     }
@@ -413,9 +420,9 @@ struct CommandAnswerBoundaryTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let folder = home.appendingPathComponent("Library/Caches/dev.lilt.Lilt")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let output = try Self.run(["state"], home: home) { pid in
+        let output = try Self.run(["state"], variables: ["CFFIXED_USER_HOME": home.path]) { pid in
             try? Data("{\"pid\":\(pid + pidOffset)}".utf8).write(to: folder.appendingPathComponent("debug-state.json"))
-            return nil
+            return []
         }
         let text = String(decoding: output.standardOutput, as: UTF8.self)
         #expect(output.status == (pidOffset == 0 ? 0 : 1))
@@ -423,7 +430,7 @@ struct CommandAnswerBoundaryTests {
     }
 
     @Test func aStateThatNeverComesSaysWhyInPlainWords() throws {
-        let output = try Self.run(["state"], answering: nil)
+        let output = try Self.run(["state"])
         #expect(output.status == 1)
         #expect(output.standardOutput.isEmpty)
         #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
@@ -433,7 +440,7 @@ struct CommandAnswerBoundaryTests {
 
     /// Lilt 1.0.0 has no list to give. Printing nothing would read as "no timers".
     @Test func aListThatNeverComesExitsWithOne() throws {
-        let output = try Self.run(["timer", "list"], answering: nil)
+        let output = try Self.run(["timer", "list"])
         #expect(output.status == 1)
         #expect(output.standardOutput.isEmpty)
         #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
@@ -441,9 +448,91 @@ struct CommandAnswerBoundaryTests {
 
     /// Lilt 1.0.0 does not answer. The command then does what it did before.
     @Test func aLiltThatNeverAnswersStillExitsZero() throws {
-        let output = try Self.run(["open"], answering: nil)
+        let output = try Self.run(["open"])
         #expect(output.status == 0)
         #expect(output.standardOutput.isEmpty)
+        #expect(output.standardError.isEmpty)
+    }
+
+    /// Printing nothing, as this answer would have it, reads as "no timers".
+    @Test(arguments: [["timer", "list"], ["timer", "list", "--json"], ["state"]])
+    func anAnswerOfAnotherKindIsNoAnswer(arguments: [String]) throws {
+        let output = try Self.run(arguments, answering: .accepted())
+        #expect(output.status == 1)
+        #expect(output.standardOutput.isEmpty)
+        #expect(output.errorText.hasPrefix("lilt: Lilt did not answer."))
+    }
+
+    @Test func theRightAnswerIsWaitedForAfterAnotherKind() throws {
+        let list = try Self.run(["timer", "list"], answering: .accepted(), .pressed(0),
+                                .timers([.init(id: "timer.1", label: "Tea", remainingSeconds: 90, state: .running)]))
+        #expect(list.status == 0)
+        #expect(String(decoding: list.standardOutput, as: UTF8.self) == "timer.1  1:30  running   Tea\n")
+        let refused = try Self.run(["open"], answering: .state("{}"), .refused(reason: "not now"))
+        #expect(refused.status == 1)
+        #expect(refused.standardOutput.isEmpty)
+        #expect(refused.errorText == "lilt: not now\n")
+    }
+
+    /// Emoji and some scripts join letters with an invisible character. The longest name that Lilt
+    /// takes has 40 characters, here of 11 code points each.
+    @Test(arguments: [String(repeating: "👨🏽\u{200D}👩🏽\u{200D}👧🏽\u{200D}👦🏽", count: 40), "می\u{200C}خواهم"])
+    func aNameThatLiltTakesIsPrintedWhole(label: String) throws {
+        let list = try Self.run(["timer", "list"], answering: .timers([.init(id: "timer.1", label: label, remainingSeconds: 90, state: .running)]))
+        #expect(String(decoding: list.standardOutput, as: UTF8.self) == "timer.1  1:30  running   \(label)\n")
+    }
+
+    /// Any program of the user can post an answer.
+    @Test func theWordsOfAnAnswerStayOnOneShortLine() throws {
+        let words = "no\u{1B}[2J\u{9B}2J\n" + String(repeating: "e\u{301}", count: 5000)
+        for (outcome, prefix) in [(CommandReply.Outcome.refused(reason: words), "lilt: no "), (.accepted(warning: words), "lilt: warning: no ")] {
+            let text = try Self.run(["open"], answering: outcome).errorText
+            #expect(text.hasPrefix(prefix))
+            #expect(text.hasSuffix("\n"))
+            #expect(!text.dropLast().unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
+            #expect(text.utf8.count < 2000)
+        }
+    }
+
+    /// The state keeps its lines, and nothing else that moves the terminal.
+    @Test func aStateSendsTheTerminalNoControlCodes() throws {
+        let output = try Self.run(["state"], answering: .state("{\n  \"a\" : \u{1B}[2J\u{9B}2J\r1\n}"))
+        #expect(output.status == 0)
+        #expect(String(decoding: output.standardOutput, as: UTF8.self) == "{\n  \"a\" :  [2J 2J 1\n}\n")
+    }
+
+    /// The clock goes back an hour while the command waits. It still waits its one second, not an
+    /// hour more: a run that does not end in time throws.
+    @Test func settingTheClockBackDoesNotMakeTheWaitLonger() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-clock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = root.appendingPathComponent("clock.dylib")
+        // Replaces both calls that read the clock, for the one process that loads it.
+        try StandInProcess.compile("""
+            #include <sys/time.h>
+            #include <time.h>
+            static unsigned long long loaded;
+            __attribute__((constructor)) static void load(void) { loaded = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+            static time_t back(void) {
+                return loaded && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - loaded > 500000000 ? 3600 : 0;
+            }
+            static int day(struct timeval *now, void *zone) {
+                int result = gettimeofday(now, zone);
+                if (now) now->tv_sec -= back();
+                return result;
+            }
+            static int get(clockid_t id, struct timespec *now) {
+                int result = clock_gettime(id, now);
+                if (id == CLOCK_REALTIME) now->tv_sec -= back();
+                return result;
+            }
+            __attribute__((used, section("__DATA,__interpose"))) static const struct { const void *new, *old; } calls[] = {
+                { (void *)day, (void *)gettimeofday }, { (void *)get, (void *)clock_gettime },
+            };
+            """, to: clock, options: ["-dynamiclib"])
+        let output = try Self.run(["open"], variables: ["DYLD_INSERT_LIBRARIES": clock.path])
+        #expect(output.status == 0)
         #expect(output.standardError.isEmpty)
     }
 }

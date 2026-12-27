@@ -11,6 +11,9 @@ public struct CommandLineOptions: Equatable, Sendable {
     /// What follows `--` in `lilt run -- <command>`, untouched. Nil without `--`.
     public var command: [String]?
     public var pid: Int32?
+    /// `version` or `--version`, on its own. With anything else it is a wrong command, so it never
+    /// hides that something was not carried out.
+    public private(set) var wantsVersion = false
 
     /// Options that take no value.
     public static let flags: Set<String> = ["quiet", "help", "version", "json"]
@@ -18,12 +21,6 @@ public struct CommandLineOptions: Equatable, Sendable {
     /// `--help` anywhere it is an option, or `help` / `-h` as the command.
     public var wantsHelp: Bool {
         options["help"] != nil || positional.first == "help" || positional.first == "-h"
-    }
-
-    /// `version` or `--version`, on its own. With anything else it is a wrong command, so it never
-    /// hides that something was not carried out.
-    public var wantsVersion: Bool {
-        (positional == ["version"] && options.isEmpty) || (positional.isEmpty && Array(options.keys) == ["version"])
     }
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
@@ -75,6 +72,7 @@ public struct CommandLineOptions: Equatable, Sendable {
 
     public static func parse(_ arguments: [String]) throws(Problem) -> CommandLineOptions {
         var result = CommandLineOptions()
+        result.wantsVersion = arguments == ["version"] || arguments == ["--version"]
         var i = 0
         while i < arguments.count {
             let argument = arguments[i]
