@@ -12,7 +12,7 @@ import LiltCore
 /// the same bridge line as the new title. Without the registrar the page can keep drawing
 /// the previous title. The pass is repeated because that depends on observer order.
 ///
-/// The accessibility tree is empty while the window is off screen, so the check compares the
+/// The accessibility tree says what the page holds, not what it drew, so the check compares the
 /// title's pixels with the same words drawn by a plain `Text` (`TitleInk`). The text swap is a
 /// real animation, and the check waits on the wall clock until that swap has had time to finish.
 /// It does not advance the controller's timers or artwork expiry. The scrubber's clock follows

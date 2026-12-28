@@ -71,11 +71,79 @@ final class OffscreenPointer {
     }
 
     func click(_ point: CGPoint) async {
+        await press(point)
+        await release(point)
+    }
+
+    func press(_ point: CGPoint) async {
         await move(to: point)
         if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
         await settle()
+    }
+
+    func release(_ point: CGPoint) async {
         if let up = event(.leftMouseUp, at: point) { panel.sendEvent(up) }
         await settle()
+    }
+
+    /// What VoiceOver finds in the view.
+    func spoken() async -> [SpokenElement] { await SpokenElement.all(in: hosting) }
+
+    /// Where the element is in the view.
+    func area(of element: SpokenElement) -> CGRect {
+        let frame = panel.convertFromScreen(element.frame)
+        return CGRect(x: frame.minX, y: size.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// The pixels of `area` whose red is above `least`.
+    struct Ink: Equatable {
+        /// Where they are, to half a point; null when there are none.
+        var box = CGRect.null
+        /// How bright they are together.
+        var light = 0
+    }
+
+    func ink(in area: CGRect, above least: UInt8 = 12) -> Ink {
+        // Drawing takes main thread time from the tests that run beside this one: 84 ms for a strip as wide
+        // as the page with 4 pixels a point, 11 ms with 2.
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(area.width * scale), pixelsHigh: Int(area.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return Ink() }
+        rep.size = area.size
+        hosting.cacheDisplay(in: area, to: rep)
+        guard let bytes = rep.bitmapData else { return Ink() }
+        var (left, right, top, bottom, light) = (Int.max, -1, Int.max, -1, 0)
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                let level = bytes[y * rep.bytesPerRow + x * 4]
+                guard level > least else { continue }
+                (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), y)
+                light += Int(level)
+            }
+        }
+        guard right >= 0 else { return Ink() }
+        return Ink(box: CGRect(x: CGFloat(left) / scale, y: CGFloat(top) / scale, width: CGFloat(right - left + 1) / scale,
+                               height: CGFloat(bottom - top + 1) / scale), light: light)
+    }
+
+    /// The ink once the drawing rests.
+    func rest(of area: CGRect, above least: UInt8 = 12, after start: Ink? = nil) async -> Ink {
+        await frames(of: area, above: least, after: start).last!
+    }
+
+    /// The ink of every frame looked at until the drawing rests, at something other than `start`. Counted
+    /// in looks, so a test that holds the main thread does not end it early.
+    func frames(of area: CGRect, above least: UInt8 = 12, after start: Ink?) async -> [Ink] {
+        var frames: [Ink] = []
+        var still = 0
+        while frames.count < 400, still < 10 {
+            let frame = ink(in: area, above: least)
+            still = frame != start && frame == frames.last ? still + 1 : 0
+            frames.append(frame)
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        return frames
     }
 
     /// The menu a right-click at `point` opens, without putting it on screen.

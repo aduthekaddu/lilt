@@ -10,7 +10,7 @@ struct HUDView: View {
             Image(systemName: hud.symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
-                .contentTransition(.symbolEffect(.replace))
+                .modifier(SymbolChange())
                 .frame(width: 22, alignment: .leading)
         } trailing: {
             StretchingLevelBar(hud: hud, width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
@@ -36,13 +36,37 @@ struct HeaderHUD: View {
             Image(systemName: hud.symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
-                .contentTransition(.symbolEffect(.replace))
+                .modifier(SymbolChange())
                 .frame(width: Self.symbolWidth, alignment: .leading)
             StretchingLevelBar(hud: hud, width: max(0, width - Self.symbolWidth - Self.spacing - Self.trailingMargin), height: 4)
         }
         .frame(width: width, alignment: .leading)
         .accessibilityElement()
         .accessibilityLabel(Text(hud.spokenDescription))
+    }
+}
+
+/// How a symbol becomes another: the old one shrinks away and the new one grows in its place. With
+/// Reduce Motion they cross-fade; the system's own effect does not know of Lilt's switch.
+struct SymbolChange: ViewModifier {
+    @Environment(\.islandMotion) private var motion
+
+    func body(content: Content) -> some View {
+        content.contentTransition(motion?.reduceMotion == true ? .opacity : .symbolEffect(.replace))
+    }
+}
+
+extension View {
+    /// With Reduce Motion this takes its new place and size at once, whatever spring the change came
+    /// with. It goes inside the view's own `animation`, which would otherwise have the last word.
+    func jumpsWithReduceMotion() -> some View { modifier(ReduceMotionJump()) }
+}
+
+private struct ReduceMotionJump: ViewModifier {
+    @Environment(\.islandMotion) private var motion
+
+    func body(content: Content) -> some View {
+        content.transaction { if motion?.reduceMotion == true { $0.animation = nil } }
     }
 }
 
@@ -65,7 +89,7 @@ extension HUDState {
 
 /// A HUD's level bar. A press against the limit changed nothing: the bar reaches past the
 /// pressed end, keeping its far end, stays there while a held key repeats, and springs back
-/// (`HUDStretch`). With Reduce Motion it does not reach.
+/// (`HUDStretch`). With Reduce Motion it does not reach, and shows a new level at once.
 struct StretchingLevelBar: View {
     let hud: HUDState
     let width: CGFloat
@@ -80,6 +104,7 @@ struct StretchingLevelBar: View {
             .frame(width: width + abs(reach), height: height)
             .offset(x: reach / 2)
             .frame(width: width, height: height)
+            .jumpsWithReduceMotion()
             .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: hud.shownLevel)
             .onChange(of: hud.stretch, initial: true) { _, stretch in
                 guard let stretch, motion?.reduceMotion != true else { return }

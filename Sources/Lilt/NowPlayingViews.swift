@@ -46,13 +46,16 @@ struct NowPlayingExpanded: View {
             HStack(spacing: 22) {
                 Button { actions?.media(.previous) } label: { Image(systemName: "backward.fill") }
                     .buttonStyle(IslandButtonStyle(size: 32))
+                    .accessibilityLabel("Previous track")
                 Button { actions?.media(.togglePlayPause) } label: {
                     Image(systemName: content.isPlaying ? "pause.fill" : "play.fill")
-                        .contentTransition(.symbolEffect(.replace))
+                        .modifier(SymbolChange())
                 }
                 .buttonStyle(IslandButtonStyle(size: 38, prominent: true))
+                .accessibilityLabel(content.isPlaying ? "Pause" : "Play")
                 Button { actions?.media(.next) } label: { Image(systemName: "forward.fill") }
                     .buttonStyle(IslandButtonStyle(size: 32))
+                    .accessibilityLabel("Next track")
             }
             .frame(maxWidth: .infinity)
             .overlay(alignment: .trailing) {
@@ -213,9 +216,10 @@ struct Scrubber: View {
         // The hit target is a sibling of the clock, so play and pause can swap the clock
         // without taking the gesture with them.
         return ZStack {
-            clock.frame(maxWidth: .infinity, maxHeight: .infinity)
+            clock.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             hitTarget.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background { SpokenPosition(content: content, seek: seek) }
         // A drag cut short by the duration going away must not come back with it.
         .onChange(of: content.duration) { _, duration in
             if (duration ?? 0) <= 0 { drag.ended() }
@@ -289,6 +293,7 @@ struct Scrubber: View {
                         .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
                 }
                 .frame(maxHeight: .infinity)
+                .jumpsWithReduceMotion()
                 .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
@@ -305,6 +310,78 @@ struct Scrubber: View {
         return total >= 3600
             ? String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
             : String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// The position as VoiceOver finds it: a slider that says where the track is and moves it a step at a
+/// time, or only the words when the source cannot seek.
+///
+/// An AppKit view, because it works out the position when asked. It adds nothing to the scrubber's
+/// clock, has no news for VoiceOver every second, and play and pause leave it in place, and VoiceOver
+/// with it. A SwiftUI element would sit inside the clock and be a new one after each of those.
+private struct SpokenPosition: NSViewRepresentable {
+    let content: NowPlayingContent
+    let seek: (TimeInterval) -> Void
+
+    func makeNSView(context: Context) -> Element { Element() }
+
+    func updateNSView(_ element: Element, context: Context) {
+        element.seek = seek
+        element.reported = content
+    }
+
+    final class Element: NSView {
+        var seek: (TimeInterval) -> Void = { _ in }
+        var reported: NowPlayingContent? {
+            didSet { if reported != oldValue { step = nil } }
+        }
+        /// The latest step, as the player should report it soon. It counts for a second: VoiceOver reads
+        /// the new position at once, and a quick second step goes on from there.
+        private var step: (content: NowPlayingContent, taken: ContinuousClock.Instant)?
+
+        private var content: NowPlayingContent? {
+            if let step, step.taken.duration(to: .now) < .seconds(1) { step.content } else { reported }
+        }
+
+        private var duration: TimeInterval? { reported?.duration.flatMap { $0 > 0 ? $0 : nil } }
+
+        private var words: String? {
+            content?.spokenPosition(at: Date())
+        }
+
+        /// Moves by a twentieth of the track, so twenty steps cross any length, but by a second at least:
+        /// the position is read in whole seconds.
+        private func move(by steps: Double) -> Bool {
+            let now = Date()
+            guard let duration, var moved = content else { return false }
+            moved.elapsed = min(duration, max(0, moved.position(at: now) + steps * max(1, duration / 20)))
+            moved.elapsedAnchor = now
+            seek(moved.elapsed)
+            step = (moved, .now)
+            NSAccessibility.post(element: self, notification: .valueChanged)
+            return true
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { duration == nil ? .staticText : .slider }
+        override func accessibilityLabel() -> String? { "Position" }
+        override func accessibilityValue() -> Any? {
+            duration == nil ? words : content?.position(at: Date())
+        }
+        override func accessibilityValueDescription() -> String? { words }
+        override func accessibilityMinValue() -> Any? { duration == nil ? nil : 0 }
+        override func accessibilityMaxValue() -> Any? { duration }
+        override func accessibilityPerformIncrement() -> Bool { move(by: 1) }
+        override func accessibilityPerformDecrement() -> Bool { move(by: -1) }
+
+        override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+            switch selector {
+            case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement): duration != nil
+            default: super.isAccessibilitySelectorAllowed(selector)
+            }
+        }
     }
 }
 

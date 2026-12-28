@@ -97,6 +97,15 @@ struct LevelBarTests {
         #expect(bar.frame.track == Self.width)
     }
 
+    @Test func reduceMotionSetsTheLevelAtOnce() async {
+        let bar = HostedBar(Self.volume(0.25), width: Self.width, motion: MotionSystem(reduceMotion: true))
+        defer { bar.close() }
+        #expect(await bar.settles(at: 40))
+        let ends = await bar.show(Self.volume(0.75), for: Self.settle).map(\.end)
+        #expect(ends.allSatisfy { abs($0 - 40) < 0.3 || abs($0 - 120) < 0.3 }, "Seen on the way: \(ends.prefix(6)).")
+        #expect(await bar.settles(at: 120))
+    }
+
     @Test func reduceMotionKeepsTheBarFromStretching() async {
         let bar = HostedBar(Self.volume(1), width: Self.width, motion: MotionSystem(reduceMotion: true))
         defer { bar.close() }
