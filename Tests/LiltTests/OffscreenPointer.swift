@@ -97,30 +97,34 @@ final class OffscreenPointer {
 
     /// The pixels of `area` whose red is above `least`.
     struct Ink: Equatable {
-        /// Where they are, to a quarter of a point; null when there are none.
+        /// Where they are, to half a point; null when there are none.
         var box = CGRect.null
         /// How bright they are together.
         var light = 0
     }
 
     func ink(in area: CGRect, above least: UInt8 = 12) -> Ink {
-        let scale: CGFloat = 4
+        // Drawing takes main thread time from the tests that run beside this one: 84 ms for a strip as wide
+        // as the page with 4 pixels a point, 11 ms with 2.
+        let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(area.width * scale), pixelsHigh: Int(area.height * scale),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return Ink() }
         rep.size = area.size
         hosting.cacheDisplay(in: area, to: rep)
         guard let bytes = rep.bitmapData else { return Ink() }
-        var ink = Ink()
+        var (left, right, top, bottom, light) = (Int.max, -1, Int.max, -1, 0)
         for y in 0..<rep.pixelsHigh {
             for x in 0..<rep.pixelsWide {
                 let level = bytes[y * rep.bytesPerRow + x * 4]
                 guard level > least else { continue }
-                ink.box = ink.box.union(CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale, width: 1 / scale, height: 1 / scale))
-                ink.light += Int(level)
+                (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), y)
+                light += Int(level)
             }
         }
-        return ink
+        guard right >= 0 else { return Ink() }
+        return Ink(box: CGRect(x: CGFloat(left) / scale, y: CGFloat(top) / scale, width: CGFloat(right - left + 1) / scale,
+                               height: CGFloat(bottom - top + 1) / scale), light: light)
     }
 
     /// The ink once the drawing rests.

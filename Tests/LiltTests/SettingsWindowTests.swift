@@ -90,7 +90,7 @@ struct MotionPreviewTests {
         #expect(await until(looks: Int(Self.twoTurns / 0.02)) { page.meter.preview > 0 })
 
         page.state.isOnScreen = false
-        try await Task.sleep(for: .seconds(0.2))
+        await page.takesIn()
         page.meter.zero()
         try await Task.sleep(for: .seconds(Self.twoTurns))
         #expect(page.meter.preview == 0)
@@ -103,7 +103,7 @@ struct MotionPreviewTests {
         await until(looks: 500) { page.meter.preview > 0 }
         #expect(page.meter.preview > 0)
         page.state.page = .general
-        try await Task.sleep(for: .seconds(0.2))
+        await page.takesIn()
         page.meter.zero()
         try await Task.sleep(for: .seconds(Self.twoTurns))
         #expect(page.meter.preview == 0)
@@ -147,6 +147,9 @@ private final class MotionPage {
         window.contentView = nil
         window.close()
     }
+
+    /// Lets the page draw what was just changed. In looks: after a stall of the main thread a fixed time is over at once.
+    func takesIn() async { _ = await until(looks: 20) { false } }
 }
 
 /// A settings window over preferences of its own.
