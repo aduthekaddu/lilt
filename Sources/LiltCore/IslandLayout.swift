@@ -193,6 +193,32 @@ public struct IslandLayout: Equatable, Sendable {
         return geometry
     }
 
+    /// How far apart the open pages are while they slide, from middle to middle: the widest page's
+    /// width, so a page in its place never shows another beside it.
+    public static func pageDistance(notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
+        templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.max() ?? 0
+    }
+
+    /// The open island's shape while pages slide through it. It goes from one page's shape to the
+    /// next one's as far as the pages have gone, and stays as it is past the last one.
+    public func geometry(for presentation: Presentation, sliding slide: PageSlide) -> IslandGeometry {
+        func shape(at place: Int) -> IslandGeometry {
+            guard place != 0 else { return geometry(for: presentation) }
+            guard let page = slide.beside.first(where: { $0.place == place }) else { return shape(at: place - place.signum()) }
+            return geometry(for: .expanded(page: page.page, activity: page.activity))
+        }
+        // The place now in the middle of the island.
+        let middle = -slide.offset
+        let left = Int(middle.rounded(.down))
+        var result = shape(at: left)
+        let next = shape(at: left + 1)
+        let share = middle - Double(left)
+        // Open pages differ only in size.
+        result.width += (next.width - result.width) * share
+        result.height += (next.height - result.height) * share
+        return result
+    }
+
     private var compactRadius: Double { (notch.height * 0.42).rounded() }
 
     // MARK: - Page buttons

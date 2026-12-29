@@ -14,12 +14,14 @@ public struct IslandBehavior: Equatable, Sendable {
     public var hudsInFullscreen: Bool
     /// Two-finger vertical swipes open and dismiss.
     public var swipeGestures: Bool
+    /// Two-finger sideways swipes change the open island's page.
+    public var swipeBetweenPages: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
-                hudsInFullscreen: Bool = true, swipeGestures: Bool = true) {
+                hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -28,6 +30,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.haptics = haptics
         self.hudsInFullscreen = hudsInFullscreen
         self.swipeGestures = swipeGestures
+        self.swipeBetweenPages = swipeBetweenPages
     }
 }
 
@@ -115,6 +118,8 @@ public enum TimerSlot: Hashable, Sendable {
     case collapse
     case hud
     case peek
+    /// Two fingers holding the open page have been silent for long, or the page has settled.
+    case pageSwipe
     case expiry(ActivityID)
 }
 
@@ -124,8 +129,8 @@ public struct TimerToken: Hashable, Sendable {
     public let serial: UInt64
 }
 
-/// Horizontal swipes are recognised so a sideways gesture never fires a vertical one, but the
-/// reducer ignores them.
+/// A swipe that is over as soon as it is recognised. Only up and down do anything: a sideways
+/// gesture moves the pages with the fingers (`PageSwipe`).
 public enum SwipeDirection: String, Sendable {
     case up, down, left, right
 }
@@ -163,6 +168,8 @@ public enum IslandEvent: Equatable, Sendable {
     /// The peek's close button. The activity stays, and its next alert peeks again.
     case dismissPeek
     case swipe(SwipeDirection)
+    /// Two fingers on the open island, moving in any direction.
+    case pageSwipe(PageSwipe.Touch)
     case escape
     case upsert(Activity, alert: Bool)
     case end(ActivityID)
@@ -238,6 +245,8 @@ public struct IslandModel: Equatable, Sendable {
     /// the menu chose, until the pointer comes back and leaves again, or a normal close (a click
     /// outside, Escape, a swipe, a command).
     public private(set) var isHeldAfterMenu = false
+    /// The sideways gesture on the open island, and the pages it slides.
+    public private(set) var pageSwipe = PageSwipe.idle
     /// The page the user is typing on.
     private var editedPage: ExpandedPage?
     /// When resting on the island opened it, until it closes.
@@ -274,11 +283,22 @@ public struct IslandModel: Equatable, Sendable {
         activities.ranked.map { ExpandedPage.activity($0.id) } + [.home]
     }
 
+    /// The pages sliding through the open island, or nil when the page it is on fills it.
+    public var pageSlide: PageSlide? {
+        pageSwipe.view.map { view in
+            PageSlide(offset: view.offset, beside: view.beside.sorted { $0.key < $1.key }.map { place, page in
+                let activity: Activity? = if case .activity(let id) = page { activities[id] } else { nil }
+                return PageSlide.Page(page: page, activity: activity, place: place)
+            })
+        }
+    }
+
     public mutating func reduce(_ event: IslandEvent, now: Date) -> [IslandEffect] {
         var effects: [IslandEffect] = []
         let wasExpanded = isExpanded
         let page = expansion.page
         let hadKeyboardFocus = expansion.takesKeyboardFocus
+        let oldSwipe = pageSwipe
 
         switch event {
         case .pointerEntered:
@@ -295,12 +315,11 @@ public struct IslandModel: Equatable, Sendable {
             guard pointer != .outside else { return [] }
             let wasOnBubble = pointer == .onBubble
             pointer = .outside
-            // A drop zone stays open until the drag itself ends, and the island until its menu
-            // closes and the pointer has come back since, or until the user has finished typing.
-            if isExpanded, !isDragging, !isMenuOpen, !isHeldAfterMenu, !isEditing {
+            if closesWithoutPointer {
                 // The bubble goes into the island as it opens, and a narrow page may not reach the
-                // pointer that opened it. The pointer has not left the page, so it gets time to come.
-                schedule(.collapse, after: wasOnBubble ? behavior.peekDuration : behavior.collapseDelay, &effects)
+                // pointer that opened it. A page swiped in can also end short of a pointer that lay
+                // still. The pointer has not left the page, so it gets time to come.
+                schedule(.collapse, after: wasOnBubble || pageSwipe != .idle ? behavior.peekDuration : behavior.collapseDelay, &effects)
             }
 
         case .menuTracking(let open):
@@ -349,7 +368,14 @@ public struct IslandModel: Equatable, Sendable {
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
 
         case .swipe(let direction):
-            if behavior.swipeGestures { handleSwipe(direction, now: now, &effects) }
+            // Fingers that drift while they slide a page do not also close the island.
+            if behavior.swipeGestures, !pageSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
+
+        case .pageSwipe(let touch):
+            if case .began = touch, !pagesCanSwipe { break }
+            guard case .expanded(let front, let origin) = expansion else { break }
+            pageSwipe.take(touch, front: front, pages: pages, now: now)
+            if let page = pageSwipe.page, page != front { view(page, origin: origin) }
 
         case .upsert(let activity, let alert):
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
@@ -389,13 +415,13 @@ public struct IslandModel: Equatable, Sendable {
             switch token.slot {
             case .collapse:
                 // Held open after a menu: the exit that reached the menu is not a reason to close.
-                if pointer == .outside, isExpanded, !isDragging, !isMenuOpen, !isHeldAfterMenu, !isEditing {
-                    collapse(now: now, &effects)
-                }
+                if pointer == .outside, closesWithoutPointer { collapse(now: now, &effects) }
             case .hud:
                 hud = nil
             case .peek:
                 peek = nil
+            case .pageSwipe:
+                if let wait = pageSwipe.timeRanOut(now: now) { schedule(.pageSwipe, after: wait, &effects) }
             case .expiry(let id):
                 removeActivity(id, &effects)
             }
@@ -479,6 +505,7 @@ public struct IslandModel: Equatable, Sendable {
         }
 
         if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
+        followPageSwipe(from: oldSwipe, now: now, &effects)
         if expansion.page != page { selectedAction = nil }
         holdOrReleaseTransients(&effects)
         if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
@@ -509,6 +536,45 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     // MARK: - Transitions
+
+    /// Whether two fingers may take hold of the open page. Not while files are over the island, a
+    /// menu is open or a name is being typed: the page they belong to has to stay.
+    private var pagesCanSwipe: Bool {
+        behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen && !isEditing
+    }
+
+    /// Keeps the swipe in step with everything else that happened: pages slide only on the island and
+    /// the page they started on, and a hold or a glide always has a timer that ends it.
+    private mutating func followPageSwipe(from old: PageSwipe, now: Date, _ effects: inout [IslandEffect]) {
+        if let front = expansion.page, front == pageSwipe.page {
+            if !pagesCanSwipe { pageSwipe.take(.cancelled, front: front, pages: pages, now: now) }
+            pageSwipe.keep(only: pages)
+        } else {
+            pageSwipe = .idle
+        }
+        switch (old.isHeld, pageSwipe) {
+        case (_, .idle):
+            cancel(.pageSwipe, &effects)
+        case (false, .held):
+            schedule(.pageSwipe, after: PageSwipe.patience, &effects)
+            cancel(.collapse, &effects)
+        case (true, .settling(let settle)):
+            // It is drawn from its first frame on, a moment after this.
+            schedule(.pageSwipe, after: settle.glide.duration + PageSwipe.landing, &effects)
+        case (true, .held), (false, .settling):
+            break
+        }
+        if old.isHeld, pointer == .outside, closesWithoutPointer {
+            schedule(.collapse, after: behavior.peekDuration, &effects)
+        }
+    }
+
+    /// Whether the open island closes once the pointer has been away for long enough. A drop zone
+    /// stays open until the drag itself ends, and the island until its menu closes and the pointer has
+    /// come back since, until the user has finished typing, or until the fingers let go of the page.
+    private var closesWithoutPointer: Bool {
+        isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing && !pageSwipe.isHeld
+    }
 
     /// A peek or HUD stays on screen while the pointer is on the closed island.
     private var holdsTransients: Bool { isBreathing }
@@ -619,7 +685,6 @@ public struct IslandModel: Equatable, Sendable {
                 dismissPeek(&effects)
             }
         case .left, .right:
-            // Pages change with the header's page buttons; sideways swipes felt accidental.
             break
         }
     }

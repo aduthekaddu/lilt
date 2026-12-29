@@ -538,7 +538,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 28 {
+            switch rng.next() % 34 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -560,12 +560,18 @@ struct EventStormTests {
             case 14: event = .selectPage(.home)
             case 15: event = .pointerRested
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
-            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0))
+            case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0,
+                                                              swipeBetweenPages: rng.next() % 4 != 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
             case 19: event = .editing(rng.next() % 2 == 0)
             case 20: event = .pointerEnteredBubble
             case 21: event = .clickedBubble
             case 22: event = .dismissPeek
+            case 23, 24: event = .pageSwipe(.began(drawn: Double(rng.next() % 200) / 100 - 1, pageWidth: 430, at: now.timeIntervalSince(t0)))
+            case 25, 26, 27:
+                event = .pageSwipe(.moved(x: Double(rng.next() % 600) - 300, y: Double(rng.next() % 40) - 20, at: now.timeIntervalSince(t0)))
+            case 28: event = .pageSwipe(.lifted(at: now.timeIntervalSince(t0)))
+            case 29: event = .pageSwipe(.cancelled)
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -610,7 +616,16 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen || model.isEditing { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld { #expect(model.timers[.collapse] == nil) }
+            // Pages slide only on the open page the fingers have, and something always ends it.
+            if model.pageSwipe == .idle {
+                #expect(model.pageSlide == nil && model.timers[.pageSwipe] == nil)
+            } else {
+                #expect(model.pageSwipe.page == model.expansion.page && !model.isDragging)
+                #expect(model.timers[.pageSwipe] != nil)
+                let shown = (model.pageSlide?.beside.map(\.page) ?? []) + [model.pageSwipe.page!]
+                #expect(Set(shown).count == shown.count && shown.allSatisfy(model.pages.contains))
+            }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
                 #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)
