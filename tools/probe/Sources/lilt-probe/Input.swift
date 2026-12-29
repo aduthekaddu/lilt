@@ -147,22 +147,29 @@ enum Input {
     }
 
     /// Continuous (trackpad-like) scroll with gesture phases, which is what swipe handlers listen for.
-    /// The `steps` changes add up to exactly `dx` and `dy`: each takes its share of the running
-    /// total, so no remainder is lost and a delta smaller than `steps` still scrolls.
-    static func swipe(dx: Int32, dy: Int32, steps: Int, duration: Double) {
-        let steps = max(1, steps)
+    /// It takes `duration`, and then as long as the momentum lasts.
+    static func swipe(dx: Int32, dy: Int32, duration: Double, lift: Bool, momentum: Int) {
+        let fingers = ScrollPulse.fingers(dx: dx, dy: dy, duration: duration)
         let begin = Clock.now()
-        for step in 0...steps {
-            let phase: Int64 = step == 0 ? 1 : (step == steps ? 4 : 2) // began, changed, ended
-            let deltaX = step == steps ? 0 : share(of: dx, step: step, steps: steps)
-            let deltaY = step == steps ? 0 : share(of: dy, step: step, steps: steps)
-            if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: deltaY, wheel2: deltaX, wheel3: 0) {
-                event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-                post(event)
-            }
-            Clock.sleep(until: begin + duration * Double(step + 1) / Double(steps + 1))
+        for (index, pulse) in fingers.enumerated() {
+            if lift || pulse != .lifted { post(pulse) }
+            Clock.sleep(until: begin + duration * Double(index + 1) / Double(fingers.count))
         }
+        for (index, pulse) in ScrollPulse.momentum(count: momentum, after: fingers).enumerated() {
+            post(pulse)
+            Clock.sleep(until: begin + duration + Double(index + 1) / ScrollPulse.rate)
+        }
+    }
+
+    /// Lifts the fingers that a swipe with `lift` false left down.
+    static func liftFingers() { post(.lifted) }
+
+    private static func post(_ pulse: ScrollPulse) {
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: pulse.dy, wheel2: pulse.dx, wheel3: 0) else { return }
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: pulse.phase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: pulse.momentum)
+        post(event)
     }
 
     /// Step `step`'s part of `total` split over `steps`: the difference of two rounded running
@@ -186,6 +193,39 @@ enum Input {
                                            timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: data1, data2: -1)
             post(event?.cgEvent)
             usleep(20_000)
+        }
+    }
+}
+
+/// One scroll event of a trackpad.
+struct ScrollPulse: Equatable {
+    var dx: Int32 = 0
+    var dy: Int32 = 0
+    /// 1 began, 2 changed, 4 ended; 0 once the fingers are up.
+    var phase: Int64 = 0
+    /// 1 began, 2 goes on, 3 ended; 0 while the fingers are down.
+    var momentum: Int64 = 0
+
+    /// How many a second. Slower ones would read as fingers that keep stopping.
+    static let rate = 60.0
+    static let lifted = ScrollPulse(phase: 4)
+
+    /// Fingers that come down, move evenly and lift. The moves add up to exactly `dx` and `dy`: each
+    /// takes its share of the running total, so no remainder is lost.
+    static func fingers(dx: Int32, dy: Int32, duration: Double) -> [ScrollPulse] {
+        let moves = max(2, Int((duration * rate).rounded()))
+        return (0..<moves).map { step in
+            ScrollPulse(dx: Input.share(of: dx, step: step, steps: moves), dy: Input.share(of: dy, step: step, steps: moves), phase: step == 0 ? 1 : 2)
+        } + [lifted]
+    }
+
+    /// The scrolling that goes on after the fingers lift: it starts at their last speed and dies away.
+    static func momentum(count: Int, after fingers: [ScrollPulse]) -> [ScrollPulse] {
+        guard count > 0, let last = fingers.last(where: { $0.phase == 2 }) else { return [] }
+        return (0..<count).map { index in
+            let share = pow(0.9, Double(index + 1))
+            return ScrollPulse(dx: Int32((Double(last.dx) * share).rounded()), dy: Int32((Double(last.dy) * share).rounded()),
+                               momentum: index == 0 ? 1 : index == count - 1 ? 3 : 2)
         }
     }
 }

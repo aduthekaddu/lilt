@@ -24,6 +24,10 @@ struct Step: Codable {
     var labelPid: Int32?
     /// For notify steps: the one process the notification is for.
     var pid: Int32?
+    /// For `swipe`: false leaves the fingers down until a `swipeend`, or for good when there is none.
+    var lift: Bool?
+    /// For `swipe`: how many momentum events follow once the fingers have lifted.
+    var momentum: Int?
 }
 
 /// A press the guard refused; the scenario stops there.
@@ -74,6 +78,9 @@ final class ScenarioRunner {
     /// The longest a glide, drag, dragto or swipe may take.
     static let maxDuration = 30.0
 
+    /// The most momentum events a swipe may have: two seconds of them.
+    static let maxMomentum = 120
+
     /// The media keys a `key` step may name.
     static let mediaKeys: [String: Input.MediaKey] = [
         "volume_up": .volumeUp, "volume_down": .volumeDown, "mute": .mute,
@@ -85,8 +92,9 @@ final class ScenarioRunner {
     /// What makes a scenario unsafe to start: an unknown action, a malformed capture region, a
     /// malformed drag path, a duration that is not above 0 and at most 30 s, an unknown key name,
     /// a notify pid that is not positive, a press while the button is already down, an `up` with
-    /// no button down, a drop without an owner pid, or a button still down at the end. Checked
-    /// before any input, so a refused step never leaves the button held.
+    /// no button down, a drop without an owner pid, a button still down at the end, a swipe while
+    /// an earlier one's fingers are down, a `swipeend` when none are, or momentum from fingers that
+    /// have not lifted. Checked before any input, so a refused step never leaves the button held.
     static func problems(in scenario: Scenario, defaultOwnerPid: pid_t? = nil,
                          environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var problems: [String] = []
@@ -94,6 +102,7 @@ final class ScenarioRunner {
         problems += requirementProblems(in: scenario, environment: environment)
         var buttonDown = false
         var dragging = false
+        var fingersDown = false
         for (i, step) in scenario.steps.sorted(by: { $0.at < $1.at }).enumerated() {
             if !step.at.isFinite || step.at < 0 || step.at > maxStepTime {
                 problems.append("step \(i): at must be from 0 to \(Int(maxStepTime)) s, not \(step.at)")
@@ -131,6 +140,17 @@ final class ScenarioRunner {
                 if step.action == "key", mediaKeys[step.key ?? ""] == nil {
                     problems.append("step \(i): unknown key \"\(step.key ?? "")\"; known: \(mediaKeys.keys.sorted().joined(separator: ", "))")
                 }
+                if step.action == "swipe" {
+                    if fingersDown { problems.append("step \(i): swipe while the fingers of an earlier swipe are down") }
+                    if let momentum = step.momentum, !(0...maxMomentum).contains(momentum) {
+                        problems.append("step \(i): momentum must be from 0 to \(maxMomentum) events, not \(momentum)")
+                    }
+                    fingersDown = step.lift == false
+                    if fingersDown, step.momentum ?? 0 != 0 { problems.append("step \(i): momentum starts when the fingers lift, and lift is false") }
+                }
+            case "swipeend":
+                if !fingersDown { problems.append("step \(i): swipeend with no fingers down (only a swipe with lift false leaves them)") }
+                fingersDown = false
             case "notify":
                 if let pid = step.pid, pid <= 0 { problems.append("step \(i): notify pid must be positive, not \(pid)") }
             case "shell":
@@ -388,8 +408,11 @@ final class ScenarioRunner {
             Input.glide(to: target, duration: step.duration ?? 0.4, dragging: true)
             return "\(target) (mouse still down)"
         case "swipe":
-            Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, steps: 12, duration: step.duration ?? 0.2)
-            return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0)"
+            Input.swipe(dx: step.dx ?? 0, dy: step.dy ?? 0, duration: step.duration ?? 0.2, lift: step.lift ?? true, momentum: step.momentum ?? 0)
+            return "dx=\(step.dx ?? 0) dy=\(step.dy ?? 0) lift=\(step.lift ?? true) momentum=\(step.momentum ?? 0)"
+        case "swipeend":
+            Input.liftFingers()
+            return "fingers lifted"
         case "key":
             // Key names were validated before the scenario started.
             guard let name = step.key, let key = Self.mediaKeys[name] else { return "unknown key \(step.key ?? "")" }

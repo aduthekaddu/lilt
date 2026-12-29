@@ -9,6 +9,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using a handful of named springs. You can interrupt any transition mid-flight and it keeps its momentum. What you see in the small island (artwork, bars, a timer's ring and time, an activity's symbol) travels into its place in the large one on the same spring as the shape; everything else fades lightly, so the island is never empty or smeared mid-change. A new track's cover turns over to the next one.
 - **Two at once.** When music plays and a timer or a script's activity runs, one has the wings and the other a small round bubble beside them. Hover or click the bubble to open that one's page.
 - **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once and ignores brief exits. It closes when you move away, swipe up, or click elsewhere. Escape closes it after you open it with a click, the keyboard shortcut, or an accessibility press. Resting on the notch, or running `lilt open` or `lilt toggle`, leaves typing in the app in front.
+- **Pages under your fingers.** Swipe sideways with two fingers over the open island to go to the next page. It follows your fingers, and one swipe turns one page. The page buttons beside the notch do the same. You can turn the swipe off in Settings.
 - **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on.
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes), which open the new timer's own page, or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done. Two timers of the same length are numbered ("5 min", "5 min 2"), a click on a timer's name renames it, and Undo brings back a timer you stopped, for six seconds, with the end it had. Timers keep counting when Lilt quits, crashes or restarts: they are back at the next launch, and one that ended meanwhile (up to a day ago) says so then.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
@@ -27,7 +28,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 
 Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designed for MacBooks with a notch. It was tested on macOS 27 on a MacBook Air with a notch.
 
-v1 ships as `Lilt-1.0.0.zip` on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
+Lilt ships as a zip on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
 Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
 
@@ -47,7 +48,7 @@ After launch Lilt lives in the menu bar. Right-click the island for Settings. Se
 
 To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
 
-There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases).
+There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
 
 ## Build and run
 
