@@ -691,25 +691,20 @@ struct PageSwipeTests {
         #expect(layout.geometry(for: fingers.model.presentation, sliding: try #require(fingers.model.pageSlide)) == music)
     }
 
-    /// The island at rest keeps the pointer's foothold while the page does not reach the pointer, and until a
-    /// page that does is in its place.
-    @Test func theFootholdLastsUntilAPageThatReachesThePointerIsInItsPlace() {
+    @Test func theIslandAtRestHasTheFootholdThePointerIsOn() {
         let layout = IslandLayout(notch: notch)
         var fingers = Fingers(on: 0)
         func resting() -> IslandGeometry { layout.restingGeometry(for: fingers.model) }
         #expect(resting() == layout.geometry(for: fingers.model.presentation))
-        let foothold = Foothold(x: 0, y: resting().height - Foothold.side)
         fingers.swipe(-60, in: 0.08)
         fingers.send(.pointerOnFoothold(foothold))
-        #expect(resting().foothold == foothold)
-        #expect(resting().height == layout.geometry(for: fingers.model.presentation).height)
-        fingers.wait(1)
-        #expect(resting().foothold == foothold)
-        fingers.swipe(60, in: 0.08)
-        #expect(fingers.index == 0)
-        #expect(resting().foothold == foothold)
-        fingers.wait(1)
-        #expect(resting().foothold == nil)
+        for _ in 0..<2 {
+            #expect(resting().foothold == foothold)
+            #expect(resting().height == layout.geometry(for: fingers.model.presentation).height)
+            fingers.wait(1)
+        }
+        fingers.send(.pointerEntered)
+        #expect(resting() == layout.geometry(for: fingers.model.presentation))
     }
 
     @Test func theOutlineReachesWhatItsRoundCornersLeave() {

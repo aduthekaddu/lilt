@@ -235,13 +235,11 @@ public struct IslandLayout: Equatable, Sendable {
         return geometry
     }
 
-    /// The shape the island has once it is at rest, which is what the pointer is measured against. It
-    /// keeps the pointer's foothold until a page that reaches the pointer is in its place.
+    /// The shape the island has once it is at rest, which is what the pointer is measured against, with the
+    /// foothold the pointer is on. The host view knows where on it the pointer is, and so when a page reaches it.
     public func restingGeometry(for model: IslandModel) -> IslandGeometry {
         var geometry = geometry(for: model.presentation, hover: model.hover)
-        if case .onFoothold(let foothold) = model.pointer, model.pageSwipe != .idle || !geometry.reaches(foothold) {
-            geometry.foothold = foothold
-        }
+        if case .onFoothold(let foothold) = model.pointer { geometry.foothold = foothold }
         return geometry
     }
 

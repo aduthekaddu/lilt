@@ -152,18 +152,25 @@ final class IslandHostView: NSView {
     func setTarget(_ geometry: IslandGeometry) {
         let oldRects = [islandRect, bubbleRect, footholdRect]
         var geometry = geometry
-        if geometry.foothold == nil { geometry.foothold = footholdLeft(by: geometry) }
+        geometry.foothold = foothold(on: geometry)
         target = geometry
         if [islandRect, bubbleRect, footholdRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 
-    /// The foothold a pointer on the page gets as a swipe lets go: when the page it goes to does not reach
-    /// the pointer, and when that one does but its outline still has to come back.
-    private func footholdLeft(by page: IslandGeometry) -> Foothold? {
-        guard case .settling = controller.model.pageSwipe, let point = pointerLocation, part(at: point) == .inside else { return nil }
+    /// The pointer's foothold with this page. A pointer on the page gets one as a swipe lets go: when the page it goes
+    /// to does not reach the pointer, and when that one does but its outline still has to come back. It keeps it until
+    /// the page in its place reaches it where it is now, which can be elsewhere on the foothold than where it lay.
+    private func foothold(on page: IslandGeometry) -> Foothold? {
+        guard let point = pointerLocation else { return page.foothold }
         let place = place(of: point)
-        let foothold = Foothold(x: place.x, y: place.y)
-        return page.reaches(foothold) && controller.state.geometry.reaches(foothold) ? nil : foothold
+        let pointer = Foothold(x: place.x, y: place.y)
+        return switch (page.foothold, controller.model.pageSwipe) {
+        case (let foothold?, .idle): page.reaches(pointer) ? nil : foothold
+        case (let foothold?, _): foothold
+        case (nil, .settling) where part(at: point) == .inside:
+            page.reaches(pointer) && controller.state.geometry.reaches(pointer) ? nil : pointer
+        case (nil, _): nil
+        }
     }
 
     /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves

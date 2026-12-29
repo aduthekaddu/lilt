@@ -60,6 +60,44 @@ struct FootholdTests {
         #expect(rig.controller.model.expansion.page == .home)
     }
 
+    /// The page swiped back reaches the place the pointer had when it got its foothold, but no longer the pointer.
+    @Test(arguments: LowPointer.Place.allCases, [false, true])
+    func aPointerThatMovedOffAPageThatReachedItKeepsTheSwipe(place: LowPointer.Place, whileItSettles: Bool) async throws {
+        let rig = try await LowPointer(at: place)
+        defer { rig.close() }
+        let edge = (x: rig.width(of: .nowPlaying) / 2, y: rig.height(of: .nowPlaying))
+        func cross(beyondThePage distance: Double) {
+            place == .below ? rig.cross(toX: 0, y: edge.y + distance) : rig.cross(toX: edge.x + distance, y: 80)
+        }
+        cross(beyondThePage: -4)
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        if !whileItSettles { cross(beyondThePage: 2) }
+        try #require(await rig.swipe(x: 20))
+        if whileItSettles { cross(beyondThePage: 2) }
+        await rig.settle()
+        #expect(rig.controller.model.expansion.page == .activity("music"))
+        #expect(rig.controller.model.timers[.collapse] == nil)
+        try #require(await rig.swipe(x: -20), "the swipe went to the app underneath")
+        #expect(rig.controller.model.expansion.page == .activity("tea"))
+    }
+
+    /// The other way round: the page would not have reached it where it lay.
+    @Test func aPointerThatMovedToWhereThePageReachesItNeedsNoFoothold() async throws {
+        let rig = try await LowPointer(at: .below)
+        defer { rig.close() }
+        let bottom = rig.height(of: nil)
+        rig.cross(toX: 0, y: bottom + 2)
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        rig.cross(toX: 0, y: bottom - 6)
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        #expect(rig.controller.model.expansion.page == .home && rig.controller.model.pointer == .inside)
+        rig.jump(toX: 0, y: bottom + 4)
+        #expect(try await rig.isClear)
+    }
+
     @Test(arguments: LowPointer.Place.allCases)
     func aPointerThatComesFromItToThePageKeepsTheIslandOpen(place: LowPointer.Place) async throws {
         let rig = try await LowPointer(at: place)
