@@ -419,11 +419,12 @@ struct PageSwipeTests {
             fingers.move(-5, in: 0.1)
         }
         #expect(fingers.model.isExpanded)
+        // The page first gets to its place, and then the pointer has been away as long as always.
         fingers.lift()
-        fingers.wait(1)
+        fingers.wait(0.6)
         #expect(fingers.model.isExpanded)
         fingers.expectAtRest()
-        fingers.wait(3)
+        fingers.wait(0.5)
         #expect(!fingers.model.isExpanded)
     }
 
@@ -457,7 +458,7 @@ struct PageSwipeTests {
         #expect(fingers.index == 1)
         fingers.expectAtRest()
         #expect(fingers.model.isExpanded)
-        fingers.wait(3)
+        fingers.wait(0.5)
         #expect(!fingers.model.isExpanded)
     }
 

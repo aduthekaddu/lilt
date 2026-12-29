@@ -552,6 +552,7 @@ public struct IslandModel: Equatable, Sendable {
         } else {
             pageSwipe = .idle
         }
+        var landed: TimeInterval = 0
         switch (old.isHeld, pageSwipe) {
         case (_, .idle):
             cancel(.pageSwipe, &effects)
@@ -560,12 +561,14 @@ public struct IslandModel: Equatable, Sendable {
             cancel(.collapse, &effects)
         case (true, .settling(let settle)):
             // It is drawn from its first frame on, a moment after this.
-            schedule(.pageSwipe, after: settle.glide.duration + PageSwipe.landing, &effects)
+            landed = settle.glide.duration + PageSwipe.landing
+            schedule(.pageSwipe, after: landed, &effects)
         case (true, .held), (false, .settling):
             break
         }
         if old.isHeld, pointer == .outside, closesWithoutPointer {
-            schedule(.collapse, after: behavior.peekDuration, &effects)
+            // The pointer left while the fingers held the page. That counts from when it is in its place.
+            schedule(.collapse, after: landed + behavior.collapseDelay, &effects)
         }
     }
 
