@@ -37,6 +37,8 @@ final class IslandHostView: NSView {
     private var target: IslandGeometry
     private var scrollMonitor: Any?
     private var swipe = SwipeAccumulator()
+    /// The mouse buttons held down. Tests replace it.
+    var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
     /// Whether the tracking areas currently ask for mouse-moved events.
@@ -86,12 +88,48 @@ final class IslandHostView: NSView {
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
+        controller.everyFrame = { [weak self] in self?.everyFrame($0) }
         // Scroll events only reach this app while the pointer is over the island's pixels,
         // so a local monitor is free the rest of the time.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
+            self.scrolled(event)
             return event
+        }
+    }
+
+    /// Draws along with the screen the island is on, for as long as a page glides.
+    private func everyFrame(_ draw: @escaping (TimeInterval) -> Void) -> () -> Void {
+        let frames = FrameClock(draw)
+        let link = displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        return { link.invalidate() }
+    }
+
+    /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages
+    /// or open and close the island.
+    func scrolled(_ event: NSEvent) {
+        slidePages(event)
+        if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+    }
+
+    /// Hands the open pages the fingers' movement. Momentum is not theirs: they have lifted by then.
+    private func slidePages(_ event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) {
+            // A button held down drags the track's slider or a file out of the shelf.
+            guard controller.model.isExpanded, pressedButtons() == 0 else { return }
+            controller.pageSwipeBegan(at: event.timestamp)
+        }
+        guard controller.model.pageSwipe.isHeld else { return }
+        // As every scroll view does: the page goes with the fingers under natural scrolling, and against them without it.
+        if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+            controller.send(.pageSwipe(.moved(x: event.scrollingDeltaX, y: event.scrollingDeltaY, at: event.timestamp)))
+        }
+        if event.phase.contains(.ended) {
+            controller.send(.pageSwipe(.lifted(at: event.timestamp)))
+        } else if event.phase.contains(.cancelled) {
+            controller.send(.pageSwipe(.cancelled))
         }
     }
 
@@ -407,6 +445,24 @@ final class IslandHostView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Turns a display link's frames into the time since they began. The link keeps it alive.
+@MainActor
+private final class FrameClock: NSObject {
+    private let draw: (TimeInterval) -> Void
+    private var start: TimeInterval?
+
+    init(_ draw: @escaping (TimeInterval) -> Void) {
+        self.draw = draw
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        // The first frame is one frame on from what is on screen, however long the link took to start.
+        let start = start ?? link.targetTimestamp - link.duration
+        self.start = start
+        draw(link.targetTimestamp - start)
+    }
 }
 
 /// Receives the page menu's choice; menu items need an Objective-C target.
