@@ -177,4 +177,35 @@ struct KeyboardFocusTests {
         #expect(!IslandKeyChord(code: 0).forwardsToControls)
         #expect(!IslandKeyChord(code: 0, command: true).forwardsToControls)
     }
+
+    @Test func quickActionNumberKeysAndPageStepBracketsWork() {
+        #expect(IslandKeyChord(code: 18).actionEvent == .pressAction(index: 0))
+        #expect(IslandKeyChord(code: 19).actionEvent == .pressAction(index: 1))
+        #expect(IslandKeyChord(code: 20).actionEvent == .pressAction(index: 2))
+        #expect(IslandKeyChord(code: 18, command: true).actionEvent == nil)
+        #expect(IslandKeyChord(code: 33).pageStepEvent == .stepPage(forward: false))
+        #expect(IslandKeyChord(code: 30).pageStepEvent == .stepPage(forward: true))
+        #expect(IslandKeyChord(code: 30, shift: true).pageStepEvent == nil)
+        #expect(IslandKeyChord(code: 9, command: true).isPaste)
+        #expect(!IslandKeyChord(code: 9).isPaste)
+
+        var h = FocusHarness()
+        let act = Activity(id: "a", source: "test", priority: .active,
+                           content: .generic(GenericContent(title: "Ask", symbol: "star",
+                                                            actions: [ActivityAction(id: "allow", title: "Allow", symbol: nil),
+                                                                      ActivityAction(id: "deny", title: "Deny", symbol: nil)])),
+                           startedAt: t0)
+        h.send(.upsert(act, alert: false))
+        h.send(.clicked)
+        #expect(h.model.expansion.page == .activity("a"))
+        h.effects.removeAll()
+        h.send(.pressAction(index: 1))
+        #expect(h.effects == [.performAction("a", "deny")])
+        h.effects.removeAll()
+        h.send(.stepPage(forward: true))
+        #expect(h.model.expansion.page == .home)
+        #expect(h.effects.contains(.haptic(.pageTurn)))
+        h.send(.stepPage(forward: false))
+        #expect(h.model.expansion.page == .activity("a"))
+    }
 }

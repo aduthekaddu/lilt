@@ -33,9 +33,16 @@ final class IslandWindow {
         panel.keyContent = host.focusTarget
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller] chord in
-            guard let controller, !controller.model.pageActions.isEmpty, let event = chord.actionEvent else { return false }
-            controller.send(event)
-            return true
+            guard let controller else { return false }
+            if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
+                controller.send(event)
+                return true
+            }
+            if controller.model.isExpanded, let event = chord.pageStepEvent {
+                controller.send(event)
+                return true
+            }
+            return false
         }
         panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }
         panel.isTyping = { [weak controller] in controller?.model.isEditing == true }

@@ -22,6 +22,14 @@ struct NowPlayingExpanded: View {
         return VStack(spacing: openSize.scale(10)) {
             HStack(spacing: openSize.scale(13)) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
+                    .overlay {
+                        if let bundleID = content.sourceBundleID {
+                            Button { actions?.openApp(bundleID) } label: { Color.clear }
+                                .buttonStyle(.plain)
+                                .help("Open player")
+                                .accessibilityLabel(Text("Open player"))
+                        }
+                    }
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
                 // A line that does not fit scrolls; where the words come from is unchanged.
                 VStack(alignment: .leading, spacing: openSize.scale(2)) {
@@ -206,6 +214,7 @@ struct Scrubber: View {
     @LocalState private var drag = ScrubberDrag()
     @Environment(\.renderMeter) private var meter
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
 
     /// The time labels' frames. The hit target uses the same widths, so it sits on the bar.
     private var elapsedWidth: CGFloat { openSize.scale(36) }
@@ -289,6 +298,7 @@ struct Scrubber: View {
             Text(Self.format(shown))
                 .frame(width: elapsedWidth, alignment: .leading)
             GeometryReader { proxy in
+                let micro = (motion ?? MotionSystem()).spring(.micro)
                 ZStack(alignment: .leading) {
                     Capsule().fill(LiltStyle.track).frame(height: barHeight(dragging: dragging != nil))
                     Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
@@ -296,7 +306,7 @@ struct Scrubber: View {
                 }
                 .frame(maxHeight: .infinity)
                 .jumpsWithReduceMotion()
-                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: dragging == nil)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
                 .frame(width: remainingWidth, alignment: .trailing)

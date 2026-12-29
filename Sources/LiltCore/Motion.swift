@@ -26,14 +26,7 @@ public struct SpringSpec: Equatable, Sendable, Codable {
 
     /// Time after which the motion stays within `tolerance` of the target.
     public func settlingTime(tolerance: Double = 0.02) -> Double {
-        let step = 0.0005
-        var lastOutside = 0.0
-        var t = 0.0
-        while t < 6 {
-            if abs(value(at: t) - 1) > tolerance { lastOutside = t }
-            t += step
-        }
-        return lastOutside + step
+        settlingTime(offset: -1, velocity: 0, within: tolerance, step: 0.0005)
     }
 
     /// Duration and bounce as used by `Spring(duration:bounce:)`, for display in settings.
@@ -67,14 +60,50 @@ public struct SpringSpec: Equatable, Sendable, Codable {
     /// Time after which a spring released as in `released(offset:velocity:after:)` stays within
     /// `within` of its target.
     public func settlingTime(offset: Double, velocity: Double, within: Double) -> Double {
-        let step = 0.001
-        var lastOutside = 0.0
-        var t = 0.0
-        while t < 6 {
-            if abs(released(offset: offset, velocity: velocity, after: t).offset) > within { lastOutside = t }
-            t += step
+        settlingTime(offset: offset, velocity: velocity, within: within, step: 0.001)
+    }
+
+    private func settlingTime(offset x0: Double, velocity v0: Double, within: Double, step: Double) -> Double {
+        let horizon = 6.0
+        guard within > 0, response > 0, dampingRatio > 0 else { return horizon }
+        guard let bound = envelopeBound(offset: x0, velocity: v0, within: within) else { return step }
+        let upper = min(horizon, bound)
+        var k = Int((upper / step).rounded(.up))
+        let maxK = Int((horizon / step).rounded(.down))
+        if Double(maxK) * step >= horizon { k = min(k, maxK - 1) } else { k = min(k, maxK) }
+        while k > 0 {
+            if abs(released(offset: x0, velocity: v0, after: Double(k) * step).offset) > within {
+                return Double(k + 1) * step
+            }
+            k -= 1
         }
-        return lastOutside + step
+        return step
+    }
+
+    /// Exact analytic upper bound past which `|released(x0, v0, t).offset| <= within` for all `t`.
+    /// Nil when the envelope never exceeds `within`.
+    private func envelopeBound(offset x0: Double, velocity v0: Double, within: Double) -> Double? {
+        let w = angularFrequency
+        let z = dampingRatio
+        if z < 1 {
+            let wd = w * (1 - z * z).squareRoot()
+            let a = x0, b = (v0 + z * w * x0) / wd
+            let amp = hypot(a, b)
+            guard amp > within else { return nil }
+            return log(amp / within) / (z * w)
+        }
+        if z == 1 {
+            let a = x0, b = v0 + w * x0
+            let amp = abs(a) + abs(b) / w
+            guard amp > within else { return nil }
+            return 2 * log(amp / within) / w
+        }
+        let root = (z * z - 1).squareRoot()
+        let r1 = -w * (z - root), r2 = -w * (z + root)
+        let c1 = (v0 - r2 * x0) / (r1 - r2), c2 = x0 - c1
+        let amp = abs(c1) + abs(c2)
+        guard amp > within else { return nil }
+        return log(amp / within) / (-r1)
     }
 }
 
@@ -239,8 +268,10 @@ public struct MotionPreset: Equatable, Sendable, Codable {
 
     public static let gentle = MotionPreset(name: "Gentle", responseScale: 1.15, dampingOffset: 0.08)
     public static let balanced = MotionPreset(name: "Balanced", responseScale: 1, dampingOffset: 0)
+    public static let snappy = MotionPreset(name: "Snappy", responseScale: 0.84, dampingOffset: 0.04)
     public static let lively = MotionPreset(name: "Lively", responseScale: 0.92, dampingOffset: -0.1)
-    public static let all = [gentle, balanced, lively]
+    public static let playful = MotionPreset(name: "Playful", responseScale: 0.90, dampingOffset: -0.14)
+    public static let all = [gentle, balanced, snappy, lively, playful]
 }
 
 public struct MotionSystem: Equatable, Sendable {
@@ -270,6 +301,9 @@ public struct MotionSystem: Equatable, Sendable {
     /// cross-fade over this long.
     public static let artworkCrossFade: TimeInterval = 0.25
 
+    /// Short ease for button hover highlights; instantaneous under Reduce Motion.
+    public var hoverDuration: TimeInterval { reduceMotion ? 0.01 : 0.10 }
+
     public var contentFade: ContentFade {
         ContentFade(blur: reduceMotion ? 0 : 3, enter: spring(.content), exit: 0.12)
     }
@@ -291,7 +325,7 @@ public struct MotionSystem: Equatable, Sendable {
     /// How a progress ring moves to a new value; nil sets it at once. With Reduce Motion a ring
     /// that ticks every second would otherwise never stop moving.
     public var progressSpring: SpringSpec? {
-        reduceMotion ? nil : SpringSpec(response: 0.4, dampingRatio: 1)
+        reduceMotion ? nil : SpringSpec(response: 0.4 * preset.responseScale, dampingRatio: 1)
     }
 
     public func spring(_ token: MotionToken) -> SpringSpec {

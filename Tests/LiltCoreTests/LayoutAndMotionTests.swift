@@ -111,9 +111,40 @@ struct MotionTests {
     @Test func presetsOrderByLiveliness() {
         let gentle = MotionSystem(preset: .gentle).spring(.open)
         let balanced = MotionSystem(preset: .balanced).spring(.open)
+        let snappy = MotionSystem(preset: .snappy).spring(.open)
         let lively = MotionSystem(preset: .lively).spring(.open)
+        let playful = MotionSystem(preset: .playful).spring(.open)
         #expect(gentle.overshoot < balanced.overshoot && balanced.overshoot < lively.overshoot)
-        #expect(lively.overshoot < 0.10)
+        #expect(lively.overshoot < playful.overshoot && playful.overshoot < 0.10)
+        #expect(snappy.settlingTime() < balanced.settlingTime())
+    }
+
+    @Test func fastSettlingTimeMatchesBruteForceScan() {
+        func bruteForce(_ spring: SpringSpec, offset: Double, velocity: Double, within: Double, step: Double) -> Double {
+            var lastOutside = 0.0
+            var t = 0.0
+            while t < 6 {
+                if abs(spring.released(offset: offset, velocity: velocity, after: t).offset) > within { lastOutside = t }
+                t += step
+            }
+            return lastOutside + step
+        }
+        for preset in MotionPreset.all {
+            for token in MotionToken.allCases {
+                let spring = MotionSystem(preset: preset).spring(token)
+                let fast = spring.settlingTime()
+                let ref = bruteForce(spring, offset: -1, velocity: 0, within: 0.02, step: 0.0005)
+                #expect(abs(fast - ref) <= 0.001, "\(preset.name) \(token): fast=\(fast) ref=\(ref)")
+            }
+        }
+        // Underdamped, critically damped, and overdamped with initial velocity.
+        for spring in [SpringSpec(response: 0.36, dampingRatio: 0.6), SpringSpec(response: 0.45, dampingRatio: 1.0), SpringSpec(response: 0.4, dampingRatio: 1.15)] {
+            for (offset, velocity) in [(-1.0, 0.0), (0.6, -4.5), (-0.3, 8.0), (0.005, 0.0)] {
+                let fast = spring.settlingTime(offset: offset, velocity: velocity, within: 0.01)
+                let ref = bruteForce(spring, offset: offset, velocity: velocity, within: 0.01, step: 0.001)
+                #expect(abs(fast - ref) <= 0.002, "z=\(spring.dampingRatio) x0=\(offset) v0=\(velocity): fast=\(fast) ref=\(ref)")
+            }
+        }
     }
 
     @Test func closingNeverWobblesInAnyPreset() {

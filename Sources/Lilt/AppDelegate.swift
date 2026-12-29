@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let notch = placement?.notch ?? .simulated(menuBarHeight: 24)
         controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion,
                                       openSize: preferences.openSize)
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
@@ -229,6 +229,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
+        actions.openApp = { bundleID in
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                running.activate(options: [.activateAllWindows])
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+        }
     }
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
@@ -314,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
         if !preferences.shakeForTray { tray.hide() }
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         hotKey.set(preferences.shortcut)
         welcome.settingsChanged()

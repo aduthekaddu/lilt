@@ -201,11 +201,13 @@ private struct PressDip: ViewModifier {
     @Environment(\.islandMotion) private var motion
 
     func body(content: Content) -> some View {
-        let reduce = motion?.reduceMotion == true
+        let system = motion ?? MotionSystem()
+        let reduce = system.reduceMotion
+        let micro = system.spring(.micro)
         content
             .scaleEffect(isPressed && !reduce ? scale : 1)
             .opacity(isPressed && reduce ? 0.5 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isPressed)
+            .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isPressed)
     }
 }
 
@@ -231,6 +233,7 @@ private struct PageButtonStyle: ButtonStyle {
         let selected: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
             label
@@ -240,7 +243,7 @@ private struct PageButtonStyle: ButtonStyle {
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
                 .modifier(PressDip(isPressed: isPressed, scale: 0.88))
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
         }
     }
@@ -286,6 +289,7 @@ struct IslandButtonStyle: ButtonStyle {
         let prominent: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
             let size = openSize.scale(size)
@@ -295,7 +299,7 @@ struct IslandButtonStyle: ButtonStyle {
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
                 .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
                 .contentShape(Circle())
         }
@@ -475,8 +479,10 @@ struct ActionPillStyle: ButtonStyle {
 struct ProgressBar: View {
     let progress: Double
     let color: Color
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
+        let spring = (motion ?? MotionSystem()).progressSpring
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(LiltStyle.track)
@@ -484,7 +490,7 @@ struct ProgressBar: View {
             }
         }
         .jumpsWithReduceMotion()
-        .animation(.spring(response: 0.45, dampingFraction: 1), value: progress)
+        .animation(spring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: progress)
     }
 }
 

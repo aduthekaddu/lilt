@@ -142,7 +142,7 @@ public enum IslandCommand: String, Sendable, Codable {
 }
 
 public enum HapticKind: String, Sendable {
-    case expand, alert, levelEdge
+    case expand, collapse, pageTurn, alert, approve, deny, poke, drop, levelEdge
 }
 
 public enum IslandEvent: Equatable, Sendable {
@@ -188,10 +188,14 @@ public enum IslandEvent: Equatable, Sendable {
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
     case selectPage(ExpandedPage)
+    /// A key stepped to the next or previous open page.
+    case stepPage(forward: Bool)
     /// A key moved to the next or the previous of the open page's action buttons.
     case selectAction(forward: Bool)
     /// A key pressed the action button that `selectAction` reached.
     case pressSelectedAction
+    /// A number key pressed the open page's action button at this zero-based index.
+    case pressAction(index: Int)
     case setBehavior(IslandBehavior)
     /// Files are being dragged over the island.
     case dragEntered
@@ -466,9 +470,18 @@ public struct IslandModel: Equatable, Sendable {
             if !isExpanded, !isSuppressed { expand(origin: .accessibility, now: now, &effects) }
 
         case .selectPage(let page):
-            if !isDragging, case .expanded(_, let origin) = expansion, pages.contains(page) {
+            if !isDragging, case .expanded(let current, let origin) = expansion, pages.contains(page) {
                 view(page, origin: origin)
+                if current != page, behavior.haptics { effects.append(.haptic(.pageTurn)) }
             }
+
+        case .stepPage(let forward):
+            guard !isDragging, case .expanded(let current, let origin) = expansion else { break }
+            let all = pages
+            guard all.count > 1, let index = all.firstIndex(of: current) else { break }
+            let target = all[(index + (forward ? 1 : -1) + all.count) % all.count]
+            view(target, origin: origin)
+            if behavior.haptics { effects.append(.haptic(.pageTurn)) }
 
         case .selectAction(let forward):
             let actions = pageActions
@@ -480,6 +493,12 @@ public struct IslandModel: Equatable, Sendable {
         case .pressSelectedAction:
             if case .activity(let id)? = expansion.page, let action = pageActions.first(where: { $0.id == selectedAction }) {
                 effects.append(.performAction(id, action.id))
+            }
+
+        case .pressAction(let index):
+            let actions = pageActions
+            if case .activity(let id)? = expansion.page, actions.indices.contains(index) {
+                effects.append(.performAction(id, actions[index].id))
             }
 
         case .dragEntered:
@@ -505,6 +524,7 @@ public struct IslandModel: Equatable, Sendable {
         case .dropped:
             isDragging = false
             isHeldAfterMenu = false
+            if behavior.haptics { effects.append(.haptic(.drop)) }
             if case .expanded(_, let origin) = expansion {
                 view(shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
@@ -525,7 +545,10 @@ public struct IslandModel: Equatable, Sendable {
         holdOrReleaseTransients(&effects)
         if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         if wasExpanded != isExpanded {
-            if !isExpanded { effects.append(.releaseKeyboardFocus) }
+            if !isExpanded {
+                effects.append(.releaseKeyboardFocus)
+                if behavior.haptics { effects.append(.haptic(.collapse)) }
+            }
             effects.append(.watchOutsideClicks(isExpanded))
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
         }

@@ -12,7 +12,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -34,7 +34,7 @@ final class Preferences {
     /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
-    /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
+    /// "auto" (efficient on power, still in Low Power Mode), "smooth", "ticked" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
     var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
     /// A `ShakeSensitivity` raw value.
@@ -57,6 +57,8 @@ final class Preferences {
     var accentMode: String { didSet { save(.accentMode, accentMode) } }
     /// The fixed accent as `#RRGGBB`.
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
+    /// Subtle activity-tinted specular rim on the open and peeking island.
+    var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
@@ -99,6 +101,7 @@ final class Preferences {
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.ambientGlow.rawValue: true,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.debugInterface.rawValue: false,
         ])
@@ -131,6 +134,7 @@ final class Preferences {
         surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
+        ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)

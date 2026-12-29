@@ -51,6 +51,8 @@ final class IslandActions {
     var performAction: (ActivityID, String) -> Void = { _, _ in }
     /// Pops up the audio output devices at the pointer.
     var showOutputMenu: () -> Void = {}
+    /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
+    var openApp: (String) -> Void = { _ in }
 }
 
 enum MediaCommand: Equatable {

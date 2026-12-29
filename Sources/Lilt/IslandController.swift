@@ -31,6 +31,8 @@ final class IslandViewState {
     var surface = SurfaceStyle.black
     /// The user's fixed accent; nil follows the artwork.
     var accent: ActivityColor?
+    /// Subtle activity-tinted specular rim on the open and peeking island.
+    var ambientGlow = false
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
@@ -164,9 +166,10 @@ final class IslandController {
         render(force: true)
     }
 
-    func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?) {
+    func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?, ambientGlow: Bool? = nil) {
         if state.surface != surface { state.surface = surface }
         if state.accent != accent { state.accent = accent }
+        if let ambientGlow, state.ambientGlow != ambientGlow { state.ambientGlow = ambientGlow }
         syncGlass()
     }
 
@@ -398,9 +401,9 @@ final class IslandController {
                 timers.removeValue(forKey: slot)?.work.cancel()
             case .haptic(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand: .alignment
-                case .alert: .generic
-                case .levelEdge: .levelChange
+                case .expand, .pageTurn, .approve, .drop: .alignment
+                case .collapse, .poke, .levelEdge: .levelChange
+                case .alert, .deny: .generic
                 }
                 NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
             case .watchOutsideClicks(let on):

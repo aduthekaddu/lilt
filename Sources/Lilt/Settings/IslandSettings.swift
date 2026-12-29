@@ -13,7 +13,7 @@ struct IslandSettings: View {
                 DelaySlider(title: "Wait before closing", seconds: $preferences.collapseDelay, range: 0.1...1.5)
                 Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures)
                 Toggle("Swipe sideways with two fingers to change pages", isOn: $preferences.swipeBetweenPages)
-                Toggle("Haptic feedback when it opens", isOn: $preferences.haptics)
+                Toggle("Haptic feedback", isOn: $preferences.haptics)
             }
             Section {
                 Toggle("Shake while dragging to open a tray", isOn: $preferences.shakeForTray)
