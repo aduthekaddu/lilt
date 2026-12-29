@@ -18,27 +18,6 @@ enum AccentMode: String, CaseIterable {
     case artwork, fixed
 }
 
-/// Room inside an open page. Compact pages hold the same content in less height, so their
-/// insets and gaps shrink; large pages spread out a little.
-struct OpenSpacing {
-    let top: CGFloat
-    let bottom: CGFloat
-    let horizontal: CGFloat
-    private let factor: CGFloat
-
-    init(_ size: OpenSize) {
-        let values: (CGFloat, CGFloat, CGFloat, CGFloat) = switch size {
-        case .compact: (4, 6, 18, 0.6)
-        case .standard: (6, 16, 22, 1)
-        case .large: (8, 20, 26, 1.3)
-        }
-        (top, bottom, horizontal, factor) = values
-    }
-
-    /// A gap between rows or controls that is `base` at the standard size.
-    func gap(_ base: CGFloat) -> CGFloat { factor == 1 ? base : (base * factor).rounded() }
-}
-
 private struct IslandAccentKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }

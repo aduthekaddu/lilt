@@ -25,20 +25,21 @@ struct HUDView: View {
 struct HeaderHUD: View {
     let hud: HUDState
     let width: CGFloat
+    @Environment(\.islandOpenSize) private var openSize
 
-    private static let symbolWidth: CGFloat = 16
-    private static let spacing: CGFloat = 7
+    private var symbolWidth: CGFloat { openSize.scale(16) }
+    private var spacing: CGFloat { openSize.scale(7) }
     /// Keeps the bar's stretch clear of the notch.
     private static let trailingMargin: CGFloat = 12
 
     var body: some View {
-        HStack(spacing: Self.spacing) {
+        HStack(spacing: spacing) {
             Image(systemName: hud.symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: openSize.scale(11), weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
                 .modifier(SymbolChange())
-                .frame(width: Self.symbolWidth, alignment: .leading)
-            StretchingLevelBar(hud: hud, width: max(0, width - Self.symbolWidth - Self.spacing - Self.trailingMargin), height: 4)
+                .frame(width: symbolWidth, alignment: .leading)
+            StretchingLevelBar(hud: hud, width: max(0, width - symbolWidth - spacing - Self.trailingMargin), height: openSize.scale(4))
         }
         .frame(width: width, alignment: .leading)
         .accessibilityElement()

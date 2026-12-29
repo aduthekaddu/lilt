@@ -82,6 +82,21 @@ struct MorphTests {
             }
         }
     }
+
+    /// The notch sets how tall the wings are, so what they show does not change with the open size.
+    @Test(arguments: OpenSize.allCases)
+    func aSharedElementScalesInTheOpenIslandOnly(openSize: OpenSize) {
+        for template in ActivityContent.Template.allCases {
+            for role in MorphRole.travelling(for: template) {
+                let standard = MorphStage.allCases.map { MorphMetrics.size(role, template: template, stage: $0) }
+                for (stage, before) in zip(MorphStage.allCases, standard) {
+                    let size = MorphMetrics.size(role, template: template, stage: stage, openSize: openSize)
+                    let factor = stage == .expanded ? openSize.factor : 1
+                    #expect(size.width == before.width * factor && size.height == before.height * factor, "\(template) \(role) \(stage)")
+                }
+            }
+        }
+    }
 }
 
 /// One step of a timeline: the model reaches `presentation` at `time`; SwiftUI either renders it,

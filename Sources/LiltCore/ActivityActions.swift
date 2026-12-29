@@ -54,8 +54,6 @@ public enum ActivityActionRouting {
 }
 
 extension IslandLayout {
-    /// The open generic page grows by this much when its activity has actions, for the row of pills.
-    public static let actionRowHeight = 34.0
     /// The peek's action button, a fixed size so the window can hit-test it without asking SwiftUI.
     public static let peekActionSize = (width: 76.0, height: 24.0)
     /// Space between the peek's text or button and the peek's sides.

@@ -1,7 +1,7 @@
 import Foundation
 
-/// How large the open island is. Every open page is scaled by the same factor and rounded to
-/// whole points; Standard is the original size, unrounded.
+/// How large the open island is: one design at three scales. Everything on an open page is scaled by
+/// the same factor. Only what the notch sets keeps its size.
 public enum OpenSize: String, CaseIterable, Sendable {
     case compact, standard, large
 
@@ -13,9 +13,8 @@ public enum OpenSize: String, CaseIterable, Sendable {
         }
     }
 
-    public func scale(_ value: Double) -> Double {
-        self == .standard ? value : (value * factor).rounded()
-    }
+    /// A length on an open page that is `value` at Standard.
+    public func scale(_ value: Double) -> Double { value * factor }
 }
 
 extension ActivityColor {

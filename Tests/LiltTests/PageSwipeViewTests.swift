@@ -41,6 +41,36 @@ struct PageSwipeViewTests {
         #expect(island.controller.pendingWork == 0)
     }
 
+    /// The pages, the way between them and the outline all change with the open size. A page that slides in
+    /// ends exactly where its button would have put it, down to its last row.
+    @Test(arguments: [OpenSize.compact, .large], [(ActivityID("music"), 1.0), ("build", -1)])
+    func aSwipeTurnsOnePageAtEveryOpenSize(openSize: OpenSize, to: (page: ActivityID, direction: Double)) async throws {
+        let whole = CGFloat(IslandLayout.expandedSize(for: .nowPlaying, notch: SwipedIsland.notch, openSize: openSize).height)
+        let there = SwipedIsland(on: to.page, openSize: openSize, height: whole)
+        defer { there.close() }
+        let arriving = try await there.atRest()
+        let island = SwipedIsland(on: "tea", openSize: openSize, height: whole)
+        defer { island.close() }
+        let leaving = try await island.atRest()
+        let moved = (island.distance * 0.6).rounded()
+        island.down()
+        island.move(10 * to.direction)
+        island.move(moved * to.direction)
+        try await island.draw()
+        let rows = 36..<Int(whole)
+        #expect(try island.stray([(leaving, moved * to.direction), (arriving, (moved - island.distance) * to.direction)], rows: rows) == nil)
+        island.lift()
+        #expect(island.controller.model.expansion.page == .activity(to.page))
+        island.glide(untilLeft: 0)
+        try await island.draw()
+        #expect(island.controller.state.geometry == arriving.geometry)
+        #expect(try island.stray([(arriving, 0)], rows: rows) == nil)
+        island.runTimers()
+        try await island.settle()
+        #expect(island.controller.model.pageSwipe == .idle && island.controller.model.expansion.page == .activity(to.page))
+        #expect(try island.stray([(arriving, 0)], rows: rows) == nil)
+    }
+
     /// Issue #25: on the first frame of a pull past the first page the close button went, the progress
     /// track got shorter and a second icon showed.
     @Test(arguments: [ActivityID("music"), "build"])
@@ -137,14 +167,16 @@ struct PageSwipeViewTests {
 /// reducer's timers and the frames of a glide wait for the test, so each picture is of a known moment.
 @MainActor
 final class SwipedIsland {
-    private let island = DrawnIsland(MotionSystem(), height: CGFloat(SwipedIsland.bodies.upperBound))
+    private let island: DrawnIsland
     private var drawFrame: ((TimeInterval) -> Void)?
     private var timers: [DispatchWorkItem] = []
     private var time: TimeInterval = 100
     var controller: IslandController { island.controller }
 
     nonisolated static let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+    /// At the Standard open size.
     nonisolated static let distance = IslandLayout.pageDistance(notch: notch)
+    var distance: Double { IslandLayout.pageDistance(notch: Self.notch, openSize: controller.layout.openSize) }
     /// Where Now Playing's green cover is, from the island's middle.
     nonisolated static let coverAtRest = -189.0 ... -141.5
 
@@ -181,8 +213,11 @@ final class SwipedIsland {
         return Rest(picture: try picture(), geometry: controller.state.geometry)
     }
 
-    init(on page: ActivityID, with activities: [Activity] = SwipedIsland.activities, motion: MotionSystem = MotionSystem()) {
+    init(on page: ActivityID, with activities: [Activity] = SwipedIsland.activities, motion: MotionSystem = MotionSystem(),
+         openSize: OpenSize = .standard, height: CGFloat = CGFloat(SwipedIsland.bodies.upperBound)) {
+        island = DrawnIsland(MotionSystem(), height: height)
         controller.updateMotion(motion)
+        controller.updateOpenSize(openSize)
         controller.watchClicks = { _ in nil }
         controller.after = { [weak self] _, work in self?.timers.append(work) }
         controller.everyFrame = { [weak self] draw in
@@ -221,7 +256,7 @@ final class SwipedIsland {
         var early = 0.0, late = settle.glide.duration
         for _ in 0..<60 {
             let middle = (early + late) / 2
-            if abs(settle.glide.offset(at: middle)) * Self.distance > points { early = middle } else { late = middle }
+            if abs(settle.glide.offset(at: middle)) * distance > points { early = middle } else { late = middle }
         }
         glide(to: late)
     }
@@ -247,12 +282,16 @@ final class SwipedIsland {
     /// there is no page. Nil when it does not.
     func stray(_ pages: [(rest: Rest, movedBy: Double)], rows: Range<Int> = bodies) throws -> CGRect? {
         let drawn = try picture()
-        // Not the outline's own soft edge, nor its round corners.
-        let half = controller.state.geometry.width / 2 - 1
+        // Not the outline's own soft edge, nor what its round corners cut off.
+        let outline = controller.state.geometry, radius = outline.bottomRadius
+        let half = outline.width / 2 - 1
         var stray = CGRect.null
         for x in stride(from: -half.rounded(.down), to: half, by: 1) {
+            let inCorner = max(0, abs(x) - (outline.width / 2 - radius))
+            let bottom = outline.height - radius + (radius * radius - inCorner * inCorner).squareRoot()
+            let inside = rows.clamped(to: 0..<Int(bottom) - 1)
             let page = pages.first { abs(x - $0.movedBy) < $0.rest.geometry.width / 2 - 1 }
-            let rows = drawn.differs(at: x, from: page?.rest.picture, at: x - (page?.movedBy ?? 0), rows: rows)
+            let rows = drawn.differs(at: x, from: page?.rest.picture, at: x - (page?.movedBy ?? 0), rows: inside)
             if let rows { stray = stray.union(CGRect(x: x, y: rows.lowerBound, width: 1, height: rows.upperBound - rows.lowerBound)) }
         }
         return stray.isNull ? nil : stray

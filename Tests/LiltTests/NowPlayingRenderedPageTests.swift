@@ -29,7 +29,8 @@ struct NowPlayingRenderedPageTests {
             let page = OffscreenIsland()
             defer { page.close() }
             try await page.open(showing: .springConstant)
-            try await page.change(to: .interruptible)
+            // Short, so that it does not scroll: a moving line has no one picture.
+            try await page.change(to: .notch)
             try await page.change(to: .springConstant)
         }
     }
@@ -53,9 +54,7 @@ final class OffscreenIsland {
         let controller = IslandController(
             notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
             behavior: IslandBehavior(haptics: false),
-            motion: MotionSystem(preset: .lively, reduceMotion: false),
-            // Wide enough that no title in this test scrolls: a moving line has no one picture.
-            openSize: .large)
+            motion: MotionSystem(preset: .lively, reduceMotion: false))
         // The bars are not part of this check. Still mode keeps them from animating.
         controller.state.visualizerMode = .still
         controller.watchClicks = { _ in nil }
@@ -169,21 +168,19 @@ final class OffscreenIsland {
     private func titleBand() -> CGRect {
         let bounds = hosting.bounds
         let notch = controller.layout.notch
-        let openSize = controller.layout.openSize
-        let island = IslandLayout.expandedSize(for: .nowPlaying, notch: notch, openSize: openSize)
-        let spacing = OpenSpacing(openSize)
+        let island = IslandLayout.expandedSize(for: .nowPlaying, notch: notch)
         let art = MorphMetrics.size(.artwork, template: .nowPlaying, stage: .expanded)
         let bars = MorphMetrics.size(.bars, template: .nowPlaying, stage: .expanded)
         let columnGap: CGFloat = 13
         let trailingGap: CGFloat = 8
-        let width = CGFloat(island.width) - spacing.horizontal * 2 - CGFloat(art.width) - columnGap - trailingGap - CGFloat(bars.width)
-        let x = (bounds.width - CGFloat(island.width)) / 2 + spacing.horizontal + CGFloat(art.width) + columnGap
+        let width = CGFloat(island.width) - IslandLayout.pageInset * 2 - CGFloat(art.width) - columnGap - trailingGap - CGFloat(bars.width)
+        let x = (bounds.width - CGFloat(island.width)) / 2 + IslandLayout.pageInset + CGFloat(art.width) + columnGap
         let titleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
         let bylineFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
         let titleHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
         let bylineHeight = ceil(bylineFont.ascender - bylineFont.descender + bylineFont.leading)
         let stack = titleHeight + 2 + bylineHeight
-        let fromTop = CGFloat(notch.height) + spacing.top + (CGFloat(art.height) - stack) / 2 - 1
+        let fromTop = CGFloat(notch.height) + IslandLayout.pageTop + (CGFloat(art.height) - stack) / 2 - 1
         let height = titleHeight + 1
         let y = hosting.isFlipped ? fromTop : bounds.height - fromTop - height
         return CGRect(x: x, y: y, width: width, height: height).integral

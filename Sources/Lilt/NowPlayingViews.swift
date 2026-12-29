@@ -19,31 +19,31 @@ struct NowPlayingExpanded: View {
 
     var body: some View {
         let _ = meter?.pageBody()
-        return VStack(spacing: OpenSpacing(openSize).gap(10)) {
-            HStack(spacing: 13) {
+        return VStack(spacing: openSize.scale(10)) {
+            HStack(spacing: openSize.scale(13)) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
                 // A line that does not fit scrolls; where the words come from is unchanged.
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: openSize.scale(2)) {
                     InPlaceSwap(key: content.title) {
-                        GentleLine(text: content.title, font: .system(size: 15, weight: .semibold),
-                                   uiFont: .systemFont(ofSize: 15, weight: .semibold), color: LiltStyle.primary)
+                        GentleLine(text: content.title, font: .system(size: openSize.scale(15), weight: .semibold),
+                                   uiFont: .systemFont(ofSize: openSize.scale(15), weight: .semibold), color: LiltStyle.primary)
                     }
                     .morphTitle(activity)
                     InPlaceSwap(key: byline) {
-                        GentleLine(text: byline, font: .system(size: 12.5, weight: .medium),
-                                   uiFont: .systemFont(ofSize: 12.5, weight: .medium), color: LiltStyle.secondary)
+                        GentleLine(text: byline, font: .system(size: openSize.scale(12.5), weight: .medium),
+                                   uiFont: .systemFont(ofSize: openSize.scale(12.5), weight: .medium), color: LiltStyle.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Spacer(minLength: 8)
+                Spacer(minLength: openSize.scale(8))
                 SharedSlot(activity: activity, role: .bars, stage: .expanded)
             }
 
             Scrubber(content: content, tint: tint, tintsProgress: accent != nil) { position in actions?.media(.seek(position)) }
-                .frame(height: 16)
+                .frame(height: openSize.scale(16))
 
-            HStack(spacing: 22) {
+            HStack(spacing: openSize.scale(22)) {
                 Button { actions?.media(.previous) } label: { Image(systemName: "backward.fill") }
                     .buttonStyle(IslandButtonStyle(size: 32))
                     .accessibilityLabel("Previous track")
@@ -205,11 +205,13 @@ struct Scrubber: View {
     /// The finger's place, and whether the drag is still open. See `ScrubberDrag`.
     @LocalState private var drag = ScrubberDrag()
     @Environment(\.renderMeter) private var meter
+    @Environment(\.islandOpenSize) private var openSize
 
     /// The time labels' frames. The hit target uses the same widths, so it sits on the bar.
-    private static let elapsedWidth: CGFloat = 36
-    private static let remainingWidth: CGFloat = 40
-    private static let rowSpacing: CGFloat = 8
+    private var elapsedWidth: CGFloat { openSize.scale(36) }
+    private var remainingWidth: CGFloat { openSize.scale(40) }
+    private var rowSpacing: CGFloat { openSize.scale(8) }
+    private func barHeight(dragging: Bool) -> CGFloat { openSize.scale(dragging ? 6 : 4) }
 
     var body: some View {
         let _ = meter?.scrubberBody()
@@ -249,8 +251,8 @@ struct Scrubber: View {
     private var hitTarget: some View {
         let duration = content.duration ?? 0
         let canSeek = duration > 0
-        return HStack(spacing: Self.rowSpacing) {
-            Color.clear.frame(width: Self.elapsedWidth).allowsHitTesting(false)
+        return HStack(spacing: rowSpacing) {
+            Color.clear.frame(width: elapsedWidth).allowsHitTesting(false)
             GeometryReader { proxy in
                 Color.clear
                     .contentShape(Rectangle())
@@ -268,7 +270,7 @@ struct Scrubber: View {
                             if let position { seek(position) }
                         }, including: canSeek ? .all : .none)
             }
-            Color.clear.frame(width: Self.remainingWidth).allowsHitTesting(false)
+            Color.clear.frame(width: remainingWidth).allowsHitTesting(false)
         }
         .accessibilityHidden(true)
     }
@@ -283,23 +285,23 @@ struct Scrubber: View {
         let fraction = dragging ?? (canSeek ? position / duration : 0)
         // While dragging, both labels and the bar preview the seek position.
         let shown = dragging.map { $0 * duration } ?? position
-        return HStack(spacing: Self.rowSpacing) {
+        return HStack(spacing: rowSpacing) {
             Text(Self.format(shown))
-                .frame(width: Self.elapsedWidth, alignment: .leading)
+                .frame(width: elapsedWidth, alignment: .leading)
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(LiltStyle.track).frame(height: dragging == nil ? 4 : 6)
+                    Capsule().fill(LiltStyle.track).frame(height: barHeight(dragging: dragging != nil))
                     Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
-                        .frame(width: max(4, proxy.size.width * fraction), height: dragging == nil ? 4 : 6)
+                        .frame(width: max(barHeight(dragging: false), proxy.size.width * fraction), height: barHeight(dragging: dragging != nil))
                 }
                 .frame(maxHeight: .infinity)
                 .jumpsWithReduceMotion()
                 .animation(.spring(response: 0.25, dampingFraction: 0.85), value: dragging == nil)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
-                .frame(width: Self.remainingWidth, alignment: .trailing)
+                .frame(width: remainingWidth, alignment: .trailing)
         }
-        .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
+        .font(.system(size: openSize.scale(10), weight: .medium, design: .rounded).monospacedDigit())
         .foregroundStyle(LiltStyle.tertiary)
         .allowsHitTesting(false)
     }
