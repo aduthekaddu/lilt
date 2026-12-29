@@ -95,7 +95,14 @@ final class BatterySource: ActivitySource {
     private var peekDuration: TimeInterval
     /// Off in Settings: no moments are announced, and one on screen leaves.
     var isEnabled = true {
-        didSet { if !isEnabled { host?.end(Self.activityID) } }
+        didSet {
+            if !isEnabled {
+                host?.end(Self.activityID)
+            } else if !oldValue {
+                // The level may have recovered unseen, so every warning is due again.
+                events = BatteryEvents()
+            }
+        }
     }
 
     init(monitor: PowerMonitor, peekDuration: TimeInterval) {
