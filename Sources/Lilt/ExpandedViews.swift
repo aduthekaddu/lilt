@@ -750,8 +750,10 @@ final class FileIconCache {
     private let read: @Sendable (String) -> NSImage?
 
     init(read: @escaping @Sendable (String) -> NSImage? = {
-        // A missing file would get the icon of a blank page.
-        FileManager.default.fileExists(atPath: $0) ? NSWorkspace.shared.icon(forFile: $0) : nil
+        // A missing file gets the icon of a blank page. Looking for the file last also catches one
+        // that went away while its icon was read.
+        let icon = NSWorkspace.shared.icon(forFile: $0)
+        return FileManager.default.fileExists(atPath: $0) ? icon : nil
     }) {
         self.read = read
         // One full shelf. The files of tiles long gone would otherwise add up, at about 50 KB each.
