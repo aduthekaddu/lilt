@@ -35,11 +35,12 @@ For contributors adding a built-in source (a simplified battery source; the real
 ```swift
 @MainActor final class BatterySource: ActivitySource {
     private let monitor = PowerMonitor()
+    private var events = BatteryEvents()
 
     func start(_ host: ActivityHost) {
-        monitor.onChange = { previous, current in
-            // The rules are pure and tested in LiltCore; the source only feeds them readings.
-            guard let event = BatteryEvents.event(from: previous, to: current) else { return }
+        monitor.onChange = { [weak self] previous, current in
+            // The rules are tested in LiltCore; the source only feeds them readings.
+            guard let event = self?.events.event(from: previous, to: current) else { return }
             let now = Date()
             host.upsert(Activity(id: "battery", source: "battery", priority: BatteryEvents.priority(for: event),
                                  content: .battery(BatteryEvents.content(for: current, event: event)),

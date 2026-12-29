@@ -90,6 +90,7 @@ final class PowerMonitor {
 final class BatterySource: ActivitySource {
     static let activityID: ActivityID = "battery"
     private let monitor: PowerMonitor
+    private var events = BatteryEvents()
     private var host: ActivityHost?
     private var peekDuration: TimeInterval
     /// Off in Settings: no moments are announced, and one on screen leaves.
@@ -111,7 +112,7 @@ final class BatterySource: ActivitySource {
     }
 
     func powerChanged(from previous: PowerSnapshot?, to current: PowerSnapshot) {
-        guard isEnabled, let event = BatteryEvents.event(from: previous, to: current) else { return }
+        guard isEnabled, let event = events.event(from: previous, to: current) else { return }
         let now = Date()
         // The announcement leaves just before its peek would end, so nothing lingers in the wings.
         let activity = Activity(id: Self.activityID, source: "battery", priority: BatteryEvents.priority(for: event),
