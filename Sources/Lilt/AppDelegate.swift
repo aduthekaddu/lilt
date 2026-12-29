@@ -61,10 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let external = ExternalActivityReceiver()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcut?.title }
-        welcome.asksToMove = { [preferences] in
-            let files = FileManager.default
-            let landingFolders = [.downloadsDirectory, .desktopDirectory].flatMap { files.urls(for: $0, in: .userDomainMask) }
-            return InstallPlace.toLeave(app: Bundle.main.bundleURL, landingFolders: landingFolders).map(preferences.isFirstNote) ?? false
+        let landingFolders = [.downloadsDirectory, .desktopDirectory].flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) }
+        if let place = InstallPlace.toLeave(app: Bundle.main.bundleURL, landingFolders: landingFolders) {
+            welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
+            welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
         sources = [timers, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.

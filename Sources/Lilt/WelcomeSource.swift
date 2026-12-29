@@ -16,8 +16,11 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     /// What the settings say now: whether resting the pointer opens the island, and the shortcut's keys.
     var opensOnHover: () -> Bool = { true }
     var shortcut: () -> String? = { nil }
-    /// Whether Lilt should be moved to Applications and nobody has said so yet. Asked just before saying it.
+    /// Whether Lilt should be moved to Applications and has not said so yet. Asked just before saying it.
     var asksToMove: () -> Bool = { false }
+    /// The note was answered with OK, or its time is over. One that the welcome replaced, or that Lilt
+    /// quit under, has not been said and comes again.
+    var saidToMove: () -> Void = {}
     /// Tests replace it.
     var timeLimit: (WelcomeStep) -> TimeInterval = { $0.timeLimit }
 
@@ -29,7 +32,7 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     }
 
     func stop() {
-        send(.skipped)
+        go(to: nil)
     }
 
     /// Shows the welcome from its first step, also while it is on a later one.
@@ -51,6 +54,7 @@ final class WelcomeSource: ActivitySource, ActionHandling {
         guard let step else { return }
         let next = step.next(after: event, shortcut: shortcut())
         guard next != step else { return }
+        if step == .moveToApplications { saidToMove() }
         // Nobody is all set with a Lilt that has to be moved.
         go(to: next == .farewell && asksToMove() ? .moveToApplications : next)
     }

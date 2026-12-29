@@ -172,14 +172,14 @@ final class Preferences {
         defaults.set(true, forKey: Key.welcomeSeen.rawValue)
     }
 
-    /// Whether `place` (`InstallPlace`) is one Lilt has not asked to be moved out of yet. It counts as
-    /// asked from then on.
-    func isFirstNote(on place: String) -> Bool {
-        let places = defaults.stringArray(forKey: Key.placesToLeave.rawValue) ?? []
-        guard !places.contains(place) else { return false }
-        defaults.set(places + [place], forKey: Key.placesToLeave.rawValue)
-        return true
+    /// Whether Lilt has said that it should be moved out of `place` (`InstallPlace`).
+    func saidToLeave(_ place: String) -> Bool { placesSaidToLeave.contains(place) }
+
+    func storeSaidToLeave(_ place: String) {
+        defaults.set(placesSaidToLeave + [place], forKey: Key.placesToLeave.rawValue)
     }
+
+    private var placesSaidToLeave: [String] { defaults.stringArray(forKey: Key.placesToLeave.rawValue) ?? [] }
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)
