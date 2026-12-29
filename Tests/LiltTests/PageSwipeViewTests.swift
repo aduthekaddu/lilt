@@ -258,11 +258,15 @@ final class SwipedIsland {
         return stray.isNull ? nil : stray
     }
 
-    /// Where the green cover shows.
+    /// Where the green cover shows, against its own middle: its edge is a little dimmer all through its fade.
+    /// Nil until it is half faded in, as the page before it can still show over it.
     func cover() throws -> ClosedRange<Double>? {
         let picture = try picture()
-        let green = stride(from: -200.0, to: 200, by: 0.5).filter { picture.isGreen(x: $0, y: 90) }
-        return green.first.map { $0 ... green.last! }
+        let row = stride(from: -200.0, to: 200, by: 0.5).map { (x: $0, green: picture.green(x: $0, y: 90)) }
+        let most = row.map(\.green).max()!
+        guard most > 65 else { return nil }
+        let cover = row.filter { $0.green > most / 2 }
+        return cover.first!.x ... cover.last!.x
     }
 }
 

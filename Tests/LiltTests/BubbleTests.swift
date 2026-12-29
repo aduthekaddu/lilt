@@ -245,7 +245,9 @@ final class DrawnIsland {
         }
 
         func alpha(x: Double, y: Double) -> Int { pixel(x: x, y: y).alpha }
-        func isGreen(x: Double, y: Double) -> Bool { let at = pixel(x: x, y: y); return at.green > max(at.red, at.blue) + 100 }
+        func isGreen(x: Double, y: Double) -> Bool { green(x: x, y: y) > 100 }
+        /// How much greener than any other colour it is there.
+        func green(x: Double, y: Double) -> Int { let at = pixel(x: x, y: y); return at.green - max(at.red, at.blue) }
         func isBlack(x: Double, y: Double) -> Bool { let at = pixel(x: x, y: y); return at.alpha == 255 && max(at.red, at.green, at.blue) < 10 }
 
         /// Pixels in the menu bar's height that show the cover over something other than black.
