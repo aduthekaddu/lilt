@@ -41,9 +41,10 @@ final class OpenIsland {
     let pointer: OffscreenPointer
     private(set) var media: [MediaCommand] = []
 
-    init(_ page: OpenPage, reduceMotion: Bool = false) {
+    init(_ page: OpenPage, reduceMotion: Bool = false, openSize: OpenSize = .standard) {
         let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
-                                          behavior: IslandBehavior(haptics: false), motion: MotionSystem(reduceMotion: reduceMotion))
+                                          behavior: IslandBehavior(haptics: false), motion: MotionSystem(reduceMotion: reduceMotion),
+                                          openSize: openSize)
         controller.state.visualizerMode = .still
         // A click anywhere else on the Mac would close the island.
         controller.watchClicks = { _ in nil }
