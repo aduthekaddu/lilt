@@ -78,11 +78,12 @@ public struct MorphSources: Equatable, Sendable {
 
     /// `presentation` is being laid out. Anchors of presentations that stopped being rendered at
     /// least `removal` ago are forgotten: their fade and their elements' removal have finished.
-    /// Rendering the same presentation again changes nothing.
-    public mutating func rendered(_ presentation: Presentation, at now: Date, removal: TimeInterval) {
+    /// Rendering the same presentation again changes nothing. `beside` are the pages that slide
+    /// through the open island with it; no two of them show the same activity.
+    public mutating func rendered(_ presentation: Presentation, beside: [Presentation] = [], at now: Date, removal: TimeInterval) {
         entries = entries.filter { _, entry in entry.leftAt.map { now.timeIntervalSince($0) < removal } ?? true }
         for id in entries.keys where entries[id]?.leftAt == nil { entries[id]?.leftAt = now }
-        for anchor in presentation.morphAnchors { entries[anchor.id] = Entry(stage: anchor.stage, leftAt: nil) }
+        for anchor in ([presentation] + beside).flatMap(\.morphAnchors) { entries[anchor.id] = Entry(stage: anchor.stage, leftAt: nil) }
     }
 
     public func isSource(_ anchor: MorphAnchor) -> Bool {
@@ -121,9 +122,16 @@ extension Presentation {
 
 /// The frame of each shared element in each stage, in points. Anchors lay out at most this
 /// large and the drawn element always has exactly this frame, centred on its anchor, so a
-/// shared element can never grow past its place, whatever its anchor does.
+/// shared element can never grow past its place, whatever its anchor does. In the open island it
+/// scales with the open size like the rest of the page.
 public enum MorphMetrics {
-    public static func size(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage) -> (width: Double, height: Double) {
+    public static func size(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage,
+                            openSize: OpenSize = .standard) -> (width: Double, height: Double) {
+        let size = standardSize(role, template: template, stage: stage)
+        return stage == .expanded ? (openSize.scale(size.width), openSize.scale(size.height)) : size
+    }
+
+    private static func standardSize(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage) -> (width: Double, height: Double) {
         let expanded = stage == .expanded
         switch role {
         case .artwork: return expanded ? (56, 56) : (20, 20)

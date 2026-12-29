@@ -4,65 +4,84 @@ import QuickLookThumbnailing
 import SwiftUI
 
 /// The open island: a header row beside the notch, then the page body below it. The header
-/// stays in place across page changes so its selection can slide; only the body fades, and the
-/// elements a page shares with the wings travel in `MorphLayer` (see Morph.swift).
+/// stays in place across page changes so its selection can slide; only the body fades, or slides
+/// with the fingers, and the elements a page shares with the wings travel in `MorphLayer` (see Morph.swift).
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
+    /// Nil while the page is at rest.
+    var slide: PageSlide?
     /// A volume or brightness HUD shown while open, in the header in the title's place.
     var hud: HUDState?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
-        let spacing = OpenSpacing(openSize)
+        let layout = IslandLayout(notch: notch, openSize: openSize)
+        let shape = slide.map { layout.geometry(for: .expanded(page: page, activity: activity), sliding: $0) }
+        let front = PageSlide.Page(page: page, activity: activity, place: 0)
         VStack(spacing: 0) {
-            header(width: size.width)
+            // It belongs to the island rather than to a page, so it keeps to the outline.
+            header(width: shape?.width ?? size.width, inset: openSize.scale(IslandLayout.pageInset))
             ZStack(alignment: .top) {
-                // The old page leaves quickly and the new one starts fading in while the old is
-                // mostly gone, so at most a faint trace of the old page shows under the new one
-                // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
-                pageBody
-                    .id(page)
-                    .transition(.pageSwap(motion ?? MotionSystem()))
+                ForEach([front] + (slide?.beside ?? []), id: \.page) { shown in
+                    // Each page is laid out once, at its own size, wherever it is.
+                    let x = (Double(shown.place) + (slide?.offset ?? 0)) * IslandLayout.pageDistance(notch: notch, openSize: openSize)
+                    pageBody(shown)
+                        // Every frame of a slide says where the page is; nothing in between is SwiftUI's to add.
+                        // Whole pixels, as symbols keep to them and words do not: apart, they would shiver.
+                        .animation(nil) { $0.offset(x: (x * displayScale).rounded() / displayScale) }
+                        // The old page leaves quickly and the new one starts fading in while the old is
+                        // mostly gone, so at most a faint trace of the old page shows under the new one
+                        // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile. A
+                        // page beside the front one comes and goes out of sight.
+                        .transition(slide == nil ? .pageSwap(motion ?? MotionSystem()) : .identity)
+                }
             }
-            .padding(.horizontal, spacing.horizontal)
-            .padding(.top, spacing.top)
-            .padding(.bottom, spacing.bottom)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
-    private var pageBody: some View {
-        Group {
+    private func pageBody(_ shown: PageSlide.Page) -> some View {
+        let page = shown.page, activity = shown.activity
+        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        let inset = openSize.scale(IslandLayout.pageInset)
+        let width = size.width - 2 * inset
+        return Group {
             if page == .dropZone {
-                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
+                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
+                              dropping: true, width: width)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
                 }
             } else {
                 HomeExpanded()
             }
         }
+        // Lines of text are not exactly as much taller as their letters are larger. The
+        // difference goes to the top, and the space under every page is the same.
+        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: page, activity: activity)), alignment: .bottom)
+        .padding(.horizontal, inset)
+        .padding(.top, openSize.scale(IslandLayout.pageTop))
+        .frame(width: size.width, height: max(0, size.height - notch.height), alignment: .top)
     }
 
     /// Shrink a hair before truncating, so a title a point or two over the room still shows whole.
     private static let headerMinimumScale: CGFloat = 0.9
 
-    private func header(width: Double) -> some View {
+    /// The label starts where the page body does.
+    private func header(width: Double, inset: Double) -> some View {
         let wing = (width - notch.width) / 2
-        // The label starts where the page body does.
-        let inset = Double(OpenSpacing(openSize).horizontal)
         // The page is named as its page button names it (`PageLabel`), on every page.
         let label = PageLabel(page: page, activity: activity)
         // Pages stay put during a drag, so the drop zone shows no page buttons.
@@ -82,11 +101,11 @@ struct ExpandedView: View {
                 } else {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
                     InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
-                        HStack(spacing: 5) {
-                            Image(systemName: label.symbol).font(.system(size: 10, weight: .semibold))
+                        HStack(spacing: openSize.scale(5)) {
+                            Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
                                 .accessibilityHidden(true)
                             Text(label.title)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: openSize.scale(11), weight: .semibold))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .allowsTightening(true)
@@ -129,9 +148,10 @@ struct PageButtons: View {
     let select: (ExpandedPage) -> Void
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
 
-    private static let width = CGFloat(IslandLayout.pageButtonWidth)
-    private static let height: CGFloat = 18
+    private var width: CGFloat { openSize.scale(IslandLayout.pageButtonWidth) }
+    private var height: CGFloat { openSize.scale(18) }
 
     var body: some View {
         let split = IslandLayout.pageButtonSplit(pageCount: pages.count, slots: slots)
@@ -144,20 +164,20 @@ struct PageButtons: View {
                 if let selected {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
-                        .frame(width: Self.width, height: Self.height)
-                        .offset(x: CGFloat(selected) * Self.width)
+                        .frame(width: width, height: height)
+                        .offset(x: CGFloat(selected) * width)
                 }
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
                         Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current))
+                            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: width, height: height, selected: label.page == current)))
                             .help(label.title)
                             .accessibilityLabel(Text(label.title))
                             .accessibilityAddTraits(label.page == current ? .isSelected : [])
                     }
                     if split.overflow {
                         Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
-                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: restSelected))
+                            .buttonStyle(PageButtonStyle(width: width, height: height, selected: restSelected))
                             .help("More pages")
                             .accessibilityLabel(Text("More pages"))
                     }
@@ -196,31 +216,62 @@ private struct PageButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration, width: width, height: height, selected: selected)
+        look(configuration.label, isPressed: configuration.isPressed)
     }
 
-    private struct Styled: View {
-        let configuration: ButtonStyleConfiguration
+    func look<Label: View>(_ label: Label, isPressed: Bool) -> some View {
+        Styled(label: label, isPressed: isPressed, width: width, height: height, selected: selected)
+    }
+
+    private struct Styled<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
         let width: CGFloat
         let height: CGFloat
         let selected: Bool
         @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
 
         var body: some View {
-            configuration.label
-                .font(.system(size: 10, weight: .semibold))
+            label
+                .font(.system(size: openSize.scale(10), weight: .semibold))
                 .foregroundStyle(selected || hovering ? LiltStyle.primary : LiltStyle.secondary)
                 .frame(width: width, height: height)
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
-                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
+                .modifier(PressDip(isPressed: isPressed, scale: 0.88))
                 .animation(.easeOut(duration: 0.12), value: hovering)
                 .onHover { hovering = $0 }
         }
     }
 }
 
-/// A round, quiet control that brightens on hover and dips on press.
+/// A page button that changes the page as the mouse button goes down, as tabs do, and once however long
+/// it is held and wherever it comes up.
+private struct PagePressStyle: PrimitiveButtonStyle {
+    let look: PageButtonStyle
+
+    func makeBody(configuration: Configuration) -> some View {
+        Pressed(configuration: configuration, look: look)
+    }
+
+    private struct Pressed: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let look: PageButtonStyle
+        @LocalState private var isPressed = false
+
+        var body: some View {
+            // Only the press's start and end matter, so it never becomes a long one.
+            look.look(configuration.label, isPressed: isPressed)
+                .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
+                    isPressed = pressing
+                    if pressing { configuration.trigger() }
+                }
+        }
+    }
+}
+
+/// A round, quiet control that brightens on hover and dips on press. `size` is the one at Standard.
 struct IslandButtonStyle: ButtonStyle {
     var size: CGFloat = 30
     var prominent = false
@@ -234,8 +285,10 @@ struct IslandButtonStyle: ButtonStyle {
         let size: CGFloat
         let prominent: Bool
         @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
 
         var body: some View {
+            let size = openSize.scale(size)
             configuration.label
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
@@ -250,12 +303,14 @@ struct IslandButtonStyle: ButtonStyle {
 }
 
 struct PillButtonStyle: ButtonStyle {
+    @Environment(\.islandOpenSize) private var openSize
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
             .foregroundStyle(LiltStyle.primary)
-            .padding(.horizontal, 11)
-            .frame(height: 26)
+            .padding(.horizontal, openSize.scale(11))
+            .frame(height: openSize.scale(26))
             .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.11)))
             .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
     }
@@ -266,27 +321,26 @@ struct HomeExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let spacing = OpenSpacing(openSize)
         HStack(alignment: .center, spacing: 0) {
             TimelineView(.everyMinute) { context in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: openSize.scale(2)) {
                     Text(context.date, format: .dateTime.hour().minute())
-                        .font(.system(size: 34, weight: .light, design: .rounded))
+                        .font(.system(size: openSize.scale(34), weight: .light, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(LiltStyle.primary)
                     Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: openSize.scale(12), weight: .medium))
                         .foregroundStyle(LiltStyle.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
             }
-            Spacer(minLength: spacing.gap(12))
-            VStack(alignment: .trailing, spacing: spacing.gap(8)) {
+            Spacer(minLength: openSize.scale(12))
+            VStack(alignment: .trailing, spacing: openSize.scale(8)) {
                 Text("Timer")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: openSize.scale(11), weight: .semibold))
                     .foregroundStyle(LiltStyle.tertiary)
-                HStack(spacing: spacing.gap(6)) {
+                HStack(spacing: openSize.scale(6)) {
                     ForEach([5, 10, 25], id: \.self) { minutes in
                         Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
                             .buttonStyle(PillButtonStyle())
@@ -309,16 +363,15 @@ struct GenericExpanded: View {
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        let spacing = OpenSpacing(openSize)
-        VStack(alignment: .leading, spacing: spacing.gap(12)) {
-            HStack(spacing: spacing.gap(12)) {
+        VStack(alignment: .leading, spacing: openSize.scale(12)) {
+            HStack(spacing: openSize.scale(12)) {
                 SharedSlot(activity: activity, role: .symbol, stage: .expanded)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
-                VStack(alignment: .leading, spacing: 2) {
+                    .background(RoundedRectangle(cornerRadius: openSize.scale(11), style: .continuous).fill(LiltStyle.accent(content.accent).opacity(0.18)))
+                VStack(alignment: .leading, spacing: openSize.scale(2)) {
                     // Words that change while the page is open (a drive ejecting) are replaced,
                     // as in the peek, rather than cross-faded on the presentation's spring.
                     InPlaceSwap(key: content.title) {
-                        Text(content.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                        Text(content.title).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
                     }
                     .morphTitle(activity)
                     // A question is there to be read whole, if there is room.
@@ -326,18 +379,19 @@ struct GenericExpanded: View {
                     .fixedSize(horizontal: false, vertical: true)
                     if let subtitle = content.subtitle {
                         // A built-in source's subtitle can be the system's own explanation (why a
-                        // drive did not eject); the action row leaves room for a second line.
+                        // drive did not eject); above the action row there is room for a second line.
                         InPlaceSwap(key: subtitle) {
-                            Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                            Text(subtitle).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
                         }
                         .lineLimit(activity.actions.isEmpty ? 1 : 2)
                         .transition(.textReplace(motion ?? MotionSystem()))
                     }
                 }
-                Spacer(minLength: 8)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: openSize.scale(8))
                 if let target = content.countdownTo {
                     Text(timerInterval: .countdown(to: target), countsDown: true)
-                        .font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .font(.system(size: openSize.scale(20), weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(LiltStyle.accent(content.accent))
                 }
                 Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
@@ -345,13 +399,15 @@ struct GenericExpanded: View {
                     .help("Dismiss")
                     .accessibilityLabel("Dismiss \(content.title)")
             }
+            // As tall as the symbol, so that a second line of words does not push down what is below.
+            .frame(height: MorphMetrics.frame(.symbol, activity, .expanded, openSize).height)
             if let progress = content.progress {
                 ProgressBar(progress: progress, color: accent ?? LiltStyle.accent(content.accent))
-                    .frame(height: 5)
+                    .frame(height: openSize.scale(5))
                     .accessibilityRepresentation { ProgressView(value: min(1, max(0, progress))) }
             }
             if !activity.actions.isEmpty {
-                HStack(spacing: spacing.gap(8)) {
+                HStack(spacing: openSize.scale(8)) {
                     ForEach(activity.actions) { action in
                         ActionButton(activityID: activity.id, action: action)
                     }
@@ -370,12 +426,13 @@ struct ActionButton: View {
     var compact = false
     @Environment(\.islandActions) private var actions
     @Environment(\.selectedAction) private var selected
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         Button { actions?.performAction(activityID, action.id) } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: compact ? 5 : openSize.scale(5)) {
                 if let symbol = action.symbol {
-                    Image(systemName: symbol).font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    Image(systemName: symbol).font(.system(size: compact ? 10 : openSize.scale(11), weight: .semibold))
                         .accessibilityHidden(true)
                 }
                 Text(action.title).lineLimit(1)
@@ -398,14 +455,16 @@ struct ActionButton: View {
 
 struct ActionPillStyle: ButtonStyle {
     let destructive: Bool
+    /// In a peek, whose size does not change with the open size.
     var compact = false
+    @Environment(\.islandOpenSize) private var openSize
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+            .font(.system(size: compact ? 11 : openSize.scale(12), weight: .semibold, design: .rounded))
             .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
-            .padding(.horizontal, compact ? 8 : 11)
-            .frame(height: compact ? IslandLayout.peekActionSize.height : 26)
+            .padding(.horizontal, compact ? 8 : openSize.scale(11))
+            .frame(height: compact ? IslandLayout.peekActionSize.height : openSize.scale(26))
             .frame(maxWidth: compact ? .infinity : nil)
             .background(Capsule().fill((destructive ? LiltStyle.warning : Color.white).opacity(configuration.isPressed ? 0.26 : 0.14)))
             .contentShape(Capsule())
@@ -438,9 +497,9 @@ struct TimerExpanded: View {
 
     var body: some View {
         let name = PageLabel(page: .activity(activity.id), activity: activity).title
-        HStack(spacing: OpenSpacing(openSize).gap(16)) {
+        HStack(spacing: openSize.scale(16)) {
             SharedSlot(activity: activity, role: .ring, stage: .expanded)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: openSize.scale(2)) {
                 SharedSlot(activity: activity, role: .remaining, stage: .expanded)
                 HStack(spacing: 0) {
                     switch timer.phase {
@@ -451,7 +510,7 @@ struct TimerExpanded: View {
                     }
                     InPlaceSwap(key: state) { Text(state).fixedSize() }
                 }
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: openSize.scale(12), weight: .medium))
                 .foregroundStyle(LiltStyle.secondary)
                 .lineLimit(1)
             }
@@ -478,10 +537,12 @@ struct TimerExpanded: View {
                 .opacity(timer.isStopped ? 0.4 : 1)
                 .accessibilityHidden(timer.isStopped)
         }
+        // The half of the ring's line that is drawn outside its frame.
+        .padding(.bottom, MorphMetrics.ringLineWidth(.expanded, openSize) / 2)
     }
 
     @ViewBuilder private func adjusting(_ name: String, isRunning: Bool) -> some View {
-        Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1") .font(.system(size: 12, weight: .bold, design: .rounded)) }
+        Button { actions?.extendTimer(activity.id, 60) } label: { Text("+1").font(.system(size: openSize.scale(12), weight: .bold, design: .rounded)) }
             .buttonStyle(IslandButtonStyle(size: 32))
             .help("Add a minute to \(name)")
             .accessibilityLabel("Add a minute to \(name)")
@@ -558,7 +619,7 @@ private struct NameField: NSViewRepresentable {
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
-        field.font = .systemFont(ofSize: 12, weight: .medium)
+        field.font = .systemFont(ofSize: context.environment.islandOpenSize.scale(12), weight: .medium)
         field.textColor = NSColor(LiltStyle.primary)
         field.setAccessibilityLabel("Name")
         field.delegate = context.coordinator
@@ -613,14 +674,14 @@ struct BatteryExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        HStack(spacing: OpenSpacing(openSize).gap(16)) {
+        HStack(spacing: openSize.scale(16)) {
             SharedSlot(activity: activity, role: .symbol, stage: .expanded)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: openSize.scale(2)) {
                 Text("\(Int((battery.level * 100).rounded()))%")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.system(size: openSize.scale(30), weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(LiltStyle.primary)
                 InPlaceSwap(key: status) {
-                    Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                    Text(status).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
                 }
             }
             Spacer()
@@ -647,24 +708,25 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
-/// page away, behind the chevron on the left.
+/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files that
+/// do not fit the row are a page away, behind the chevron on the left.
 struct ShelfExpanded: View {
     let shelf: ShelfContent
     let dropping: Bool
+    let width: Double
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
+    private var tileHeight: CGFloat { openSize.scale(ShelfItemView.tileSize.height) }
 
     var body: some View {
-        // While dropping, one slot holds the target.
-        let shown = ShelfPage(turned: page, files: shelf.items.count, perPage: dropping ? 3 : 4)
-        let spacing = OpenSpacing(openSize)
-        VStack(alignment: .leading, spacing: spacing.gap(8)) {
-            HStack(spacing: spacing.gap(6)) {
+        let row = ShelfRow(width: width, tile: openSize.scale(ShelfItemView.tileSize.width), gap: openSize.scale(8))
+        let shown = ShelfPage(turned: page, files: shelf.items.count, dropping: dropping, row: row)
+        VStack(alignment: .leading, spacing: openSize.scale(8)) {
+            HStack(spacing: openSize.scale(6)) {
                 Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: openSize.scale(12), weight: .medium))
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -684,7 +746,9 @@ struct ShelfExpanded: View {
                         .accessibilityHidden(shelf.items.isEmpty)
                 }
             }
-            HStack(spacing: spacing.gap(8)) {
+            // As tall as its buttons also without them, so the tiles stay where they are when a drag comes.
+            .frame(height: openSize.scale(26))
+            HStack(spacing: row.gap) {
                 if shown.number < shown.count {
                     pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
@@ -695,15 +759,17 @@ struct ShelfExpanded: View {
                     pager("chevron.right", help: "Newer") { turn(to: shown.number - 2) }
                 }
                 if dropping {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                         .foregroundStyle(LiltStyle.tertiary)
-                        .frame(width: ShelfItemView.tileSize.width, height: ShelfItemView.tileSize.height)
-                        .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(LiltStyle.secondary))
+                        .frame(width: row.tile, height: tileHeight)
+                        .overlay(Image(systemName: "plus").font(.system(size: openSize.scale(16), weight: .semibold)).foregroundStyle(LiltStyle.secondary))
                         .accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
             }
+            // Also without a file, after the last one was removed.
+            .frame(height: tileHeight)
             .jumpsWithReduceMotion()
         }
         .task {
@@ -726,10 +792,10 @@ struct ShelfExpanded: View {
     private func pager(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: openSize.scale(12), weight: .semibold))
                 .foregroundStyle(LiltStyle.secondary)
-                .frame(width: 26, height: ShelfItemView.tileSize.height)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+                .frame(width: openSize.scale(26), height: tileHeight)
+                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(0.06)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -747,10 +813,13 @@ final class FileIconCache {
     static let shared = FileIconCache()
     private let cache = NSCache<NSString, NSImage>()
     private var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
-    private let read: @Sendable (String) -> (icon: NSImage, exists: Bool)
+    private let read: @Sendable (String) -> NSImage?
 
-    init(read: @escaping @Sendable (String) -> (icon: NSImage, exists: Bool) = {
-        (NSWorkspace.shared.icon(forFile: $0), FileManager.default.fileExists(atPath: $0))
+    init(read: @escaping @Sendable (String) -> NSImage? = {
+        // A missing file gets the icon of a blank page. Looking for the file last also catches one
+        // that went away while its icon was read.
+        let icon = NSWorkspace.shared.icon(forFile: $0)
+        return FileManager.default.fileExists(atPath: $0) ? icon : nil
     }) {
         self.read = read
         // One full shelf. The files of tiles long gone would otherwise add up, at about 50 KB each.
@@ -761,18 +830,18 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
-    /// The file's icon, or nil when the tile that asked has gone away or now shows another file.
+    /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
+    /// shows another file.
     func icon(for path: String) async -> NSImage? {
         if let image = cached(path) { return image }
         let gate = gates.gate(for: path)
         guard await gate.acquire() else { return nil }
         defer { gate.release() }
         guard !Task.isCancelled else { return nil }
-        let (image, exists) = await withCheckedContinuation { continuation in
+        let image = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [read] in continuation.resume(returning: read(path)) }
         }
-        // A missing file's icon is a blank page. It is not kept, so the file has its own once it is back.
-        if exists { cache.setObject(image, forKey: path as NSString) }
+        if let image { cache.setObject(image, forKey: path as NSString) }
         return Task.isCancelled ? nil : image
     }
 }
@@ -936,17 +1005,18 @@ private final class ThumbnailJob: @unchecked Sendable {
 /// in the middle of the second line. A file that is not available has "Not found" as its second line.
 private struct ShelfNameCaption: View {
     let item: ShelfItem
+    @Environment(\.islandOpenSize) private var openSize
 
-    private static let font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+    private var fontSize: CGFloat { openSize.scale(9.5) }
+    private var width: CGFloat { openSize.scale(ShelfItemView.tileSize.width - 6) }
+
     /// A point inside the frame, so SwiftUI's own rounding cannot clip the line we measured.
-    private static let width = ShelfItemView.tileSize.width - 6
-
-    private static func fits(_ text: String) -> Bool {
-        (text as NSString).size(withAttributes: [.font: font]).width <= width - 1
+    private func fits(_ text: String) -> Bool {
+        (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]).width <= width - 1
     }
 
     private var lines: [String] {
-        item.isAvailable ? ShelfName.lines(item.name, fits: Self.fits) : [ShelfName.shortened(item.name, fits: Self.fits)]
+        item.isAvailable ? ShelfName.lines(item.name, fits: fits) : [ShelfName.shortened(item.name, fits: fits)]
     }
 
     var body: some View {
@@ -960,10 +1030,10 @@ private struct ShelfNameCaption: View {
                 Text(ShelfFile.notFound).lineLimit(1).foregroundStyle(LiltStyle.warning)
             }
         }
-        .font(.system(size: 9.5, weight: .medium))
+        .font(.system(size: fontSize, weight: .medium))
         .foregroundStyle(LiltStyle.secondary)
         .multilineTextAlignment(.center)
-        .frame(width: Self.width)
+        .frame(width: width)
     }
 }
 
@@ -980,6 +1050,10 @@ enum ShelfDrag {
 
 extension ShelfItem {
     var url: URL { URL(fileURLWithPath: path, isDirectory: isDirectory) }
+
+    /// The icon of the file's kind, which is the file's own unless it was given one, as apps are. It comes
+    /// from the name alone, so a tile has it in its first frame, and on a disk that does not answer.
+    var kindIcon: NSImage { NSWorkspace.shared.icon(for: ShelfFile.type(name: name, isDirectory: isDirectory)) }
 }
 
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
@@ -989,12 +1063,14 @@ struct ShelfItemView: View {
     let item: ShelfItem
     @Environment(\.islandActions) private var actions
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.islandOpenSize) private var openSize
     @LocalState private var hovering = false
     @LocalState private var icon: NSImage?
     @LocalState private var thumbnail: NSImage?
 
+    /// At the Standard open size.
     static let tileSize = CGSize(width: 64, height: 76)
-    static let imageSide: CGFloat = 38
+    private var imageSide: CGFloat { openSize.scale(38) }
 
     init(item: ShelfItem) {
         self.item = item
@@ -1002,39 +1078,33 @@ struct ShelfItemView: View {
     }
 
     private var wantsThumbnail: Bool { item.isAvailable && ShelfFile.wantsThumbnail(name: item.name, isDirectory: item.isDirectory) }
-    private var thumbnailKey: ThumbnailKey { ThumbnailKey(path: item.path, side: Self.imageSide, scale: displayScale) }
+    private var thumbnailKey: ThumbnailKey { ThumbnailKey(path: item.path, side: imageSide, scale: displayScale) }
 
     var body: some View {
         // A thumbnail made before shows at once (turning shelf pages, reopening) while a current one is checked for.
         let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
-        VStack(spacing: 3) {
+        VStack(spacing: openSize.scale(3)) {
             Group {
                 if let picture {
                     Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                } else if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .clipShape(RoundedRectangle(cornerRadius: openSize.scale(3), style: .continuous))
                 } else {
-                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(LiltStyle.tertiary)
-                        .padding(6)
+                    Image(nsImage: icon ?? item.kindIcon).resizable().interpolation(.high)
                 }
             }
-            .frame(width: Self.imageSide, height: Self.imageSide)
+            .frame(width: imageSide, height: imageSide)
             .opacity(item.isAvailable ? 1 : 0.45)
             ShelfNameCaption(item: item)
         }
-        .padding(.top, 5)
-        .frame(width: Self.tileSize.width, height: Self.tileSize.height, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
+        .padding(.top, openSize.scale(5))
+        .frame(width: openSize.scale(Self.tileSize.width), height: openSize.scale(Self.tileSize.height), alignment: .top)
+        .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
         .overlay(alignment: .topTrailing) {
             // Inside the tile: the pointer has to stay on the tile to keep the button there.
             if hovering {
                 Button { actions?.removeShelfItem(item.path) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 24, height: 24)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
+                        .frame(width: openSize.scale(24), height: openSize.scale(24))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1049,7 +1119,7 @@ struct ShelfItemView: View {
         }
         .task(id: wantsThumbnail ? thumbnailKey : nil) {
             guard wantsThumbnail else { return }
-            let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: Self.imageSide, scale: displayScale)
+            let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: imageSide, scale: displayScale)
             if !Task.isCancelled { thumbnail = made }
         }
         .onDrag { ShelfDrag.provider(for: item) }

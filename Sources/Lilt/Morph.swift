@@ -19,20 +19,20 @@ import SwiftUI
 // slightly but never let it grow over the island.
 
 extension MorphMetrics {
-    static func frame(_ role: MorphRole, _ activity: Activity, _ stage: MorphStage) -> CGSize {
-        let size = size(role, template: activity.content.template, stage: stage)
+    static func frame(_ role: MorphRole, _ activity: Activity, _ stage: MorphStage, _ openSize: OpenSize) -> CGSize {
+        let size = size(role, template: activity.content.template, stage: stage, openSize: openSize)
         return CGSize(width: size.width, height: size.height)
     }
 
-    static func artworkRadius(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 13 : 5 }
-    static func ringLineWidth(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 5 : 2.5 }
-    static func ringGlyph(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 16 : 7 }
-    static func timerPointSize(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 30 : 13 }
-    static func symbolPointSize(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 18 : 14 }
-    static func batteryScale(_ stage: MorphStage) -> CGFloat { stage == .expanded ? 1.9 : 1 }
+    static func artworkRadius(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(13) : 5 }
+    static func ringLineWidth(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(5) : 2.5 }
+    static func ringGlyph(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(16) : 7 }
+    static func timerPointSize(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(30) : 13 }
+    static func symbolPointSize(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(18) : 14 }
+    static func batteryScale(_ stage: MorphStage, _ openSize: OpenSize) -> CGFloat { stage == .expanded ? openSize.scale(1.9) : 1 }
 
-    static func timerFont(_ stage: MorphStage) -> Font {
-        .system(size: timerPointSize(stage), weight: .semibold, design: .rounded).monospacedDigit()
+    static func timerFont(_ stage: MorphStage, _ openSize: OpenSize = .standard) -> Font {
+        .system(size: timerPointSize(stage, openSize), weight: .semibold, design: .rounded).monospacedDigit()
     }
 }
 
@@ -116,6 +116,7 @@ struct SharedSlot: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.reportsMorphFrames) private var reportsFrames
     @Environment(\.morphSources) private var sources
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         if let namespace, motion?.reduceMotion != true {
@@ -144,13 +145,13 @@ struct SharedSlot: View {
     @ViewBuilder private var sizing: some View {
         switch (role, activity.content) {
         case (.remaining, .timer(let timer)):
-            TimerText(timer: timer, font: MorphMetrics.timerFont(stage)).fixedSize()
+            TimerText(timer: timer, font: MorphMetrics.timerFont(stage, openSize)).fixedSize()
         case (.symbol, .battery(let battery)) where stage == .compact:
             BatteryGlyph(battery: battery)
         case (.symbol, .generic(let generic)) where stage == .compact:
-            Image(systemName: generic.symbol).font(.system(size: MorphMetrics.symbolPointSize(stage), weight: .semibold))
+            Image(systemName: generic.symbol).font(.system(size: MorphMetrics.symbolPointSize(stage, openSize), weight: .semibold))
         default:
-            let size = MorphMetrics.frame(role, activity, stage)
+            let size = MorphMetrics.frame(role, activity, stage, openSize)
             Color.clear.frame(width: size.width, height: size.height)
         }
     }
@@ -161,6 +162,8 @@ struct SharedSlot: View {
 /// whose anchor the current presentation has not laid out is not drawn.
 struct MorphLayer: View {
     let presentation: Presentation
+    /// The pages sliding through the open island with it.
+    let beside: [Presentation]
     let anchors: Set<MorphAnchor>
     let motion: MotionSystem
     /// The presentation being laid out changed the open island's page (`Presentation.swapsPage`).
@@ -170,16 +173,26 @@ struct MorphLayer: View {
 
     var body: some View {
         ZStack {
-            if let namespace, !motion.reduceMotion, let subject = presentation.morphSubject {
-                ForEach(presentation.morphElements(anchors: anchors), id: \.self) { id in
-                    SharedElement(activity: subject.activity, role: id.role, stage: subject.stage)
-                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
-                        .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: false)
+            if let namespace, !motion.reduceMotion {
+                ForEach(elements, id: \.id) { element in
+                    SharedElement(activity: element.activity, role: element.id.role, stage: element.stage)
+                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(element.id, stage: element.stage)) } }
+                        .matchedGeometryEffect(id: element.id, in: namespace, properties: .position, isSource: false)
                         // Without a counterpart (to or from a HUD, another activity or another page)
-                        // it fades like the rest; on a page change, like the page body.
-                        .transition(.morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
+                        // it fades like the rest; on a page change, like the page body. A sliding
+                        // page's elements come and go out of sight with it.
+                        .transition(beside.isEmpty ? .morphElement(motion, arrivesWithPage: swapsPage, open: element.stage == .expanded) : .identity)
                 }
             }
+        }
+    }
+
+    /// One list, so an element stays the same view when its page comes to the front.
+    private var elements: [(id: MorphID, activity: Activity, stage: MorphStage)] {
+        ([presentation] + beside).flatMap { presentation in
+            presentation.morphSubject.map { subject in
+                presentation.morphElements(anchors: anchors).map { ($0, subject.activity, subject.stage) }
+            } ?? []
         }
     }
 }
@@ -206,9 +219,10 @@ struct SharedElement: View {
     @Environment(\.artwork) private var artwork
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let size = MorphMetrics.frame(role, activity, stage)
+        let size = MorphMetrics.frame(role, activity, stage, openSize)
         element.frame(width: size.width, height: size.height)
             // The time left is read out on the open page. A cover, ring or symbol only repeats the
             // words beside it, and the closed island speaks as one phrase (`WingsAccessibility`).
@@ -219,8 +233,8 @@ struct SharedElement: View {
         switch (role, activity.content) {
         case (.artwork, .nowPlaying):
             let expanded = stage == .expanded
-            CoverArt(radius: MorphMetrics.artworkRadius(stage))
-                .shadow(color: tint.opacity(expanded ? 0.35 : 0), radius: expanded ? 10 : 0, y: expanded ? 3 : 0)
+            CoverArt(radius: MorphMetrics.artworkRadius(stage, openSize))
+                .shadow(color: tint.opacity(expanded ? 0.35 : 0), radius: expanded ? openSize.scale(10) : 0, y: expanded ? openSize.scale(3) : 0)
         case (.bars, .nowPlaying(let content)):
             VisualizerBars(isPlaying: content.isPlaying, color: accent ?? tint, tintEase: tintEase)
         case (.ring, .timer(let timer)):
@@ -231,15 +245,15 @@ struct SharedElement: View {
             BatteryGlyph(battery: battery)
                 .frame(width: MorphMetrics.size(.symbol, template: .battery, stage: .compact).width,
                        height: MorphMetrics.size(.symbol, template: .battery, stage: .compact).height)
-                .scaleEffect(MorphMetrics.batteryScale(stage))
+                .scaleEffect(MorphMetrics.batteryScale(stage, openSize))
         case (.symbol, .generic(let generic)):
             // Drawn at the open island's size and scaled, so it grows instead of jumping between point sizes.
             Image(systemName: generic.symbol)
-                .font(.system(size: MorphMetrics.symbolPointSize(.expanded), weight: .semibold))
+                .font(.system(size: MorphMetrics.symbolPointSize(.expanded, openSize), weight: .semibold))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(LiltStyle.accent(generic.accent))
                 .fixedSize()
-                .scaleEffect(MorphMetrics.symbolPointSize(stage) / MorphMetrics.symbolPointSize(.expanded))
+                .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
         default:
             EmptyView()
         }
@@ -258,9 +272,10 @@ struct TimerRing: View {
     let timer: TimerContent
     let stage: MorphStage
     @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let glyph = MorphMetrics.ringGlyph(.expanded)
+        let glyph = MorphMetrics.ringGlyph(.expanded, openSize)
         let color = accent ?? LiltStyle.timer
         // Ticks once a second only while a running timer is on screen, on the same beat as the time
         // left. Paused or finished, the ring draws its position once and schedules nothing. A tick
@@ -270,11 +285,11 @@ struct TimerRing: View {
             if let beat = timer.beat {
                 TimelineView(.periodic(from: beat, by: 1)) { context in
                     ProgressRing(progress: timer.progress(at: context.date), color: color,
-                                 lineWidth: MorphMetrics.ringLineWidth(stage), slidesWith: timer)
+                                 lineWidth: MorphMetrics.ringLineWidth(stage, openSize), slidesWith: timer)
                 }
             } else {
                 ProgressRing(progress: timer.progress(at: .now), color: color,
-                             lineWidth: MorphMetrics.ringLineWidth(stage), slidesWith: timer)
+                             lineWidth: MorphMetrics.ringLineWidth(stage, openSize), slidesWith: timer)
             }
         }
         .overlay(
@@ -282,7 +297,7 @@ struct TimerRing: View {
                 .font(.system(size: glyph, weight: .bold))
                 .foregroundStyle(color)
                 .fixedSize()
-                .scaleEffect(MorphMetrics.ringGlyph(stage) / glyph)
+                .scaleEffect(MorphMetrics.ringGlyph(stage, openSize) / glyph)
         )
     }
 }
@@ -294,19 +309,20 @@ private struct TimerRemaining: View {
     let timer: TimerContent
     let stage: MorphStage
     @Environment(\.islandAccent) private var accent
+    @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let expanded = stage == .expanded
         ZStack {
             // In the wings the time takes the ring's colour.
-            TimerText(timer: timer, font: MorphMetrics.timerFont(.expanded))
+            TimerText(timer: timer, font: MorphMetrics.timerFont(.expanded, openSize))
                 .foregroundStyle(expanded ? LiltStyle.primary : accent ?? LiltStyle.timer)
                 .id(expanded)
                 .transition(.opacity)
         }
         // Laid out at full size so the scaled text is never truncated by its smaller frame.
         .fixedSize()
-        .scaleEffect(MorphMetrics.timerPointSize(stage) / MorphMetrics.timerPointSize(.expanded))
+        .scaleEffect(MorphMetrics.timerPointSize(stage, openSize) / MorphMetrics.timerPointSize(.expanded, openSize))
     }
 }
 

@@ -123,7 +123,7 @@ final class PointerRig {
     let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
                                       behavior: IslandBehavior(haptics: false), motion: MotionSystem())
     let window: IslandWindow
-    private var point: NSPoint
+    private(set) var point: NSPoint
     private var time = ProcessInfo.processInfo.systemUptime
 
     var host: IslandHostView { window.host }
@@ -148,12 +148,45 @@ final class PointerRig {
 
     /// Presses the button where the pointer is, on the view AppKit would give the press to.
     /// (A panel that is not on screen passes no mouse events on itself.)
-    func press() {
+    func press(rightButton: Bool = false) {
         time = max(time + 0.01, ProcessInfo.processInfo.systemUptime)
-        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: host.convert(point, to: nil), modifierFlags: [],
+        let event = NSEvent.mouseEvent(with: rightButton ? .rightMouseDown : .leftMouseDown, location: host.convert(point, to: nil), modifierFlags: [],
                                        timestamp: time, windowNumber: window.panel.windowNumber, context: nil,
                                        eventNumber: 1, clickCount: 1, pressure: 1)
-        if let event { host.hitTest(host.convert(point, to: host.superview))?.mouseDown(with: event) }
+        guard let event, let view = host.hitTest(host.convert(point, to: host.superview)) else { return }
+        rightButton ? view.rightMouseDown(with: event) : view.mouseDown(with: event)
+    }
+
+    /// Moves the pointer over the open island, where AppKit reports only the tracking areas it leaves and comes to.
+    func cross(to destination: NSPoint) {
+        let start = point
+        point = destination
+        time = max(time + 1.0 / 120, ProcessInfo.processInfo.systemUptime)
+        for area in host.trackingAreas where area.owner === host {
+            let wasIn = NSMouseInRect(start, area.rect, false), isIn = NSMouseInRect(destination, area.rect, false)
+            guard wasIn != isIn, let event = NSEvent.enterExitEvent(with: isIn ? .mouseEntered : .mouseExited, location: host.convert(point, to: nil),
+                                                                   modifierFlags: [], timestamp: time, windowNumber: window.panel.windowNumber,
+                                                                   context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self),
+                                                                   userData: nil) else { continue }
+            isIn ? host.mouseEntered(with: event) : host.mouseExited(with: event)
+        }
+    }
+
+    /// AppKit says the pointer came onto the island at `place`, and it is not there.
+    func reportEntering(at place: NSPoint) throws {
+        time = max(time + 1.0 / 120, ProcessInfo.processInfo.systemUptime)
+        let area = try #require(host.trackingAreas.first { $0.owner === host && NSMouseInRect(place, $0.rect, false) })
+        host.mouseEntered(with: try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: host.convert(place, to: nil), modifierFlags: [], timestamp: time,
+            windowNumber: window.panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil)))
+    }
+
+    /// What the island draws at the pointer.
+    func pixel() throws -> NSColor {
+        let area = NSRect(x: point.x.rounded(.down), y: point.y.rounded(.down) - 1, width: 1, height: 1)
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: area))
+        host.cacheDisplay(in: area, to: rep)
+        return try #require(rep.colorAt(x: 0, y: 0))
     }
 
     func jump(to destination: NSPoint) {

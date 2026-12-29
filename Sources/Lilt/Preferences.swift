@@ -8,12 +8,12 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures
+        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, openSize, shortcut
-        case welcomeSeen
+        case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -26,6 +26,7 @@ final class Preferences {
     var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
     var haptics: Bool { didSet { save(.haptics, haptics) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
+    var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
@@ -76,6 +77,7 @@ final class Preferences {
             Key.collapseDelay.rawValue: 0.3,
             Key.haptics.rawValue: true,
             Key.swipeGestures.rawValue: true,
+            Key.swipeBetweenPages.rawValue: true,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -107,6 +109,7 @@ final class Preferences {
         collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
         haptics = defaults.bool(forKey: Key.haptics.rawValue)
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
+        swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -155,7 +158,7 @@ final class Preferences {
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
-                              voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     var dragOptions: DragWatcher.Options {
@@ -173,6 +176,15 @@ final class Preferences {
     func welcomeStarted() {
         defaults.set(true, forKey: Key.welcomeSeen.rawValue)
     }
+
+    /// Whether Lilt has said that it should be moved out of `place` (`InstallPlace`).
+    func saidToLeave(_ place: String) -> Bool { placesSaidToLeave.contains(place) }
+
+    func storeSaidToLeave(_ place: String) {
+        defaults.set(placesSaidToLeave + [place], forKey: Key.placesToLeave.rawValue)
+    }
+
+    private var placesSaidToLeave: [String] { defaults.stringArray(forKey: Key.placesToLeave.rawValue) ?? [] }
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)

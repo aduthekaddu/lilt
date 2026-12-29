@@ -63,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let external = ExternalActivityReceiver()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcut?.title }
+        let landingFolders = [.downloadsDirectory, .desktopDirectory].flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) }
+        if let place = InstallPlace.toLeave(app: Bundle.main.bundleURL, landingFolders: landingFolders) {
+            welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
+            welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
+        }
         sources = [timers, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
@@ -72,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.battery.powerChanged(from: previous, to: current)
             self?.updateVisualizerMode()
         }
+        power.onLowPowerModeChange = { [weak self] in self?.updateVisualizerMode() }
         power.start()
         updateVisualizerMode()
         wireHUDReplacement()
@@ -118,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
+        } else {
+            welcome.showMoveNote()
         }
     }
 
@@ -359,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "smooth": mode = .smooth
         case "ticked": mode = .ticked
         case "still": mode = .still
-        default: mode = power.snapshot?.isLowPowerMode == true ? .still : .ticked
+        default: mode = power.isLowPowerMode ? .still : .ticked
         }
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
     }

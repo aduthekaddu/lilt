@@ -20,7 +20,7 @@ What Lilt takes from this: hover acknowledges at once, opening needs the pointer
 - Its floating player's two-finger gestures follow the fingers and settle when released, rather than firing at a threshold. **Reported.**
 - Alcove uses vertical swipes to open and close, and horizontal swipes to skip tracks. **V-static** (strings).
 
-What Lilt takes from this: visible page buttons, no horizontal paging, vertical swipes kept for open and close, and page memory.
+What Lilt takes from this: visible page buttons, vertical swipes kept for open and close, and page memory. At first it had no horizontal paging. Now two fingers move the pages, which follow them and settle when released ([Sliding between pages](../architecture.md#sliding-between-pages)).
 
 ## Dragging files
 

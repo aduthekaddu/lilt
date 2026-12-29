@@ -176,7 +176,11 @@ final class DrawnIsland {
     private let window: NSWindow
     private let hosting: NSView
 
-    init(_ motion: MotionSystem) {
+    /// How far down pictures go. The shadow makes them slow, on the thread every suite shares.
+    private let height: CGFloat
+
+    init(_ motion: MotionSystem, height: CGFloat = 10_000) {
+        self.height = height
         _ = NSApplication.shared
         controller.updateMotion(motion)
         controller.state.visualizerMode = .still
@@ -218,8 +222,9 @@ final class DrawnIsland {
     }
 
     func picture() throws -> Picture {
-        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        let shown = hosting.bounds.intersection(CGRect(x: 0, y: 0, width: .infinity, height: height))
+        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: shown))
+        hosting.cacheDisplay(in: shown, to: rep)
         return Picture(rep: rep, scale: CGFloat(rep.pixelsWide) / hosting.bounds.width)
     }
 
@@ -240,7 +245,9 @@ final class DrawnIsland {
         }
 
         func alpha(x: Double, y: Double) -> Int { pixel(x: x, y: y).alpha }
-        func isGreen(x: Double, y: Double) -> Bool { let at = pixel(x: x, y: y); return at.green > max(at.red, at.blue) + 100 }
+        func isGreen(x: Double, y: Double) -> Bool { green(x: x, y: y) > 100 }
+        /// How much greener than any other colour it is there.
+        func green(x: Double, y: Double) -> Int { let at = pixel(x: x, y: y); return at.green - max(at.red, at.blue) }
         func isBlack(x: Double, y: Double) -> Bool { let at = pixel(x: x, y: y); return at.alpha == 255 && max(at.red, at.green, at.blue) < 10 }
 
         /// Pixels in the menu bar's height that show the cover over something other than black.

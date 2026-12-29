@@ -25,6 +25,44 @@ struct ScenarioValidationTests {
         #expect(try problems(json, environment: ["LILT_CLI": "/bin/echo", "OTHER": "x"]).isEmpty)
     }
 
+    private func swipes(_ steps: String) throws -> [String] {
+        try problems(#"{"name":"s","steps":["# + steps + #",{"at":9,"action":"end"}]}"#)
+    }
+
+    @Test func fingersThatStayDownLiftOnce() throws {
+        #expect(try swipes(#"{"at":0,"action":"swipe","dx":-240,"lift":false},{"at":1,"action":"glide","x":9,"y":9},{"at":2,"action":"swipeend"}"#).isEmpty)
+        // Fingers that never lift are a case worth driving.
+        #expect(try swipes(#"{"at":0,"action":"swipe","dx":-240,"lift":false}"#).isEmpty)
+        #expect(try swipes(#"{"at":0,"action":"swipe","lift":false},{"at":1,"action":"swipe"}"#).first?.contains("are down") == true)
+        #expect(try swipes(#"{"at":0,"action":"swipeend"}"#).first?.contains("no fingers down") == true)
+        #expect(try swipes(#"{"at":0,"action":"swipe","lift":false},{"at":1,"action":"swipeend"},{"at":2,"action":"swipeend"}"#).count == 1)
+    }
+
+    @Test func momentumFollowsLiftedFingersAndIsBounded() throws {
+        #expect(try swipes(#"{"at":0,"action":"swipe","dx":-240,"momentum":120}"#).isEmpty)
+        #expect(try swipes(#"{"at":0,"action":"swipe","momentum":121}"#).first?.contains("0 to 120") == true)
+        #expect(try swipes(#"{"at":0,"action":"swipe","momentum":-1}"#).count == 1)
+        #expect(try swipes(#"{"at":0,"action":"swipe","lift":false,"momentum":3}"#).first?.contains("lift is false") == true)
+    }
+
+    @Test func aSwipeIsBeganChangedAndEndedAndAddsUp() {
+        let fingers = ScrollPulse.fingers(dx: 100, dy: -50, duration: 0.2)
+        #expect(fingers.map(\.phase) == [1] + Array(repeating: 2, count: 11) + [4])
+        #expect(fingers.map { Int($0.dx) }.reduce(0, +) == 100 && fingers.map { Int($0.dy) }.reduce(0, +) == -50)
+        #expect(fingers.last == .lifted && fingers.allSatisfy { $0.momentum == 0 })
+        // A slow one has more events, not longer pauses between them.
+        #expect(ScrollPulse.fingers(dx: 180, dy: 0, duration: 1.5).count == 91)
+        #expect(ScrollPulse.fingers(dx: 5, dy: 0, duration: 0.001).map(\.phase) == [1, 2, 4])
+    }
+
+    @Test func momentumGoesOnFromTheFingersAndDiesAway() {
+        let fingers = ScrollPulse.fingers(dx: -240, dy: 0, duration: 0.2)
+        let momentum = ScrollPulse.momentum(count: 4, after: fingers)
+        #expect(momentum.map(\.dx) == [-18, -16, -15, -13])
+        #expect(momentum.map(\.momentum) == [1, 2, 2, 3] && momentum.allSatisfy { $0.phase == 0 })
+        #expect(ScrollPulse.momentum(count: 0, after: fingers).isEmpty)
+    }
+
     @Test func toolsAndCommandsMustBeExecutableFiles() throws {
         // `_CLI` names, and variables a step runs as its command, must be executable files.
         let cli = #"{"name":"s","requires":["LILT_CLI"],"steps":[{"at":1,"action":"end"}]}"#

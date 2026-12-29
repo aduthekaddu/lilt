@@ -9,8 +9,20 @@ import LiltCore
 final class PowerMonitor {
     private(set) var snapshot: PowerSnapshot?
     var onChange: ((PowerSnapshot?, PowerSnapshot) -> Void)?
+    var onLowPowerModeChange: (() -> Void)?
     private var source: CFRunLoopSource?
     private var observer: NSObjectProtocol?
+    private let battery: @MainActor () -> PowerSnapshot?
+    private let lowPowerMode: () -> Bool
+
+    init(battery: @escaping @MainActor () -> PowerSnapshot? = PowerMonitor.read,
+         lowPowerMode: @escaping () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }) {
+        self.battery = battery
+        self.lowPowerMode = lowPowerMode
+    }
+
+    /// A Mac without a battery has Low Power Mode too, and no snapshot.
+    var isLowPowerMode: Bool { snapshot?.isLowPowerMode ?? lowPowerMode() }
 
     func start() {
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -21,7 +33,10 @@ final class PowerMonitor {
         }, context)?.takeRetainedValue()
         if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
         observer = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                self?.refresh()
+                self?.onLowPowerModeChange?()
+            }
         }
         refresh()
     }
@@ -33,7 +48,7 @@ final class PowerMonitor {
     }
 
     func refresh() {
-        guard let current = Self.read() else { return }
+        guard let current = battery() else { return }
         let previous = snapshot
         guard current != previous else { return }
         snapshot = current
@@ -75,11 +90,19 @@ final class PowerMonitor {
 final class BatterySource: ActivitySource {
     static let activityID: ActivityID = "battery"
     private let monitor: PowerMonitor
+    private var events = BatteryEvents()
     private var host: ActivityHost?
     private var peekDuration: TimeInterval
     /// Off in Settings: no moments are announced, and one on screen leaves.
     var isEnabled = true {
-        didSet { if !isEnabled { host?.end(Self.activityID) } }
+        didSet {
+            if !isEnabled {
+                host?.end(Self.activityID)
+            } else if !oldValue {
+                // The level may have recovered unseen, so every warning is due again.
+                events = BatteryEvents()
+            }
+        }
     }
 
     init(monitor: PowerMonitor, peekDuration: TimeInterval) {
@@ -96,7 +119,7 @@ final class BatterySource: ActivitySource {
     }
 
     func powerChanged(from previous: PowerSnapshot?, to current: PowerSnapshot) {
-        guard isEnabled, let event = BatteryEvents.event(from: previous, to: current) else { return }
+        guard isEnabled, let event = events.event(from: previous, to: current) else { return }
         let now = Date()
         // The announcement leaves just before its peek would end, so nothing lingers in the wings.
         let activity = Activity(id: Self.activityID, source: "battery", priority: BatteryEvents.priority(for: event),
@@ -107,9 +130,17 @@ final class BatterySource: ActivitySource {
 }
 
 /// The default output device's volume and mute, through Core Audio. Not tied to a thread: the
-/// volume source reads it on the main thread, the key tap on its own thread.
+/// volume source reads it as it attaches and where Core Audio reports a change, the key tap on its
+/// own thread.
 struct OutputDevice {
     let id: AudioObjectID
+
+    /// What the volume source needs of the device, read at one moment.
+    struct Reading {
+        var controls: MediaKeySnapshot.Output
+        var level: Float?
+        var isMuted: Bool?
+    }
 
     static func defaultOutput() -> OutputDevice? {
         var id = AudioObjectID(kAudioObjectUnknown)
@@ -189,6 +220,15 @@ struct OutputDevice {
         guard AudioObjectGetPropertyData(id, &property, 0, nil, &size, &name) == noErr, let value = name?.takeRetainedValue() else { return nil }
         return value as String
     }
+
+    /// The level is read last, so it is the newest when it is shown.
+    func reading(name: String?) -> Reading {
+        let controls = MediaKeySnapshot.Output(device: id, name: name, elements: volumeElements(),
+                                               hasMute: has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
+                                               muteSettable: isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain))
+        let isMuted = mute()
+        return Reading(controls: controls, level: volume(), isMuted: isMuted)
+    }
 }
 
 /// Shows the volume HUD when the default output's volume or mute changes, from any source
@@ -204,20 +244,23 @@ final class VolumeSource: ActivitySource {
     private var lastLevel: Float?
     private var lastMuted: Bool?
     private var listenedAddresses: [AudioObjectPropertyAddress] = []
-    /// False once stopped: a Core Audio callback already queued on the main thread then does nothing,
-    /// so it cannot attach listeners again or show a HUD with the setting off.
+    /// Bumped on every detach, a stop included, so a change read before it shows no HUD after it.
+    private(set) var attachment: UInt64 = 0
+    private let defaultOutput: () -> OutputDevice?
+    /// False once stopped, so a change of output already queued on the main thread does not attach
+    /// listeners again with the setting off.
     private var isRunning = false
     /// The output as the key tap needs it: its device, name and what it lets Lilt set. Read when
     /// the device is attached and whenever it reports a change; nil while stopped, so the key
     /// tap leaves volume keys to macOS with the HUD switch off.
     private(set) var keyOutput: MediaKeySnapshot.Output?
     var onKeyOutputChange: ((MediaKeySnapshot.Output?) -> Void)?
-    private var deviceName: String?
     /// Where the listener posts each value it observes for the key tap, from Core Audio's queue.
     nonisolated let observations: ObservationInbox
 
-    init(observations: ObservationInbox = ObservationInbox()) {
+    init(observations: ObservationInbox = ObservationInbox(), defaultOutput: @escaping () -> OutputDevice? = OutputDevice.defaultOutput) {
         self.observations = observations
+        self.defaultOutput = defaultOutput
     }
 
     func start(_ host: ActivityHost) {
@@ -238,7 +281,6 @@ final class VolumeSource: ActivitySource {
     func stop() {
         isRunning = false
         detach()
-        refreshControls()
         if let deviceListener {
             var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                      mScope: kAudioObjectPropertyScopeGlobal,
@@ -251,13 +293,13 @@ final class VolumeSource: ActivitySource {
     private func attachToDefaultDevice() {
         guard isRunning else { return }
         detach()
-        guard let device = OutputDevice.defaultOutput() else { return }
+        guard let device = defaultOutput() else { return }
         self.device = device
-        deviceName = device.name()
-        refreshControls()
-        lastLevel = device.volume()
-        lastMuted = device.mute()
-        let inbox = observations
+        let name = device.name(), reading = device.reading(name: name)
+        controlsChanged(to: reading.controls)
+        lastLevel = reading.level
+        lastMuted = reading.isMuted
+        let inbox = observations, attachment = attachment
         let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
             // Read here, on Core Audio's queue, as each change is reported: the key tap resolves
             // its pending writes from these (see `PendingIntent`). Only while a tap runs.
@@ -273,7 +315,10 @@ final class VolumeSource: ActivitySource {
                     }
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged() } }
+            // Each read waits for Core Audio, tens of milliseconds on a busy Mac. The main thread is
+            // drawing the HUD, so it gets the result.
+            let reading = device.reading(name: name)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged(to: reading, attachment: attachment) } }
         }
         volumeListener = listener
         for selector in [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute] {
@@ -288,83 +333,89 @@ final class VolumeSource: ActivitySource {
     }
 
     private func detach() {
+        attachment &+= 1
         guard let device, let volumeListener else { return }
         for var property in listenedAddresses {
             AudioObjectRemovePropertyListenerBlock(device.id, &property, queue, volumeListener)
         }
         listenedAddresses.removeAll()
         self.device = nil
-        refreshControls()
+        controlsChanged(to: nil)
     }
 
     /// Nothing is reported while stopped, so the key tap passes volume keys with the HUD switch off.
-    private func refreshControls() {
-        var next: MediaKeySnapshot.Output?
-        if isRunning, let device {
-            next = MediaKeySnapshot.Output(device: device.id, name: deviceName, elements: device.volumeElements(),
-                                           hasMute: device.has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
-                                           muteSettable: device.isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain))
-        }
+    private func controlsChanged(to next: MediaKeySnapshot.Output?) {
         guard next != keyOutput else { return }
         keyOutput = next
         onKeyOutputChange?(next)
     }
 
-    private func volumeChanged() {
-        guard isRunning else { return }
-        refreshControls()
-        guard let device, let level = device.volume() else { return }
-        let muted = device.mute() ?? false
+    /// The attached output reported a change. One still on its way here when that output was detached
+    /// says nothing about the output now.
+    func volumeChanged(to reading: OutputDevice.Reading, attachment: UInt64) {
+        guard attachment == self.attachment else { return }
+        controlsChanged(to: reading.controls)
+        guard let level = reading.level else { return }
+        let muted = reading.isMuted ?? false
         defer {
             lastLevel = level
             lastMuted = muted
         }
         // Core Audio reports each channel separately; only announce a real change.
         if let lastLevel, abs(lastLevel - level) < 0.001, lastMuted == muted { return }
-        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: deviceName))
+        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: reading.controls.name))
     }
 }
 
-/// Reports whether the frontmost app is fullscreen on the island's display. It re-checks only
-/// when the active Space or the frontmost app changes, so it costs nothing in between. Native
-/// fullscreen always switches Space; a borderless window resized over the screen in place is
-/// noticed at the next app or Space change rather than polled for.
+/// Reports whether an app is fullscreen on the island's display (`Fullscreen`). It re-checks only
+/// when the active Space, the frontmost app or the displays change, so it costs nothing in between.
+/// Native fullscreen always switches Space; a borderless window resized over the screen in place is
+/// noticed at the next of those changes rather than polled for.
 @MainActor
 final class FullscreenWatcher {
     var onChange: ((Bool) -> Void)?
     private(set) var isFullscreen = false
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let screenFrame: () -> (frame: CGRect, safeTop: CGFloat)?
+    private let windows: (CGWindowListOption) -> [WindowFacts]
 
-    init(screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+    init(windows: @escaping (CGWindowListOption) -> [WindowFacts] = WindowFacts.listed,
+         screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+        self.windows = windows
         self.screenFrame = screenFrame
     }
 
-    private var pending: DispatchWorkItem?
+    private var pending: [DispatchWorkItem] = []
 
     func start() {
         guard observers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (center, name) in [(workspace, NSWorkspace.activeSpaceDidChangeNotification),
+                               (workspace, NSWorkspace.didActivateApplicationNotification),
+                               (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleEvaluation() }
-            })
+            }))
         }
         evaluate()
     }
 
-    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce.
+    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce. A Space
+    /// chosen in Mission Control has its windows at full size only 0.6 s after the notification, so a
+    /// second look follows.
     private func scheduleEvaluation() {
-        pending?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        pending.forEach { $0.cancel() }
+        pending = [0.35, 1.2].map { delay in
+            let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
+        }
     }
 
     func stop() {
-        pending?.cancel()
-        pending = nil
-        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        pending.forEach { $0.cancel() }
+        pending = []
+        observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         if isFullscreen {
             isFullscreen = false
@@ -373,31 +424,32 @@ final class FullscreenWatcher {
     }
 
     func evaluate() {
-        let fullscreen = Self.frontmostCoversScreen(screenFrame())
+        let fullscreen = isFullscreen(on: screenFrame())
         guard fullscreen != isFullscreen else { return }
         isFullscreen = fullscreen
         onChange?(fullscreen)
     }
 
-    /// A normal-layer window of the frontmost app spanning the screen's width and reaching from
-    /// the notch line (or the top) to the bottom edge.
-    static func frontmostCoversScreen(_ screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
-        guard let screen, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primary = NSScreen.screens.first else { return false }
+    private func isFullscreen(on screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
+        guard let screen, let primary = NSScreen.screens.first else { return false }
         // CGWindowList uses top-left coordinates anchored at the primary display.
-        let top = primary.frame.maxY - screen.frame.maxY
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for window in windows {
-            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
-                  (window[kCGWindowLayer as String] as? Int) == 0,
-                  let bounds = window[kCGWindowBounds as String] as? [String: Double],
-                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] else { continue }
-            let coversWidth = abs(x - screen.frame.minX) < 1 && abs(width - screen.frame.width) < 1
-            let startsAtTop = y - top <= screen.safeTop + 1
-            let reachesBottom = abs((y + height) - (top + screen.frame.height)) < 1
-            if coversWidth, startsAtTop, reachesBottom { return true }
-        }
-        return false
+        let display = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
+        return Fullscreen.isOn(display, safeTop: Double(screen.safeTop),
+                               frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                               windows: windows(.optionOnScreenOnly), everyWindow: windows(.optionAll))
+    }
+}
+
+private extension WindowFacts {
+    static func listed(_ option: CGWindowListOption) -> [WindowFacts] {
+        (CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(WindowFacts.init)
+    }
+
+    init?(_ entry: [String: Any]) {
+        guard let owner = entry[kCGWindowOwnerPID as String] as? Int32, let layer = entry[kCGWindowLayer as String] as? Int,
+              let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+        self.init(owner: owner, layer: layer, frame: frame)
     }
 }
 

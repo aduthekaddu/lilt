@@ -48,6 +48,13 @@ struct WelcomeSourceTests {
         send(.command(.collapse))
     }
 
+    /// As the app keeps, over launches, whether the note about a folder to leave was said.
+    private func saveWhatIsSaid(in defaults: MemoryDefaults) {
+        let preferences = Preferences(defaults: defaults), place = "/Users/ada/Downloads"
+        welcome.asksToMove = { !preferences.saidToLeave(place) }
+        welcome.saidToMove = { preferences.storeSaidToLeave(place) }
+    }
+
     private func until(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -140,6 +147,79 @@ struct WelcomeSourceTests {
         #expect(welcome.step == .open)
         send(.command(.collapse))
         try await until { welcome.step == nil }
+        try await expectNothingLeft()
+    }
+
+    @Test func theNoteToMoveLiltStaysUntilOKAndComesOnce() async throws {
+        saveWhatIsSaid(in: MemoryDefaults())
+        welcome.showMoveNote()
+        #expect(peeking == WelcomeStep.activityID)
+        #expect(title == "Move Lilt to Applications")
+        // Reading it on the open page is not an answer.
+        send(.pointerEntered, .pointerRested, .command(.collapse), .pointerExited)
+        #expect(title == "Move Lilt to Applications")
+        pressSkip()
+        try await expectNothingLeft()
+        welcome.showMoveNote()
+        try await expectNothingLeft()
+    }
+
+    @Test func theNoteToMoveLiltLeavesByItself() async throws {
+        saveWhatIsSaid(in: MemoryDefaults())
+        welcome.timeLimit = { _ in 0.05 }
+        welcome.showMoveNote()
+        #expect(peeking == WelcomeStep.activityID)
+        try await until { welcome.step == nil }
+        try await expectNothingLeft()
+        welcome.showMoveNote()
+        try await expectNothingLeft()
+    }
+
+    /// Lilt is not all set in a folder it has to leave.
+    @Test func theWelcomeEndsWithTheNoteInAFolderToLeave() {
+        defer { welcome.stop() }
+        welcome.asksToMove = { true }
+        welcome.show()
+        #expect(title?.hasPrefix("Rest the pointer here") == true)
+        dropFile()
+        #expect(peeking == WelcomeStep.activityID)
+        #expect(title == "Move Lilt to Applications")
+    }
+
+    /// "Welcome to Lilt" in the menu takes the place of a note nobody has answered.
+    @Test func theNoteComesBackAfterAWelcomeThatReplacedIt() {
+        defer { welcome.stop() }
+        saveWhatIsSaid(in: MemoryDefaults())
+        welcome.showMoveNote()
+        #expect(title == "Move Lilt to Applications")
+        welcome.show()
+        #expect(title?.hasPrefix("Rest the pointer here") == true)
+        dropFile()
+        #expect(peeking == WelcomeStep.activityID)
+        #expect(title == "Move Lilt to Applications")
+    }
+
+    @Test func theNoteComesBackAtTheNextLaunchIfLiltQuitsBeforeAnAnswer() {
+        let defaults = MemoryDefaults()
+        for _ in 1...2 {
+            saveWhatIsSaid(in: defaults)
+            welcome.showMoveNote()
+            #expect(title == "Move Lilt to Applications")
+            welcome.stop()
+            #expect(title == nil)
+        }
+    }
+
+    /// Whoever skips wants no pop-up now. The note has not been said, so a later launch says it.
+    @Test func skippingTheWelcomeLeavesTheNoteForALaterLaunch() async throws {
+        var asked = false
+        welcome.asksToMove = {
+            asked = true
+            return true
+        }
+        welcome.show()
+        pressSkip()
+        #expect(!asked)
         try await expectNothingLeft()
     }
 
@@ -293,7 +373,7 @@ struct WelcomeSourceTests {
     }
 
     @Test func voiceOverReadsEachStepAndEverySymbolExists() throws {
-        for step in [WelcomeStep.open, .dropFile, .pressShortcut("⌃⌥L"), .farewell] {
+        for step in [WelcomeStep.open, .dropFile, .pressShortcut("⌃⌥L"), .farewell, .moveToApplications] {
             for opensOnHover in [true, false] {
                 let activity = step.activity(opensOnHover: opensOnHover, now: Date())
                 guard case .generic(let content) = activity.content else { Issue.record("not generic"); return }
@@ -323,6 +403,16 @@ struct FirstLaunchTests {
         let defaults = MemoryDefaults()
         defaults.set(value, forKey: key)
         #expect(!Preferences(defaults: defaults).isFirstLaunch)
+    }
+
+    @Test func aPlaceToLeaveIsKeptEvenAfterAnotherOne() {
+        let defaults = MemoryDefaults()
+        #expect(!Preferences(defaults: defaults).saidToLeave("/Users/ada/Downloads"))
+        Preferences(defaults: defaults).storeSaidToLeave("/Users/ada/Downloads")
+        #expect(!Preferences(defaults: defaults).saidToLeave("/Users/ada/Desktop"))
+        Preferences(defaults: defaults).storeSaidToLeave("/Users/ada/Desktop")
+        #expect(Preferences(defaults: defaults).saidToLeave("/Users/ada/Downloads"))
+        #expect(Preferences(defaults: defaults).saidToLeave("/Users/ada/Desktop"))
     }
 
     @Test func readingThePreferencesStoresNothing() {

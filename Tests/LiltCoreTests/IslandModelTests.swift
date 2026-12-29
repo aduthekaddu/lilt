@@ -289,6 +289,22 @@ struct ActivityFlowTests {
         #expect(h.effects.contains(.haptic(.levelEdge)))
     }
 
+    /// Its time would otherwise run out behind the HUD, or leave it a moment to come back for.
+    @Test(arguments: [true, false])
+    func aPeekCoveredByAHUDHasItsFullTimeAfterwards(peekCameFirst: Bool) {
+        var h = Harness()
+        let alert = IslandEvent.upsert(activity("music"), alert: true), hud = IslandEvent.hud(HUDState(kind: .volume, level: 0.5))
+        for event in peekCameFirst ? [alert, hud] : [hud, alert] { h.send(event) }
+        #expect(h.model.presentation.kind == .hud)
+        #expect(h.pending[.peek] == nil)
+        h.effects = []
+        h.fire(.hud)
+        #expect(h.model.presentation.kind == .peek)
+        #expect(h.effects == [.schedule(h.pending[.peek]!, after: h.model.behavior.peekDuration)])
+        h.fire(.peek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
     @Test func expiringActivitiesRemoveThemselves() {
         var h = Harness()
         h.send(.upsert(activity("toast", expiresAt: t0.addingTimeInterval(3)), alert: false))
@@ -510,6 +526,17 @@ struct SuppressionTests {
         #expect(h.model.presentation == .hidden)
     }
 
+    /// A volume key pressed while the island is hidden is answered by macOS alone.
+    @Test func aHiddenIslandTakesNoHUD() {
+        var h = Harness()
+        h.send(.suppress(.userHidden, true))
+        h.effects = []
+        h.send(.hud(HUDState(kind: .volume, level: 1)))
+        #expect(h.effects.isEmpty)
+        h.send(.suppress(.userHidden, false))
+        #expect(h.model.presentation == .dormant)
+    }
+
     @Test func nothingExpandsWhileSuppressed() {
         var h = Harness()
         h.send(.suppress(.userHidden, true))
@@ -539,7 +566,7 @@ struct EventStormTests {
         for _ in 0..<4_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 28 {
+            switch rng.next() % 34 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -562,12 +589,18 @@ struct EventStormTests {
             case 15: event = .pointerRested
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0,
-                                                         voiceOver: rng.next() % 2 == 0))
+                                                              swipeBetweenPages: rng.next() % 4 != 0, voiceOver: rng.next() % 2 == 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
             case 19: event = .editing(rng.next() % 2 == 0)
             case 20: event = .pointerEnteredBubble
             case 21: event = .clickedBubble
             case 22: event = .dismissPeek
+            case 23, 24: event = .pageSwipe(.began(drawn: Double(rng.next() % 200) / 100 - 1, pageWidth: 430, at: now.timeIntervalSince(t0)))
+            case 25, 26, 27:
+                event = .pageSwipe(.moved(x: Double(rng.next() % 600) - 300, y: Double(rng.next() % 40) - 20, at: now.timeIntervalSince(t0)))
+            case 28: event = .pageSwipe(.lifted(at: now.timeIntervalSince(t0)))
+            // Only fingers that hold a page can lose it, and the host finds a foothold only after they let go.
+            case 29: event = model.pageSwipe.isHeld ? .pageSwipe(.cancelled) : .pointerOnFoothold(Foothold(x: 0, y: 160))
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -612,8 +645,8 @@ struct EventStormTests {
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
             }
-            // A peek or HUD is held exactly while the pointer is on the closed island.
-            if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
+            // A peek or HUD is held exactly while the pointer is on the closed island, and a peek behind a HUD too.
+            if model.peek != nil { #expect((model.timers[.peek] == nil) == (model.isBreathing || model.hud != nil)) }
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
             // However it got here, opening shows a page that exists, and a peek opens on its own page.
@@ -623,7 +656,17 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen || model.isEditing { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld { #expect(model.timers[.collapse] == nil) }
+            // Pages slide only on the open page the fingers have, and something always ends it.
+            if model.pageSwipe == .idle {
+                #expect(model.pageSlide == nil && model.timers[.pageSwipe] == nil)
+            } else {
+                #expect(model.pageSwipe.page == model.expansion.page && !model.isDragging)
+                #expect(model.timers[.pageSwipe] != nil)
+                let shown = (model.pageSlide?.beside.map(\.page) ?? []) + [model.pageSwipe.page!]
+                #expect(Set(shown).count == shown.count && shown.allSatisfy(model.pages.contains))
+            }
+            if case .onFoothold = model.pointer { #expect(model.isExpanded && !model.isDragging && model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
                 #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)

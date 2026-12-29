@@ -109,31 +109,55 @@ private final class Harness {
 
 @Suite("Shelf pages")
 struct ShelfPageTests {
+    /// Room for five tiles, and for four with an arrow on both sides.
+    private static let row = ShelfRow(width: 5 * 64 + 4 * 8, tile: 64, gap: 8)
+
+    private func page(turned: Int = 0, files: Int, dropping: Bool = false, row: ShelfRow = row) -> ShelfPage {
+        ShelfPage(turned: turned, files: files, dropping: dropping, row: row)
+    }
+
     private func line(files: Int, turned: Int, removed: Int = 0) -> String {
         let shelf = ShelfContent(items: (0..<files).map { item("f\($0)") }, removed: removed)
-        return shelf.summary(ShelfPage(turned: turned, files: files, perPage: 4))
+        return shelf.summary(page(turned: turned, files: files))
     }
 
     @Test func pagesCountFromTheNewestFiles() {
-        let pages = (0...2).map { ShelfPage(turned: $0, files: 9, perPage: 4) }
+        let pages = (0...2).map { page(turned: $0, files: 9) }
         #expect(pages.map(\.items) == [5..<9, 1..<5, 0..<1])
         #expect(pages.map(\.number) == [1, 2, 3])
         #expect(pages.map(\.count) == [3, 3, 3])
     }
 
+    @Test func filesThatFitTheRowAreOnePage() {
+        #expect((1...5).allSatisfy { page(files: $0).items == 0..<$0 && page(files: $0).count == 1 })
+        #expect(page(files: 6).items == 2..<6)
+        let narrower = ShelfRow(width: Self.row.width - 1, tile: 64, gap: 8)
+        #expect(page(files: 5, row: narrower).items == 1..<5)
+        let wide = ShelfRow(width: 7 * 64 + 6 * 8, tile: 64, gap: 8)
+        #expect(page(files: 7, row: wide).count == 1)
+        #expect(page(files: 8, row: wide).items == 4..<8)
+    }
+
+    /// The target is one of the tiles, and the files make room for it.
+    @Test func whileDroppingTheTargetTakesATile() {
+        #expect(page(files: 0, dropping: true).items.isEmpty)
+        #expect(page(files: 4, dropping: true).items == 0..<4)
+        #expect(page(files: 5, dropping: true).items == 2..<5)
+    }
+
     /// Files leave while an older page is showing.
     @Test func aPageThatIsGoneIsTheOldestThereIs() {
-        #expect(ShelfPage(turned: 2, files: 5, perPage: 4) == ShelfPage(turned: 1, files: 5, perPage: 4))
-        #expect(ShelfPage(turned: 2, files: 4, perPage: 4).items == 0..<4)
-        let empty = ShelfPage(turned: 2, files: 0, perPage: 4)
+        #expect(page(turned: 2, files: 6) == page(turned: 1, files: 6))
+        #expect(page(turned: 2, files: 5).items == 0..<5)
+        let empty = page(turned: 2, files: 0)
         #expect(empty.items.isEmpty && empty.number == 1 && empty.count == 1)
     }
 
     @Test func theLineAboveTheFilesSaysHowManyAndWhere() {
         #expect(line(files: 1, turned: 0) == "1 file · drag out to use")
-        #expect(line(files: 4, turned: 0) == "4 files · drag out to use")
-        #expect(line(files: 5, turned: 0) == "5 files · 1 of 2")
-        #expect(line(files: 5, turned: 1) == "5 files · 2 of 2")
+        #expect(line(files: 5, turned: 0) == "5 files · drag out to use")
+        #expect(line(files: 6, turned: 0) == "6 files · 1 of 2")
+        #expect(line(files: 6, turned: 1) == "6 files · 2 of 2")
     }
 
     @Test func aRemovalSaysThatNothingWasDeleted() {

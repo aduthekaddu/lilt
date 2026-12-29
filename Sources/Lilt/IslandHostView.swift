@@ -32,11 +32,14 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 final class IslandHostView: NSView {
     private let controller: IslandController
     private let hosting: FirstMouseHostingView<IslandEnvironment>
-    /// One over the island and one over its bubble while there is one.
+    private let footholdView = FootholdView()
+    /// One over the island, and one over its bubble or the pointer's foothold while there is one.
     private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
-    private var scrollMonitor: Any?
+    private var eventMonitor: Any?
     private var swipe = SwipeAccumulator()
+    /// The mouse buttons held down. Tests replace it.
+    var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
     /// Whether the tracking areas currently ask for mouse-moved events.
@@ -77,6 +80,8 @@ final class IslandHostView: NSView {
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true
         layerContentsRedrawPolicy = .never
+        footholdView.isHidden = true
+        addSubview(footholdView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
         NSLayoutConstraint.activate([
@@ -86,12 +91,54 @@ final class IslandHostView: NSView {
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
-        // Scroll events only reach this app while the pointer is over the island's pixels,
-        // so a local monitor is free the rest of the time.
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+        controller.everyFrame = { [weak self] in self?.everyFrame($0) }
+        // These events only reach this app while the pointer is over the island's pixels, so a
+        // local monitor is free the rest of the time.
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
+            if event.type == .leftMouseUp {
+                // A press opens the island, and AppKit does not track an area installed during a press:
+                // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
+                self.updateTrackingAreas()
+            } else {
+                self.scrolled(event)
+            }
             return event
+        }
+    }
+
+    /// Draws along with the screen the island is on, for as long as a page glides.
+    private func everyFrame(_ draw: @escaping (TimeInterval) -> Void) -> () -> Void {
+        let frames = FrameClock(draw)
+        let link = displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        return { link.invalidate() }
+    }
+
+    /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages
+    /// or open and close the island.
+    func scrolled(_ event: NSEvent) {
+        slidePages(event)
+        if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+    }
+
+    /// Hands the open pages the fingers' movement. Momentum is not theirs: they have lifted by then.
+    private func slidePages(_ event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) {
+            // A button held down drags the track's slider or a file out of the shelf.
+            guard controller.model.isExpanded, pressedButtons() == 0 else { return }
+            controller.pageSwipeBegan(at: event.timestamp)
+        }
+        guard controller.model.pageSwipe.isHeld else { return }
+        // As every scroll view does: the page goes with the fingers under natural scrolling, and against them without it.
+        if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+            controller.send(.pageSwipe(.moved(x: event.scrollingDeltaX, y: event.scrollingDeltaY, at: event.timestamp)))
+        }
+        if event.phase.contains(.ended) {
+            controller.send(.pageSwipe(.lifted(at: event.timestamp)))
+        } else if event.phase.contains(.cancelled) {
+            controller.send(.pageSwipe(.cancelled))
         }
     }
 
@@ -99,13 +146,31 @@ final class IslandHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
     func setTarget(_ geometry: IslandGeometry) {
-        let oldRects = [islandRect, bubbleRect]
+        let oldRects = [islandRect, bubbleRect, footholdRect]
+        var geometry = geometry
+        geometry.foothold = foothold(on: geometry)
         target = geometry
-        if [islandRect, bubbleRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
+        if [islandRect, bubbleRect, footholdRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
+    }
+
+    /// The pointer's foothold with this page. A pointer on the page gets one as a swipe lets go: when the page it goes
+    /// to does not reach the pointer, and when that one does but its outline still has to come back. It keeps it until
+    /// the page in its place reaches it where it is now, which can be elsewhere on the foothold than where it lay.
+    private func foothold(on page: IslandGeometry) -> Foothold? {
+        guard let point = pointerLocation else { return page.foothold }
+        let place = place(of: point)
+        let pointer = Foothold(x: place.x, y: place.y)
+        return switch (page.foothold, controller.model.pageSwipe) {
+        case (let foothold?, .idle): IslandShape(page).reaches(pointer) ? nil : foothold
+        case (let foothold?, _): foothold
+        case (nil, .settling) where part(at: point) == .inside:
+            IslandShape(page).reaches(pointer) && IslandShape(controller.state.geometry).reaches(pointer) ? nil : pointer
+        case (nil, _): nil
+        }
     }
 
     /// Call after the behaviour changes, so hover-to-open can start or stop asking for moves
@@ -142,14 +207,27 @@ final class IslandHostView: NSView {
 
     /// The square around the bubble, or nil without one.
     private var bubbleRect: NSRect? {
-        target.bubble.map {
-            NSRect(x: bounds.midX + $0.x - $0.diameter / 2, y: bounds.maxY - $0.y - $0.diameter / 2, width: $0.diameter, height: $0.diameter)
-        }
+        target.bubble.map { square($0.diameter, x: $0.x, y: $0.y) }
     }
 
-    /// The part of the closed island at a point: the bubble's circle, not its square, and nothing
-    /// in the clear space between it and the wing.
+    /// The pointer's foothold, or nil without one.
+    private var footholdRect: NSRect? {
+        target.foothold.map { square(Foothold.side, x: $0.x, y: $0.y) }
+    }
+
+    /// A square in this view with its centre where `IslandGeometry` has it: from the island's horizontal centre and top edge.
+    private func square(_ side: Double, x: Double, y: Double) -> NSRect {
+        NSRect(x: bounds.midX + x - side / 2, y: bounds.maxY - y - side / 2, width: side, height: side)
+    }
+
+    /// The other way round: where a point of this view is in an `IslandGeometry`.
+    private func place(of point: NSPoint) -> (x: Double, y: Double) { (point.x - bounds.midX, bounds.maxY - point.y) }
+
+    /// The part of the island at a point: the bubble's circle, not its square, and nothing in the clear
+    /// space between it and the wing. A foothold can lie partly on the page, and the pointer keeps it there.
     private func part(at point: NSPoint) -> Pointer {
+        let place = place(of: point)
+        if let foothold = target.foothold, foothold.contains(x: place.x, y: place.y) { return .onFoothold(foothold) }
         if islandArea.contains(point) { return .inside }
         if let bubbleRect, hypot(point.x - bubbleRect.midX, point.y - bubbleRect.midY) <= bubbleRect.width / 2 + 1 { return .onBubble }
         return .outside
@@ -167,6 +245,11 @@ final class IslandHostView: NSView {
             installedAreas.append(NSTrackingArea(rect: bubbleRect, options: options, owner: self,
                                                  userInfo: [Self.areaKey: id, Self.bubbleKey: true]))
         }
+        if let footholdRect {
+            installedAreas.append(NSTrackingArea(rect: footholdRect, options: options, owner: self, userInfo: [Self.areaKey: id]))
+            footholdView.frame = footholdRect
+        }
+        footholdView.isHidden = footholdRect == nil
         installedAreas.forEach(addTrackingArea)
         super.updateTrackingAreas()
         // AppKit sends no exit when an area shrinks away from a still pointer.
@@ -226,6 +309,14 @@ final class IslandHostView: NSView {
         event.trackingArea?.userInfo?[Self.bubbleKey] == nil ? .inside : .onBubble
     }
 
+    /// Whether a point is on the pointer's foothold and off the page as it is drawn now. A click there is
+    /// one outside the island.
+    private func isBesidePage(_ point: NSPoint) -> Bool {
+        guard case .onFoothold = part(at: point) else { return false }
+        let place = place(of: point)
+        return !IslandShape(controller.state.geometry).reaches(x: place.x, y: place.y)
+    }
+
     /// While the island is not open, a press anywhere on it or its bubble opens it immediately (on
     /// mouse down, not up), except on a peek's buttons. Once open, clicks go to the SwiftUI
     /// controls inside.
@@ -235,7 +326,7 @@ final class IslandHostView: NSView {
             if peekButtonRects.contains(where: { $0.contains(local) }) { return super.hitTest(point) }
             return islandRect.contains(local) || part(at: local) == .onBubble ? self : nil
         }
-        return super.hitTest(point)
+        return isBesidePage(local) ? self : super.hitTest(point)
     }
 
     /// The peek's close button and the action buttons it has, in this view's coordinates.
@@ -248,15 +339,18 @@ final class IslandHostView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard !isBesidePage(point) else { return controller.send(.clickedOutside) }
         // A click beside a text field finishes it, as anywhere on the Mac, and does not close the island.
         guard !controller.model.isEditing else {
             window?.makeFirstResponder(hosting)
             return
         }
-        controller.send(part(at: convert(event.locationInWindow, from: nil)) == .onBubble ? .clickedBubble : .clicked)
+        controller.send(part(at: point) == .onBubble ? .clickedBubble : .clicked)
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard !isBesidePage(convert(event.locationInWindow, from: nil)) else { return controller.send(.clickedOutside) }
         guard let menu = contextMenu else { return }
         // The rows sit outside the island. Without the same tracking the page menu and the
         // output menu report, moving onto a row closes the island under this menu.
@@ -311,19 +405,22 @@ final class IslandHostView: NSView {
     }
 
     // Events from a replaced tracking area are ignored: AppKit gives no order between them
-    // and the new area's, and `reconcilePointer` already accounted for the replacement.
+    // and the new area's, and `reconcilePointer` already accounted for the replacement. A foothold can
+    // overlap the page, so coming to or leaving one of them does not tell where the pointer is.
     override func mouseEntered(with event: NSEvent) {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
+        let entered = areaPart(of: event)
+        // A corner of the bubble's square is not the bubble. And after the areas are replaced, AppKit can report the
+        // pointer on one of them when it is not: it took the pointer's place in the window underneath for one in this.
+        guard target.foothold == nil, pointerLocation.map(part(at:)) == entered else { return reconcilePointer() }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         let point = convert(event.locationInWindow, from: nil)
-        let entered = areaPart(of: event)
-        // A corner of the bubble's square is not the bubble. A move onto the circle reports it.
-        guard entered == .inside || part(at: point) == entered else { return }
         deliver(tracker.entered(area: id, on: entered, x: point.x, y: point.y, at: event.timestamp))
     }
 
     override func mouseExited(with event: NSEvent) {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
+        guard target.foothold == nil else { return reconcilePointer() }
         deliver(tracker.exited(area: id, from: areaPart(of: event), at: event.timestamp))
     }
 
@@ -409,6 +506,33 @@ final class IslandHostView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// The pointer's foothold on screen: too faint to see, and enough for the window server, which gives the
+/// pointer to the window that has a pixel under it.
+private final class FootholdView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.01).setFill()
+        bounds.fill()
+    }
+}
+
+/// Turns a display link's frames into the time since they began. The link keeps it alive.
+@MainActor
+private final class FrameClock: NSObject {
+    private let draw: (TimeInterval) -> Void
+    private var start: TimeInterval?
+
+    init(_ draw: @escaping (TimeInterval) -> Void) {
+        self.draw = draw
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        // The first frame is one frame on from what is on screen, however long the link took to start.
+        let start = start ?? link.targetTimestamp - link.duration
+        self.start = start
+        draw(link.targetTimestamp - start)
+    }
+}
+
 /// Receives the page menu's choice; menu items need an Objective-C target.
 private final class PageMenuTarget: NSObject {
     let pages: [ExpandedPage]
@@ -470,7 +594,7 @@ struct SwipeAccumulator {
             fired = true
             return dy > 0 ? .down : .up
         }
-        // A sideways gesture does nothing, but it claims the gesture so drift can't fire a vertical swipe.
+        // A sideways gesture belongs to the open pages (`slidePages`), and drift in it can't fire a vertical swipe.
         if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
             fired = true
         }
