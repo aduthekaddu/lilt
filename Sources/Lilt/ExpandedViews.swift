@@ -4,42 +4,54 @@ import QuickLookThumbnailing
 import SwiftUI
 
 /// The open island: a header row beside the notch, then the page body below it. The header
-/// stays in place across page changes so its selection can slide; only the body fades, and the
-/// elements a page shares with the wings travel in `MorphLayer` (see Morph.swift).
+/// stays in place across page changes so its selection can slide; only the body fades, or slides
+/// with the fingers, and the elements a page shares with the wings travel in `MorphLayer` (see Morph.swift).
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
+    /// Nil while the page is at rest.
+    var slide: PageSlide?
     /// A volume or brightness HUD shown while open, in the header in the title's place.
     var hud: HUDState?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
-        let spacing = OpenSpacing(openSize)
+        let layout = IslandLayout(notch: notch, openSize: openSize)
+        let shape = slide.map { layout.geometry(for: .expanded(page: page, activity: activity), sliding: $0) }
+        let front = PageSlide.Page(page: page, activity: activity, place: 0)
         VStack(spacing: 0) {
-            header(width: size.width)
+            // It belongs to the island rather than to a page, so it keeps to the outline.
+            header(width: shape?.width ?? size.width)
             ZStack(alignment: .top) {
-                // The old page leaves quickly and the new one starts fading in while the old is
-                // mostly gone, so at most a faint trace of the old page shows under the new one
-                // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
-                pageBody
-                    .id(page)
-                    .transition(.pageSwap(motion ?? MotionSystem()))
+                ForEach([front] + (slide?.beside ?? []), id: \.page) { shown in
+                    // Each page is laid out once, at its own size, wherever it is.
+                    let x = (Double(shown.place) + (slide?.offset ?? 0)) * IslandLayout.pageDistance(notch: notch, openSize: openSize)
+                    pageBody(shown)
+                        // Every frame of a slide says where the page is; nothing in between is SwiftUI's to add.
+                        // Whole pixels, as symbols keep to them and words do not: apart, they would shiver.
+                        .animation(nil) { $0.offset(x: (x * displayScale).rounded() / displayScale) }
+                        // The old page leaves quickly and the new one starts fading in while the old is
+                        // mostly gone, so at most a faint trace of the old page shows under the new one
+                        // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile. A
+                        // page beside the front one comes and goes out of sight.
+                        .transition(slide == nil ? .pageSwap(motion ?? MotionSystem()) : .identity)
+                }
             }
-            .padding(.horizontal, spacing.horizontal)
-            .padding(.top, spacing.top)
-            .padding(.bottom, spacing.bottom)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
-    private var pageBody: some View {
-        Group {
+    private func pageBody(_ shown: PageSlide.Page) -> some View {
+        let page = shown.page, activity = shown.activity
+        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        let spacing = OpenSpacing(openSize)
+        return Group {
             if page == .dropZone {
                 ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
             } else if let activity {
@@ -54,6 +66,10 @@ struct ExpandedView: View {
                 HomeExpanded()
             }
         }
+        .padding(.horizontal, spacing.horizontal)
+        .padding(.top, spacing.top)
+        .padding(.bottom, spacing.bottom)
+        .frame(width: size.width, height: max(0, size.height - notch.height), alignment: .top)
     }
 
     /// Shrink a hair before truncating, so a title a point or two over the room still shows whole.

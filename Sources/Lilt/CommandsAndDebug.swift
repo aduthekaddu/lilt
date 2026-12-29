@@ -216,6 +216,8 @@ final class DebugInterface: NSObject {
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
             "heldAfterMenu": model.isHeldAfterMenu,
+            // How far right of its place the open page is drawn, in pages, and whether fingers hold it.
+            "pageSwipe": ["held": model.pageSwipe.isHeld, "offset": state.slide?.offset ?? 0],
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             // The second activity and where its bubble is heading, its centre in the panel's points
             // with a top-left origin, like `morph`.

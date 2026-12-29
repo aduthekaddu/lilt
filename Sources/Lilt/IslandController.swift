@@ -20,6 +20,8 @@ final class IslandViewState {
     var hover = Pointer.outside
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
+    /// The pages sliding through the open island. Nil at rest, and always with Reduce Motion.
+    var slide: PageSlide?
     var pages: [PageLabel] = []
     /// The action button the keyboard is on.
     var selectedAction: String?
@@ -120,6 +122,10 @@ final class IslandController {
     private(set) var offeredSince = -TimeInterval.infinity
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.
+    var after: (_ delay: TimeInterval, _ work: DispatchWorkItem) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+    }
     /// Times the island has opened, for the debug interface.
     private(set) var expansionCount = 0
 
@@ -183,8 +189,8 @@ final class IslandController {
         state.motion = motion
     }
 
-    /// Reducer timers and render-settling callbacks still pending, for leak checks in the debug state.
-    var pendingWork: Int { timers.count + pendingSettles }
+    /// Reducer timers, render-settling callbacks and a glide's frames still pending, for leak checks in the debug state.
+    var pendingWork: Int { timers.count + pendingSettles + (glide?.stop == nil ? 0 : 1) }
 
     /// Render-settling callbacks scheduled and not yet run.
     private var pendingSettles = 0
@@ -197,12 +203,89 @@ final class IslandController {
         return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
     }
 
+    // MARK: - Sliding pages
+
+    /// Calls back before each frame the display draws, with the seconds since the last one drawn before
+    /// the first call, until what it returns is called. The host view supplies it; tests replace it.
+    var everyFrame: (_ draw: @escaping (TimeInterval) -> Void) -> (() -> Void)? = { _ in nil }
+    /// The glide being drawn, and how far it has got.
+    private var glide: (curve: PageSwipe.Glide, elapsed: TimeInterval, stop: (() -> Void)?)?
+
+    /// Two fingers began to scroll over the open island.
+    func pageSwipeBegan(at time: TimeInterval) {
+        send(.pageSwipe(.began(drawn: state.slide?.offset ?? 0,
+                               pageWidth: IslandLayout.pageDistance(notch: layout.notch, openSize: layout.openSize), at: time)))
+    }
+
+    /// Where the pages are to be drawn now: where the fingers hold them, or as far as they have glided.
+    private func slideToDraw() -> PageSlide? {
+        guard !state.motion.reduceMotion, var slide = model.pageSlide else { return nil }
+        if case .settling(let settle) = model.pageSwipe {
+            slide.offset = settle.glide.offset(at: glide?.elapsed ?? 0)
+        }
+        return slide
+    }
+
+    /// Starts and stops the glide's frames, which keep the pages and the outline moving exactly as the
+    /// fingers did. SwiftUI's own animations cannot be caught: one goes on under a value set by hand.
+    private func followGlide() {
+        guard case .settling(let settle) = model.pageSwipe, !state.motion.reduceMotion else {
+            glide?.stop?()
+            glide = nil
+            return
+        }
+        guard glide?.curve != settle.glide else { return }
+        glide?.stop?()
+        glide = (settle.glide, 0, nil)
+        glide?.stop = everyFrame { [weak self] elapsed in
+            guard let self, self.glide != nil else { return }
+            self.glide?.elapsed = elapsed
+            if elapsed >= settle.glide.duration {
+                self.glide?.stop?()
+                self.glide?.stop = nil
+            }
+            self.drawSlide()
+        }
+        shapeSettles(after: settle.glide.duration)
+        // The pointer is on the page that is arriving, not on the shape between two pages.
+        onGeometryTarget?(layout.geometry(for: model.presentation))
+    }
+
+    private func drawSlide() {
+        let slide = slideToDraw()
+        let presentation = model.presentation
+        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation)
+        if state.geometry != target { makeRoom(for: target) }
+        // Set without an animation: one here would also move the pages, if a frame of the glide is set
+        // before SwiftUI has drawn this. What the header changes brings its own.
+        if Presentation.swapsPage(from: state.presentation, to: presentation) {
+            // The page beside has come to the front. It is the same picture, counted from another page.
+            state.presentation = presentation
+            state.revision += 1
+        }
+        if state.slide != slide { state.slide = slide }
+        if state.geometry != target { state.geometry = target }
+    }
+
+    private func quietly(_ change: () -> Void) {
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet, change)
+    }
+
     // MARK: - Rendering
 
     private func render(force: Bool = false) {
         let presentation = model.presentation
         let hover = model.hover
-        let target = layout.geometry(for: presentation, hover: hover)
+        followGlide()
+        let slide = slideToDraw()
+        // A page that comes any other way than by sliding, such as by its button, is drawn below.
+        if slide != state.slide, presentation.kind == .expanded,
+           slide != nil || !Presentation.swapsPage(from: state.presentation, to: presentation) {
+            drawSlide()
+        }
+        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover)
         let presentationChanged = presentation != state.presentation
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
@@ -235,6 +318,7 @@ final class IslandController {
                 if presentation.needsContentAnimation(from: state.presentation) {
                     withAnimation(state.animation(token)) {
                         state.presentation = presentation
+                        state.slide = slide
                         state.revision += 1
                     }
                 } else {
@@ -246,24 +330,34 @@ final class IslandController {
             return
         }
         // Content is laid out at the final size before the silhouette starts moving.
-        var noAnimation = Transaction()
-        noAnimation.disablesAnimations = true
-        withTransaction(noAnimation) {
-            state.contentSize = CGSize(width: max(target.width, state.geometry.width), height: max(target.height, state.geometry.height))
+        makeRoom(for: target)
+        quietly {
             // The glass goes in before the silhouette moves; its parent's clip follows the spring.
             if presentation.kind == .expanded, state.usesGlass, !state.glassMounted { state.glassMounted = true }
         }
         withAnimation(state.animation(token)) {
             state.presentation = presentation
             state.hover = hover
+            state.slide = slide
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         }
         if state.pages != pages { state.pages = pages }
-        // Once the shape has settled, shrink the content frame to the shape again.
-        // The generation is the shape spring's, not `revision`: a play or pause while this
-        // close is in flight writes a new presentation and must not retire this callback.
-        let settle = state.motion.spring(token).settlingTime()
+        shapeSettles(after: state.motion.spring(token).settlingTime())
+        onGeometryTarget?(slide == nil ? target : layout.geometry(for: presentation))
+    }
+
+    /// Makes the content frame hold both the shape on screen and the one it is going to.
+    private func makeRoom(for target: IslandGeometry) {
+        quietly {
+            state.contentSize = CGSize(width: max(target.width, state.geometry.width), height: max(target.height, state.geometry.height))
+        }
+    }
+
+    /// Once the shape has settled, shrink the content frame to the shape again.
+    /// The generation is the shape spring's, not `revision`: a play or pause while this
+    /// close is in flight writes a new presentation and must not retire this callback.
+    private func shapeSettles(after settle: TimeInterval) {
         shapeGeneration &+= 1
         let generation = shapeGeneration
         pendingSettles += 1
@@ -271,15 +365,12 @@ final class IslandController {
             guard let self else { return }
             self.pendingSettles -= 1
             guard self.shapeGeneration == generation else { return }
-            var quiet = Transaction()
-            quiet.disablesAnimations = true
-            withTransaction(quiet) {
+            self.quietly {
                 self.state.contentSize = CGSize(width: self.state.geometry.width, height: self.state.geometry.height)
                 // A close has settled under solid black, so the glass can go without a visible change.
                 if self.state.glassMounted, self.state.presentation.kind != .expanded { self.state.glassMounted = false }
             }
         }
-        onGeometryTarget?(target)
     }
 
     // MARK: - Effects
@@ -302,7 +393,7 @@ final class IslandController {
                 if case .expiry = token.slot {
                     DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay, execute: item)
                 } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+                    after(delay, item)
                 }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()

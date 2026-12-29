@@ -83,7 +83,9 @@ struct IslandContentView: View {
         // This body runs for exactly the presentations SwiftUI renders, in their transactions, and
         // lays out their anchors in the same update, so the source table never names an anchor
         // that did not mount (see `MorphSources`).
-        let sources = state.renderMorphSources(presentation)
+        let slide = state.slide
+        let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity) } ?? []
+        let sources = state.renderMorphSources(presentation, beside: beside)
         let swapsPage = state.renderSwapsPage(presentation)
         ZStack(alignment: .top) {
             if let wings = presentation.wings {
@@ -101,7 +103,7 @@ struct IslandContentView: View {
             }
             if case .expanded(let page, let activity) = presentation {
                 // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, hud: state.openHUD, notch: notch, send: send)
+                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, notch: notch, send: send)
                     .id("expanded")
                     .transition(.islandFade(motion))
             }
@@ -109,7 +111,7 @@ struct IslandContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.morphSources, sources)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
-            MorphLayer(presentation: presentation, anchors: anchors, motion: motion, swapsPage: swapsPage)
+            MorphLayer(presentation: presentation, beside: beside, anchors: anchors, motion: motion, swapsPage: swapsPage)
                 .allowsHitTesting(false)
         }
     }
@@ -132,11 +134,12 @@ struct MorphFrameRecorder: ViewModifier {
 }
 
 extension IslandViewState {
-    /// Records that `presentation` is being laid out and returns the sources for this layout.
-    func renderMorphSources(_ presentation: Presentation) -> MorphSources {
+    /// Records that `presentation` is being laid out, with the pages sliding beside it, and returns the
+    /// sources for this layout.
+    func renderMorphSources(_ presentation: Presentation, beside: [Presentation]) -> MorphSources {
         // An outgoing anchor stays the source until the slowest way out has finished: a light
         // fade's or a page swap's.
-        morphSources.rendered(presentation, at: Date(), removal: max(motion.contentFade.exit, motion.pageSwap.exit))
+        morphSources.rendered(presentation, beside: beside, at: Date(), removal: max(motion.contentFade.exit, motion.pageSwap.exit))
         return morphSources
     }
 

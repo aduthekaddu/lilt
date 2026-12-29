@@ -161,6 +161,8 @@ struct SharedSlot: View {
 /// whose anchor the current presentation has not laid out is not drawn.
 struct MorphLayer: View {
     let presentation: Presentation
+    /// The pages sliding through the open island with it.
+    let beside: [Presentation]
     let anchors: Set<MorphAnchor>
     let motion: MotionSystem
     /// The presentation being laid out changed the open island's page (`Presentation.swapsPage`).
@@ -170,16 +172,26 @@ struct MorphLayer: View {
 
     var body: some View {
         ZStack {
-            if let namespace, !motion.reduceMotion, let subject = presentation.morphSubject {
-                ForEach(presentation.morphElements(anchors: anchors), id: \.self) { id in
-                    SharedElement(activity: subject.activity, role: id.role, stage: subject.stage)
-                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(id, stage: subject.stage)) } }
-                        .matchedGeometryEffect(id: id, in: namespace, properties: .position, isSource: false)
+            if let namespace, !motion.reduceMotion {
+                ForEach(elements, id: \.id) { element in
+                    SharedElement(activity: element.activity, role: element.id.role, stage: element.stage)
+                        .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(element.id, stage: element.stage)) } }
+                        .matchedGeometryEffect(id: element.id, in: namespace, properties: .position, isSource: false)
                         // Without a counterpart (to or from a HUD, another activity or another page)
-                        // it fades like the rest; on a page change, like the page body.
-                        .transition(.morphElement(motion, arrivesWithPage: swapsPage, open: subject.stage == .expanded))
+                        // it fades like the rest; on a page change, like the page body. A sliding
+                        // page's elements come and go out of sight with it.
+                        .transition(beside.isEmpty ? .morphElement(motion, arrivesWithPage: swapsPage, open: element.stage == .expanded) : .identity)
                 }
             }
+        }
+    }
+
+    /// One list, so an element stays the same view when its page comes to the front.
+    private var elements: [(id: MorphID, activity: Activity, stage: MorphStage)] {
+        ([presentation] + beside).flatMap { presentation in
+            presentation.morphSubject.map { subject in
+                presentation.morphElements(anchors: anchors).map { ($0, subject.activity, subject.stage) }
+            } ?? []
         }
     }
 }
