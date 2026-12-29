@@ -4,7 +4,7 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 config=${1:-release}
-version=${LILT_VERSION:-1.0.0}
+version=${LILT_VERSION:-1.1.0}
 build_number=${LILT_BUILD:-1}
 
 # Written straight into the plists. Digits and dots need no escaping; anything else is refused
