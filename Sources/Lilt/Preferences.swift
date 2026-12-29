@@ -13,7 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, openSize, shortcut
-        case welcomeSeen
+        case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -171,6 +171,15 @@ final class Preferences {
     func welcomeStarted() {
         defaults.set(true, forKey: Key.welcomeSeen.rawValue)
     }
+
+    /// Whether Lilt has said that it should be moved out of `place` (`InstallPlace`).
+    func saidToLeave(_ place: String) -> Bool { placesSaidToLeave.contains(place) }
+
+    func storeSaidToLeave(_ place: String) {
+        defaults.set(placesSaidToLeave + [place], forKey: Key.placesToLeave.rawValue)
+    }
+
+    private var placesSaidToLeave: [String] { defaults.stringArray(forKey: Key.placesToLeave.rawValue) ?? [] }
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)
