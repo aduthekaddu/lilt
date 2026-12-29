@@ -172,6 +172,15 @@ final class PointerRig {
         }
     }
 
+    /// AppKit says the pointer came onto the island at `place`, and it is not there.
+    func reportEntering(at place: NSPoint) throws {
+        time = max(time + 1.0 / 120, ProcessInfo.processInfo.systemUptime)
+        let area = try #require(host.trackingAreas.first { $0.owner === host && NSMouseInRect(place, $0.rect, false) })
+        host.mouseEntered(with: try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: host.convert(place, to: nil), modifierFlags: [], timestamp: time,
+            windowNumber: window.panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil)))
+    }
+
     /// What the island draws at the pointer.
     func pixel() throws -> NSColor {
         let area = NSRect(x: point.x.rounded(.down), y: point.y.rounded(.down) - 1, width: 1, height: 1)

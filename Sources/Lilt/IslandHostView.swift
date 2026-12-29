@@ -396,12 +396,12 @@ final class IslandHostView: NSView {
     // overlap the page, so coming to or leaving one of them does not tell where the pointer is.
     override func mouseEntered(with event: NSEvent) {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
-        guard target.foothold == nil else { return reconcilePointer() }
+        let entered = areaPart(of: event)
+        // A corner of the bubble's square is not the bubble. And after the areas are replaced, AppKit can report the
+        // pointer on one of them when it is not: it took the pointer's place in the window underneath for one in this.
+        guard target.foothold == nil, pointerLocation.map(part(at:)) == entered else { return reconcilePointer() }
         tracker.setRestDuration(controller.model.behavior.hoverDelay)
         let point = convert(event.locationInWindow, from: nil)
-        let entered = areaPart(of: event)
-        // A corner of the bubble's square is not the bubble. A move onto the circle reports it.
-        guard entered == .inside || part(at: point) == entered else { return }
         deliver(tracker.entered(area: id, on: entered, x: point.x, y: point.y, at: event.timestamp))
     }
 

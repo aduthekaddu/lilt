@@ -81,6 +81,22 @@ struct FootholdTests {
         #expect(try await rig.isClear)
     }
 
+    /// Seen in the running app: as the pointer left its foothold, AppKit put it onto the page, at its place in the
+    /// window underneath, which began 34 pt lower. It then left the page, which closes the island after 0.3 s.
+    @Test func aFalseReportOnTheWayOutDoesNotShortenTheTimeToComeBack() async throws {
+        let rig = try await LowPointer(at: .below)
+        defer { rig.close() }
+        let start = rig.pointer
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        rig.cross(toX: start.x, y: start.y + 14)
+        try rig.reportEntering(atX: start.x, y: rig.height(of: .timer) - 10)
+        #expect(rig.controller.model.pointer == .outside)
+        rig.cross(toX: start.x, y: start.y + 40)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(rig.controller.model.isExpanded)
+    }
+
     @Test(arguments: [false, true])
     func aClickOnItIsOneOutsideTheIsland(rightButton: Bool) async throws {
         let rig = try await LowPointer(at: .below)
@@ -221,6 +237,7 @@ final class LowPointer {
     var pointer: (x: Double, y: Double) { (rig.point.x - host.bounds.midX, host.bounds.maxY - rig.point.y) }
     private func point(_ x: Double, _ y: Double) -> NSPoint { NSPoint(x: host.bounds.midX + x, y: host.bounds.maxY - y) }
     func cross(toX x: Double, y: Double) { rig.cross(to: point(x, y)) }
+    func reportEntering(atX x: Double, y: Double) throws { try rig.reportEntering(at: point(x, y)) }
     /// Without a report from AppKit.
     func jump(toX x: Double, y: Double) { rig.jump(to: point(x, y)) }
     func press(rightButton: Bool) { rig.press(rightButton: rightButton) }
