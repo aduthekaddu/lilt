@@ -149,11 +149,13 @@ final class Preferences {
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
 
+    /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {
         let range = IslandBehavior.hoverDelayRange
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
-                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures)
+                              hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
+                              voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     var dragOptions: DragWatcher.Options {

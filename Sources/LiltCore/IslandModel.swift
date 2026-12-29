@@ -14,12 +14,14 @@ public struct IslandBehavior: Equatable, Sendable {
     public var hudsInFullscreen: Bool
     /// Two-finger vertical swipes open and dismiss.
     public var swipeGestures: Bool
+    /// VoiceOver is on (`ExpansionOrigin.takesKeyboardFocus`).
+    public var voiceOver: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
-                hudsInFullscreen: Bool = true, swipeGestures: Bool = true) {
+                hudsInFullscreen: Bool = true, swipeGestures: Bool = true, voiceOver: Bool = false) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -28,6 +30,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.haptics = haptics
         self.hudsInFullscreen = hudsInFullscreen
         self.swipeGestures = swipeGestures
+        self.voiceOver = voiceOver
     }
 }
 
@@ -48,15 +51,20 @@ public enum ExpandedPage: Hashable, Sendable {
 }
 
 public enum ExpansionOrigin: String, Sendable {
-    case hover, click, swipe, command, drag, shortcut, accessibility
+    case hover, click, swipe, command, shortcut, accessibility
+    /// Dragged files opened the drop zone. `drop` once they have landed.
+    case drag, drop
 
-    /// Whether opening for this reason should take the keyboard, so Escape can close the island.
-    /// A click, the shortcut and an accessibility press are deliberate. Hover, a swipe, a drag
-    /// and a script (`lilt open` or `lilt toggle`, both `.command`) leave typing in the front app.
-    public var takesKeyboardFocus: Bool {
+    /// Whether an island opened for this reason has the keyboard, so Escape can close it.
+    /// A click, the shortcut and an accessibility press are deliberate. Hover, a swipe, dropped
+    /// files and a script (`lilt open` or `lilt toggle`, both `.command`) leave typing in the front
+    /// app, except while VoiceOver is on: its cursor cannot reach the island without the keyboard.
+    /// During a drag the keyboard stays with the app the files come from.
+    public func takesKeyboardFocus(voiceOver: Bool) -> Bool {
         switch self {
         case .click, .shortcut, .accessibility: true
-        case .hover, .swipe, .command, .drag: false
+        case .hover, .swipe, .command, .drop: voiceOver
+        case .drag: false
         }
     }
 }
@@ -68,12 +76,6 @@ public enum Expansion: Equatable, Sendable {
     public var page: ExpandedPage? {
         if case .expanded(let page, _) = self { return page }
         return nil
-    }
-
-    /// Whether the open island holds the keyboard (`ExpansionOrigin.takesKeyboardFocus`).
-    var takesKeyboardFocus: Bool {
-        if case .expanded(_, let origin) = self { return origin.takesKeyboardFocus }
-        return false
     }
 }
 
@@ -199,7 +201,7 @@ public enum IslandEffect: Equatable, Sendable {
     case watchOutsideClicks(Bool)
     /// Become the key window without activating Lilt, so Escape reaches the island.
     case claimKeyboardFocus
-    /// Give up key status. The app in front stays active.
+    /// Give up key status. The app in front, which stayed active, has the keyboard again.
     case releaseKeyboardFocus
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
@@ -278,7 +280,7 @@ public struct IslandModel: Equatable, Sendable {
         var effects: [IslandEffect] = []
         let wasExpanded = isExpanded
         let page = expansion.page
-        let hadKeyboardFocus = expansion.takesKeyboardFocus
+        let hadKeyboardFocus = takesKeyboardFocus
 
         switch event {
         case .pointerEntered:
@@ -469,7 +471,7 @@ public struct IslandModel: Equatable, Sendable {
             isDragging = false
             isHeldAfterMenu = false
             if case .expanded(_, let origin) = expansion {
-                view(shelfPage, origin: origin)
+                view(shelfPage, origin: origin == .drag ? .drop : origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
                 if pointer == .outside, !isMenuOpen, !isEditing { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
@@ -481,7 +483,9 @@ public struct IslandModel: Equatable, Sendable {
         if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
         if expansion.page != page { selectedAction = nil }
         holdOrReleaseTransients(&effects)
-        if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+        if takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+        // VoiceOver was turned off. A name being typed keeps the keyboard until the island closes.
+        if isExpanded, hadKeyboardFocus, !takesKeyboardFocus, !isEditing { effects.append(.releaseKeyboardFocus) }
         if wasExpanded != isExpanded {
             if !isExpanded { effects.append(.releaseKeyboardFocus) }
             effects.append(.watchOutsideClicks(isExpanded))
@@ -509,6 +513,12 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     // MARK: - Transitions
+
+    /// Whether the island is open for a reason that takes the keyboard.
+    private var takesKeyboardFocus: Bool {
+        guard case .expanded(_, let origin) = expansion else { return false }
+        return origin.takesKeyboardFocus(voiceOver: behavior.voiceOver)
+    }
 
     /// A peek or HUD stays on screen while the pointer is on the closed island.
     private var holdsTransients: Bool { isBreathing }
