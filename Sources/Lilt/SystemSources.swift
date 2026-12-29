@@ -9,8 +9,20 @@ import LiltCore
 final class PowerMonitor {
     private(set) var snapshot: PowerSnapshot?
     var onChange: ((PowerSnapshot?, PowerSnapshot) -> Void)?
+    var onLowPowerModeChange: (() -> Void)?
     private var source: CFRunLoopSource?
     private var observer: NSObjectProtocol?
+    private let battery: @MainActor () -> PowerSnapshot?
+    private let lowPowerMode: () -> Bool
+
+    init(battery: @escaping @MainActor () -> PowerSnapshot? = PowerMonitor.read,
+         lowPowerMode: @escaping () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }) {
+        self.battery = battery
+        self.lowPowerMode = lowPowerMode
+    }
+
+    /// A Mac without a battery has Low Power Mode too, and no snapshot.
+    var isLowPowerMode: Bool { snapshot?.isLowPowerMode ?? lowPowerMode() }
 
     func start() {
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -21,7 +33,10 @@ final class PowerMonitor {
         }, context)?.takeRetainedValue()
         if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
         observer = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                self?.refresh()
+                self?.onLowPowerModeChange?()
+            }
         }
         refresh()
     }
@@ -33,7 +48,7 @@ final class PowerMonitor {
     }
 
     func refresh() {
-        guard let current = Self.read() else { return }
+        guard let current = battery() else { return }
         let previous = snapshot
         guard current != previous else { return }
         snapshot = current
