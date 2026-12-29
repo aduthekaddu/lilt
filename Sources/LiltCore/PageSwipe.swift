@@ -123,7 +123,8 @@ public enum PageSwipe: Equatable, Sendable {
         return nil
     }
 
-    /// Forgets the pages that are gone. Fingers that were pulling one of them into view lose their hold.
+    /// Forgets the pages that are gone. Fingers lose their hold when the page they were pulling in is one
+    /// of them, but not when it is the page after that.
     mutating func keep(only pages: [ExpandedPage]) {
         switch self {
         case .idle:
@@ -133,7 +134,7 @@ public enum PageSwipe: Equatable, Sendable {
             guard !gone.isEmpty else { return }
             let offset = grip.offset
             grip.beside = grip.beside.filter { pages.contains($0.value) }
-            if Self.inView(gone, at: offset).isEmpty {
+            if Self.inView(gone.filter { abs($0.key) == 1 }, at: offset).isEmpty {
                 self = .held(grip)
             } else {
                 settle(on: grip.page, beside: grip.beside, from: offset)

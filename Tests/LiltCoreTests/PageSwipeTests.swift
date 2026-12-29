@@ -579,6 +579,22 @@ struct PageSwipeTests {
         fingers.expectAtRest()
     }
 
+    /// The page after next only shows because the next one is past its place. The swipe is not about it.
+    @Test func thePageAfterNextEndingWhileItShowsChangesNothingElse() {
+        var fingers = Fingers(on: 2)
+        fingers.down()
+        fingers.move(600, in: 0.5)
+        let offset = fingers.offset
+        #expect(offset > 1)
+        fingers.send(.end("music"))
+        #expect(fingers.offset == offset)
+        #expect(fingers.model.pageSlide?.beside.map(\.page) == [.activity("tea")])
+        fingers.lift()
+        #expect(fingers.model.expansion.page == .activity("tea"))
+        fingers.wait(1)
+        fingers.expectAtRest()
+    }
+
     @Test func anotherPageEndingChangesNothing() {
         var fingers = Fingers(on: 1)
         fingers.down()
