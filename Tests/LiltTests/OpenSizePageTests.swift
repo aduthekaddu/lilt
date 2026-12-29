@@ -79,11 +79,24 @@ struct OpenSizePageTests {
         let island = page.open()
         defer { island.close() }
         island.controller.state.reportsMorphFrames = true
-        let standard = await places(in: island)
+        var looks: [(openSize: OpenSize, places: [Place], space: Double)]
+        // Home shows the time. When the minute changes on the way, everything is measured again.
+        var minute: Int
+        repeat {
+            minute = Self.minute
+            looks = []
+            for openSize in [.standard] + OpenSize.allCases {
+                island.controller.updateOpenSize(openSize)
+                let places = await places(in: island)
+                let body = body(of: island)
+                let foot = CGRect(x: body.minX + 12, y: body.maxY - 40, width: body.width - 24, height: 40)
+                looks.append((openSize, places, foot.height - (await island.pointer.rest(of: foot)).box.maxY))
+            }
+        } while minute != Self.minute
+
+        let standard = looks[0].places
         #expect(!standard.isEmpty)
-        for openSize in OpenSize.allCases {
-            island.controller.updateOpenSize(openSize)
-            let here = await places(in: island)
+        for (openSize, here, space) in looks {
             #expect(here.map(\.name) == standard.map(\.name))
             for (a, b) in zip(standard, here) {
                 // Small letters stand a little wider apart, and places are rounded to half a point.
@@ -92,15 +105,13 @@ struct OpenSizePageTests {
                     && abs(a.frame.midY - b.frame.midY) <= 1.5 && abs(a.frame.height - b.frame.height) <= 1.5,
                     "\(a.name): \(a.frame) at Standard, \(b.frame) at \(openSize).")
             }
-
             // 14 pt at Standard, as under Now Playing's buttons. Looked at in the picture: letters end up to a point
             // above their line's edge, and the outline is in whole points.
-            let body = body(of: island)
-            let foot = CGRect(x: body.minX + 12, y: body.maxY - 40, width: body.width - 24, height: 40)
-            let space = foot.height - (await island.pointer.rest(of: foot)).box.maxY
             #expect(abs(space - 14 * openSize.factor) <= 1.5, "\(space) pt under the content at \(openSize).")
         }
     }
+
+    private static var minute: Int { Calendar.current.component(.minute, from: Date()) }
 }
 
 extension PointerTests {
