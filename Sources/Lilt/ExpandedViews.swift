@@ -747,10 +747,13 @@ final class FileIconCache {
     static let shared = FileIconCache()
     private let cache = NSCache<NSString, NSImage>()
     private var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
-    private let read: @Sendable (String) -> (icon: NSImage, exists: Bool)
+    private let read: @Sendable (String) -> NSImage?
 
-    init(read: @escaping @Sendable (String) -> (icon: NSImage, exists: Bool) = {
-        (NSWorkspace.shared.icon(forFile: $0), FileManager.default.fileExists(atPath: $0))
+    init(read: @escaping @Sendable (String) -> NSImage? = {
+        // A missing file gets the icon of a blank page. Looking for the file last also catches one
+        // that went away while its icon was read.
+        let icon = NSWorkspace.shared.icon(forFile: $0)
+        return FileManager.default.fileExists(atPath: $0) ? icon : nil
     }) {
         self.read = read
         // One full shelf. The files of tiles long gone would otherwise add up, at about 50 KB each.
@@ -761,18 +764,18 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
-    /// The file's icon, or nil when the tile that asked has gone away or now shows another file.
+    /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
+    /// shows another file.
     func icon(for path: String) async -> NSImage? {
         if let image = cached(path) { return image }
         let gate = gates.gate(for: path)
         guard await gate.acquire() else { return nil }
         defer { gate.release() }
         guard !Task.isCancelled else { return nil }
-        let (image, exists) = await withCheckedContinuation { continuation in
+        let image = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [read] in continuation.resume(returning: read(path)) }
         }
-        // A missing file's icon is a blank page. It is not kept, so the file has its own once it is back.
-        if exists { cache.setObject(image, forKey: path as NSString) }
+        if let image { cache.setObject(image, forKey: path as NSString) }
         return Task.isCancelled ? nil : image
     }
 }
@@ -980,6 +983,10 @@ enum ShelfDrag {
 
 extension ShelfItem {
     var url: URL { URL(fileURLWithPath: path, isDirectory: isDirectory) }
+
+    /// The icon of the file's kind, which is the file's own unless it was given one, as apps are. It comes
+    /// from the name alone, so a tile has it in its first frame, and on a disk that does not answer.
+    var kindIcon: NSImage { NSWorkspace.shared.icon(for: ShelfFile.type(name: name, isDirectory: isDirectory)) }
 }
 
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
@@ -1012,14 +1019,8 @@ struct ShelfItemView: View {
                 if let picture {
                     Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                } else if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
-                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(LiltStyle.tertiary)
-                        .padding(6)
+                    Image(nsImage: icon ?? item.kindIcon).resizable().interpolation(.high)
                 }
             }
             .frame(width: Self.imageSide, height: Self.imageSide)

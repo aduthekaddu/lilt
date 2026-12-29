@@ -121,18 +121,8 @@ private struct TrayFileTile: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Group {
-                if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
-                } else {
-                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(LiltStyle.tertiary)
-                        .padding(6)
-                }
-            }
-            .frame(width: 36, height: 36)
+            Image(nsImage: icon ?? item.kindIcon).resizable().interpolation(.high)
+                .frame(width: 36, height: 36)
             Text(item.name)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(LiltStyle.secondary)
