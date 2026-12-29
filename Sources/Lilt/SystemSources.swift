@@ -335,12 +335,15 @@ final class FullscreenWatcher {
     private(set) var isFullscreen = false
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let screenFrame: () -> (frame: CGRect, safeTop: CGFloat)?
+    private let windows: (CGWindowListOption) -> [WindowFacts]
 
-    init(screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+    init(windows: @escaping (CGWindowListOption) -> [WindowFacts] = WindowFacts.listed,
+         screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+        self.windows = windows
         self.screenFrame = screenFrame
     }
 
-    private var pending: DispatchWorkItem?
+    private var pending: [DispatchWorkItem] = []
 
     func start() {
         guard observers.isEmpty else { return }
@@ -355,17 +358,21 @@ final class FullscreenWatcher {
         evaluate()
     }
 
-    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce.
+    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce. A Space
+    /// chosen in Mission Control has its windows at full size only 0.6 s after the notification, so a
+    /// second look follows.
     private func scheduleEvaluation() {
-        pending?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        pending.forEach { $0.cancel() }
+        pending = [0.35, 1.2].map { delay in
+            let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
+        }
     }
 
     func stop() {
-        pending?.cancel()
-        pending = nil
+        pending.forEach { $0.cancel() }
+        pending = []
         observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         if isFullscreen {
@@ -375,19 +382,19 @@ final class FullscreenWatcher {
     }
 
     func evaluate() {
-        let fullscreen = Self.isFullscreen(on: screenFrame())
+        let fullscreen = isFullscreen(on: screenFrame())
         guard fullscreen != isFullscreen else { return }
         isFullscreen = fullscreen
         onChange?(fullscreen)
     }
 
-    private static func isFullscreen(on screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
+    private func isFullscreen(on screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
         guard let screen, let primary = NSScreen.screens.first else { return false }
         // CGWindowList uses top-left coordinates anchored at the primary display.
         let display = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
         return Fullscreen.isOn(display, safeTop: Double(screen.safeTop),
                                frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                               windows: WindowFacts.listed(.optionOnScreenOnly), everyWindow: WindowFacts.listed(.optionAll))
+                               windows: windows(.optionOnScreenOnly), everyWindow: windows(.optionAll))
     }
 }
 
