@@ -91,6 +91,29 @@ extension PointerTests {
             #expect(island.controller.model.expansion.page == shelfPage)
         }
 
+        /// What the shelf shows of so many files: the words above them, the tiles and the arrows, from the left.
+        private func shown(files: Int, openSize: OpenSize, dropping: Bool = false) async -> [String] {
+            let island = OpenIsland(.home, openSize: openSize)
+            defer { island.close() }
+            island.controller.send(.upsert(Activity(id: IslandModel.shelfID, source: "test", priority: .background,
+                                                    content: OpenPage.shelf(1...files), startedAt: Date()), alert: false))
+            island.controller.send(dropping ? .dragEntered : .selectPage(.activity(IslandModel.shelfID)))
+            return await island.spoken().sorted { $0.frame.minX < $1.frame.minX }.map(\.words)
+                .filter { $0.hasSuffix(".txt, text") || $0.hasSuffix(" older") || $0 == "Newer" || $0.contains("·") }
+        }
+
+        @Test(arguments: OpenSize.allCases) func fiveFilesFitWithoutAnArrow(openSize: OpenSize) async {
+            let tiles = (1...5).map { "\($0).txt, text" }
+            #expect(await shown(files: 5, openSize: openSize) == ["5 files · drag out to use"] + tiles)
+            #expect(await shown(files: 6, openSize: openSize) == ["6 files · 1 of 2", "2 older"] + tiles.dropFirst(2) + ["6.txt, text"])
+        }
+
+        /// Dropped files land where the target was, so it stands behind the files that fit before it.
+        @Test func theDropTargetStandsWhereTheNextFileGoes() async {
+            #expect(await shown(files: 4, openSize: .standard, dropping: true) == (1...4).map { "\($0).txt, text" })
+            #expect(await shown(files: 5, openSize: .standard, dropping: true) == ["2 older"] + (3...5).map { "\($0).txt, text" })
+        }
+
         /// Lilt is never the active app, and AppKit shows an inactive app's tooltips only if asked to.
         @Test func tooltipsShowWhileAnotherAppIsActive() {
             let panel = IslandPanel(frame: NSRect(x: -30000, y: -30000, width: 10, height: 10))

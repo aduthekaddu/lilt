@@ -26,7 +26,7 @@ struct ExpandedView: View {
                 // The old page leaves quickly and the new one starts fading in while the old is
                 // mostly gone, so at most a faint trace of the old page shows under the new one
                 // (`MotionSystem.pageSwap`); the shell resizes on its own spring meanwhile.
-                pageBody
+                pageBody(width: size.width - 2 * spacing.horizontal)
                     .id(page)
                     .transition(.pageSwap(motion ?? MotionSystem()))
             }
@@ -38,17 +38,18 @@ struct ExpandedView: View {
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
-    private var pageBody: some View {
+    private func pageBody(width: Double) -> some View {
         Group {
             if page == .dropZone {
-                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
+                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
+                              dropping: true, width: width)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
                 }
             } else {
                 HomeExpanded()
@@ -647,20 +648,21 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
-/// page away, behind the chevron on the left.
+/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files that
+/// do not fit the row are a page away, behind the chevron on the left.
 struct ShelfExpanded: View {
     let shelf: ShelfContent
     let dropping: Bool
+    let width: Double
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
 
     var body: some View {
-        // While dropping, one slot holds the target.
-        let shown = ShelfPage(turned: page, files: shelf.items.count, perPage: dropping ? 3 : 4)
         let spacing = OpenSpacing(openSize)
+        let row = ShelfRow(width: width, tile: ShelfItemView.tileSize.width, gap: spacing.gap(8))
+        let shown = ShelfPage(turned: page, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: spacing.gap(8)) {
             HStack(spacing: spacing.gap(6)) {
                 Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
@@ -684,7 +686,7 @@ struct ShelfExpanded: View {
                         .accessibilityHidden(shelf.items.isEmpty)
                 }
             }
-            HStack(spacing: spacing.gap(8)) {
+            HStack(spacing: row.gap) {
                 if shown.number < shown.count {
                     pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
