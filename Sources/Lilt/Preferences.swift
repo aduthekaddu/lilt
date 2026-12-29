@@ -13,7 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, openSize, shortcut
-        case welcomeSeen
+        case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
 
@@ -170,6 +170,15 @@ final class Preferences {
     /// Called as the welcome starts, so quitting or crashing in the middle does not bring it back.
     func welcomeStarted() {
         defaults.set(true, forKey: Key.welcomeSeen.rawValue)
+    }
+
+    /// Whether `place` (`InstallPlace`) is one Lilt has not asked to be moved out of yet. It counts as
+    /// asked from then on.
+    func isFirstNote(on place: String) -> Bool {
+        let places = defaults.stringArray(forKey: Key.placesToLeave.rawValue) ?? []
+        guard !places.contains(place) else { return false }
+        defaults.set(places + [place], forKey: Key.placesToLeave.rawValue)
+        return true
     }
 
     private func save(_ key: Key, _ value: Any) {

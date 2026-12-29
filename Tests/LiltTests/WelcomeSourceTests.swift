@@ -143,6 +143,57 @@ struct WelcomeSourceTests {
         try await expectNothingLeft()
     }
 
+    @Test func theNoteToMoveLiltStaysUntilOKAndComesOnce() async throws {
+        var asked = 0
+        welcome.asksToMove = {
+            asked += 1
+            return asked == 1
+        }
+        welcome.showMoveNote()
+        #expect(peeking == WelcomeStep.activityID)
+        #expect(title == "Move Lilt to Applications")
+        // Reading it on the open page is not an answer.
+        send(.pointerEntered, .pointerRested, .command(.collapse), .pointerExited)
+        #expect(title == "Move Lilt to Applications")
+        pressSkip()
+        try await expectNothingLeft()
+        welcome.showMoveNote()
+        try await expectNothingLeft()
+    }
+
+    @Test func theNoteToMoveLiltLeavesByItself() async throws {
+        welcome.asksToMove = { true }
+        welcome.timeLimit = { _ in 0.05 }
+        welcome.showMoveNote()
+        #expect(peeking == WelcomeStep.activityID)
+        try await until { welcome.step == nil }
+        try await expectNothingLeft()
+    }
+
+    /// Lilt is not all set in a folder it has to leave.
+    @Test func theWelcomeEndsWithTheNoteInAFolderToLeave() {
+        defer { welcome.stop() }
+        welcome.asksToMove = { true }
+        welcome.show()
+        #expect(title?.hasPrefix("Rest the pointer here") == true)
+        dropFile()
+        #expect(peeking == WelcomeStep.activityID)
+        #expect(title == "Move Lilt to Applications")
+    }
+
+    /// Whoever skips wants no pop-up now. The note has not been said, so a later launch says it.
+    @Test func skippingTheWelcomeLeavesTheNoteForALaterLaunch() async throws {
+        var asked = false
+        welcome.asksToMove = {
+            asked = true
+            return true
+        }
+        welcome.show()
+        pressSkip()
+        #expect(!asked)
+        try await expectNothingLeft()
+    }
+
     @Test func itCanBeShownAgainFromTheStart() async throws {
         welcome.show()
         send(.pointerEntered, .pointerRested, .command(.collapse), .pointerExited)
@@ -293,7 +344,7 @@ struct WelcomeSourceTests {
     }
 
     @Test func voiceOverReadsEachStepAndEverySymbolExists() throws {
-        for step in [WelcomeStep.open, .dropFile, .pressShortcut("⌃⌥L"), .farewell] {
+        for step in [WelcomeStep.open, .dropFile, .pressShortcut("⌃⌥L"), .farewell, .moveToApplications] {
             for opensOnHover in [true, false] {
                 let activity = step.activity(opensOnHover: opensOnHover, now: Date())
                 guard case .generic(let content) = activity.content else { Issue.record("not generic"); return }
@@ -323,6 +374,14 @@ struct FirstLaunchTests {
         let defaults = MemoryDefaults()
         defaults.set(value, forKey: key)
         #expect(!Preferences(defaults: defaults).isFirstLaunch)
+    }
+
+    @Test func aPlaceIsNotedOnceEvenAfterAnotherOne() {
+        let defaults = MemoryDefaults()
+        #expect(Preferences(defaults: defaults).isFirstNote(on: "/Users/ada/Downloads"))
+        #expect(!Preferences(defaults: defaults).isFirstNote(on: "/Users/ada/Downloads"))
+        #expect(Preferences(defaults: defaults).isFirstNote(on: "/Users/ada/Desktop"))
+        #expect(!Preferences(defaults: defaults).isFirstNote(on: "/Users/ada/Downloads"))
     }
 
     @Test func readingThePreferencesStoresNothing() {
