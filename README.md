@@ -27,7 +27,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 
 Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designed for MacBooks with a notch. It was tested on macOS 27 on a MacBook Air with a notch.
 
-v1 ships as `Lilt-1.0.0.zip` on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
+Lilt ships as a zip on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
 Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
 
@@ -47,7 +47,7 @@ After launch Lilt lives in the menu bar. Right-click the island for Settings. Se
 
 To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
 
-There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases).
+There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
 
 ## Build and run
 

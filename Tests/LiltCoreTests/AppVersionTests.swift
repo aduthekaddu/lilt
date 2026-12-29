@@ -18,11 +18,11 @@ struct AppVersionTests {
         #expect(AppVersion.display(short: "", build: nil) == "dev")
     }
 
-    /// The first release is 1.0.0, build 1, written where the build script writes the Info.plist.
-    @Test func theBuildScriptWritesVersionOneBuildOne() throws {
+    /// The build script has the version of the next release, and writes it where the app reads it.
+    @Test func theBuildScriptWritesItsVersionAndBuild() throws {
         let script = try String(contentsOf: Self.root.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
         let lines = script.split(separator: "\n").map(String.init)
-        #expect(lines.contains("version=${LILT_VERSION:-1.0.0}"))
+        #expect(lines.contains { $0.wholeMatch(of: /version=\$\{LILT_VERSION:-\d+\.\d+\.\d+\}/) != nil })
         #expect(lines.contains("build_number=${LILT_BUILD:-1}"))
         // The app's Info.plist takes both.
         #expect(script.contains("<key>CFBundleShortVersionString</key><string>$version</string>"))
