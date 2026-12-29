@@ -55,10 +55,11 @@ struct WelcomeTests {
         #expect(WelcomeStep.pressShortcut(Self.keys).next(after: .fileLanded, shortcut: Self.keys) == .pressShortcut(Self.keys))
         for event in [WelcomeStep.Event.opened(.hover), .fileLanded, .shortcutPressed] {
             #expect(WelcomeStep.farewell.next(after: event, shortcut: Self.keys) == .farewell)
+            #expect(WelcomeStep.moveToApplications.next(after: event, shortcut: Self.keys) == .moveToApplications)
         }
     }
 
-    @Test(arguments: [WelcomeStep.open, .dropFile, .pressShortcut(keys), .farewell], [WelcomeStep.Event.skipped, .timeRanOut])
+    @Test(arguments: [WelcomeStep.open, .dropFile, .pressShortcut(keys), .farewell, .moveToApplications], [WelcomeStep.Event.skipped, .timeRanOut])
     func skippingAndWaitingTooLongEndItAtAnyStep(step: WelcomeStep, event: WelcomeStep.Event) {
         #expect(step.next(after: event, shortcut: Self.keys) == nil)
     }
@@ -83,6 +84,7 @@ struct WelcomeTests {
         for step in [WelcomeStep.open, .dropFile, .pressShortcut(Self.keys)] {
             #expect(try content(step).actions.map(\.title) == ["Skip"])
         }
+        #expect(try content(.moveToApplications).actions.map(\.title) == ["OK"])
         #expect(try content(.farewell).actions.isEmpty)
     }
 }

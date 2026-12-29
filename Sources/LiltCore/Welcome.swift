@@ -8,6 +8,9 @@ public enum WelcomeStep: Equatable, Sendable {
     /// Carries the keys as they are written ("⌃⌥L"), so without a shortcut there is no such step.
     case pressShortcut(String)
     case farewell
+    /// Said once, in place of the farewell or alone at a later launch, when Lilt runs from a folder
+    /// it should not stay in (`InstallPlace`). Lilt never moves itself.
+    case moveToApplications
 
     public enum Event: Equatable, Sendable {
         case opened(ExpansionOrigin)
@@ -49,6 +52,8 @@ extension WelcomeStep {
     /// The `source` of the welcome's activity, which its presses are routed by.
     public static let source = "welcome"
     public static let skip = ActivityAction(id: "skip", title: "Skip", symbol: nil)
+    /// Skip, on a step that asks for something to do later.
+    public static let ok = ActivityAction(id: skip.id, title: "OK", symbol: nil)
 
     /// The step as an activity whose peek waits for the user, as a question's does.
     public func activity(opensOnHover: Bool, now: Date) -> Activity {
@@ -65,6 +70,9 @@ extension WelcomeStep {
                            symbol: "keyboard", actions: [Self.skip])
         case .farewell:
             GenericContent(title: "You’re all set", subtitle: "Right-click here for Settings.", symbol: "checkmark")
+        case .moveToApplications:
+            GenericContent(title: "Move Lilt to Applications", subtitle: "Quit Lilt, drag it there, then open it again.",
+                           symbol: "folder.fill", actions: [Self.ok])
         }
         return Activity(id: Self.activityID, source: Self.source, priority: .active, content: .generic(content),
                         startedAt: now, holdsPeek: true)

@@ -289,6 +289,22 @@ struct ActivityFlowTests {
         #expect(h.effects.contains(.haptic(.levelEdge)))
     }
 
+    /// Its time would otherwise run out behind the HUD, or leave it a moment to come back for.
+    @Test(arguments: [true, false])
+    func aPeekCoveredByAHUDHasItsFullTimeAfterwards(peekCameFirst: Bool) {
+        var h = Harness()
+        let alert = IslandEvent.upsert(activity("music"), alert: true), hud = IslandEvent.hud(HUDState(kind: .volume, level: 0.5))
+        for event in peekCameFirst ? [alert, hud] : [hud, alert] { h.send(event) }
+        #expect(h.model.presentation.kind == .hud)
+        #expect(h.pending[.peek] == nil)
+        h.effects = []
+        h.fire(.hud)
+        #expect(h.model.presentation.kind == .peek)
+        #expect(h.effects == [.schedule(h.pending[.peek]!, after: h.model.behavior.peekDuration)])
+        h.fire(.peek)
+        #expect(h.model.presentation.kind == .compact)
+    }
+
     @Test func expiringActivitiesRemoveThemselves() {
         var h = Harness()
         h.send(.upsert(activity("toast", expiresAt: t0.addingTimeInterval(3)), alert: false))
@@ -510,6 +526,17 @@ struct SuppressionTests {
         #expect(h.model.presentation == .hidden)
     }
 
+    /// A volume key pressed while the island is hidden is answered by macOS alone.
+    @Test func aHiddenIslandTakesNoHUD() {
+        var h = Harness()
+        h.send(.suppress(.userHidden, true))
+        h.effects = []
+        h.send(.hud(HUDState(kind: .volume, level: 1)))
+        #expect(h.effects.isEmpty)
+        h.send(.suppress(.userHidden, false))
+        #expect(h.model.presentation == .dormant)
+    }
+
     @Test func nothingExpandsWhileSuppressed() {
         var h = Harness()
         h.send(.suppress(.userHidden, true))
@@ -606,8 +633,8 @@ struct EventStormTests {
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
             }
-            // A peek or HUD is held exactly while the pointer is on the closed island.
-            if model.peek != nil { #expect((model.timers[.peek] == nil) == model.isBreathing) }
+            // A peek or HUD is held exactly while the pointer is on the closed island, and a peek behind a HUD too.
+            if model.peek != nil { #expect((model.timers[.peek] == nil) == (model.isBreathing || model.hud != nil)) }
             if model.hud != nil { #expect((model.timers[.hud] == nil) == model.isBreathing) }
             if let memory = model.lastPage { #expect(memory.page != .dropZone) }
             // However it got here, opening shows a page that exists, and a peek opens on its own page.

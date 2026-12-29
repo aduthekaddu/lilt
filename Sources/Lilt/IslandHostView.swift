@@ -36,7 +36,7 @@ final class IslandHostView: NSView {
     /// One over the island, and one over its bubble or the pointer's foothold while there is one.
     private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
-    private var scrollMonitor: Any?
+    private var eventMonitor: Any?
     private var swipe = SwipeAccumulator()
     /// The mouse buttons held down. Tests replace it.
     var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
@@ -92,11 +92,17 @@ final class IslandHostView: NSView {
         ])
         registerForDraggedTypes([.fileURL])
         controller.everyFrame = { [weak self] in self?.everyFrame($0) }
-        // Scroll events only reach this app while the pointer is over the island's pixels,
-        // so a local monitor is free the rest of the time.
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+        // These events only reach this app while the pointer is over the island's pixels, so a
+        // local monitor is free the rest of the time.
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            self.scrolled(event)
+            if event.type == .leftMouseUp {
+                // A press opens the island, and AppKit does not track an area installed during a press:
+                // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
+                self.updateTrackingAreas()
+            } else {
+                self.scrolled(event)
+            }
             return event
         }
     }
@@ -140,7 +146,7 @@ final class IslandHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
     func setTarget(_ geometry: IslandGeometry) {

@@ -61,7 +61,7 @@ struct FileWorkTests {
     @Test func iconsStuckOnOneDiskDoNotHoldUpAnother() async {
         let disk = SlowDisk()
         let slowRead = disk.read
-        let icons = await FileIconCache(read: { $0.hasPrefix("/Volumes/Slow/") ? slowRead($0) : (NSImage(size: NSSize(width: 1, height: 1)), true) })
+        let icons = await FileIconCache(read: { $0.hasPrefix("/Volumes/Slow/") ? slowRead($0) : NSImage(size: NSSize(width: 1, height: 1)) })
         let tiles = (0..<20).map { index in Task { await icons.icon(for: "/Volumes/Slow/\(index)") } }
         #expect(await onAThread { wait(10) { disk.reading >= ShelfLedger.maximumChecksInFlight } })
         for path in ["/Users/someone/a.txt", "/Volumes/Backup/a.txt"] {
@@ -87,17 +87,16 @@ struct FileWorkTests {
         #expect(disk.started == ShelfLedger.maximumChecksInFlight)
     }
 
-    @Test @MainActor func aFilesIconIsKeptButAMissingFilesIsNot() async {
+    @Test @MainActor func aFilesIconIsKeptAndAMissingFileHasNone() async {
         let icons = FileIconCache()
         let there = await icons.icon(for: "/bin/ls")
         #expect(there != nil && icons.cached("/bin/ls") === there)
-        #expect(await icons.icon(for: "/bin/not-there") != nil)
-        #expect(icons.cached("/bin/not-there") == nil)
+        #expect(await icons.icon(for: "/bin/not-there") == nil)
     }
 
     /// Files come and go for as long as Lilt runs. Their icons do not all stay.
     @Test @MainActor func iconsAreKeptForOneFullShelf() async {
-        let icons = FileIconCache { _ in (NSImage(size: NSSize(width: 1, height: 1)), true) }
+        let icons = FileIconCache { _ in NSImage(size: NSSize(width: 1, height: 1)) }
         let paths = (0..<3 * ShelfContent.maximumItems).map { "/file/\($0)" }
         for path in paths { _ = await icons.icon(for: path) }
         #expect(paths.filter { icons.cached($0) != nil }.count <= ShelfContent.maximumItems)
@@ -148,7 +147,7 @@ private final class SlowDisk: @unchecked Sendable {
     var mostAtOnce: Int { condition.withLock { counts.most } }
     var started: Int { condition.withLock { counts.started } }
 
-    var read: @Sendable (String) -> (icon: NSImage, exists: Bool) {
+    var read: @Sendable (String) -> NSImage? {
         { [self] _ in
             condition.withLock {
                 counts.reading += 1
@@ -157,7 +156,7 @@ private final class SlowDisk: @unchecked Sendable {
                 while !recovered { condition.wait() }
                 counts.reading -= 1
             }
-            return (NSImage(size: NSSize(width: 1, height: 1)), true)
+            return NSImage(size: NSSize(width: 1, height: 1))
         }
     }
 

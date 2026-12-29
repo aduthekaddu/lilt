@@ -51,16 +51,18 @@ struct ExpandedView: View {
         let page = shown.page, activity = shown.activity
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
         let spacing = OpenSpacing(openSize)
+        let width = size.width - 2 * spacing.horizontal
         return Group {
             if page == .dropZone {
-                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []), dropping: true)
+                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
+                              dropping: true, width: width)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
                 }
             } else {
                 HomeExpanded()
@@ -166,7 +168,7 @@ struct PageButtons: View {
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
                         Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current))
+                            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current)))
                             .help(label.title)
                             .accessibilityLabel(Text(label.title))
                             .accessibilityAddTraits(label.page == current ? .isSelected : [])
@@ -212,26 +214,56 @@ private struct PageButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration, width: width, height: height, selected: selected)
+        look(configuration.label, isPressed: configuration.isPressed)
     }
 
-    private struct Styled: View {
-        let configuration: ButtonStyleConfiguration
+    func look<Label: View>(_ label: Label, isPressed: Bool) -> some View {
+        Styled(label: label, isPressed: isPressed, width: width, height: height, selected: selected)
+    }
+
+    private struct Styled<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
         let width: CGFloat
         let height: CGFloat
         let selected: Bool
         @LocalState private var hovering = false
 
         var body: some View {
-            configuration.label
+            label
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(selected || hovering ? LiltStyle.primary : LiltStyle.secondary)
                 .frame(width: width, height: height)
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
-                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
+                .modifier(PressDip(isPressed: isPressed, scale: 0.88))
                 .animation(.easeOut(duration: 0.12), value: hovering)
                 .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A page button that changes the page as the mouse button goes down, as tabs do, and once however long
+/// it is held and wherever it comes up.
+private struct PagePressStyle: PrimitiveButtonStyle {
+    let look: PageButtonStyle
+
+    func makeBody(configuration: Configuration) -> some View {
+        Pressed(configuration: configuration, look: look)
+    }
+
+    private struct Pressed: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let look: PageButtonStyle
+        @LocalState private var isPressed = false
+
+        var body: some View {
+            // Only the press's start and end matter, so it never becomes a long one.
+            look.look(configuration.label, isPressed: isPressed)
+                .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
+                    isPressed = pressing
+                    if pressing { configuration.trigger() }
+                }
         }
     }
 }
@@ -663,20 +695,21 @@ extension EnvironmentValues {
     }
 }
 
-/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files are a
-/// page away, behind the chevron on the left.
+/// Files kept on the island. Drag one out to use it; hover or right-click to remove it. Older files that
+/// do not fit the row are a page away, behind the chevron on the left.
 struct ShelfExpanded: View {
     let shelf: ShelfContent
     let dropping: Bool
+    let width: Double
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @LocalState private var page = 0
 
     var body: some View {
-        // While dropping, one slot holds the target.
-        let shown = ShelfPage(turned: page, files: shelf.items.count, perPage: dropping ? 3 : 4)
         let spacing = OpenSpacing(openSize)
+        let row = ShelfRow(width: width, tile: ShelfItemView.tileSize.width, gap: spacing.gap(8))
+        let shown = ShelfPage(turned: page, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: spacing.gap(8)) {
             HStack(spacing: spacing.gap(6)) {
                 Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
@@ -700,7 +733,7 @@ struct ShelfExpanded: View {
                         .accessibilityHidden(shelf.items.isEmpty)
                 }
             }
-            HStack(spacing: spacing.gap(8)) {
+            HStack(spacing: row.gap) {
                 if shown.number < shown.count {
                     pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
@@ -763,10 +796,13 @@ final class FileIconCache {
     static let shared = FileIconCache()
     private let cache = NSCache<NSString, NSImage>()
     private var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
-    private let read: @Sendable (String) -> (icon: NSImage, exists: Bool)
+    private let read: @Sendable (String) -> NSImage?
 
-    init(read: @escaping @Sendable (String) -> (icon: NSImage, exists: Bool) = {
-        (NSWorkspace.shared.icon(forFile: $0), FileManager.default.fileExists(atPath: $0))
+    init(read: @escaping @Sendable (String) -> NSImage? = {
+        // A missing file gets the icon of a blank page. Looking for the file last also catches one
+        // that went away while its icon was read.
+        let icon = NSWorkspace.shared.icon(forFile: $0)
+        return FileManager.default.fileExists(atPath: $0) ? icon : nil
     }) {
         self.read = read
         // One full shelf. The files of tiles long gone would otherwise add up, at about 50 KB each.
@@ -777,18 +813,18 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
-    /// The file's icon, or nil when the tile that asked has gone away or now shows another file.
+    /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
+    /// shows another file.
     func icon(for path: String) async -> NSImage? {
         if let image = cached(path) { return image }
         let gate = gates.gate(for: path)
         guard await gate.acquire() else { return nil }
         defer { gate.release() }
         guard !Task.isCancelled else { return nil }
-        let (image, exists) = await withCheckedContinuation { continuation in
+        let image = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [read] in continuation.resume(returning: read(path)) }
         }
-        // A missing file's icon is a blank page. It is not kept, so the file has its own once it is back.
-        if exists { cache.setObject(image, forKey: path as NSString) }
+        if let image { cache.setObject(image, forKey: path as NSString) }
         return Task.isCancelled ? nil : image
     }
 }
@@ -996,6 +1032,10 @@ enum ShelfDrag {
 
 extension ShelfItem {
     var url: URL { URL(fileURLWithPath: path, isDirectory: isDirectory) }
+
+    /// The icon of the file's kind, which is the file's own unless it was given one, as apps are. It comes
+    /// from the name alone, so a tile has it in its first frame, and on a disk that does not answer.
+    var kindIcon: NSImage { NSWorkspace.shared.icon(for: ShelfFile.type(name: name, isDirectory: isDirectory)) }
 }
 
 /// A file on the shelf: its thumbnail (images, PDFs, videos) or icon, and its name on up to two
@@ -1028,14 +1068,8 @@ struct ShelfItemView: View {
                 if let picture {
                     Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                } else if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
-                    Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(LiltStyle.tertiary)
-                        .padding(6)
+                    Image(nsImage: icon ?? item.kindIcon).resizable().interpolation(.high)
                 }
             }
             .frame(width: Self.imageSide, height: Self.imageSide)
