@@ -325,7 +325,7 @@ final class VolumeSource: ActivitySource {
     }
 }
 
-/// Reports whether the frontmost app is fullscreen on the island's display. It re-checks only
+/// Reports whether an app is fullscreen on the island's display (`Fullscreen`). It re-checks only
 /// when the active Space or the frontmost app changes, so it costs nothing in between. Native
 /// fullscreen always switches Space; a borderless window resized over the screen in place is
 /// noticed at the next app or Space change rather than polled for.
@@ -373,31 +373,28 @@ final class FullscreenWatcher {
     }
 
     func evaluate() {
-        let fullscreen = Self.frontmostCoversScreen(screenFrame())
+        let fullscreen = Self.isFullscreen(on: screenFrame())
         guard fullscreen != isFullscreen else { return }
         isFullscreen = fullscreen
         onChange?(fullscreen)
     }
 
-    /// A normal-layer window of the frontmost app spanning the screen's width and reaching from
-    /// the notch line (or the top) to the bottom edge.
-    static func frontmostCoversScreen(_ screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
-        guard let screen, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primary = NSScreen.screens.first else { return false }
+    private static func isFullscreen(on screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
+        guard let screen, let primary = NSScreen.screens.first else { return false }
         // CGWindowList uses top-left coordinates anchored at the primary display.
-        let top = primary.frame.maxY - screen.frame.maxY
+        let display = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for window in windows {
-            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
-                  (window[kCGWindowLayer as String] as? Int) == 0,
-                  let bounds = window[kCGWindowBounds as String] as? [String: Double],
-                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] else { continue }
-            let coversWidth = abs(x - screen.frame.minX) < 1 && abs(width - screen.frame.width) < 1
-            let startsAtTop = y - top <= screen.safeTop + 1
-            let reachesBottom = abs((y + height) - (top + screen.frame.height)) < 1
-            if coversWidth, startsAtTop, reachesBottom { return true }
-        }
-        return false
+        return Fullscreen.isOn(display, safeTop: Double(screen.safeTop),
+                               frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier, windows: windows.compactMap(WindowFacts.init))
+    }
+}
+
+private extension WindowFacts {
+    init?(_ entry: [String: Any]) {
+        guard let owner = entry[kCGWindowOwnerPID as String] as? Int32, let layer = entry[kCGWindowLayer as String] as? Int,
+              let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+        self.init(owner: owner, layer: layer, frame: frame)
     }
 }
 

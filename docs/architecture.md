@@ -63,6 +63,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
+  Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
   QuestionRequest, QuestionWait  what `lilt ask` sends, and when its wait is over
