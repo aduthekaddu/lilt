@@ -348,46 +348,55 @@ final class VolumeSource: ActivitySource {
     }
 }
 
-/// Reports whether the frontmost app is fullscreen on the island's display. It re-checks only
-/// when the active Space or the frontmost app changes, so it costs nothing in between. Native
-/// fullscreen always switches Space; a borderless window resized over the screen in place is
-/// noticed at the next app or Space change rather than polled for.
+/// Reports whether an app is fullscreen on the island's display (`Fullscreen`). It re-checks only
+/// when the active Space, the frontmost app or the displays change, so it costs nothing in between.
+/// Native fullscreen always switches Space; a borderless window resized over the screen in place is
+/// noticed at the next of those changes rather than polled for.
 @MainActor
 final class FullscreenWatcher {
     var onChange: ((Bool) -> Void)?
     private(set) var isFullscreen = false
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let screenFrame: () -> (frame: CGRect, safeTop: CGFloat)?
+    private let windows: (CGWindowListOption) -> [WindowFacts]
 
-    init(screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+    init(windows: @escaping (CGWindowListOption) -> [WindowFacts] = WindowFacts.listed,
+         screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
+        self.windows = windows
         self.screenFrame = screenFrame
     }
 
-    private var pending: DispatchWorkItem?
+    private var pending: [DispatchWorkItem] = []
 
     func start() {
         guard observers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (center, name) in [(workspace, NSWorkspace.activeSpaceDidChangeNotification),
+                               (workspace, NSWorkspace.didActivateApplicationNotification),
+                               (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleEvaluation() }
-            })
+            }))
         }
         evaluate()
     }
 
-    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce.
+    /// Lets a Space switch finish before looking at windows; repeated notifications coalesce. A Space
+    /// chosen in Mission Control has its windows at full size only 0.6 s after the notification, so a
+    /// second look follows.
     private func scheduleEvaluation() {
-        pending?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        pending.forEach { $0.cancel() }
+        pending = [0.35, 1.2].map { delay in
+            let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
+        }
     }
 
     func stop() {
-        pending?.cancel()
-        pending = nil
-        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        pending.forEach { $0.cancel() }
+        pending = []
+        observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         if isFullscreen {
             isFullscreen = false
@@ -396,31 +405,32 @@ final class FullscreenWatcher {
     }
 
     func evaluate() {
-        let fullscreen = Self.frontmostCoversScreen(screenFrame())
+        let fullscreen = isFullscreen(on: screenFrame())
         guard fullscreen != isFullscreen else { return }
         isFullscreen = fullscreen
         onChange?(fullscreen)
     }
 
-    /// A normal-layer window of the frontmost app spanning the screen's width and reaching from
-    /// the notch line (or the top) to the bottom edge.
-    static func frontmostCoversScreen(_ screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
-        guard let screen, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primary = NSScreen.screens.first else { return false }
+    private func isFullscreen(on screen: (frame: CGRect, safeTop: CGFloat)?) -> Bool {
+        guard let screen, let primary = NSScreen.screens.first else { return false }
         // CGWindowList uses top-left coordinates anchored at the primary display.
-        let top = primary.frame.maxY - screen.frame.maxY
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        for window in windows {
-            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
-                  (window[kCGWindowLayer as String] as? Int) == 0,
-                  let bounds = window[kCGWindowBounds as String] as? [String: Double],
-                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] else { continue }
-            let coversWidth = abs(x - screen.frame.minX) < 1 && abs(width - screen.frame.width) < 1
-            let startsAtTop = y - top <= screen.safeTop + 1
-            let reachesBottom = abs((y + height) - (top + screen.frame.height)) < 1
-            if coversWidth, startsAtTop, reachesBottom { return true }
-        }
-        return false
+        let display = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
+        return Fullscreen.isOn(display, safeTop: Double(screen.safeTop),
+                               frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                               windows: windows(.optionOnScreenOnly), everyWindow: windows(.optionAll))
+    }
+}
+
+private extension WindowFacts {
+    static func listed(_ option: CGWindowListOption) -> [WindowFacts] {
+        (CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(WindowFacts.init)
+    }
+
+    init?(_ entry: [String: Any]) {
+        guard let owner = entry[kCGWindowOwnerPID as String] as? Int32, let layer = entry[kCGWindowLayer as String] as? Int,
+              let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+        self.init(owner: owner, layer: layer, frame: frame)
     }
 }
 
