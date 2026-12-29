@@ -36,6 +36,15 @@ struct ShelfFileTests {
         }
     }
 
+    /// An app or a document that is a folder on disk is not one to the person using it.
+    @Test func aPackageIsNotCalledAFolder() {
+        let folder = ShelfFile.kind(name: "Project Files", isDirectory: true)
+        for name in ["Calculator.app", "Letter.rtfd"] {
+            #expect(ShelfFile.kind(name: name, isDirectory: true) != folder, "\(name)")
+        }
+        #expect(ShelfFile.kind(name: "Lilt 1.0", isDirectory: true) == folder)
+    }
+
     @Test func theSpokenLabelSaysWhenTheFileCannotBeFound() {
         let gone = ShelfItem(path: "/Users/me/README", name: "README", isDirectory: false, isAvailable: false)
         #expect(ShelfFile.spokenLabel(for: gone) == "README, Document, Not found")

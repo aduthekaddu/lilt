@@ -6,21 +6,17 @@ public enum ShelfFile {
     /// Whether the tile asks QuickLook for a thumbnail: images, PDFs and videos. Folders and
     /// every other file (archives, audio, binaries) keep their icon, so most files cost nothing.
     public static func wantsThumbnail(name: String, isDirectory: Bool) -> Bool {
-        guard !isDirectory, let type = type(of: name) else { return false }
+        guard !isDirectory else { return false }
+        let type = type(name: name, isDirectory: false)
         return type.conforms(to: .image) || type.conforms(to: .pdf) || type.conforms(to: .movie)
     }
 
     /// The file's kind as Finder names it ("PDF document", "PNG image", "Folder"), for VoiceOver.
     public static func kind(name: String, isDirectory: Bool) -> String {
-        if isDirectory {
-            // A package (an app, a bundle) is a folder on disk but not to the person using it.
-            if let type = type(of: name), type.conforms(to: .package), let description = type.localizedDescription {
-                return description
-            }
-            return UTType.folder.localizedDescription ?? "Folder"
-        }
-        if let type = type(of: name), !type.isDynamic, let description = type.localizedDescription { return description }
-        return "Document"
+        let type = type(name: name, isDirectory: isDirectory)
+        // The name of a file without a known ending says nothing.
+        let said = type.isDynamic || type == .data ? nil : type.localizedDescription
+        return said ?? (isDirectory ? "Folder" : "Document")
     }
 
     /// What VoiceOver reads for a tile: the file's name and its kind, never its path, and whether
@@ -40,9 +36,13 @@ public enum ShelfFile {
         (path as NSString).pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
     }
 
-    private static func type(of name: String) -> UTType? {
+    /// What the file is, as far as its name tells. Nothing is read from disk.
+    public static func type(name: String, isDirectory: Bool) -> UTType {
         let ext = (name as NSString).pathExtension
-        return ext.isEmpty ? nil : UTType(filenameExtension: ext)
+        guard isDirectory else { return UTType(filenameExtension: ext) ?? .data }
+        // A package (an app, a bundle) is a folder on disk but not to the person using it.
+        guard let package = UTType(filenameExtension: ext, conformingTo: .package), !package.isDynamic else { return .folder }
+        return package
     }
 }
 
