@@ -228,6 +228,24 @@ struct PageSwipeTests {
         fingers.expectAtRest()
     }
 
+    /// One gesture turns one page, so past the next page it resists too. The page after that comes into
+    /// view there, not an empty strip.
+    @Test(arguments: [(1, -1.0, 2, 3), (2, 1.0, 1, 0)])
+    func pastTheNextPageTheOneAfterItComesIntoView(index: Int, direction: Double, next: Int, after: Int) throws {
+        var fingers = Fingers(on: index)
+        fingers.down()
+        fingers.move(direction * 600, in: 0.5)
+        #expect(abs(fingers.offset) > 1 && abs(fingers.offset) < 1.5)
+        let pages = fingers.model.pages
+        #expect(Set(try #require(fingers.model.pageSlide).beside.map(\.page)) == [pages[next], pages[after]])
+        fingers.lift()
+        #expect(fingers.index == next)
+        // It is still there while the page glides back to its place.
+        #expect(fingers.model.pageSlide?.beside.map(\.page) == [pages[after]])
+        fingers.wait(1)
+        fingers.expectAtRest()
+    }
+
     /// Fingers that catch a settling page take it from where it is drawn.
     @Test func caughtFingersHoldThePageWhereItIsDrawn() {
         var fingers = Fingers(on: 0)
@@ -241,6 +259,42 @@ struct PageSwipeTests {
         fingers.lift()
         #expect(fingers.index == 1)
         #expect(fingers.glide?.offset == 0.45)
+    }
+
+    /// How far a caught page is pulled counts from its place, not from where the fingers came down.
+    /// Fingers that pull it on turn it, and fingers that push it back or throw it back do not.
+    @Test(arguments: [(-20.0, 0.4, 2), (20, 0.4, 1), (-20, 0.03, 2)])
+    func aCaughtPageTurnsWhenItIsPulledPastAThird(distance: Double, seconds: TimeInterval, page: Int) {
+        var fingers = Fingers(on: 1)
+        fingers.down()
+        fingers.move(-300, in: 0.5)
+        fingers.move(60, in: 0.08)
+        fingers.lift()
+        #expect(fingers.index == 1)
+        fingers.wait(0.05)
+        fingers.drawn = -0.5
+        fingers.down()
+        fingers.move(distance, in: seconds)
+        fingers.lift(after: seconds > 0.1 ? 0.2 : 0.01)
+        #expect(fingers.index == page)
+        fingers.wait(1)
+        fingers.expectAtRest()
+    }
+
+    @Test func aCaughtPageThrownBackAfterAShortPullStays() {
+        var fingers = Fingers(on: 1)
+        fingers.down()
+        fingers.move(-300, in: 0.5)
+        fingers.move(60, in: 0.08)
+        fingers.lift()
+        fingers.wait(0.05)
+        fingers.drawn = -0.5
+        fingers.down()
+        fingers.move(-28, in: 0.3)
+        fingers.wait(0.2)
+        fingers.move(20, in: 0.02)
+        fingers.lift()
+        #expect(fingers.index == 1)
     }
 
     /// The same for a page caught on its way back from past the end, where it moves less than the fingers.

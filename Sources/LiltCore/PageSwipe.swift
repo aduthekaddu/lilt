@@ -83,7 +83,8 @@ public enum PageSwipe: Equatable, Sendable {
             var beside: [Int: ExpandedPage] = [:]
             if case .settling(let settle) = self { beside = settle.beside }
             if let index = pages.firstIndex(of: front) {
-                for place in [-1, 1] where beside[place] == nil && pages.indices.contains(index + place) {
+                // The second page on each side shows when fingers pull the first one past its place.
+                for place in [-1, 1, -2, 2] where beside[place] == nil && pages.indices.contains(index + place) {
                     // The order can have changed since the page in view took its place.
                     if !beside.values.contains(pages[index + place]) { beside[place] = pages[index + place] }
                 }
@@ -220,10 +221,13 @@ public enum PageSwipe: Equatable, Sendable {
         fileprivate func turn(at time: TimeInterval) -> Int {
             // Fingers that went right bring the page before this one.
             let place = x > 0 ? -1 : 1
-            guard origin != nil, abs(x) >= PageSwipe.flickTravel, beside[place] != nil else { return 0 }
+            guard origin != nil, beside[place] != nil else { return 0 }
             let speed = speed(at: time) { $0 }
-            if abs(speed) >= PageSwipe.flickSpeed { return (speed > 0) == (x > 0) ? place : 0 }
-            return offset * Double(-place) > PageSwipe.turningPoint ? place : 0
+            let isFast = abs(speed) >= PageSwipe.flickSpeed
+            if isFast, (speed > 0) != (x > 0) { return 0 }
+            // A page they caught on its way back can be past the turning point after a short pull.
+            let isFlick = isFast && abs(x) >= PageSwipe.flickTravel
+            return isFlick || offset * Double(-place) > PageSwipe.turningPoint ? place : 0
         }
 
         /// How fast the page was moving as the fingers lifted, in pages per second.
