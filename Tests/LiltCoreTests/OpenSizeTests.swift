@@ -12,11 +12,10 @@ struct OpenSizeTests {
         .simulated(menuBarHeight: 24),
     ]
 
-    @Test func standardKeepsTodaysSizes() {
+    @Test func aPageIsAsTallAsItsContentNeeds() {
         let expected: [(ActivityContent.Template?, Double, Double)] = [
-            // The shelf is 12 pt taller than it was so a tile can show two lines of the file's name.
-            (.nowPlaying, 430, 182), (.shelf, 430, 166), (.timer, 390, 136),
-            (.battery, 370, 124), (.generic, 390, 132), (nil, 390, 144),
+            (.nowPlaying, 430, 182), (.shelf, 430, 162), (.timer, 390, 107),
+            (.battery, 370, 104), (.generic, 390, 92), (nil, 390, 109),
         ]
         for (template, width, height) in expected {
             let size = IslandLayout.expandedSize(for: template, notch: notch, openSize: .standard)
@@ -28,15 +27,16 @@ struct OpenSizeTests {
 
     @Test func compactAndLargeScaleToWholePoints() {
         let compact = IslandLayout.expandedSize(for: .nowPlaying, notch: notch, openSize: .compact)
-        #expect(compact.width == 387 && compact.height == 164)   // 430 × 0.9, 182 × 0.9 = 163.8
+        #expect(compact.width == 387 && compact.height == 167)   // 430 × 0.9, 32 + 150 × 0.9
         let large = IslandLayout.expandedSize(for: .nowPlaying, notch: notch, openSize: .large)
-        #expect(large.width == 482 && large.height == 204)       // 481.6, 203.84
+        #expect(large.width == 482 && large.height == 200)       // 481.6, 32 + 150 × 1.12
         let timer = IslandLayout.expandedSize(for: .timer, notch: notch, openSize: .compact)
-        #expect(timer.width == 351 && timer.height == 122)       // 122.4
+        #expect(timer.width == 351 && timer.height == 99)        // 32 + 67.05
         let battery = IslandLayout.expandedSize(for: .battery, notch: notch, openSize: .large)
-        #expect(battery.width == 414 && battery.height == 139)   // 414.4, 138.88
+        #expect(battery.width == 414 && battery.height == 113)   // 414.4, 32 + 80.64
     }
 
+    /// All but the header, which is as tall as the notch.
     @Test(arguments: OpenSize.allCases)
     func everyPageScalesByItsFactor(size: OpenSize) {
         for template in IslandLayout.templates {
@@ -44,7 +44,8 @@ struct OpenSizeTests {
             let scaled = IslandLayout.expandedSize(for: template, notch: notch, openSize: size)
             #expect(scaled.width == scaled.width.rounded() && scaled.height == scaled.height.rounded())
             #expect(abs(scaled.width - base.width * size.factor) <= 0.5)
-            #expect(abs(scaled.height - base.height * size.factor) <= 0.5)
+            // Both are rounded to whole points.
+            #expect(abs((scaled.height - notch.height) - (base.height - notch.height) * size.factor) <= 0.5 + 0.5 * size.factor)
         }
     }
 
@@ -60,7 +61,7 @@ struct OpenSizeTests {
         let wide = NotchMetrics(width: 330, height: 32, hasNotch: true)
         for size in OpenSize.allCases {
             for template in IslandLayout.templates {
-                #expect(IslandLayout.expandedSize(for: template, notch: wide, openSize: size).width >= IslandLayout.minimumExpandedWidth(notch: wide))
+                #expect(IslandLayout.expandedSize(for: template, notch: wide, openSize: size).width >= IslandLayout.minimumExpandedWidth(notch: wide, openSize: size))
             }
             #expect(IslandLayout.pageButtonSlots(notch: wide, openSize: size) >= 1)
         }

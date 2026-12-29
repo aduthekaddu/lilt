@@ -242,9 +242,8 @@ final class PointedIsland {
 
     /// A point on the open page, from the top right corner of the room its body has.
     func body(fromRight x: CGFloat, fromTop y: CGFloat) -> CGPoint {
-        let spacing = OpenSpacing(.standard)
         let geometry = controller.layout.geometry(for: controller.model.presentation)
-        return CGPoint(x: size.width / 2 + geometry.width / 2 - spacing.horizontal - x,
-                       y: controller.layout.notch.height + spacing.top + y)
+        return CGPoint(x: size.width / 2 + geometry.width / 2 - IslandLayout.pageInset - x,
+                       y: controller.layout.notch.height + IslandLayout.pageTop + y)
     }
 }

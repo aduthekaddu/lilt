@@ -121,9 +121,16 @@ extension Presentation {
 
 /// The frame of each shared element in each stage, in points. Anchors lay out at most this
 /// large and the drawn element always has exactly this frame, centred on its anchor, so a
-/// shared element can never grow past its place, whatever its anchor does.
+/// shared element can never grow past its place, whatever its anchor does. In the open island it
+/// scales with the open size like the rest of the page.
 public enum MorphMetrics {
-    public static func size(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage) -> (width: Double, height: Double) {
+    public static func size(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage,
+                            openSize: OpenSize = .standard) -> (width: Double, height: Double) {
+        let size = standardSize(role, template: template, stage: stage)
+        return stage == .expanded ? (openSize.scale(size.width), openSize.scale(size.height)) : size
+    }
+
+    private static func standardSize(_ role: MorphRole, template: ActivityContent.Template, stage: MorphStage) -> (width: Double, height: Double) {
         let expanded = stage == .expanded
         switch role {
         case .artwork: return expanded ? (56, 56) : (20, 20)

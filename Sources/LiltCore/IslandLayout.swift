@@ -105,9 +105,9 @@ public struct IslandLayout: Equatable, Sendable {
     /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
     /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.
     public var canvasSize: (width: Double, height: Double) {
-        // Only generic pages carry actions, and the action row makes them taller.
+        // Only generic pages have rows of their own below what every page of their kind shows.
         let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
-            + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, extraHeight: Self.actionRowHeight)]
+            + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight)]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * Self.peekWing)
         let tallest = largest.map(\.height).max() ?? 0
         return (widest * 1.1 + 64, tallest * 1.1 + 56)
@@ -119,41 +119,74 @@ public struct IslandLayout: Equatable, Sendable {
     /// The open island's size for a page. The shell and the content laid out inside it both use this.
     public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics,
                                     openSize: OpenSize = .standard) -> (width: Double, height: Double) {
-        let template = page == .dropZone ? .shelf : activity?.content.template
-        let actionRow = page != .dropZone && activity?.actions.isEmpty == false ? actionRowHeight : 0
-        return expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: actionRow)
+        expandedSize(for: template(of: page, activity), notch: notch, openSize: openSize, rows: rows(of: activity))
+    }
+
+    /// How tall the body of a page is laid out at the Standard size. It ends where its content does, so
+    /// `pageBottom` is all the space below it.
+    public static func bodyHeight(for page: ExpandedPage, activity: Activity?) -> Double {
+        openPage(for: template(of: page, activity)).body + rows(of: activity)
+    }
+
+    private static func template(of page: ExpandedPage, _ activity: Activity?) -> ActivityContent.Template? {
+        page == .dropZone ? .shelf : activity?.content.template
+    }
+
+    /// What a generic activity shows below its words, when it has any of it.
+    private static func rows(of activity: Activity?) -> Double {
+        guard case .generic(let content)? = activity?.content else { return 0 }
+        return (content.progress == nil ? 0 : progressRowHeight) + (content.actions.isEmpty ? 0 : actionRowHeight)
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics,
                                     openSize: OpenSize = .standard) -> (width: Double, height: Double) {
-        expandedSize(for: template, notch: notch, openSize: openSize, extraHeight: 0)
+        expandedSize(for: template, notch: notch, openSize: openSize, rows: 0)
     }
 
-    /// `extraHeight` is room the standard page adds for its content (an activity's action row). It
-    /// scales with the rest of the page, as the gaps around that content do (`OpenSpacing` in the app).
+    /// The header is as tall as the notch at every open size. Below it everything scales, and the
+    /// outline is rounded to whole points.
     private static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics, openSize: OpenSize,
-                                     extraHeight: Double) -> (width: Double, height: Double) {
-        let base = standardExpandedSize(for: template, notch: notch)
-        let size = (width: openSize.scale(base.width), height: openSize.scale(base.height + extraHeight))
+                                     rows: Double) -> (width: Double, height: Double) {
+        let page = openPage(for: template)
+        let width = openSize.scale(page.width).rounded()
+        let height = notch.height + openSize.scale(pageTop + page.body + rows + pageBottom).rounded()
         // Beside a very wide notch, keep room for one page button (the overflow menu) in each wing.
-        return (max(size.width, minimumExpandedWidth(notch: notch)), size.height)
+        return (max(width, minimumExpandedWidth(notch: notch, openSize: openSize)), height)
     }
 
-    private static func standardExpandedSize(for template: ActivityContent.Template?, notch: NotchMetrics) -> (width: Double, height: Double) {
+    // The open page's measures are those of the Standard size; `OpenSize.scale` gives the others.
+
+    /// Space beside the page's body.
+    public static let pageInset = 22.0
+    /// Space between the header and the body.
+    public static let pageTop = 6.0
+    /// Space under the body, the same on every page.
+    public static let pageBottom = 14.0
+    /// A generic activity's progress bar with the gap above it.
+    public static let progressRowHeight = 17.0
+    /// A generic activity's row of action buttons with the gap above it.
+    public static let actionRowHeight = 38.0
+
+    /// How wide a page is, and how tall its body is laid out.
+    private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
         switch template {
-        case .nowPlaying: (430, notch.height + 150)
-        // Tiles hold a thumbnail and up to two lines of the file's name.
-        case .shelf: (430, notch.height + 134)
-        case .timer: (390, notch.height + 104)
-        case .battery: (370, notch.height + 92)
-        case .generic: (390, notch.height + 100)
-        case nil: (390, notch.height + 112)
+        // The cover, the position and the buttons.
+        case .nowPlaying: (430, 130)
+        // A line of words, and tiles that hold a thumbnail and up to two lines of the file's name.
+        case .shelf: (430, 110)
+        // The ring, whose line reaches 2.5 pt below its frame.
+        case .timer: (390, 54.5)
+        case .battery: (370, 52)
+        // The symbol and the words beside it.
+        case .generic: (390, 40)
+        // The time over the date.
+        case nil: (390, 57)
         }
     }
 
     /// The narrowest open island that still fits one page button beside the notch.
-    public static func minimumExpandedWidth(notch: NotchMetrics) -> Double {
-        notch.width + 2 * (pageButtonEdgeInset + pageButtonNotchClearance + pageButtonWidth)
+    public static func minimumExpandedWidth(notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
+        notch.width + 2 * (openSize.scale(pageButtonEdgeInset + pageButtonWidth) + pageButtonNotchClearance)
     }
 
     /// `hover` is the part of the closed island under the pointer, which grows a little. The
@@ -197,20 +230,22 @@ public struct IslandLayout: Equatable, Sendable {
 
     // MARK: - Page buttons
 
+    /// At the Standard size, like the edge inset below.
     public static let pageButtonWidth = 18.0
     public static let maximumPageButtons = 5
     /// Space between the last page button and the right edge of the narrowest page.
     public static let pageButtonEdgeInset = 12.0
-    /// The least space between the first page button and the notch.
+    /// The least space between the first page button and the notch, at every open size.
     public static let pageButtonNotchClearance = 8.0
 
     /// How many page buttons, the overflow menu included, fit in the right wing of the
     /// narrowest page. Every page uses this count, so buttons never jump between pages. Pages are
     /// never narrower than `minimumExpandedWidth`, so there is always at least one.
     public static func pageButtonSlots(notch: NotchMetrics, openSize: OpenSize = .standard) -> Int {
-        let room = (narrowestPageWidth(notch: notch, openSize: openSize) - notch.width) / 2 - pageButtonEdgeInset - pageButtonNotchClearance
+        let room = (narrowestPageWidth(notch: notch, openSize: openSize) - notch.width) / 2
+            - openSize.scale(pageButtonEdgeInset) - pageButtonNotchClearance
         // The epsilon keeps an exact fit from rounding down to one fewer.
-        return max(0, min(maximumPageButtons, Int((room / pageButtonWidth + 1e-9).rounded(.down))))
+        return max(0, min(maximumPageButtons, Int((room / openSize.scale(pageButtonWidth) + 1e-9).rounded(.down))))
     }
 
     private static func narrowestPageWidth(notch: NotchMetrics, openSize: OpenSize) -> Double {
@@ -221,7 +256,7 @@ public struct IslandLayout: Equatable, Sendable {
     /// page is centred on the notch, so a wider page leaves more: the buttons are where the
     /// narrowest page puts them, and stay under the pointer when the page changes.
     public static func pageButtonTrailingInset(pageWidth: Double, notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
-        pageButtonEdgeInset + (pageWidth - narrowestPageWidth(notch: notch, openSize: openSize)) / 2
+        openSize.scale(pageButtonEdgeInset) + (pageWidth - narrowestPageWidth(notch: notch, openSize: openSize)) / 2
     }
 
     /// Of `pageCount` pages, how many get a button of their own, and whether the rest are
@@ -238,7 +273,7 @@ public struct IslandLayout: Equatable, Sendable {
         let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
         let count = Double(split.direct + (split.overflow ? 1 : 0))
         let maxX = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
-        return (maxX - count * pageButtonWidth)...maxX
+        return (maxX - count * openSize.scale(pageButtonWidth))...maxX
     }
 
     /// How wide the open island's header label may be, starting `inset` from the page's left edge.

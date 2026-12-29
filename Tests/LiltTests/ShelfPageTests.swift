@@ -98,8 +98,10 @@ extension PointerTests {
             island.controller.send(.upsert(Activity(id: IslandModel.shelfID, source: "test", priority: .background,
                                                     content: OpenPage.shelf(1...files), startedAt: Date()), alert: false))
             island.controller.send(dropping ? .dragEntered : .selectPage(.activity(IslandModel.shelfID)))
-            return await island.spoken().sorted { $0.frame.minX < $1.frame.minX }.map(\.words)
-                .filter { $0.hasSuffix(".txt, text") || $0.hasSuffix(" older") || $0 == "Newer" || $0.contains("·") }
+            let spoken = await island.spoken()
+            let row = spoken.sorted { $0.frame.minX < $1.frame.minX }.map(\.words)
+                .filter { $0.hasSuffix(".txt, text") || $0.hasSuffix(" older") || $0 == "Newer" }
+            return spoken.map(\.words).filter { $0.contains("·") } + row
         }
 
         @Test(arguments: OpenSize.allCases) func fiveFilesFitWithoutAnArrow(openSize: OpenSize) async {
