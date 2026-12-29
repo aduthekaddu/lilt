@@ -369,7 +369,7 @@ public struct IslandModel: Equatable, Sendable {
             if alert, stored.holdsPeek, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
             if alert, !isExpanded, !isSuppressed, !peekIsHeld {
                 peek = stored.id
-                if !holdsTransients { schedule(.peek, after: behavior.peekDuration, &effects) }
+                if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
                 if stored.priority == .urgent, behavior.haptics { effects.append(.haptic(.alert)) }
             }
 
@@ -519,11 +519,11 @@ public struct IslandModel: Equatable, Sendable {
     private var peekIsHeld: Bool { peek.map(heldPeeks.contains) ?? false }
 
     /// Keeps the peek and HUD dismiss timers in step with `holdsTransients`: cancelled while
-    /// held, restarted in full once released.
+    /// held, restarted in full once released. A peek is held behind a HUD as well.
     private mutating func holdOrReleaseTransients(_ effects: inout [IslandEffect]) {
         for (slot, present, duration) in [(TimerSlot.hud, hud != nil, behavior.hudDuration),
                                           (TimerSlot.peek, peek != nil, behavior.peekDuration)] where present {
-            if holdsTransients || (slot == .peek && peekIsHeld) {
+            if holdsTransients || (slot == .peek && (peekIsHeld || hud != nil)) {
                 cancel(slot, &effects)
             } else if timers[slot] == nil {
                 schedule(slot, after: duration, &effects)
