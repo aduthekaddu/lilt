@@ -385,13 +385,17 @@ final class FullscreenWatcher {
         guard let screen, let primary = NSScreen.screens.first else { return false }
         // CGWindowList uses top-left coordinates anchored at the primary display.
         let display = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return Fullscreen.isOn(display, safeTop: Double(screen.safeTop),
-                               frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier, windows: windows.compactMap(WindowFacts.init))
+                               frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                               windows: WindowFacts.listed(.optionOnScreenOnly), everyWindow: WindowFacts.listed(.optionAll))
     }
 }
 
 private extension WindowFacts {
+    static func listed(_ option: CGWindowListOption) -> [WindowFacts] {
+        (CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(WindowFacts.init)
+    }
+
     init?(_ entry: [String: Any]) {
         guard let owner = entry[kCGWindowOwnerPID as String] as? Int32, let layer = entry[kCGWindowLayer as String] as? Int,
               let bounds = entry[kCGWindowBounds as String] as? [String: Double],
