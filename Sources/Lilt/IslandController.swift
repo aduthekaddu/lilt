@@ -97,6 +97,8 @@ final class IslandController {
     var onKeyboardFocus: ((Bool) -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
+    /// Plays a tactile sound cue paired with island transitions. Nil in tests.
+    var onSound: ((SoundCue) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -406,6 +408,18 @@ final class IslandController {
                 case .alert, .deny: .generic
                 }
                 NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+                let cue: SoundCue = switch kind {
+                case .expand: .open
+                case .collapse: .close
+                case .pageTurn: .pageTurn
+                case .alert: .approval
+                case .approve: .approve
+                case .deny: .deny
+                case .poke: .poke
+                case .drop: .drop
+                case .levelEdge: .levelEdge
+                }
+                onSound?(cue)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:

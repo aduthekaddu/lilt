@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let notch = placement?.notch ?? .simulated(menuBarHeight: 24)
         controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion,
                                       openSize: preferences.openSize)
+        syncSoundEngine()
+        controller.onSound = { SoundEngine.shared.play($0) }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
@@ -311,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.send(.setBehavior(preferences.behavior))
         window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
+        syncSoundEngine()
         updateVisualizerMode()
         if preferences.showMenuBarIcon, statusItem == nil {
             installStatusItem()
@@ -357,7 +360,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settings.show()
     }
 
-    /// "auto" keeps the bars moving at ~15 fps on power and holds them still in Low Power Mode.
+    private func syncSoundEngine() {
+        SoundEngine.shared.enabled = preferences.soundsEnabled
+        SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
+        SoundEngine.shared.volume = Float(preferences.soundVolume)
+    }
+
+    /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
     private func updateVisualizerMode() {
         let mode: VisualizerMode

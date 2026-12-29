@@ -147,7 +147,13 @@ final class TimerSource: ActivitySource {
         case .end(let id):
             host?.end(id)
         case .chime:
-            if playsSound { NSSound(named: "Glass")?.play() }
+            if playsSound {
+                if SoundEngine.shared.enabled {
+                    SoundEngine.shared.play(.timerDone)
+                } else {
+                    NSSound(named: "Glass")?.play()
+                }
+            }
         case .expireUndo(let number, let delay):
             // A length of time on screen, so it pauses while the Mac sleeps.
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in

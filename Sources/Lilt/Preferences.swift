@@ -8,7 +8,7 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
+        case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
@@ -25,6 +25,9 @@ final class Preferences {
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
     var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
     var haptics: Bool { didSet { save(.haptics, haptics) } }
+    var soundsEnabled: Bool { didSet { save(.soundsEnabled, soundsEnabled) } }
+    var uiSoundsEnabled: Bool { didSet { save(.uiSoundsEnabled, uiSoundsEnabled) } }
+    var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
@@ -78,6 +81,9 @@ final class Preferences {
             Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
             Key.collapseDelay.rawValue: 0.3,
             Key.haptics.rawValue: true,
+            Key.soundsEnabled.rawValue: true,
+            Key.uiSoundsEnabled.rawValue: true,
+            Key.soundVolume.rawValue: 0.25,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
@@ -111,6 +117,9 @@ final class Preferences {
         hoverDelay = min(delayRange.upperBound, max(delayRange.lowerBound, defaults.double(forKey: Key.hoverDelay.rawValue)))
         collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
         haptics = defaults.bool(forKey: Key.haptics.rawValue)
+        soundsEnabled = defaults.bool(forKey: Key.soundsEnabled.rawValue)
+        uiSoundsEnabled = defaults.bool(forKey: Key.uiSoundsEnabled.rawValue)
+        soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name

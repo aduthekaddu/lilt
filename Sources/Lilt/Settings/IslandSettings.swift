@@ -31,6 +31,35 @@ struct IslandSettings: View {
                 Text("Lilt follows only drags of files, and only while the mouse button is held.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Tactile sounds", isOn: $preferences.soundsEnabled)
+                Toggle("Interface clicks and opens", isOn: $preferences.uiSoundsEnabled)
+                    .disabled(!preferences.soundsEnabled)
+                LabeledContent("Volume") {
+                    Slider(value: $preferences.soundVolume, in: 0.05...0.80)
+                        .frame(width: 180)
+                        .disabled(!preferences.soundsEnabled)
+                        .accessibilityLabel(Text("Sound volume"))
+                    Button("Preview") {
+                        SoundEngine.shared.volume = Float(preferences.soundVolume)
+                        SoundEngine.shared.play(.agentDone)
+                    }
+                    .controlSize(.small)
+                    .disabled(!preferences.soundsEnabled)
+                }
+                HStack {
+                    Button("Open Sounds Folder") { SoundEngine.shared.revealCustomFolder() }
+                    Spacer()
+                    Button("Reload Custom Sounds") { SoundEngine.shared.reload() }
+                }
+                .controlSize(.small)
+            } header: {
+                Text("Sound")
+            } footer: {
+                Text("Drop custom .wav or .mp3 files named after any cue (open, close, approval, agentDone, timerDone) in the folder to replace the built-in tones.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("Fullscreen apps") {
                 Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen)
                 Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen)
