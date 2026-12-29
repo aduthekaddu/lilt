@@ -325,22 +325,25 @@ extension PointerTests {
     @MainActor
     @Suite("Presses with Reduce Motion")
     struct PressReduceMotionTests {
-        /// One button of each style: a page button, a round one, a pill and an action.
-        @Test(arguments: [(OpenPage.battery, "Home"), (.timer, "Stop Tea"), (.shelf, "Clear"), (.generic, "Eject")])
-        func aPressedButtonKeepsItsSizeAndStillAnswers(page: OpenPage, name: String) async throws {
+        /// One button of each style: a page button, a round one, a pill and an action. The page button is
+        /// the current page's, and only its symbol is looked at: the mark behind it stays as it is.
+        @Test(arguments: [(OpenPage.battery, "Home", 60), (.timer, "Stop Tea", 6), (.shelf, "Clear", 6), (.generic, "Eject", 6)] as [(OpenPage, String, UInt8)])
+        func aPressedButtonKeepsItsSizeAndStillAnswers(page: OpenPage, name: String, least: UInt8) async throws {
             for reduceMotion in [false, true] {
                 let island = OpenIsland(page, reduceMotion: reduceMotion)
                 defer { island.close() }
+                if page == .battery { island.controller.send(.selectPage(.home)) }
                 let button = try #require(await island.spoken().first { $0.role == .button && $0.words == name })
                 let area = island.pointer.area(of: button)
                 let middle = CGPoint(x: area.midX, y: area.midY)
                 await island.pointer.move(to: middle)
-                let resting = await island.pointer.rest(of: area, above: 6)
+                let resting = await island.pointer.rest(of: area, above: least)
                 await island.pointer.press(middle)
-                let pressed = await island.pointer.rest(of: area, above: 6, after: resting)
+                let pressed = await island.pointer.rest(of: area, above: least, after: resting)
                 await island.pointer.release(middle)
                 if reduceMotion {
-                    #expect(pressed.box == resting.box, "\(name) moved.")
+                    // A dimmed edge can fall below the level.
+                    #expect(resting.box.contains(pressed.box) && pressed.box.contains(resting.box.insetBy(dx: 0.5, dy: 0.5)), "\(name) moved.")
                     #expect(abs(pressed.light - resting.light) > resting.light / 10, "\(name) does not show the press.")
                 } else {
                     #expect(pressed.box.width < resting.box.width - 1, "\(name) no longer dips.")

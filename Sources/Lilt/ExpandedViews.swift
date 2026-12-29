@@ -151,7 +151,7 @@ struct PageButtons: View {
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
                         Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current))
+                            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: Self.width, height: Self.height, selected: label.page == current)))
                             .help(label.title)
                             .accessibilityLabel(Text(label.title))
                             .accessibilityAddTraits(label.page == current ? .isSelected : [])
@@ -197,26 +197,56 @@ private struct PageButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration, width: width, height: height, selected: selected)
+        look(configuration.label, isPressed: configuration.isPressed)
     }
 
-    private struct Styled: View {
-        let configuration: ButtonStyleConfiguration
+    func look<Label: View>(_ label: Label, isPressed: Bool) -> some View {
+        Styled(label: label, isPressed: isPressed, width: width, height: height, selected: selected)
+    }
+
+    private struct Styled<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
         let width: CGFloat
         let height: CGFloat
         let selected: Bool
         @LocalState private var hovering = false
 
         var body: some View {
-            configuration.label
+            label
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(selected || hovering ? LiltStyle.primary : LiltStyle.secondary)
                 .frame(width: width, height: height)
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
-                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
+                .modifier(PressDip(isPressed: isPressed, scale: 0.88))
                 .animation(.easeOut(duration: 0.12), value: hovering)
                 .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A page button that changes the page as the mouse button goes down, as tabs do, and once however long
+/// it is held and wherever it comes up.
+private struct PagePressStyle: PrimitiveButtonStyle {
+    let look: PageButtonStyle
+
+    func makeBody(configuration: Configuration) -> some View {
+        Pressed(configuration: configuration, look: look)
+    }
+
+    private struct Pressed: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let look: PageButtonStyle
+        @LocalState private var isPressed = false
+
+        var body: some View {
+            // Only the press's start and end matter, so it never becomes a long one.
+            look.look(configuration.label, isPressed: isPressed)
+                .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
+                    isPressed = pressing
+                    if pressing { configuration.trigger() }
+                }
         }
     }
 }

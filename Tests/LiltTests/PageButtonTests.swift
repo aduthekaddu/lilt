@@ -1,0 +1,84 @@
+import AppKit
+import LiltCore
+import Testing
+@testable import Lilt
+
+extension PointerTests {
+    /// The page buttons of the real island, pressed as a person presses them.
+    @MainActor
+    @Suite("Page buttons")
+    struct PageButtonTests {
+        /// An island that a hover has just opened on Home, and what is sent to it from then on. Its other pages
+        /// are timers with these names.
+        private func island(_ names: [String], then use: (PointedIsland, @escaping () -> [ExpandedPage]) async throws -> Void) async rethrows {
+            let island = PointedIsland()
+            defer { island.close() }
+            for name in names { _ = island.timers.startTimer(duration: 600, label: name) }
+            island.controller.send(.pointerEntered)
+            island.controller.send(.pointerRested)
+            island.controller.send(.selectPage(.home))
+            await island.pointer.settle(0.3)
+            var picked: [ExpandedPage] = []
+            island.controller.onEvent = { if case .selectPage(let page) = $0 { picked.append(page) } }
+            try await use(island) { picked }
+        }
+
+        private func page(_ name: String, in island: PointedIsland) throws -> ExpandedPage {
+            try #require(PageLabel.labels(for: island.controller.model).first { $0.title == name }).page
+        }
+
+        private func middle(of name: String, in island: PointedIsland) async throws -> CGPoint {
+            let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == name })
+            let area = island.pointer.area(of: button)
+            return CGPoint(x: area.midX, y: area.midY)
+        }
+
+        @Test func aPressChangesThePageOnceAndBeforeItEnds() async throws {
+            try await island(["Tea", "Eggs"]) { island, picked in
+                let tea = try page("Tea", in: island), eggs = try page("Eggs", in: island)
+                let teaButton = try await middle(of: "Tea", in: island), eggsButton = try await middle(of: "Eggs", in: island)
+
+                await island.pointer.press(teaButton)
+                #expect(picked() == [tea])
+                #expect(island.controller.model.expansion.page == tea)
+                await island.pointer.settle(0.6)
+                #expect(picked() == [tea], "A held press went on to another page.")
+                // Off the button, over the next one, back, and up over the page's empty part.
+                await island.pointer.drag(to: eggsButton)
+                await island.pointer.drag(to: teaButton)
+                await island.pointer.release(CGPoint(x: teaButton.x, y: teaButton.y + 40))
+                #expect(picked() == [tea])
+                #expect(island.controller.model.isExpanded, "The press closed the island.")
+
+                await island.pointer.click(eggsButton)
+                #expect(picked() == [tea, eggs])
+                #expect(island.controller.model.isExpanded)
+            }
+        }
+
+        @Test func voiceOverPressesAPageButton() async throws {
+            try await island(["Tea"]) { island, picked in
+                let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == "Tea" })
+                button.press()
+                await island.pointer.settle()
+                #expect(try picked() == [page("Tea", in: island)])
+            }
+        }
+
+        /// The menu holds the island open from when it shows until it closes, and takes the mouse meanwhile.
+        @Test func theMorePagesMenuOpensAsTheButtonComesUp() async throws {
+            var offered: [[String]] = []
+            try await island(["Tea", "Eggs", "Rice", "Pasta", "Bread"]) { island, picked in
+                island.actions.showPageMenu = { pages, _ in offered.append(pages.map(\.title)) }
+                let more = try await middle(of: "More pages", in: island)
+                await island.pointer.press(more)
+                #expect(offered.isEmpty)
+                await island.pointer.release(more)
+                #expect(offered.count == 1)
+                #expect(offered.first?.last == "Home")
+                #expect(picked().isEmpty)
+                #expect(island.controller.model.isExpanded)
+            }
+        }
+    }
+}
