@@ -163,6 +163,37 @@ struct FootholdTests {
         #expect(!rig.isPressTheHosts)
     }
 
+    /// The page's top corners go out beyond its sides, to the screen's edge.
+    @Test(arguments: [-1.0, 1])
+    func aClickOnTheTopCornerIsThePages(side: Double) async throws {
+        let rig = try await LowPointer(at: .beside)
+        defer { rig.close() }
+        let edge = rig.width(of: .timer) / 2
+        rig.cross(toX: side * (edge + 2.5), y: 1)
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        #expect(try await rig.alpha > 0.9)
+        #expect(!rig.isPressTheHosts)
+        // Under the corner there is only the foothold.
+        rig.cross(toX: side * (edge + 2.5), y: 8)
+        #expect(try await rig.alpha < 0.1)
+        #expect(rig.isPressTheHosts)
+    }
+
+    /// Fingers that land and move the pointer leave it on the corner.
+    @Test(arguments: [-1.0, 1])
+    func aPointerThatTheTopCornerReachesNeedsNoFoothold(side: Double) async throws {
+        let rig = try await LowPointer(at: .beside)
+        defer { rig.close() }
+        let edge = rig.width(of: .timer) / 2
+        rig.cross(toX: side * (edge - 2), y: 1)
+        try #require(await rig.swipe(x: -20))
+        await rig.settle()
+        #expect(rig.controller.model.pointer == .inside)
+        rig.jump(toX: side * (edge + 5), y: 8)
+        #expect(try await rig.isClear)
+    }
+
     @Test func twoFingersUpOnItCloseTheIsland() async throws {
         let rig = try await LowPointer(at: .below)
         defer { rig.close() }
@@ -197,21 +228,19 @@ struct FootholdTests {
         #expect(try await rig.isClear)
     }
 
-    /// The core and the drawing each have the outline. Where the first says the page reaches, it is drawn.
-    @Test(arguments: OpenSize.allCases)
-    func thePageIsDrawnWhereverItReaches(size: OpenSize) {
-        let layout = IslandLayout(notch: SwipedIsland.notch, openSize: size)
-        let page = layout.geometry(for: .expanded(page: .home, activity: nil))
-        let outline = IslandShape(page).path(in: CGRect(x: -500, y: 0, width: 1000, height: 500))
-        var reached = 0
-        for x in stride(from: -page.width / 2 - 20, through: page.width / 2 + 20, by: 1) {
-            for y in stride(from: 1, through: page.height + 20, by: 1) where page.reaches(x: x, y: y) {
-                reached += 1
-                if !outline.contains(CGPoint(x: x, y: y)) { Issue.record("not at \(x), \(y)") }
-            }
+    @Test func theOutlineReachesWhatItsRoundCornersLeave() {
+        let page = IslandShape(IslandGeometry(width: 400, height: 140, topRadius: 10, bottomRadius: 32))
+        for (x, y, isInside) in [(0.0, 139.0, true), (0, 140, false), (199, 70, true), (-199, 70, true), (200, 70, false), (-201, 70, false),
+                                 (191, 131, true), (-191, 131, true), (196, 136, false), (-196, 136, false),
+                                 (199, 5, true), (202, 0, true), (-202, 0, true), (202, 1, true), (-202, 1, true),
+                                 (202, 6, false), (-202, 6, false), (211, 0, false)] {
+            #expect(page.reaches(x: x, y: y) == isInside, "\(x), \(y)")
         }
-        // All but the corners.
-        #expect(Double(reached) > page.width * page.height * 0.95)
+        // With fingers that land and move the pointer 3 points any way.
+        for (x, y, isInside) in [(0.0, 136.0, true), (0, 138, false), (196, 60, true), (-198, 60, false), (180, 110, true), (-190, 130, false),
+                                 (198, 1, true), (-198, 1, true), (200, 1, false)] {
+            #expect(page.reaches(Foothold(x: x, y: y)) == isInside, "\(x), \(y)")
+        }
     }
 
     /// Black at 1 % is 3 of the 255 steps a pixel has.

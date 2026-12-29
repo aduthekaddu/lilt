@@ -165,10 +165,10 @@ final class IslandHostView: NSView {
         let place = place(of: point)
         let pointer = Foothold(x: place.x, y: place.y)
         return switch (page.foothold, controller.model.pageSwipe) {
-        case (let foothold?, .idle): page.reaches(pointer) ? nil : foothold
+        case (let foothold?, .idle): IslandShape(page).reaches(pointer) ? nil : foothold
         case (let foothold?, _): foothold
         case (nil, .settling) where part(at: point) == .inside:
-            page.reaches(pointer) && controller.state.geometry.reaches(pointer) ? nil : pointer
+            IslandShape(page).reaches(pointer) && IslandShape(controller.state.geometry).reaches(pointer) ? nil : pointer
         case (nil, _): nil
         }
     }
@@ -314,7 +314,7 @@ final class IslandHostView: NSView {
     private func isBesidePage(_ point: NSPoint) -> Bool {
         guard case .onFoothold = part(at: point) else { return false }
         let place = place(of: point)
-        return !controller.state.geometry.reaches(x: place.x, y: place.y)
+        return !IslandShape(controller.state.geometry).reaches(x: place.x, y: place.y)
     }
 
     /// While the island is not open, a press anywhere on it or its bubble opens it immediately (on

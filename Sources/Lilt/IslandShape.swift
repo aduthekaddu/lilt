@@ -66,4 +66,14 @@ struct IslandShape: Shape {
         p.closeSubpath()
         return p
     }
+
+    /// Whether a point is on the island, in points from its horizontal centre and top edge.
+    func reaches(x: Double, y: Double) -> Bool { path(in: .zero).contains(CGPoint(x: x, y: y)) }
+
+    /// Whether the open island reaches a pointer that lies here, also once it has moved by `drift`. The
+    /// outline is widest at the top, so the lower corners tell.
+    func reaches(_ pointer: Foothold) -> Bool {
+        let drift = Foothold.drift
+        return reaches(x: pointer.x - drift, y: pointer.y + drift) && reaches(x: pointer.x + drift, y: pointer.y + drift)
+    }
 }

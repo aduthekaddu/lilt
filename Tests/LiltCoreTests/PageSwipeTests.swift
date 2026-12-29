@@ -707,18 +707,6 @@ struct PageSwipeTests {
         #expect(resting() == layout.geometry(for: fingers.model.presentation))
     }
 
-    @Test func theOutlineReachesWhatItsRoundCornersLeave() {
-        let page = IslandGeometry(width: 400, height: 140, topRadius: 10, bottomRadius: 32)
-        for (x, y, isInside) in [(0.0, 139.0, true), (0, 140, false), (199, 70, true), (-199, 70, true), (200, 70, false), (-201, 70, false),
-                                 (190, 130, true), (-190, 130, true), (196, 136, false), (-196, 136, false), (199, 5, true)] {
-            #expect(page.reaches(x: x, y: y) == isInside, "\(x), \(y)")
-        }
-        // With fingers that land and move the pointer 3 points any way.
-        for (x, y, isInside) in [(0.0, 136.0, true), (0, 138, false), (196, 60, true), (-198, 60, false), (180, 110, true), (-190, 130, false)] {
-            #expect(page.reaches(Foothold(x: x, y: y)) == isInside, "\(x), \(y)")
-        }
-    }
-
     /// As macOS counts a pointer in an area, or it could rest on an edge where nobody hears it leave.
     @Test func aFootholdIsItsSizeAroundThePointer() {
         let foothold = Foothold(x: 100, y: 150)

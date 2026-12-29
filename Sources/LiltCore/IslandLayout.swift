@@ -58,7 +58,7 @@ public struct Foothold: Equatable, Sendable {
     public static let side = 24.0
     /// How far fingers that land on a trackpad can move the pointer. A page that ends closer to it does not
     /// reach it: the next swipe could begin off the page.
-    static let drift = 3.0
+    public static let drift = 3.0
 
     /// Its centre, where the pointer lay, in points from the island's horizontal centre (x) and top edge (y).
     public var x: Double
@@ -100,22 +100,6 @@ public struct IslandGeometry: Equatable, Sendable {
         self.shadow = shadow
         self.opacity = opacity
         self.bubble = bubble
-    }
-
-    /// Whether a point is inside the open island's outline, in points from its horizontal centre and top
-    /// edge. Its corners are drawn a little fuller than the circles meant here (`IslandShape`).
-    public func reaches(x: Double, y: Double) -> Bool {
-        let toSide = width / 2 - abs(x), toBottom = height - y
-        guard toSide > 0, toBottom > 0 else { return false }
-        return toSide >= bottomRadius || toBottom >= bottomRadius
-            || hypot(bottomRadius - toSide, bottomRadius - toBottom) < bottomRadius
-    }
-
-    /// Whether the open island reaches a pointer that lies here, also once it has moved by `drift`. The
-    /// outline is widest at the top, so the lower corners tell.
-    public func reaches(_ pointer: Foothold) -> Bool {
-        let drift = Foothold.drift
-        return reaches(x: pointer.x - drift, y: pointer.y + drift) && reaches(x: pointer.x + drift, y: pointer.y + drift)
     }
 }
 
