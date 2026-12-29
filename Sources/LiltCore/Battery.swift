@@ -20,8 +20,8 @@ public struct PowerSnapshot: Equatable, Sendable {
     }
 }
 
-/// Decides which battery moments deserve the island. Only transitions count, so a level that
-/// hovers around a threshold, or a reading that repeats, never re-announces itself.
+/// Decides which battery moments deserve the island. Only transitions count, so a reading that
+/// repeats never re-announces itself. A level that climbs back over a threshold and falls again does.
 public enum BatteryEvents {
     public static let lowThreshold = 0.20
     public static let criticalThreshold = 0.10
@@ -38,7 +38,8 @@ public enum BatteryEvents {
         if current.isCharging, !previous.isCharging { return .chargingStarted }
         if !current.isPluggedIn, previous.isPluggedIn { return .chargingStopped }
         if current.isLowPowerMode, !previous.isLowPowerMode { return .lowPowerOn }
-        if !current.isPluggedIn {
+        // Plugged in, the battery still runs down when the charger is too weak for the work being done.
+        if !current.isPluggedIn || (previous.isPluggedIn && !current.isCharging) {
             if current.level <= criticalThreshold, previous.level > criticalThreshold { return .critical }
             if current.level <= lowThreshold, previous.level > lowThreshold { return .low }
         }

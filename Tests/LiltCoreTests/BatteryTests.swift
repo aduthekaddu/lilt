@@ -45,8 +45,16 @@ struct BatteryTests {
         #expect(BatteryEvents.event(from: snap(0.21), to: snap(0.20)) == .low)
     }
 
-    @Test func noLowWarningsWhilePluggedIn() {
-        #expect(BatteryEvents.event(from: snap(0.21, plugged: true), to: snap(0.20, plugged: true)) == nil)
+    /// The charger is too weak for the work the Mac is doing: it is plugged in and still runs down.
+    @Test func aChargerThatCannotKeepUpStillWarns() {
+        #expect(BatteryEvents.event(from: snap(0.21, plugged: true), to: snap(0.20, plugged: true)) == .low)
+        #expect(BatteryEvents.event(from: snap(0.11, plugged: true), to: snap(0.10, plugged: true)) == .critical)
+    }
+
+    @Test func noLowWarningsAsTheChargerGoesInOrWhileItCharges() {
+        // Asleep on battery from 30 % to 15 %, then plugged in. Charging starts a moment later.
+        #expect(BatteryEvents.event(from: snap(0.30), to: snap(0.15, plugged: true)) == nil)
+        #expect(BatteryEvents.event(from: snap(0.21, plugged: true, charging: true), to: snap(0.20, plugged: true, charging: true)) == nil)
     }
 
     @Test func fullChargeAndLowPowerMode() {
