@@ -258,6 +258,16 @@ sleep 2.5
 state launch
 [ "$(get "$out/state-launch.json" pid)" = "$lilt_pid" ] || finish "setup failed: the debug state belongs to another process" 3
 
+# --- 0. With nothing on the island, a pointer that clicks it and then jumps out closes it ---
+# A pen or screen sharing: no moves between. Before the player starts, as it never failed with music on.
+run click '{"name":"click","steps":[{"at":0.0,"action":"glide","x":720,"y":17,"duration":0.15},{"at":0.35,"action":"click","x":720,"y":17},{"at":1.2,"action":"end"}]}' --owner-pid "$lilt_pid"
+state click
+run jump '{"name":"jump","steps":[{"at":0.0,"action":"move","x":735,"y":600},{"at":1.4,"action":"end"}]}'
+state jump
+before=$(get "$out/state-click.json" presentation)
+p=$(get "$out/state-jump.json" presentation)
+[ "$before" = expanded ] && [ "$p" != expanded ]; check "jump-out-closes" $? "presentation=$p, $before before the jump"
+
 "$probe" launch "$player" --background -- --silent --gap 0.3 > "$out/launch-player.txt" 2> "$out/launch-player.err"
 status=$?
 new_pid=$(launched_pid "$out/launch-player.txt")
