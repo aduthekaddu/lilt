@@ -61,7 +61,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   ActivityStore                  ordered by priority, then recency; picks the main and the second one
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
-  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble)
+  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble, foothold)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   PageSwipe                      two fingers sliding the open pages: held, settling or idle, and what leads from one to the next
   MotionSpec / Spring            named springs, analytic overshoot and settle time
@@ -73,7 +73,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
-  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island and its bubble
+  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
   Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Welcome
@@ -100,7 +100,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the active HUD;
 - the active peek, and the activities whose peek waits for the user;
 - the action button the keyboard is on;
-- the pointer (`outside`, `inside` or `onBubble`; hover intent and clicks arrive as events, not pointer states);
+- the pointer (`outside`, `inside`, `onBubble` or `onFoothold`; hover intent and clicks arrive as events, not pointer states);
 - the user's expansion (`collapsed` or `expanded(page:origin:)`), the page last viewed and when a hover opened it;
 - which activities are new since the island last closed;
 - whether a file drag is over the island and whether a menu opened from it is open;
@@ -141,7 +141,7 @@ The rules for what opens the island, and on which page, are stated here and appl
 - **A peek goes away at once** on a two-finger swipe up over it or on its close button, which shows while the pointer is on the peek. The activity and its playback go on, and its next alert peeks again.
 - **A click opens it at once** (on the bubble, at the page of the activity in it), whether or not the hover delay has passed. A hover delay that ends later changes nothing.
 - **A click within 0.7 s after a hover opened it confirms the open.** The click was aimed at the closed island. The island stays open and now counts as opened by a click, so it takes the keyboard and Escape closes it. Every click in that time does the same, so a double click also leaves it open. After that, or if the clock went backwards, a click on empty space closes it.
-- **An open page that does not reach the bubble's place gives the pointer 2.8 s to come to it.** At the Compact open size the page can end left of the pointer that opened it from the bubble. A page swiped in can end short of the pointer too, which lay still while the fingers moved, and gives it the same time.
+- **An open page that does not reach the bubble's place gives the pointer 2.8 s to come to it.** At the Compact open size the page can end left of the pointer that opened it from the bubble. A pointer that leaves its foothold beside a page swiped in gets the same time ([Sliding between pages](#sliding-between-pages)).
 
 However it is opened, except by a drag or from the bubble, it shows the first of these that exists:
 
@@ -184,15 +184,16 @@ Two fingers that go sideways over the open island take the page with them, as in
 - **Drawing.** Both pages are laid out once, each at its own size, and only move. The outline and the header go from one page's width to the next one's by the same share. Drag and glide are drawn through the same path, the glide frame by frame from a display link that runs only then. SwiftUI's animations cannot be caught: one goes on under a value set by hand, so a caught page drifted and its cover ended up beside it.
 - **With Reduce Motion** nothing moves under the fingers. Letting go changes the page as its button does.
 - **Staying out of the way.** A gesture that starts while a mouse button is down (the track's slider, a file dragged off the shelf), while files are over the island, while its menu is open or while a name is typed moves no page. If files, a menu or typing come in the middle of a gesture, the page goes back. The shelf turns its own pages with its arrows only, so a swipe over it changes the island's page. A question or the welcome is left as by a page button: it is not answered and keeps its place. A HUD in the header does not interfere.
+- **The pointer's foothold.** A page swiped in can end above a pointer that lay still, or beside it. The pixels there would be clear, and macOS would give the next swipe to the app underneath, where it goes back a page in a browser. So a patch of 24 by 24 pt around the pointer (`Foothold`) stays part of the island, in black at 1 %, which nobody sees and the window server counts. The model keeps it as the pointer's place (`Pointer.onFoothold`), and `IslandLayout.restingGeometry` adds it to the shape that the host view tracks. It is there until the pointer leaves it, a page that reaches the pointer is in its place, or anything but a swipe changes or closes the page. A swipe on it is one on the page. A click on it is one outside the island. A pointer that leaves it has 2.8 s to come to the page.
 - **Closing.** The island stays open while the fingers are down, wherever the pointer is, and afterwards closes as usual. Fingers that say nothing for 3 s count as lifted, so a lost end of a gesture cannot hold the island open. Whatever else closes or hides the island, or ends the page in front, ends the swipe with it.
 
 ### Windows and input
 
 - One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
 - Hit testing is the window server's: transparent pixels pass clicks through to the menu bar, and the island's own black pixels receive them. The dormant island is an opaque shape exactly under the hardware notch: invisible, but it receives the pointer.
-- Hover uses an `NSTrackingArea` on the island's bounds and another on the bubble's, so Lilt hears about the pointer only while it is over one of them. The space between the two, and the corners of the bubble's square, belong to neither. There are no global mouse monitors. An outside-click monitor exists only while expanded.
+- Hover uses an `NSTrackingArea` on the island's bounds and another on the bubble's or the [pointer's foothold](#sliding-between-pages), so Lilt hears about the pointer only while it is over one of them. The space between the island and the bubble, and the corners of the bubble's square, belong to neither. There are no global mouse monitors. An outside-click monitor exists only while expanded.
 - Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested` and applies the rules in [Opening the island](#opening-the-island). The open island stays open across brief exits (collapse delay).
-- The tracking areas are replaced whenever the island's or the bubble's rectangle changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each set, knows which of the two shapes the pointer is on, ignores events from replaced areas, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A menu opened from the island (its own, or a shelved file's) holds it open until the menu closes, then reconciles the same way.
+- The tracking areas are replaced whenever one of these rectangles changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each set, knows which of the shapes the pointer is on, ignores events from replaced areas, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A menu opened from the island (its own, or a shelved file's) holds it open until the menu closes, then reconciles the same way.
 - Keys reach the action buttons of the open page too, while the island has the keyboard. SwiftUI gives focus only in the active app, which Lilt never is, so the panel offers each key press to `IslandKeyChord.actionEvent` first: Tab and the arrows move `IslandModel.selectedAction`, Return and Space press it. No button is selected at first, so a Return typed out of habit answers nothing.
 - Pages change with buttons in the header's right wing, or with a two-finger sideways swipe over the open island ([Sliding between pages](#sliding-between-pages)). A vertical swipe opens (down) and dismisses (up). Each kind of swipe has its own setting. Pages differ in width, so the buttons are placed from the island's middle: they keep their place when the page changes, inside the narrowest page. [Opening the island](#opening-the-island) says which page it opens on.
 - Lilt is never the active app while the island is used, and AppKit shows an inactive app's tooltips only in a window that asks for it (`allowsToolTipsWhenApplicationIsInactive`). `IslandPanel` does.

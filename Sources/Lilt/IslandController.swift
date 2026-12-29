@@ -247,8 +247,6 @@ final class IslandController {
             self.drawSlide()
         }
         shapeSettles(after: settle.glide.duration)
-        // The pointer is on the page that is arriving, not on the shape between two pages.
-        onGeometryTarget?(layout.geometry(for: model.presentation))
     }
 
     private func drawSlide() {
@@ -276,6 +274,8 @@ final class IslandController {
     // MARK: - Rendering
 
     private func render(force: Bool = false) {
+        // Also while pages slide: the pointer is on the page that is arriving, not on the shape between two pages.
+        defer { onGeometryTarget?(layout.restingGeometry(for: model)) }
         let presentation = model.presentation
         let hover = model.hover
         followGlide()
@@ -344,7 +344,6 @@ final class IslandController {
         }
         if state.pages != pages { state.pages = pages }
         shapeSettles(after: state.motion.spring(token).settlingTime())
-        onGeometryTarget?(slide == nil ? target : layout.geometry(for: presentation))
     }
 
     /// Makes the content frame hold both the shape on screen and the one it is going to.

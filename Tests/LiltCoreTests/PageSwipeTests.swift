@@ -4,6 +4,7 @@ import Testing
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 private let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+private let foothold = Foothold(x: 20, y: 160)
 
 /// The open island and two fingers on a trackpad. Time passes only as the fingers move or the island waits.
 private struct Fingers {
@@ -483,21 +484,61 @@ struct PageSwipeTests {
     }
 
     /// The page swiped in can be smaller and end short of a pointer that lay still.
-    @Test func aPointerTheNewPageDoesNotReachGetsTimeToCome() {
+    @Test func aPointerOnItsFootholdIsOnTheIslandAndGetsTimeToComeToThePage() {
         var fingers = Fingers(on: 0)
         fingers.swipe(-60, in: 0.08)
+        fingers.send(.pointerOnFoothold(foothold))
+        fingers.wait(10)
+        fingers.swipe(-60, in: 0.08)
+        fingers.wait(10)
+        #expect(fingers.index == 2)
         fingers.send(.pointerExited)
         fingers.wait(2)
+        fingers.send(.pointerEntered)
+        fingers.wait(10)
         #expect(fingers.model.isExpanded)
-        fingers.wait(1)
-        #expect(!fingers.model.isExpanded)
-        // A pointer that leaves once the page is at rest closes the island as always.
-        fingers = Fingers(on: 0)
-        fingers.swipe(-60, in: 0.08)
-        fingers.wait(1)
+        // From the page it closes the island as always.
         fingers.send(.pointerExited)
         fingers.wait(0.5)
         #expect(!fingers.model.isExpanded)
+    }
+
+    @Test func aPointerThatLeavesItsFootholdForElsewhereClosesTheIsland() {
+        var fingers = Fingers(on: 0)
+        fingers.swipe(-60, in: 0.08)
+        fingers.send(.pointerOnFoothold(foothold))
+        fingers.send(.pointerExited)
+        fingers.wait(2.7)
+        #expect(fingers.model.isExpanded)
+        fingers.wait(0.2)
+        #expect(!fingers.model.isExpanded)
+    }
+
+    /// The pointer that leaves a page it was on has moved, also while that page is still gliding.
+    @Test func aPointerThatLeavesASettlingPageClosesTheIslandAsAlways() {
+        var fingers = Fingers(on: 0)
+        fingers.swipe(-60, in: 0.08)
+        fingers.send(.pointerExited)
+        fingers.wait(0.5)
+        #expect(!fingers.model.isExpanded)
+    }
+
+    /// Two fingers leave a foothold and nothing else does, so whatever else changes the page takes it along.
+    @Test(arguments: [IslandEvent.selectPage(.home), .end("tea"), .dragEntered, .command(.collapse), .clickedOutside, .escape, .suppress(.noDisplay, true)])
+    func aFootholdGoesWithThePageTheSwipeTurnedTo(event: IslandEvent) {
+        for isSettling in [true, false] {
+            var fingers = Fingers(on: 0)
+            fingers.swipe(-60, in: 0.08)
+            fingers.send(.pointerOnFoothold(foothold))
+            if !isSettling { fingers.wait(1) }
+            fingers.send(.end("build"))
+            #expect(fingers.model.pointer == .onFoothold(foothold))
+            fingers.send(event)
+            #expect(fingers.model.pointer == .inside)
+            // Reported late, after the page has changed.
+            fingers.send(.pointerOnFoothold(foothold))
+            #expect(fingers.model.pointer == .inside)
+        }
     }
 
     /// macOS can lose the end of a gesture. The page then goes back by itself.
@@ -648,6 +689,46 @@ struct PageSwipeTests {
         fingers.move(200, in: 0.3)
         // Past the first page there is nothing to change to.
         #expect(layout.geometry(for: fingers.model.presentation, sliding: try #require(fingers.model.pageSlide)) == music)
+    }
+
+    /// The island at rest keeps the pointer's foothold while the page does not reach the pointer, and until a
+    /// page that does is in its place.
+    @Test func theFootholdLastsUntilAPageThatReachesThePointerIsInItsPlace() {
+        let layout = IslandLayout(notch: notch)
+        var fingers = Fingers(on: 0)
+        func resting() -> IslandGeometry { layout.restingGeometry(for: fingers.model) }
+        #expect(resting() == layout.geometry(for: fingers.model.presentation))
+        let foothold = Foothold(x: 0, y: resting().height - Foothold.side)
+        fingers.swipe(-60, in: 0.08)
+        fingers.send(.pointerOnFoothold(foothold))
+        #expect(resting().foothold == foothold)
+        #expect(resting().height == layout.geometry(for: fingers.model.presentation).height)
+        fingers.wait(1)
+        #expect(resting().foothold == foothold)
+        fingers.swipe(60, in: 0.08)
+        #expect(fingers.index == 0)
+        #expect(resting().foothold == foothold)
+        fingers.wait(1)
+        #expect(resting().foothold == nil)
+    }
+
+    @Test func theOutlineReachesWhatItsRoundCornersLeave() {
+        let page = IslandGeometry(width: 400, height: 140, topRadius: 10, bottomRadius: 32)
+        for (x, y, isInside) in [(0.0, 139.0, true), (0, 140, false), (199, 70, true), (-199, 70, true), (200, 70, false), (-201, 70, false),
+                                 (190, 130, true), (-190, 130, true), (196, 136, false), (-196, 136, false), (199, 5, true)] {
+            #expect(page.reaches(x: x, y: y) == isInside, "\(x), \(y)")
+        }
+        // With fingers that land and move the pointer 3 points any way.
+        for (x, y, isInside) in [(0.0, 136.0, true), (0, 138, false), (196, 60, true), (-198, 60, false), (180, 110, true), (-190, 130, false)] {
+            #expect(page.reaches(Foothold(x: x, y: y)) == isInside, "\(x), \(y)")
+        }
+    }
+
+    /// As macOS counts a pointer in an area, or it could rest on an edge where nobody hears it leave.
+    @Test func aFootholdIsItsSizeAroundThePointer() {
+        let foothold = Foothold(x: 100, y: 150)
+        for (x, y) in [(100.0, 150.0), (88, 138), (111.5, 161.5)] { #expect(foothold.contains(x: x, y: y), "\(x), \(y)") }
+        for (x, y) in [(112.0, 150.0), (100, 162), (87.5, 150), (100, 137.5)] { #expect(!foothold.contains(x: x, y: y), "\(x), \(y)") }
     }
 
     @Test(arguments: OpenSize.allCases)

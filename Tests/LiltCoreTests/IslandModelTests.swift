@@ -571,7 +571,8 @@ struct EventStormTests {
             case 25, 26, 27:
                 event = .pageSwipe(.moved(x: Double(rng.next() % 600) - 300, y: Double(rng.next() % 40) - 20, at: now.timeIntervalSince(t0)))
             case 28: event = .pageSwipe(.lifted(at: now.timeIntervalSince(t0)))
-            case 29: event = .pageSwipe(.cancelled)
+            // Only fingers that hold a page can lose it, and the host finds a foothold only after they let go.
+            case 29: event = model.pageSwipe.isHeld ? .pageSwipe(.cancelled) : .pointerOnFoothold(Foothold(x: 0, y: 160))
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -626,6 +627,7 @@ struct EventStormTests {
                 let shown = (model.pageSlide?.beside.map(\.page) ?? []) + [model.pageSwipe.page!]
                 #expect(Set(shown).count == shown.count && shown.allSatisfy(model.pages.contains))
             }
+            if case .onFoothold = model.pointer { #expect(model.isExpanded && !model.isDragging && model.timers[.collapse] == nil) }
             // Held open after a menu: only while open, with the pointer away and nothing closing it.
             if model.isHeldAfterMenu {
                 #expect(model.isExpanded && model.pointer == .outside && !model.isMenuOpen && !model.isDragging)

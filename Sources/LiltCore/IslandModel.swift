@@ -39,8 +39,10 @@ public enum Suppression: String, Sendable, CaseIterable, Codable {
 }
 
 /// Where the pointer is: off the island, on it, or on the bubble beside its right wing.
-public enum Pointer: String, Equatable, Sendable {
+public enum Pointer: Equatable, Sendable {
     case outside, inside, onBubble
+    /// On the patch that a swipe left it where the open page does not reach. As good as on the page.
+    case onFoothold(Foothold)
 }
 
 public enum ExpandedPage: Hashable, Sendable {
@@ -147,6 +149,9 @@ public enum IslandEvent: Equatable, Sendable {
     case pointerEntered
     /// The pointer came onto the bubble beside the right wing.
     case pointerEnteredBubble
+    /// The pointer lay still on the page as a swipe let go of it. The page now in front does not reach the
+    /// pointer, or its outline is not back there yet.
+    case pointerOnFoothold(Foothold)
     case pointerExited
     /// The pointer moved onto the island and came to rest on it (`HoverIntent`).
     case pointerRested
@@ -311,15 +316,19 @@ public struct IslandModel: Equatable, Sendable {
             guard pointer != .onBubble else { return [] }
             pointerArrived(on: .onBubble, &effects)
 
+        case .pointerOnFoothold(let foothold):
+            guard pageSwipe != .idle else { return [] }
+            pointerArrived(on: .onFoothold(foothold), &effects)
+
         case .pointerExited:
             guard pointer != .outside else { return [] }
-            let wasOnBubble = pointer == .onBubble
+            // The bubble goes into the island as it opens, and a narrow page may not reach the
+            // pointer that opened it. Nor does the page reach a foothold. The pointer has not left
+            // the page, so it gets time to come.
+            let wasOnPage = pointer == .inside
             pointer = .outside
             if closesWithoutPointer {
-                // The bubble goes into the island as it opens, and a narrow page may not reach the
-                // pointer that opened it. A page swiped in can also end short of a pointer that lay
-                // still. The pointer has not left the page, so it gets time to come.
-                schedule(.collapse, after: wasOnBubble || pageSwipe != .idle ? behavior.peekDuration : behavior.collapseDelay, &effects)
+                schedule(.collapse, after: wasOnPage ? behavior.collapseDelay : behavior.peekDuration, &effects)
             }
 
         case .menuTracking(let open):
@@ -506,7 +515,11 @@ public struct IslandModel: Equatable, Sendable {
 
         if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
         followPageSwipe(from: oldSwipe, now: now, &effects)
-        if expansion.page != page { selectedAction = nil }
+        if expansion.page != page {
+            selectedAction = nil
+            // Only a swipe leaves a foothold. The host now measures whether the pointer is on what is there instead.
+            if case .onFoothold = pointer, pageSwipe == .idle { pointer = .inside }
+        }
         holdOrReleaseTransients(&effects)
         if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         if wasExpanded != isExpanded {

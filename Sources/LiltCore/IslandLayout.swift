@@ -52,6 +52,30 @@ public struct BubbleGeometry: Equatable, Sendable {
     }
 }
 
+/// A patch of the open island around a pointer that lies where a page brought in by a swipe does not
+/// reach. It keeps the pointer on the island, so the next swipe does not go to the app underneath.
+public struct Foothold: Equatable, Sendable {
+    public static let side = 24.0
+    /// How far fingers that land on a trackpad can move the pointer. A page that ends closer to it does not
+    /// reach it: the next swipe could begin off the page.
+    static let drift = 3.0
+
+    /// Its centre, where the pointer lay, in points from the island's horizontal centre (x) and top edge (y).
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    /// Without its right and bottom edges, as macOS counts a pointer in a tracking area.
+    public func contains(x: Double, y: Double) -> Bool {
+        let half = Self.side / 2
+        return (-half..<half).contains(x - self.x) && (-half..<half).contains(y - self.y)
+    }
+}
+
 /// The target shape of the island. The panel animates toward it with springs.
 public struct IslandGeometry: Equatable, Sendable {
     public var width: Double
@@ -64,6 +88,8 @@ public struct IslandGeometry: Equatable, Sendable {
     public var opacity: Double
     /// The second activity's bubble, or nil when the island shows at most one.
     public var bubble: BubbleGeometry?
+    /// The pointer's foothold beside the open page (`IslandLayout.restingGeometry`).
+    public var foothold: Foothold?
 
     public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1,
                 bubble: BubbleGeometry? = nil) {
@@ -74,6 +100,22 @@ public struct IslandGeometry: Equatable, Sendable {
         self.shadow = shadow
         self.opacity = opacity
         self.bubble = bubble
+    }
+
+    /// Whether a point is inside the open island's outline, in points from its horizontal centre and top
+    /// edge. Its corners are drawn a little fuller than the circles meant here (`IslandShape`).
+    public func reaches(x: Double, y: Double) -> Bool {
+        let toSide = width / 2 - abs(x), toBottom = height - y
+        guard toSide > 0, toBottom > 0 else { return false }
+        return toSide >= bottomRadius || toBottom >= bottomRadius
+            || hypot(bottomRadius - toSide, bottomRadius - toBottom) < bottomRadius
+    }
+
+    /// Whether the open island reaches a pointer that lies here, also once it has moved by `drift`. The
+    /// outline is widest at the top, so the lower corners tell.
+    public func reaches(_ pointer: Foothold) -> Bool {
+        let drift = Foothold.drift
+        return reaches(x: pointer.x - drift, y: pointer.y + drift) && reaches(x: pointer.x + drift, y: pointer.y + drift)
     }
 }
 
@@ -189,6 +231,16 @@ public struct IslandLayout: Equatable, Sendable {
         if presentation.bubble != nil {
             geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)
             if hover == .onBubble { geometry.bubble?.diameter += Self.breathingGrow.height }
+        }
+        return geometry
+    }
+
+    /// The shape the island has once it is at rest, which is what the pointer is measured against. It
+    /// keeps the pointer's foothold until a page that reaches the pointer is in its place.
+    public func restingGeometry(for model: IslandModel) -> IslandGeometry {
+        var geometry = geometry(for: model.presentation, hover: model.hover)
+        if case .onFoothold(let foothold) = model.pointer, model.pageSwipe != .idle || !geometry.reaches(foothold) {
+            geometry.foothold = foothold
         }
         return geometry
     }

@@ -114,6 +114,7 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerEnteredBubble: name = "pointerEnteredBubble"
+        case .pointerOnFoothold: name = "pointerOnFoothold"
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
@@ -199,7 +200,7 @@ final class DebugInterface: NSObject {
         var json: [String: Any] = [
             "presentation": state.presentation.kind.rawValue,
             "breathing": state.hover != .outside,
-            "pointer": model.pointer.rawValue,
+            "pointer": model.pointer.name,
             "expanded": model.isExpanded,
             "activities": model.activities.ranked.map { activity -> [String: Any] in
                 var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
@@ -261,5 +262,16 @@ final class DebugInterface: NSObject {
         try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: stateURL, options: .atomic)
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private extension Pointer {
+    var name: String {
+        switch self {
+        case .outside: "outside"
+        case .inside: "inside"
+        case .onBubble: "onBubble"
+        case .onFoothold: "onFoothold"
+        }
     }
 }
