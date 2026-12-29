@@ -52,6 +52,30 @@ public struct BubbleGeometry: Equatable, Sendable {
     }
 }
 
+/// A patch of the open island around a pointer that lies where a page brought in by a swipe does not
+/// reach. It keeps the pointer on the island, so the next swipe does not go to the app underneath.
+public struct Foothold: Equatable, Sendable {
+    public static let side = 24.0
+    /// How far fingers that land on a trackpad can move the pointer. A page that ends closer to it does not
+    /// reach it: the next swipe could begin off the page.
+    public static let drift = 3.0
+
+    /// Its centre, where the pointer lay, in points from the island's horizontal centre (x) and top edge (y).
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    /// Without its right and bottom edges, as macOS counts a pointer in a tracking area.
+    public func contains(x: Double, y: Double) -> Bool {
+        let half = Self.side / 2
+        return (-half..<half).contains(x - self.x) && (-half..<half).contains(y - self.y)
+    }
+}
+
 /// The target shape of the island. The panel animates toward it with springs.
 public struct IslandGeometry: Equatable, Sendable {
     public var width: Double
@@ -64,6 +88,8 @@ public struct IslandGeometry: Equatable, Sendable {
     public var opacity: Double
     /// The second activity's bubble, or nil when the island shows at most one.
     public var bubble: BubbleGeometry?
+    /// The pointer's foothold beside the open page (`IslandLayout.restingGeometry`).
+    public var foothold: Foothold?
 
     public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1,
                 bubble: BubbleGeometry? = nil) {
@@ -191,6 +217,40 @@ public struct IslandLayout: Equatable, Sendable {
             if hover == .onBubble { geometry.bubble?.diameter += Self.breathingGrow.height }
         }
         return geometry
+    }
+
+    /// The shape the island has once it is at rest, which is what the pointer is measured against, with the
+    /// foothold the pointer is on. The host view knows where on it the pointer is, and so when a page reaches it.
+    public func restingGeometry(for model: IslandModel) -> IslandGeometry {
+        var geometry = geometry(for: model.presentation, hover: model.hover)
+        if case .onFoothold(let foothold) = model.pointer { geometry.foothold = foothold }
+        return geometry
+    }
+
+    /// How far apart the open pages are while they slide, from middle to middle: the widest page's
+    /// width, so a page in its place never shows another beside it.
+    public static func pageDistance(notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
+        templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.max() ?? 0
+    }
+
+    /// The open island's shape while pages slide through it. It goes from one page's shape to the
+    /// next one's as far as the pages have gone, and stays as it is past the last one.
+    public func geometry(for presentation: Presentation, sliding slide: PageSlide) -> IslandGeometry {
+        func shape(at place: Int) -> IslandGeometry {
+            guard place != 0 else { return geometry(for: presentation) }
+            guard let page = slide.beside.first(where: { $0.place == place }) else { return shape(at: place - place.signum()) }
+            return geometry(for: .expanded(page: page.page, activity: page.activity))
+        }
+        // The place now in the middle of the island.
+        let middle = -slide.offset
+        let left = Int(middle.rounded(.down))
+        var result = shape(at: left)
+        let next = shape(at: left + 1)
+        let share = middle - Double(left)
+        // Open pages differ only in size.
+        result.width += (next.width - result.width) * share
+        result.height += (next.height - result.height) * share
+        return result
     }
 
     private var compactRadius: Double { (notch.height * 0.42).rounded() }

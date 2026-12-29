@@ -361,19 +361,24 @@ else
     check "swipe-down-opens" "$swiped" "swipe.down +$downs (dy=$dy), origin=$origin"
 fi
 
-# --- 5. A two-finger horizontal swipe over the open island changes nothing -----------------
+# --- 5. A two-finger sideways swipe over the open island turns one page, and one back -------
 if [ "$swiped" != 0 ]; then
-    check "horizontal-swipe-keeps-the-page" 1 "not judged: the vertical control failed, so swipes may not reach the island"
+    check "sideways-swipe-turns-one-page" 1 "not judged: the vertical control failed, so swipes may not reach the island"
 else
+    # Home, the last page, is never the one a swipe down opens while something is live, so there is a
+    # page after this one. Synthetic events scroll the same way whatever the setting: dx below zero brings it.
     state swipe-before
-    before=$(get "$out/state-swipe-before.json" page closed)
-    run swipe '{"name":"swipe","steps":[{"at":0.0,"action":"swipe","dx":-90,"dy":0,"duration":0.25},{"at":0.9,"action":"end"}]}'
+    first=$(get "$out/state-swipe-before.json" page closed)
+    run swipe '{"name":"swipe","steps":[{"at":0.0,"action":"swipe","dx":-240,"dy":0,"duration":0.4,"momentum":30},{"at":1.6,"action":"end"}]}'
     state swipe
-    after=$(get "$out/state-swipe.json" page closed)
-    selects=$(delta "$out/state-swipe-before.json" "$out/state-swipe.json" eventCounts/selectPage)
-    sideways=$(( $(delta "$out/state-swipe-before.json" "$out/state-swipe.json" eventCounts/swipe.left) + $(delta "$out/state-swipe-before.json" "$out/state-swipe.json" eventCounts/swipe.right) ))
-    [ "$before" = "$after" ] && [ "$selects" = 0 ] && [ "$sideways" = 0 ]
-    check "horizontal-swipe-keeps-the-page" $? "before=$before after=$after selectPage +$selects sideways swipes +$sideways"
+    next=$(get "$out/state-swipe.json" page closed)
+    run swipe-back '{"name":"swipe-back","steps":[{"at":0.0,"action":"swipe","dx":240,"dy":0,"duration":0.4,"momentum":30},{"at":1.6,"action":"end"}]}'
+    state swipe-back
+    back=$(get "$out/state-swipe-back.json" page closed)
+    held=$(get "$out/state-swipe-back.json" pageSwipe/held missing)
+    offset=$(get "$out/state-swipe-back.json" pageSwipe/offset missing)
+    [ "$next" != closed ] && [ "$next" != "$first" ] && [ "$back" = "$first" ] && [ "$held" = False ] && [ "$offset" = 0 ]
+    check "sideways-swipe-turns-one-page" $? "from $first to $next and back to $back; held=$held offset=$offset"
 fi
 
 # --- 6. A page button opens its page ------------------------------------------------------

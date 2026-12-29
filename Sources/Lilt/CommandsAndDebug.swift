@@ -114,6 +114,7 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerEnteredBubble: name = "pointerEnteredBubble"
+        case .pointerOnFoothold: name = "pointerOnFoothold"
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
@@ -123,6 +124,10 @@ final class DebugInterface: NSObject {
         case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
+        case .pageSwipe(.began): name = "pageSwipe.began"
+        case .pageSwipe(.moved): name = "pageSwipe.moved"
+        case .pageSwipe(.lifted): name = "pageSwipe.lifted"
+        case .pageSwipe(.cancelled): name = "pageSwipe.cancelled"
         case .escape: name = "escape"
         case .upsert: name = "upsert"
         case .end: name = "end"
@@ -195,7 +200,7 @@ final class DebugInterface: NSObject {
         var json: [String: Any] = [
             "presentation": state.presentation.kind.rawValue,
             "breathing": state.hover != .outside,
-            "pointer": model.pointer.rawValue,
+            "pointer": model.pointer.name,
             "expanded": model.isExpanded,
             "activities": model.activities.ranked.map { activity -> [String: Any] in
                 var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
@@ -212,6 +217,8 @@ final class DebugInterface: NSObject {
             "expansions": controller.expansionCount,
             "menuOpen": model.isMenuOpen,
             "heldAfterMenu": model.isHeldAfterMenu,
+            // How far right of its place the open page is drawn, in pages, and whether fingers hold it.
+            "pageSwipe": ["held": model.pageSwipe.isHeld, "offset": state.slide?.offset ?? 0],
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             // The second activity and where its bubble is heading, its centre in the panel's points
             // with a top-left origin, like `morph`.
@@ -255,5 +262,16 @@ final class DebugInterface: NSObject {
         try? FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: stateURL, options: .atomic)
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private extension Pointer {
+    var name: String {
+        switch self {
+        case .outside: "outside"
+        case .inside: "inside"
+        case .onBubble: "onBubble"
+        case .onFoothold: "onFoothold"
+        }
     }
 }
