@@ -148,12 +148,17 @@ public enum PageSwipe: Equatable, Sendable {
         var beside: [Int: ExpandedPage] = [:]
         for (other, page) in grip.beside where other != place { beside[other - place] = page }
         if place != 0 { beside[-place] = grip.page }
-        settle(on: page, beside: beside, from: grip.offset + Double(place), velocity: velocity)
+        let offset = grip.offset + Double(place)
+        // Less than half a point: the page is there, and has no way left to glide.
+        let isThere = abs(offset) < 0.001
+        if isThere, place == 0 {
+            self = .idle
+        } else {
+            settle(on: page, beside: beside, from: offset, velocity: isThere ? 0 : velocity)
+        }
     }
 
     private mutating func settle(on page: ExpandedPage, beside: [Int: ExpandedPage], from offset: Double, velocity: Double = 0) {
-        // Less than half a point: the page is there.
-        guard abs(offset) > 0.001 else { return self = .idle }
         self = .settling(Settle(page: page, beside: Self.inView(beside, at: offset), glide: Glide(offset: offset, velocity: velocity)))
     }
 

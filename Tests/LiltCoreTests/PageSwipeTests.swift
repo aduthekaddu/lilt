@@ -127,6 +127,20 @@ struct PageSwipeTests {
         fingers.expectAtRest()
     }
 
+    /// The page has no way left to go when the fingers lift, at any speed. It is turned all the same.
+    @Test(arguments: [(-440.0, 0.2, 2), (440, 0.2, 0), (-440, 2, 2)])
+    func aPageDraggedExactlyIntoItsPlaceIsTurned(distance: Double, seconds: TimeInterval, page: Int) throws {
+        var fingers = Fingers(on: 1)
+        fingers.swipe(distance, in: seconds)
+        #expect(fingers.index == page)
+        // It stands still: a glide would throw it out of its place and back.
+        let glide = try #require(fingers.glide)
+        for time in stride(from: 0, through: 0.5, by: 0.02) { #expect(abs(glide.offset(at: time)) < 0.001) }
+        fingers.wait(1)
+        #expect(fingers.index == page)
+        fingers.expectAtRest()
+    }
+
     @Test(arguments: [-140.0, 140])
     func aSlowDragShortOfAThirdGoesBack(distance: Double) {
         var fingers = Fingers(on: 1)
