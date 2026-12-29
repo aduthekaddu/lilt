@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.battery.powerChanged(from: previous, to: current)
             self?.updateVisualizerMode()
         }
+        power.onLowPowerModeChange = { [weak self] in self?.updateVisualizerMode() }
         power.start()
         updateVisualizerMode()
         wireHUDReplacement()
@@ -358,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "smooth": mode = .smooth
         case "ticked": mode = .ticked
         case "still": mode = .still
-        default: mode = power.snapshot?.isLowPowerMode == true ? .still : .ticked
+        default: mode = power.isLowPowerMode ? .still : .ticked
         }
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
     }

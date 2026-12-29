@@ -286,7 +286,9 @@ struct BatteryGlyph: View {
     let battery: BatteryContent
 
     static func color(for battery: BatteryContent) -> Color {
-        if battery.isCharging || battery.isPluggedIn { return LiltStyle.charging }
+        // Plugged in, a battery that is announced as low is still running down.
+        let runsDown = battery.event == .low || battery.event == .critical
+        if battery.isCharging || (battery.isPluggedIn && !runsDown) { return LiltStyle.charging }
         if battery.isLowPowerMode { return LiltStyle.lowPower }
         return battery.level <= 0.2 ? LiltStyle.warning : LiltStyle.primary
     }

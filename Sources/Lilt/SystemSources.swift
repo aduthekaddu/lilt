@@ -9,8 +9,20 @@ import LiltCore
 final class PowerMonitor {
     private(set) var snapshot: PowerSnapshot?
     var onChange: ((PowerSnapshot?, PowerSnapshot) -> Void)?
+    var onLowPowerModeChange: (() -> Void)?
     private var source: CFRunLoopSource?
     private var observer: NSObjectProtocol?
+    private let battery: @MainActor () -> PowerSnapshot?
+    private let lowPowerMode: () -> Bool
+
+    init(battery: @escaping @MainActor () -> PowerSnapshot? = PowerMonitor.read,
+         lowPowerMode: @escaping () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }) {
+        self.battery = battery
+        self.lowPowerMode = lowPowerMode
+    }
+
+    /// A Mac without a battery has Low Power Mode too, and no snapshot.
+    var isLowPowerMode: Bool { snapshot?.isLowPowerMode ?? lowPowerMode() }
 
     func start() {
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -21,7 +33,10 @@ final class PowerMonitor {
         }, context)?.takeRetainedValue()
         if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
         observer = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                self?.refresh()
+                self?.onLowPowerModeChange?()
+            }
         }
         refresh()
     }
@@ -33,7 +48,7 @@ final class PowerMonitor {
     }
 
     func refresh() {
-        guard let current = Self.read() else { return }
+        guard let current = battery() else { return }
         let previous = snapshot
         guard current != previous else { return }
         snapshot = current
@@ -75,11 +90,19 @@ final class PowerMonitor {
 final class BatterySource: ActivitySource {
     static let activityID: ActivityID = "battery"
     private let monitor: PowerMonitor
+    private var events = BatteryEvents()
     private var host: ActivityHost?
     private var peekDuration: TimeInterval
     /// Off in Settings: no moments are announced, and one on screen leaves.
     var isEnabled = true {
-        didSet { if !isEnabled { host?.end(Self.activityID) } }
+        didSet {
+            if !isEnabled {
+                host?.end(Self.activityID)
+            } else if !oldValue {
+                // The level may have recovered unseen, so every warning is due again.
+                events = BatteryEvents()
+            }
+        }
     }
 
     init(monitor: PowerMonitor, peekDuration: TimeInterval) {
@@ -96,7 +119,7 @@ final class BatterySource: ActivitySource {
     }
 
     func powerChanged(from previous: PowerSnapshot?, to current: PowerSnapshot) {
-        guard isEnabled, let event = BatteryEvents.event(from: previous, to: current) else { return }
+        guard isEnabled, let event = events.event(from: previous, to: current) else { return }
         let now = Date()
         // The announcement leaves just before its peek would end, so nothing lingers in the wings.
         let activity = Activity(id: Self.activityID, source: "battery", priority: BatteryEvents.priority(for: event),

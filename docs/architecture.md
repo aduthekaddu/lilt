@@ -35,11 +35,12 @@ For contributors adding a built-in source (a simplified battery source; the real
 ```swift
 @MainActor final class BatterySource: ActivitySource {
     private let monitor = PowerMonitor()
+    private var events = BatteryEvents()
 
     func start(_ host: ActivityHost) {
-        monitor.onChange = { previous, current in
-            // The rules are pure and tested in LiltCore; the source only feeds them readings.
-            guard let event = BatteryEvents.event(from: previous, to: current) else { return }
+        monitor.onChange = { [weak self] previous, current in
+            // The rules are tested in LiltCore; the source only feeds them readings.
+            guard let event = self?.events.event(from: previous, to: current) else { return }
             let now = Date()
             host.upsert(Activity(id: "battery", source: "battery", priority: BatteryEvents.priority(for: event),
                                  content: .battery(BatteryEvents.content(for: current, event: event)),
@@ -135,7 +136,7 @@ The closed island shows at most two activities. The first has the notch and the 
 The rules for what opens the island, and on which page, are stated here and applied in `IslandModel`.
 
 - **A pointer that comes to rest on it opens it** (`HoverIntent` decides what a rest is, see [Windows and input](#windows-and-input)). Resting on a peek opens the page the peek came from. Resting on the bubble opens the page of the activity in it. Resting on a peek's action or close button opens nothing, since the button is about to be pressed; moving off it and resting does. Resting on a HUD does not either.
-- **A pointer that only passes through opens nothing.** A peek or HUD under it is held, and its dismiss timer restarts when the pointer leaves.
+- **A pointer that only passes through opens nothing.** A peek or HUD under it is held, and its dismiss timer restarts when the pointer leaves. A peek behind a HUD is held in the same way until the HUD leaves.
 - **An island that closed under the pointer does not reopen by hover** until the pointer has left and come back. The same goes for one whose peek was sent away under the pointer.
 - **A peek goes away at once** on a two-finger swipe up over it or on its close button, which shows while the pointer is on the peek. The activity and its playback go on, and its next alert peeks again.
 - **A click opens it at once** (on the bubble, at the page of the activity in it), whether or not the hover delay has passed. A hover delay that ends later changes nothing.
