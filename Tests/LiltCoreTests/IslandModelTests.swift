@@ -510,6 +510,17 @@ struct SuppressionTests {
         #expect(h.model.presentation == .hidden)
     }
 
+    /// A volume key pressed while the island is hidden is answered by macOS alone.
+    @Test func aHiddenIslandTakesNoHUD() {
+        var h = Harness()
+        h.send(.suppress(.userHidden, true))
+        h.effects = []
+        h.send(.hud(HUDState(kind: .volume, level: 1)))
+        #expect(h.effects.isEmpty)
+        h.send(.suppress(.userHidden, false))
+        #expect(h.model.presentation == .dormant)
+    }
+
     @Test func nothingExpandsWhileSuppressed() {
         var h = Harness()
         h.send(.suppress(.userHidden, true))

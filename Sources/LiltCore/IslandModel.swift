@@ -377,6 +377,8 @@ public struct IslandModel: Equatable, Sendable {
             removeActivity(id, &effects)
 
         case .hud(let state):
+            // Nobody would see it, and the haptic would come out of nowhere.
+            guard showsHUD else { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if behavior.haptics, !state.isMuted, state.level <= 0 || state.level >= 1 {
