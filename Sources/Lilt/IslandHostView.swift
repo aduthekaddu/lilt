@@ -35,7 +35,7 @@ final class IslandHostView: NSView {
     /// One over the island and one over its bubble while there is one.
     private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
-    private var scrollMonitor: Any?
+    private var eventMonitor: Any?
     private var swipe = SwipeAccumulator()
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
@@ -86,11 +86,17 @@ final class IslandHostView: NSView {
             hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
-        // Scroll events only reach this app while the pointer is over the island's pixels,
-        // so a local monitor is free the rest of the time.
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+        // These events only reach this app while the pointer is over the island's pixels, so a
+        // local monitor is free the rest of the time.
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if let direction = self.swipe.consume(event) { self.controller.send(.swipe(direction)) }
+            if event.type == .leftMouseUp {
+                // A press opens the island, and AppKit does not track an area installed during a press:
+                // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
+                self.updateTrackingAreas()
+            } else if let direction = self.swipe.consume(event) {
+                self.controller.send(.swipe(direction))
+            }
             return event
         }
     }
@@ -99,7 +105,7 @@ final class IslandHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
     func setTarget(_ geometry: IslandGeometry) {

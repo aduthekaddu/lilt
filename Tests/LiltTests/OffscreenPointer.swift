@@ -81,6 +81,12 @@ final class OffscreenPointer {
         await settle()
     }
 
+    /// Moves with the button held.
+    func drag(to point: CGPoint) async {
+        if let dragged = event(.leftMouseDragged, at: point) { panel.sendEvent(dragged) }
+        await settle()
+    }
+
     func release(_ point: CGPoint) async {
         if let up = event(.leftMouseUp, at: point) { panel.sendEvent(up) }
         await settle()
@@ -189,13 +195,13 @@ final class PointedIsland {
                                       behavior: IslandBehavior(haptics: false), motion: MotionSystem())
     let shelf: ShelfSource
     let timers: TimerSource
+    let actions = IslandActions()
     let pointer: OffscreenPointer
     private let size: CGSize
 
     init() {
         // A click anywhere else on the Mac would close the island.
         controller.watchClicks = { _ in nil }
-        let actions = IslandActions()
         let defaults = MemoryDefaults()
         let shelf = ShelfSource(defaults: defaults)
         let timers = TimerSource(defaults: defaults)

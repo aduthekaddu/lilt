@@ -20,11 +20,19 @@ public struct PowerSnapshot: Equatable, Sendable {
     }
 }
 
-/// Decides which battery moments deserve the island. Only transitions count, so a level that
-/// hovers around a threshold, or a reading that repeats, never re-announces itself.
-public enum BatteryEvents {
+/// Decides which battery moments deserve the island. Only transitions count, so a reading that
+/// repeats never re-announces itself. A warning is not repeated either until the level has climbed more
+/// than `recovery` above its threshold: a charger too weak for the work lets the level swing around it.
+public struct BatteryEvents: Sendable {
     public static let lowThreshold = 0.20
     public static let criticalThreshold = 0.10
+    public static let recovery = 0.05
+
+    /// Only thresholds below this level warn. It is the one last warned about, and it follows a climb
+    /// from `recovery` behind.
+    private var warnsBelow = 1.0
+
+    public init() {}
 
     /// The moment `current` is worth announcing after `previous`, if any.
     ///
@@ -33,14 +41,19 @@ public enum BatteryEvents {
     /// a charge limit or optimised charging held it). Connecting while full is "Fully charged";
     /// connecting without charging starting (a held charge below full) announces nothing.
     /// Unplugging is "On battery" (`chargingStopped`).
-    public static func event(from previous: PowerSnapshot?, to current: PowerSnapshot) -> BatteryContent.Event? {
+    public mutating func event(from previous: PowerSnapshot?, to current: PowerSnapshot) -> BatteryContent.Event? {
+        warnsBelow = max(warnsBelow, current.level - Self.recovery)
         guard let previous else { return nil }
         if current.isCharging, !previous.isCharging { return .chargingStarted }
         if !current.isPluggedIn, previous.isPluggedIn { return .chargingStopped }
         if current.isLowPowerMode, !previous.isLowPowerMode { return .lowPowerOn }
-        if !current.isPluggedIn {
-            if current.level <= criticalThreshold, previous.level > criticalThreshold { return .critical }
-            if current.level <= lowThreshold, previous.level > lowThreshold { return .low }
+        // Plugged in, the battery still runs down when the charger is too weak for the work being done.
+        if !current.isPluggedIn || (previous.isPluggedIn && !current.isCharging) {
+            for (threshold, warning) in [(Self.criticalThreshold, BatteryContent.Event.critical), (Self.lowThreshold, .low)]
+            where current.level <= threshold && previous.level > threshold && threshold < warnsBelow {
+                warnsBelow = threshold
+                return warning
+            }
         }
         if current.isPluggedIn, current.level >= 1, previous.level < 1 || !previous.isPluggedIn { return .full }
         return nil
