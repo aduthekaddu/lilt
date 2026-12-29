@@ -526,7 +526,7 @@ struct SwipeAccumulator {
             fired = true
             return dy > 0 ? .down : .up
         }
-        // A sideways gesture does nothing, but it claims the gesture so drift can't fire a vertical swipe.
+        // A sideways gesture belongs to the open pages (`slidePages`), and drift in it can't fire a vertical swipe.
         if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
             fired = true
         }
