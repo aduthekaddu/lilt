@@ -130,9 +130,17 @@ final class BatterySource: ActivitySource {
 }
 
 /// The default output device's volume and mute, through Core Audio. Not tied to a thread: the
-/// volume source reads it on the main thread, the key tap on its own thread.
+/// volume source reads it as it attaches and where Core Audio reports a change, the key tap on its
+/// own thread.
 struct OutputDevice {
     let id: AudioObjectID
+
+    /// What the volume source needs of the device, read at one moment.
+    struct Reading {
+        var controls: MediaKeySnapshot.Output
+        var level: Float?
+        var isMuted: Bool?
+    }
 
     static func defaultOutput() -> OutputDevice? {
         var id = AudioObjectID(kAudioObjectUnknown)
@@ -212,6 +220,15 @@ struct OutputDevice {
         guard AudioObjectGetPropertyData(id, &property, 0, nil, &size, &name) == noErr, let value = name?.takeRetainedValue() else { return nil }
         return value as String
     }
+
+    /// The level is read last, so it is the newest when it is shown.
+    func reading(name: String?) -> Reading {
+        let controls = MediaKeySnapshot.Output(device: id, name: name, elements: volumeElements(),
+                                               hasMute: has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
+                                               muteSettable: isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain))
+        let isMuted = mute()
+        return Reading(controls: controls, level: volume(), isMuted: isMuted)
+    }
 }
 
 /// Shows the volume HUD when the default output's volume or mute changes, from any source
@@ -227,20 +244,23 @@ final class VolumeSource: ActivitySource {
     private var lastLevel: Float?
     private var lastMuted: Bool?
     private var listenedAddresses: [AudioObjectPropertyAddress] = []
-    /// False once stopped: a Core Audio callback already queued on the main thread then does nothing,
-    /// so it cannot attach listeners again or show a HUD with the setting off.
+    /// Bumped on every detach, a stop included, so a change read before it shows no HUD after it.
+    private(set) var attachment: UInt64 = 0
+    private let defaultOutput: () -> OutputDevice?
+    /// False once stopped, so a change of output already queued on the main thread does not attach
+    /// listeners again with the setting off.
     private var isRunning = false
     /// The output as the key tap needs it: its device, name and what it lets Lilt set. Read when
     /// the device is attached and whenever it reports a change; nil while stopped, so the key
     /// tap leaves volume keys to macOS with the HUD switch off.
     private(set) var keyOutput: MediaKeySnapshot.Output?
     var onKeyOutputChange: ((MediaKeySnapshot.Output?) -> Void)?
-    private var deviceName: String?
     /// Where the listener posts each value it observes for the key tap, from Core Audio's queue.
     nonisolated let observations: ObservationInbox
 
-    init(observations: ObservationInbox = ObservationInbox()) {
+    init(observations: ObservationInbox = ObservationInbox(), defaultOutput: @escaping () -> OutputDevice? = OutputDevice.defaultOutput) {
         self.observations = observations
+        self.defaultOutput = defaultOutput
     }
 
     func start(_ host: ActivityHost) {
@@ -261,7 +281,6 @@ final class VolumeSource: ActivitySource {
     func stop() {
         isRunning = false
         detach()
-        refreshControls()
         if let deviceListener {
             var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                      mScope: kAudioObjectPropertyScopeGlobal,
@@ -274,13 +293,13 @@ final class VolumeSource: ActivitySource {
     private func attachToDefaultDevice() {
         guard isRunning else { return }
         detach()
-        guard let device = OutputDevice.defaultOutput() else { return }
+        guard let device = defaultOutput() else { return }
         self.device = device
-        deviceName = device.name()
-        refreshControls()
-        lastLevel = device.volume()
-        lastMuted = device.mute()
-        let inbox = observations
+        let name = device.name(), reading = device.reading(name: name)
+        controlsChanged(to: reading.controls)
+        lastLevel = reading.level
+        lastMuted = reading.isMuted
+        let inbox = observations, attachment = attachment
         let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
             // Read here, on Core Audio's queue, as each change is reported: the key tap resolves
             // its pending writes from these (see `PendingIntent`). Only while a tap runs.
@@ -296,7 +315,10 @@ final class VolumeSource: ActivitySource {
                     }
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged() } }
+            // Each read waits for Core Audio, tens of milliseconds on a busy Mac. The main thread is
+            // drawing the HUD, so it gets the result.
+            let reading = device.reading(name: name)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.volumeChanged(to: reading, attachment: attachment) } }
         }
         volumeListener = listener
         for selector in [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute] {
@@ -311,40 +333,37 @@ final class VolumeSource: ActivitySource {
     }
 
     private func detach() {
+        attachment &+= 1
         guard let device, let volumeListener else { return }
         for var property in listenedAddresses {
             AudioObjectRemovePropertyListenerBlock(device.id, &property, queue, volumeListener)
         }
         listenedAddresses.removeAll()
         self.device = nil
-        refreshControls()
+        controlsChanged(to: nil)
     }
 
     /// Nothing is reported while stopped, so the key tap passes volume keys with the HUD switch off.
-    private func refreshControls() {
-        var next: MediaKeySnapshot.Output?
-        if isRunning, let device {
-            next = MediaKeySnapshot.Output(device: device.id, name: deviceName, elements: device.volumeElements(),
-                                           hasMute: device.has(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain),
-                                           muteSettable: device.isSettable(kAudioDevicePropertyMute, kAudioObjectPropertyElementMain))
-        }
+    private func controlsChanged(to next: MediaKeySnapshot.Output?) {
         guard next != keyOutput else { return }
         keyOutput = next
         onKeyOutputChange?(next)
     }
 
-    private func volumeChanged() {
-        guard isRunning else { return }
-        refreshControls()
-        guard let device, let level = device.volume() else { return }
-        let muted = device.mute() ?? false
+    /// The attached output reported a change. One still on its way here when that output was detached
+    /// says nothing about the output now.
+    func volumeChanged(to reading: OutputDevice.Reading, attachment: UInt64) {
+        guard attachment == self.attachment else { return }
+        controlsChanged(to: reading.controls)
+        guard let level = reading.level else { return }
+        let muted = reading.isMuted ?? false
         defer {
             lastLevel = level
             lastMuted = muted
         }
         // Core Audio reports each channel separately; only announce a real change.
         if let lastLevel, abs(lastLevel - level) < 0.001, lastMuted == muted { return }
-        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: deviceName))
+        host?.hud(HUDState(kind: .volume, level: Double(level), isMuted: muted, target: reading.controls.name))
     }
 }
 
