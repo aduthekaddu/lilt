@@ -326,14 +326,14 @@ final class VolumeSource: ActivitySource {
 }
 
 /// Reports whether an app is fullscreen on the island's display (`Fullscreen`). It re-checks only
-/// when the active Space or the frontmost app changes, so it costs nothing in between. Native
-/// fullscreen always switches Space; a borderless window resized over the screen in place is
-/// noticed at the next app or Space change rather than polled for.
+/// when the active Space, the frontmost app or the displays change, so it costs nothing in between.
+/// Native fullscreen always switches Space; a borderless window resized over the screen in place is
+/// noticed at the next of those changes rather than polled for.
 @MainActor
 final class FullscreenWatcher {
     var onChange: ((Bool) -> Void)?
     private(set) var isFullscreen = false
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let screenFrame: () -> (frame: CGRect, safeTop: CGFloat)?
 
     init(screenFrame: @escaping () -> (frame: CGRect, safeTop: CGFloat)?) {
@@ -344,11 +344,13 @@ final class FullscreenWatcher {
 
     func start() {
         guard observers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (center, name) in [(workspace, NSWorkspace.activeSpaceDidChangeNotification),
+                               (workspace, NSWorkspace.didActivateApplicationNotification),
+                               (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleEvaluation() }
-            })
+            }))
         }
         evaluate()
     }
@@ -364,7 +366,7 @@ final class FullscreenWatcher {
     func stop() {
         pending?.cancel()
         pending = nil
-        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         if isFullscreen {
             isFullscreen = false
