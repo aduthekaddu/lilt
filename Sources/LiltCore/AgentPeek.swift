@@ -17,6 +17,9 @@ public struct AgentPeek: Equatable, Sendable {
     public static let buttonHeight = 28.0
     public static let optionHeight = 34.0, optionGap = 6.0
 
+    /// The button that leads to the agent's window is as wide as the window's name needs.
+    public static func jumpWidth(_ name: String) -> Double { min(38 + 7.2 * Double(name.count), 120) }
+
     /// How lines of text are counted before they are laid out: how wide a letter of code and one of words is.
     static let codeLetter = 6.95, wordLetter = 6.4
 

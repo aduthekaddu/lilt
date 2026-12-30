@@ -83,7 +83,7 @@ extension IslandLayout {
     public func peekActionFrames(for activity: Activity) -> [(x: Double, y: Double, width: Double, height: Double)] {
         if let peek = agentPeek(activity) {
             // The button beside the words of a peek that only tells something.
-            if !activity.holdsPeek { return activity.actions.isEmpty ? [] : [agentPeekJumpFrame] }
+            if !activity.holdsPeek { return activity.actions.first.map { [agentPeekJumpFrame(name: $0.title)] } ?? [] }
             return peek.frames(width: notch.width + 2 * AgentPeek.wing).map { ($0.x, notch.height + $0.y, $0.width, $0.height) }
         }
         let count = activity.peekAnswers.count
@@ -113,9 +113,9 @@ extension IslandLayout {
     }
 
     /// The button that leads to the agent, at the end of the title's line.
-    var agentPeekJumpFrame: (x: Double, y: Double, width: Double, height: Double) {
-        let size = Self.peekActionSize
-        return (notch.width / 2 + AgentPeek.wing - AgentPeek.inset - size.width, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - size.height) / 2, size.width, size.height)
+    func agentPeekJumpFrame(name: String) -> (x: Double, y: Double, width: Double, height: Double) {
+        let width = AgentPeek.jumpWidth(name), height = Self.peekActionSize.height
+        return (notch.width / 2 + AgentPeek.wing - AgentPeek.inset - width, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - height) / 2, width, height)
     }
 
     /// The side of the square the peek's close button takes a press in. It fits in the inset left

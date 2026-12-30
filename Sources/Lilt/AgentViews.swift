@@ -615,7 +615,7 @@ struct AgentPeekDetail: View {
                     if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: 11.5) }
                     if let jump = actions.first {
                         AgentButton(activity: activity.id, action: jump, isMain: false, height: IslandLayout.peekActionSize.height, size: 11, fills: true)
-                            .frame(width: IslandLayout.peekActionSize.width)
+                            .frame(width: AgentPeek.jumpWidth(jump.title))
                     }
                 } else if board.waiting > 1 {
                     Text("1 of \(board.waiting)").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.secondary)

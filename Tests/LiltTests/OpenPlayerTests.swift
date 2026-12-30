@@ -49,6 +49,20 @@ struct OpenPlayerTests {
         #expect(pressed == [AgentAction.jump(key).id])
     }
 
+    /// The window finds the pop-up's button by its frame, so the frame has to hold the whole name.
+    @Test(arguments: ["com.apple.Terminal", "com.googlecode.iterm2", "com.github.wez.wezterm", "com.microsoft.VSCode", "com.vscodium", "com.google.antigravity"])
+    func aPopUpNeverCutsTheNameOfTheAgentsWindow(app: String) throws {
+        let key = AgentSessionKey(agent: .claude, id: "s")
+        var session = AgentSession(key: key, project: "lilt", startedAt: Date())
+        session.place = AgentPlace(bundleID: app)
+        let activity = Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .active,
+                                content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: Date())
+        let jump = try #require(activity.actions.first)
+        let needed = NSHostingView(rootView: AgentButton(activity: activity.id, action: jump, isMain: false, height: 24, size: 11).fixedSize()).fittingSize.width
+        let frame = try #require(IslandLayout(notch: NotchMetrics(width: 185, height: 32, hasNotch: true)).peekActionFrames(for: activity).first)
+        #expect(frame.width >= needed)
+    }
+
     /// Trackpads without a secondary click use Control for the menu.
     @Test func aControlClickOnAShelfFileAsksForItsMenu() throws {
         final class Below: NSView {
