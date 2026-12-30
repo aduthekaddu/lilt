@@ -14,10 +14,9 @@ extension PointerTests {
             let island = PointedIsland()
             defer { island.close() }
             for name in names { _ = island.timers.startTimer(duration: 600, label: name) }
-            island.controller.send(.pointerEntered)
-            island.controller.send(.pointerRested)
+            island.hover()
             island.controller.send(.selectPage(.home))
-            await island.pointer.settle(0.3)
+            await island.until { island.controller.pendingWork == 0 }
             var picked: [ExpandedPage] = []
             island.controller.onEvent = { if case .selectPage(let page) = $0 { picked.append(page) } }
             try await use(island) { picked }
@@ -27,10 +26,17 @@ extension PointerTests {
             try #require(PageLabel.labels(for: island.controller.model).first { $0.title == name }).page
         }
 
+        /// SwiftUI can take a few updates to hand the page's buttons over.
         private func button(_ name: String, in island: PointedIsland) async throws -> SpokenElement {
-            try #require(await island.pointer.spoken().first {
-                $0.words == name && $0.can(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
-            })
+            var spoken: [SpokenElement] = []
+            for _ in 0..<50 {
+                spoken = await island.pointer.spoken()
+                if let button = spoken.first(where: {
+                    $0.words == name && $0.can(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
+                }) { return button }
+                await island.pointer.settle(0.02)
+            }
+            return try #require(nil, "No button \(name) on the \(island.controller.state.presentation.kind) island, only \(spoken.map(\.words)).")
         }
 
         private func middle(of name: String, in island: PointedIsland) async throws -> CGPoint {
