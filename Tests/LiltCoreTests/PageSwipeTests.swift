@@ -454,11 +454,12 @@ struct PageSwipeTests {
         fingers.send(.upsert(QuestionFixture.question, alert: true))
         fingers.send(.selectPage(.activity(QuestionFixture.question.id)))
         let index = fingers.index!
-        fingers.swipe(-300, in: 0.2)
-        #expect(fingers.index == index + 1)
+        #expect(index == fingers.model.pages.count - 1)
+        fingers.swipe(300, in: 0.2)
+        #expect(fingers.index == index - 1)
         #expect(fingers.model.activities[QuestionFixture.question.id] == QuestionFixture.question)
         fingers.wait(1)
-        fingers.swipe(300, in: 0.2)
+        fingers.swipe(-300, in: 0.2)
         #expect(fingers.model.expansion.page == .activity(QuestionFixture.question.id))
     }
 

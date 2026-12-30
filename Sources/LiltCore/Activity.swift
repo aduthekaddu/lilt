@@ -209,6 +209,8 @@ public struct TimerContent: Equatable, Sendable {
     public var label: String
     public var duration: TimeInterval
     public var phase: Phase
+    /// Only the alert names the other timers. Each page keeps its own label.
+    public internal(set) var groupTitle: String?
 
     public init(label: String, duration: TimeInterval, phase: Phase) {
         self.label = label

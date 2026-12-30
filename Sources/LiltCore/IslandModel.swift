@@ -119,6 +119,7 @@ extension HUDState {
 public enum TimerSlot: Hashable, Sendable {
     case collapse
     case hud
+    case header
     case peek
     /// Two fingers holding the open page have been silent for long, or the page has settled.
     case pageSwipe
@@ -227,6 +228,16 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var activities = ActivityStore()
     public private(set) var hud: HUDState?
     public private(set) var peek: ActivityID?
+    private var openPages: [ExpandedPage]?
+    private var headerID: ActivityID?
+    public var headerAlert: Activity? { headerID.flatMap(alertActivity) }
+
+    private struct Ring: Equatable, Sendable {
+        let start: Date
+        var timers: [ActivityID]
+    }
+    private var ring: Ring?
+
     public private(set) var pointer: Pointer = .outside
     public private(set) var expansion: Expansion = .collapsed
     public private(set) var suppressions: Set<Suppression> = []
@@ -289,7 +300,37 @@ public struct IslandModel: Equatable, Sendable {
 
     /// Pages the expanded island can show, in display order.
     public var pages: [ExpandedPage] {
-        activities.ranked.map { ExpandedPage.activity($0.id) } + [.home]
+        openPages ?? (activities.ranked.map { ExpandedPage.activity($0.id) } + [.home])
+    }
+
+    /// Timers set together can wake separately within the same countdown second.
+    private mutating func includeInRing(_ activity: Activity, now: Date) {
+        guard case .timer(let timer) = activity.content, timer.isFinished else {
+            ring = nil
+            return
+        }
+        if let previous = ring, (0..<1).contains(now.timeIntervalSince(previous.start)),
+           !previous.timers.contains(activity.id) {
+            ring?.timers.append(activity.id)
+        } else {
+            ring = Ring(start: now, timers: [activity.id])
+        }
+    }
+
+    func alertActivity(_ id: ActivityID) -> Activity? {
+        guard var activity = activities[id] else { return nil }
+        if case .timer(var timer) = activity.content, timer.isFinished, let ring, ring.timers.contains(id) {
+            let names = ring.timers.compactMap { id -> String? in
+                guard case .timer(let other)? = activities[id]?.content, other.isFinished else { return nil }
+                return other.label
+            }
+            if names.count > 1 {
+                let rest = names.count == 2 ? names[1] : "\(names.count - 1) more timers"
+                timer.groupTitle = "\(names[0]) and \(rest) are done"
+                activity.content = .timer(timer)
+            }
+        }
+        return activity
     }
 
     /// The pages sliding through the open island, or nil when the page it is on fills it.
@@ -394,6 +435,7 @@ public struct IslandModel: Equatable, Sendable {
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
+            if previous == nil { openPages?.append(.activity(stored.id)) }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
             } else if timers[.expiry(stored.id)] != nil {
@@ -406,10 +448,19 @@ public struct IslandModel: Equatable, Sendable {
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
             if alert, stored.holdsPeek, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
-            if alert, !isExpanded, !isSuppressed, !peekIsHeld {
-                peek = stored.id
-                if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
-                if stored.priority == .urgent, behavior.haptics { effects.append(.haptic(.alert)) }
+            if alert, !isSuppressed, !isDragging {
+                if isExpanded, page != .activity(stored.id) {
+                    includeInRing(stored, now: now)
+                    headerID = stored.id
+                    schedule(.header, after: behavior.peekDuration, &effects)
+                } else if !isExpanded, !peekIsHeld {
+                    includeInRing(stored, now: now)
+                    peek = stored.id
+                    if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
+                    if stored.priority == .urgent, behavior.haptics, (ring?.timers.count ?? 0) <= 1 {
+                        effects.append(.haptic(.alert))
+                    }
+                }
             }
 
         case .end(let id):
@@ -433,6 +484,8 @@ public struct IslandModel: Equatable, Sendable {
                 if pointer == .outside, closesWithoutPointer { collapse(now: now, &effects) }
             case .hud:
                 hud = nil
+            case .header:
+                headerID = nil
             case .peek:
                 peek = nil
             case .pageSwipe:
@@ -535,7 +588,13 @@ public struct IslandModel: Equatable, Sendable {
             behavior = newBehavior
         }
 
+        if wasExpanded != isExpanded { openPages = isExpanded ? pages : nil }
+        if let headerID, !isExpanded || isDragging || expansion.page == .activity(headerID) || activities[headerID] == nil {
+            self.headerID = nil
+            cancel(.header, &effects)
+        }
         if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
+        if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followPageSwipe(from: oldSwipe, now: now, &effects)
         if expansion.page != page {
             selectedAction = nil
@@ -732,6 +791,7 @@ public struct IslandModel: Equatable, Sendable {
 
     private mutating func removeActivity(_ id: ActivityID, _ effects: inout [IslandEffect]) {
         guard activities.remove(id) != nil else { return }
+        openPages?.removeAll { $0 == .activity(id) }
         newActivities.remove(id)
         heldPeeks.removeAll { $0 == id }
         if timers[.expiry(id)] != nil { cancel(.expiry(id), &effects) }

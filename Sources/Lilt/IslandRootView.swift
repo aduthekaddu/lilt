@@ -130,7 +130,7 @@ struct IslandContentView: View {
             }
             if case .expanded(let page, let activity) = presentation {
                 // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, notch: notch, send: send)
+                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
                     .id("expanded")
                     .transition(.islandFade(motion))
             }

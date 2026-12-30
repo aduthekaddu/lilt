@@ -167,7 +167,9 @@ What counts as new:
 
 - Opening on a page, picking one or dropping files makes everything old. A drag that drops nothing does not.
 - An update without an alert is not new. With track peeks turned off, that includes a new track in a player already showing.
-- Nothing that happens while the island is open is new.
+- While open, an alert on another page briefly takes the header title's place. It does not change which page opens next. A HUD has priority over that title.
+- Page buttons keep their opening order, including Home. New pages go at the end. The row starts at a fixed distance from the notch so adding a button leaves the others in place. Closing restores the live ranking.
+- Timers that ring less than a second apart share the first ring's alert while it is visible. Two names fit in the message. For more timers the message gives the first name and the count of the rest. Each timer keeps its own page.
 - A `background` activity that starts without an alert is not new. That covers the shelf, which is published at launch and again when a file check finds its files.
 
 What counts as viewed is the page the island opened on, one the user picked, or the shelf after a drop. A page the island falls back to by itself is not remembered: the next page when an activity ends, Home when nothing is live, or the shelf after a drag that dropped nothing.

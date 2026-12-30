@@ -20,6 +20,7 @@ final class IslandViewState {
     var hover = Pointer.outside
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
+    var headerAlert: Activity?
     /// The pages sliding through the open island. Nil at rest, and always with Reduce Motion.
     var slide: PageSlide?
     var pages: [PageLabel] = []
@@ -297,6 +298,8 @@ final class IslandController {
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
         if state.openHUD != openHUD { state.openHUD = openHUD }
+        let alert = model.headerAlert
+        if state.headerAlert != alert { state.headerAlert = alert }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }

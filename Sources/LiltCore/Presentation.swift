@@ -128,7 +128,7 @@ extension IslandModel {
             return .expanded(page: .home, activity: nil)
         }
         if let hud { return .hud(hud) }
-        if let peek, let activity = activities[peek] { return .peek(activity, secondary: activities.next(to: peek)) }
+        if let peek, let activity = alertActivity(peek) { return .peek(activity, secondary: activities.next(to: peek)) }
         if let primary = activities.primary { return .compact(primary: primary, secondary: activities.next(to: primary.id)) }
         return .dormant
     }

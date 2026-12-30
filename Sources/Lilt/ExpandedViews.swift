@@ -13,6 +13,7 @@ struct ExpandedView: View {
     var slide: PageSlide?
     /// A volume or brightness HUD shown while open, in the header in the title's place.
     var hud: HUDState?
+    var alert: Activity?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
@@ -89,7 +90,7 @@ struct ExpandedView: View {
         let buttonCount = page == .dropZone ? 0 : pages.count
         let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
                                                        openSize: openSize, inset: inset)
-        let buttonInset = IslandLayout.pageButtonTrailingInset(pageWidth: width, notch: notch, openSize: openSize)
+        let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: buttonCount, notch: notch, openSize: openSize)
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
@@ -98,6 +99,17 @@ struct ExpandedView: View {
                 if let hud {
                     HeaderHUD(hud: hud, width: max(0, wing - inset))
                         .id("hud.\(hud.kind)")
+                        .transition(fade)
+                } else if let alert {
+                    let title = PeekDetail.lines(for: alert).0
+                    Text(title)
+                        .font(.system(size: openSize.scale(11), weight: .semibold))
+                        .foregroundStyle(LiltStyle.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: labelWidth, height: notch.height, alignment: .leading)
+                        .accessibilityLabel(Text(title))
+                        .id(alert.id)
                         .transition(fade)
                 } else {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
@@ -130,9 +142,7 @@ struct ExpandedView: View {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
-            .frame(width: max(0, wing - buttonInset), alignment: .trailing)
-            .padding(.trailing, buttonInset)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, row.lowerBound)
         }
         .frame(width: width, height: notch.height)
     }

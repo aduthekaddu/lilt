@@ -335,8 +335,10 @@ public struct IslandLayout: Equatable, Sendable {
                                      openSize: OpenSize = .standard) -> ClosedRange<Double> {
         let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
         let count = Double(split.direct + (split.overflow ? 1 : 0))
-        let maxX = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
-        return (maxX - count * openSize.scale(pageButtonWidth))...maxX
+        let right = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
+        let slots = pageButtonSlots(notch: notch, openSize: openSize)
+        let start = right - Double(slots) * openSize.scale(pageButtonWidth)
+        return start...(start + count * openSize.scale(pageButtonWidth))
     }
 
     /// How wide the open island's header label may be, starting `inset` from the page's left edge.

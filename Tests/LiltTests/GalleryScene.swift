@@ -142,7 +142,27 @@ extension GalleryScene {
         GalleryScene(name: "agent-" + name, look: look, feed: feed)
     }
 
+    private static func ring(_ names: [String], in rig: Rig) {
+        for name in names {
+            let timer = TimerContent(label: name, duration: 60, phase: .finished)
+            rig.host.upsert(Activity(id: ActivityID(name), source: "timer", priority: .urgent,
+                                     content: .timer(timer), startedAt: rig.clock - 60), alert: true)
+        }
+    }
+
     static let all: [GalleryScene] = [
+        GalleryScene(name: "timers-pair", look: .peek) { ring(["Rice", "Pasta"], in: $0) },
+        GalleryScene(name: "timers-three", look: .peek) { ring(["Rice", "Pasta", "Tea"], in: $0) },
+        GalleryScene(name: "timers-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            ring(["Rice", "Pasta"], in: rig)
+        },
+        GalleryScene(name: "question-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            rig.host.upsert(Activity(id: "ask", source: "question", priority: .urgent,
+                                     content: .generic(GenericContent(title: "Deploy to production?", symbol: "questionmark")),
+                                     startedAt: rig.clock, holdsPeek: true), alert: true)
+        },
         agents("compact-working", .compact, working),
         agents("compact-waiting", .compact) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
         agents("compact-done", .compact) { working($0); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },

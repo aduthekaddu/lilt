@@ -210,8 +210,7 @@ struct PeekDetail: View {
                     .multilineTextAlignment(.center)
             }
             .morphTitle(activity)
-            // A question is there to be read whole, if there is room.
-            .lineLimit(activity.holdsPeek && lines.1 == nil ? 2 : 1)
+            .lineLimit(allowsTwoLines && lines.1 == nil ? 2 : 1)
             if let second = lines.1 {
                 InPlaceSwap(key: second, alignment: lineAlignment) {
                     Text(second)
@@ -228,6 +227,11 @@ struct PeekDetail: View {
         .accessibilityLabel(Text(Self.spoken(lines)))
     }
 
+    private var allowsTwoLines: Bool {
+        if case .timer(let timer) = activity.content { return timer.groupTitle != nil }
+        return activity.holdsPeek
+    }
+
     static func spoken(_ lines: (String, String?)) -> String {
         lines.1.map { "\(lines.0), \($0)" } ?? lines.0
     }
@@ -235,7 +239,10 @@ struct PeekDetail: View {
     static func lines(for activity: Activity) -> (String, String?) {
         switch activity.content {
         case .nowPlaying(let c): (c.title, c.artist.isEmpty ? nil : c.artist)
-        case .timer(let t): t.isFinished ? ("\(t.label) is done", "Timer finished") : (t.label, "Timer")
+        case .timer(let t):
+            if let title = t.groupTitle { (title, nil) }
+            else if t.isFinished { ("\(t.label) is done", "Timer finished") }
+            else { (t.label, "Timer") }
         case .battery(let b):
             switch b.event {
             case .chargingStarted: ("Charging", b.minutesRemaining.map { "\(duration($0)) until full" } ?? "\(Int((b.level * 100).rounded()))%")
