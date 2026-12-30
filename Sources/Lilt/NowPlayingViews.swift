@@ -24,7 +24,7 @@ struct NowPlayingExpanded: View {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                     .overlay {
                         if let bundleID = content.sourceBundleID {
-                            Button { actions?.openApp(bundleID) } label: { Color.clear }
+                            Button { actions?.openApp(bundleID) } label: { Color.clear.contentShape(Rectangle()) }
                                 .buttonStyle(.plain)
                                 .help("Open player")
                                 .accessibilityLabel(Text("Open player"))

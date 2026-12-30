@@ -52,7 +52,9 @@ struct ShelfPickup: NSViewRepresentable {
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        override func mouseDown(with event: NSEvent) { down = event }
+        override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { down = event }
+        }
 
         override func mouseUp(with event: NSEvent) {
             defer { down = nil }
