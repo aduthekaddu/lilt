@@ -134,10 +134,12 @@ struct PageSwipeViewTests {
         // The new page's cover fades in where it stays.
         var covers: [ClosedRange<Double>] = []
         await until(looks: 100) {
-            covers += (try? island.cover()).map { [$0] } ?? []
+            covers += (try? island.picture().cover()).map { [$0] } ?? []
             return covers.count == 5
         }
-        #expect(covers == Array(repeating: SwipedIsland.coverAtRest, count: 5))
+        let music = try await SwipedIsland.atRest(on: "music")
+        let atRest = try #require(music.picture.cover())
+        #expect(covers == Array(repeating: atRest, count: 5))
         island.runTimers()
         #expect(island.controller.model.pageSwipe == .idle)
     }
@@ -177,8 +179,6 @@ final class SwipedIsland {
     /// At the Standard open size.
     nonisolated static let distance = IslandLayout.pageDistance(notch: notch)
     var distance: Double { IslandLayout.pageDistance(notch: Self.notch, openSize: controller.layout.openSize) }
-    /// Where Now Playing's green cover is, from the island's middle.
-    nonisolated static let coverAtRest = -189.0 ... -141.5
 
     nonisolated private static let start = Date(timeIntervalSince1970: 1_800_000_000)
     nonisolated static let activities = [
@@ -296,20 +296,19 @@ final class SwipedIsland {
         }
         return stray.isNull ? nil : stray
     }
+}
 
+private extension DrawnIsland.Picture {
     /// Where the green cover shows, against its own middle: its edge is a little dimmer all through its fade.
     /// Nil until it is half faded in, as the page before it can still show over it.
-    func cover() throws -> ClosedRange<Double>? {
-        let picture = try picture()
-        let row = stride(from: -200.0, to: 200, by: 0.5).map { (x: $0, green: picture.green(x: $0, y: 90)) }
+    func cover() -> ClosedRange<Double>? {
+        let row = stride(from: -200.0, to: 200, by: 1 / scale).map { (x: $0, green: green(x: $0, y: 90)) }
         let most = row.map(\.green).max()!
         guard most > 65 else { return nil }
         let cover = row.filter { $0.green > most / 2 }
         return cover.first!.x ... cover.last!.x
     }
-}
 
-private extension DrawnIsland.Picture {
     /// The rows in which the column at `x` differs from the one at `other` in `picture`, or from black.
     func differs(at x: Double, from picture: Self?, at other: Double, rows: Range<Int>) -> ClosedRange<Double>? {
         func column(_ x: Double) -> Int { (rep.pixelsWide / 2 + Int((x * scale).rounded())) * 4 }

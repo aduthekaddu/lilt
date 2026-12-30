@@ -122,7 +122,7 @@ struct MotionPreviewTests {
     }
 }
 
-/// The settings view on the Motion page, in a window that is never shown.
+/// Order the invisible window in so SwiftUI starts the preview task inside the form.
 @MainActor
 private final class MotionPage {
     let state = SettingsState()
@@ -140,10 +140,13 @@ private final class MotionPage {
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view.environment(\.renderMeter, meter))
+        window.alphaValue = 0
+        window.orderFrontRegardless()
         window.layoutIfNeeded()
     }
 
     func close() {
+        window.orderOut(nil)
         window.contentView = nil
         window.close()
     }

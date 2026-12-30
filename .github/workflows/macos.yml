@@ -26,11 +26,7 @@ jobs:
         run: swift test --no-parallel --filter LiltCoreTests
 
       - name: Run Lilt app tests serially
-        # Temporary skip for pre-existing offscreen UI tests that depend on 2x Retina or macOS 27 window lifecycles on headless macos-26 runners.
-        # Removal tracked in https://github.com/aduthekaddu/lilt/issues/197
-        run: >-
-          swift test --no-parallel --filter LiltTests
-          --skip 'PageButtonTests|nobodySeesOrHearsIt|withReduceMotionNothingSlidesAndOneSwipeChangesOnePage|MotionPreviewTests|theTimeCrossFadesAsTheIslandOpensAndCloses'
+        run: swift test --no-parallel --filter LiltTests
 
       - name: Build release app bundle
         env:

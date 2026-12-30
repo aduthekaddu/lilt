@@ -27,8 +27,14 @@ extension PointerTests {
             try #require(PageLabel.labels(for: island.controller.model).first { $0.title == name }).page
         }
 
+        private func button(_ name: String, in island: PointedIsland) async throws -> SpokenElement {
+            try #require(await island.pointer.spoken().first {
+                $0.words == name && $0.can(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
+            })
+        }
+
         private func middle(of name: String, in island: PointedIsland) async throws -> CGPoint {
-            let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == name })
+            let button = try await button(name, in: island)
             let area = island.pointer.area(of: button)
             return CGPoint(x: area.midX, y: area.midY)
         }
@@ -58,7 +64,7 @@ extension PointerTests {
 
         @Test func voiceOverPressesAPageButton() async throws {
             try await island(["Tea"]) { island, picked in
-                let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == "Tea" })
+                let button = try await button("Tea", in: island)
                 button.press()
                 await island.pointer.settle()
                 #expect(try picked() == [page("Tea", in: island)])
