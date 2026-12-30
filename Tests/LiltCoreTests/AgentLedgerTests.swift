@@ -43,10 +43,10 @@ struct AgentLedgerTests {
         var ledger = AgentLedger()
         let edit = AgentStage.diff(AgentDiff(path: "New.swift", old: "a", new: "b"))
         send(&ledger, one, .prompt("Go"))
-        send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Read", subject: "Old.swift", stage: .tool(.read, name: "Read", subject: "Old.swift"))))
-        #expect(ledger.sessions[0].stage == .tool(.read, name: "Read", subject: "Old.swift"))
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Read", subject: "Old.swift", stage: .tool(work: .read, name: "Read", subject: "Old.swift"))))
+        #expect(ledger.sessions[0].stage == .tool(work: .read, name: "Read", subject: "Old.swift"))
         send(&ledger, one, .toolStarted(AgentToolCall(id: "b", name: "Edit", subject: "New.swift", stage: edit)))
-        send(&ledger, one, .toolStarted(AgentToolCall(id: "c", name: "Read", subject: "Old.swift", stage: .tool(.read, name: "Read", subject: "Old.swift"))))
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "c", name: "Read", subject: "Old.swift", stage: .tool(work: .read, name: "Read", subject: "Old.swift"))))
         #expect(ledger.sessions[0].stage == edit)
     }
 

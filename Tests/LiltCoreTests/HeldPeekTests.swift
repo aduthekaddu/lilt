@@ -64,6 +64,21 @@ struct HeldPeekTests {
         #expect(island.peeking == "deploy")
     }
 
+    /// An agent keeps its activity after an answer. What it waited for is over, so the peek goes, and
+    /// other peeks have room again.
+    @Test func itLeavesOnceItsActivityNoLongerWaits() {
+        var island = Island()
+        var agent = question("agent")
+        island.send(.upsert(agent, alert: true))
+        agent.holdsPeek = false
+        island.send(.upsert(agent, alert: false))
+        #expect(island.peeking == nil)
+        island.send(.upsert(track("music"), alert: true))
+        #expect(island.peeking == "music")
+        island.wait()
+        #expect(island.peeking == nil)
+    }
+
     @Test func itLeavesWithItsActivity() {
         var island = Island()
         island.send(.upsert(question("deploy"), alert: true), .end("deploy"))

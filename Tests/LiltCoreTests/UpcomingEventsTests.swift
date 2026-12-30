@@ -60,6 +60,16 @@ struct UpcomingEventsTests {
         #expect(activity?.peekAction == UpcomingEvents.joinAction)
     }
 
+    @Test func homeNamesTheNextEventOfToday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let noon = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 800_000_000)) + 12 * 3600
+        let events = [event("late", start: noon + 7200), event("soon", start: noon + 600), event("now", start: noon - 60),
+                      event("all day", start: noon + 60, allDay: true), event("declined", start: noon + 60, declined: true)]
+        #expect(UpcomingEvents.next(in: events, after: noon, calendar: calendar)?.id == "soon")
+        #expect(UpcomingEvents.next(in: [event("tomorrow", start: noon + 13 * 3600)], after: noon, calendar: calendar) == nil)
+    }
+
     @Test func wakesOnlyAtTheMomentsThatMatter() {
         let events = [event("a", start: start), event("b", start: start.addingTimeInterval(3600))]
         let early = start.addingTimeInterval(-3600)

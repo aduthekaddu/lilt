@@ -74,6 +74,14 @@ public enum ActivityContent: Equatable, Sendable {
         }
     }
 
+    /// Its source plays a sound with its alerts, so the island does not play another.
+    var hasOwnSound: Bool {
+        switch self {
+        case .agents, .timer: true
+        case .nowPlaying, .shelf, .battery, .generic: false
+        }
+    }
+
     public enum Template: String, Sendable, CaseIterable {
         case nowPlaying, shelf, timer, battery, generic, agents
     }

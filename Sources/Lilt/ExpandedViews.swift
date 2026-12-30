@@ -332,6 +332,7 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 struct HomeExpanded: View {
+    @Environment(\.agenda) private var agenda
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.companion) private var companion
@@ -352,9 +353,21 @@ struct HomeExpanded: View {
                     InPlaceSwap(key: words, alignment: .leading) {
                         Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
                     }
-                    Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                        .font(.system(size: openSize.scale(12), weight: .medium)).monospacedDigit()
-                        .foregroundStyle(LiltStyle.secondary)
+                    Group {
+                        if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
+                            HStack(spacing: openSize.scale(5)) {
+                                Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
+                                    .accessibilityHidden(true)
+                                Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
+                                Text(event.title)
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                        }
+                    }
+                    .font(.system(size: openSize.scale(12), weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -1213,9 +1226,12 @@ struct ShelfItemView: View {
             }
         }
         .overlay {
-            ShelfPickup(files: files) { flags in
-                if flags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
-                else if flags.contains(.command) { send(.shelfSelection(.toggle(item.path))) }
+            ShelfPickup(files: files) { event in
+                if event.modifierFlags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
+                else if event.modifierFlags.contains(.command) { send(.shelfSelection(.toggle(item.path))) }
+                else if event.clickCount < 2 { send(.shelfSelection(.only(item.path))) }
+                else if let link = item.link { NSWorkspace.shared.open(link) }
+                else if item.isAvailable { actions?.openShelfItem(item) }
             }
         }
         .overlay(alignment: .topTrailing) {

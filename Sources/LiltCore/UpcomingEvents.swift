@@ -69,6 +69,15 @@ public enum UpcomingEvents {
                         startedAt: now, expiresAt: start.addingTimeInterval(linger))
     }
 
+    /// The next event that starts today, for Home.
+    public static func next(in events: [CalendarEventFacts], after now: Date, calendar: Calendar = .current) -> CalendarEventFacts? {
+        events.filter { event in
+            guard let start = event.start, !event.isAllDay, !event.isDeclined else { return false }
+            return start > now && calendar.isDate(start, inSameDayAs: now)
+        }
+        .min { ($0.start ?? now) < ($1.start ?? now) }
+    }
+
     /// The next moment any event appears, starts or leaves, after `now`.
     public static func nextChange(in events: [CalendarEventFacts], after now: Date) -> Date? {
         events.flatMap { event -> [Date] in

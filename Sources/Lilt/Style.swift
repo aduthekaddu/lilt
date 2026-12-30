@@ -71,11 +71,20 @@ private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
 }
 
+private struct AgendaKey: EnvironmentKey {
+    static let defaultValue: [CalendarEventFacts] = []
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
 
 extension EnvironmentValues {
+    var agenda: [CalendarEventFacts] {
+        get { self[AgendaKey.self] }
+        set { self[AgendaKey.self] = newValue }
+    }
+
     var shelfSelection: ShelfSelection {
         get { self[ShelfSelectionKey.self] }
         set { self[ShelfSelectionKey.self] = newValue }

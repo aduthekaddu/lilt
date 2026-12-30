@@ -561,6 +561,7 @@ struct IslandEnvironment: View {
             .environment(\.islandActions, actions)
             .environment(\.artwork, artwork)
             .environment(\.companion, state.showsCompanion ? companion : nil)
+            .environment(\.agenda, state.agenda)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedAction, state.selectedAction)
             .environment(\.shelfSelection, state.shelfSelection)

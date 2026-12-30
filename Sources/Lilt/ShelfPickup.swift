@@ -36,7 +36,7 @@ extension ShelfDrag {
 /// SwiftUI's onDrag accepts a single provider. Finder needs a separate writer for each file.
 struct ShelfPickup: NSViewRepresentable {
     let files: [ShelfItem]
-    var click: (NSEvent.ModifierFlags) -> Void = { _ in }
+    var click: (NSEvent) -> Void = { _ in }
 
     func makeNSView(context: Context) -> Handle { Handle() }
 
@@ -47,7 +47,7 @@ struct ShelfPickup: NSViewRepresentable {
 
     final class Handle: NSView, NSDraggingSource {
         var files: [ShelfItem] = []
-        var click: (NSEvent.ModifierFlags) -> Void = { _ in }
+        var click: (NSEvent) -> Void = { _ in }
         private var down: NSEvent?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -56,7 +56,7 @@ struct ShelfPickup: NSViewRepresentable {
 
         override func mouseUp(with event: NSEvent) {
             defer { down = nil }
-            if let down, bounds.contains(convert(event.locationInWindow, from: nil)) { click(down.modifierFlags) }
+            if let down, bounds.contains(convert(event.locationInWindow, from: nil)) { click(down) }
         }
 
         override func mouseDragged(with event: NSEvent) {

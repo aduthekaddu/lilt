@@ -2,10 +2,10 @@ import AppKit
 import ApplicationServices
 import LiltCore
 
-/// Brings an agent's own window in front: the exact tab where macOS lets Lilt find it, else the right
+/// Brings an app in front. For an agent that is its own window: the exact tab where macOS lets Lilt find it, else the right
 /// window of the app, else the app.
 @MainActor
-enum AgentJump {
+enum AppJump {
     static func go(to place: AgentPlace, folder: String?) {
         // Asking tmux and a terminal takes a moment, so it does not hold the island up.
         Task.detached(priority: .userInitiated) {

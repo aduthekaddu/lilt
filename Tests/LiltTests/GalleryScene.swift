@@ -213,6 +213,9 @@ extension GalleryScene {
             rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
         },
         GalleryScene(name: "home", look: .open(nil)) { _ in },
+        GalleryScene(name: "home-event", look: .open(nil)) { rig in
+            rig.controller.state.agenda = [CalendarEventFacts(id: "a", title: "Design review", start: Date() + 1200, color: ActivityColor(red: 0.98, green: 0.42, blue: 0.36))]
+        },
         GalleryScene(name: "home-dancing", look: .open(nil)) { rig in
             rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
         },

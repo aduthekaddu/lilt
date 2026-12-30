@@ -23,7 +23,11 @@ final class CalendarSource: ActivitySource, ActionHandling {
     private var refreshWork: DispatchWorkItem?
     private var plan = CalendarRefreshPlan()
     /// What the last read found, kept to rebuild activities when the time zone or locale changes.
-    private var events: [CalendarEventFacts] = []
+    private var events: [CalendarEventFacts] = [] {
+        didSet { if events != oldValue { onEvents?(events) } }
+    }
+    /// Home names the next one.
+    var onEvents: (([CalendarEventFacts]) -> Void)?
     private var shown: [ActivityID: UpcomingEvents.Phase] = [:]
     private var links: [ActivityID: URL] = [:]
     /// Events the user closed; they stay closed until they leave on their own.

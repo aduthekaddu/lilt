@@ -14,7 +14,7 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     var onSound: ((SoundCue) -> Void)?
     var onCompanionEvent: ((CompanionEvent) -> Void)?
-    var onJump: (AgentPlace, String?) -> Void = AgentJump.go
+    var onJump: (AgentPlace, String?) -> Void = AppJump.go
     /// The app the user looks at.
     var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 

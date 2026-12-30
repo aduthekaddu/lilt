@@ -61,7 +61,7 @@ final class CompanionModel {
             case .haptic(let kind):
                 guard hapticsEnabled else { continue }
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .deny, .alert: .generic
+                case .deny, .alert, .voicedAlert: .generic
                 case .poke, .collapse, .levelEdge: .levelChange
                 default: .alignment
                 }

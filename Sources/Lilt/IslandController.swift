@@ -35,8 +35,10 @@ final class IslandViewState {
     var accent: ActivityColor?
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow = false
-    /// Whether Pip is shown on the open Home page and agent cards.
+    /// Whether Pip is shown on the open Home page.
     var showsCompanion = false
+    /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
+    var agenda: [CalendarEventFacts] = []
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
@@ -408,25 +410,26 @@ final class IslandController {
                 }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
-            case .haptic(let kind):
+            case .feedback(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
                 case .expand, .pageTurn, .approve, .drop: .alignment
                 case .collapse, .poke, .levelEdge: .levelChange
-                case .alert, .deny: .generic
+                case .alert, .voicedAlert, .deny: .generic
                 }
-                NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-                let cue: SoundCue = switch kind {
+                if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
+                let cue: SoundCue? = switch kind {
                 case .expand: .open
                 case .collapse: .close
                 case .pageTurn: .pageTurn
                 case .alert: .approval
+                case .voicedAlert: nil
                 case .approve: .approve
                 case .deny: .deny
                 case .poke: .poke
                 case .drop: .drop
                 case .levelEdge: .levelEdge
                 }
-                onSound?(cue)
+                if let cue { onSound?(cue) }
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:

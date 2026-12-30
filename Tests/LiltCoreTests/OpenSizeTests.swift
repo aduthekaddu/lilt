@@ -15,7 +15,7 @@ struct OpenSizeTests {
     @Test func aPageIsAsTallAsItsContentNeeds() {
         let expected: [(ActivityContent.Template?, Double, Double)] = [
             (.nowPlaying, 430, 182), (.shelf, 430, 162), (.timer, 390, 107),
-            (.battery, 370, 104), (.generic, 390, 92), (.agents, 520, 220), (nil, 430, 109),
+            (.battery, 370, 104), (.generic, 390, 92), (.agents, 520, 240), (nil, 430, 109),
         ]
         for (template, width, height) in expected {
             let size = IslandLayout.expandedSize(for: template, notch: notch, openSize: .standard)

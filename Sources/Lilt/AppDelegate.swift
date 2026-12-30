@@ -253,9 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
         actions.openApp = { bundleID in
-            AgentJump.activate(bundleID)
+            AppJump.activate(bundleID)
         }
         agents.onSound = { SoundEngine.shared.play($0) }
+        calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
             case .agentFinished: self?.companion.agentFinished()

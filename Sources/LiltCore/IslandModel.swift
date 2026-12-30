@@ -142,8 +142,11 @@ public enum IslandCommand: String, Sendable, Codable {
     case expand, collapse, toggle
 }
 
+/// What the trackpad and the speaker answer with. Each can be off without the other.
 public enum HapticKind: String, Sendable {
     case expand, collapse, pageTurn, alert, approve, deny, poke, drop, levelEdge
+    /// An alert whose source plays a sound of its own.
+    case voicedAlert
 }
 
 public enum IslandEvent: Equatable, Sendable {
@@ -212,7 +215,8 @@ public enum IslandEvent: Equatable, Sendable {
 public enum IslandEffect: Equatable, Sendable {
     case schedule(TimerToken, after: TimeInterval)
     case cancel(TimerSlot)
-    case haptic(HapticKind)
+    /// The trackpad and the speaker answer, each if the user wants it to.
+    case feedback(HapticKind)
     /// Watch for clicks outside the island; only needed while it is expanded.
     case watchOutsideClicks(Bool)
     /// Become the key window without activating Lilt, so Escape reaches the island.
@@ -455,6 +459,11 @@ public struct IslandModel: Equatable, Sendable {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
+            if !stored.holdsPeek, heldPeeks.contains(stored.id) {
+                // It was answered, here or elsewhere, so it no longer waits on the island.
+                heldPeeks.removeAll { $0 == stored.id }
+                if peek == stored.id { clearPeek(&effects) }
+            }
             if alert, stored.holdsPeek, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
             if alert, !isSuppressed, !isDragging {
                 if isExpanded, page != .activity(stored.id) {
@@ -465,8 +474,8 @@ public struct IslandModel: Equatable, Sendable {
                     includeInRing(stored, now: now)
                     peek = stored.id
                     if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
-                    if stored.priority == .urgent, behavior.haptics, (ring?.timers.count ?? 0) <= 1 {
-                        effects.append(.haptic(.alert))
+                    if stored.priority == .urgent, (ring?.timers.count ?? 0) <= 1 {
+                        effects.append(.feedback(stored.content.hasOwnSound ? .voicedAlert : .alert))
                     }
                 }
             }
@@ -479,8 +488,8 @@ public struct IslandModel: Equatable, Sendable {
             guard showsHUD else { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
-            if behavior.haptics, !state.isMuted, state.level <= 0 || state.level >= 1 {
-                effects.append(.haptic(.levelEdge))
+            if !state.isMuted, state.level <= 0 || state.level >= 1 {
+                effects.append(.feedback(.levelEdge))
             }
 
         case .timerFired(let token):
@@ -533,7 +542,7 @@ public struct IslandModel: Equatable, Sendable {
         case .selectPage(let page):
             if !isDragging, case .expanded(let current, let origin) = expansion, pages.contains(page) {
                 view(page, origin: origin)
-                if current != page, behavior.haptics { effects.append(.haptic(.pageTurn)) }
+                if current != page { effects.append(.feedback(.pageTurn)) }
             }
 
         case .stepPage(let forward):
@@ -542,7 +551,7 @@ public struct IslandModel: Equatable, Sendable {
             guard all.count > 1, let index = all.firstIndex(of: current) else { break }
             let target = all[(index + (forward ? 1 : -1) + all.count) % all.count]
             view(target, origin: origin)
-            if behavior.haptics { effects.append(.haptic(.pageTurn)) }
+            effects.append(.feedback(.pageTurn))
 
         case .selectAction(let forward):
             let actions = pageActions
@@ -585,7 +594,7 @@ public struct IslandModel: Equatable, Sendable {
         case .dropped:
             isDragging = false
             isHeldAfterMenu = false
-            if behavior.haptics { effects.append(.haptic(.drop)) }
+            effects.append(.feedback(.drop))
             if case .expanded(_, let origin) = expansion {
                 view(shelfPage, origin: origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
@@ -619,10 +628,10 @@ public struct IslandModel: Equatable, Sendable {
         if wasExpanded != isExpanded {
             if !isExpanded {
                 effects.append(.releaseKeyboardFocus)
-                if behavior.haptics { effects.append(.haptic(.collapse)) }
+                effects.append(.feedback(.collapse))
             }
             effects.append(.watchOutsideClicks(isExpanded))
-            if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
+            if isExpanded { effects.append(.feedback(.expand)) }
         }
         return effects
     }

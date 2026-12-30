@@ -204,7 +204,7 @@ struct KeyboardFocusTests {
         h.effects.removeAll()
         h.send(.stepPage(forward: true))
         #expect(h.model.expansion.page == .home)
-        #expect(h.effects.contains(.haptic(.pageTurn)))
+        #expect(h.effects.contains(.feedback(.pageTurn)))
         h.send(.stepPage(forward: false))
         #expect(h.model.expansion.page == .activity("a"))
     }

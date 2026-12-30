@@ -286,7 +286,7 @@ final class LowPointer {
         controller.send(.selectPage(.activity("music")))
         switch place {
         case .below: cross(toX: 0, y: (height(of: .nowPlaying) + max(height(of: .timer), height(of: nil))) / 2)
-        case .beside: cross(toX: (width(of: .nowPlaying) + max(width(of: .timer), width(of: nil))) / 4, y: 80)
+        case .beside: cross(toX: (width(of: .nowPlaying) + width(of: .timer)) / 4, y: 80)
         }
         try #require(controller.model.pointer == .inside)
         await settle()

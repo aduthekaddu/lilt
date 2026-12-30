@@ -55,7 +55,7 @@ extension ShelfContent {
 /// Paths survive a drop that changes the order and a turn to another page.
 public struct ShelfSelection: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
-        case toggle(String), extend(String), all, clear
+        case only(String), toggle(String), extend(String), all, clear
         case turn(Int)
         case move(forward: Bool, row: ShelfRow)
     }
@@ -91,6 +91,9 @@ public struct ShelfSelection: Equatable, Sendable {
             anchor = nil
         case .all:
             paths = Set(order)
+        case .only(let path):
+            guard order.contains(path) else { return }
+            (paths, focus, anchor) = ([path], path, path)
         case .toggle(let path):
             guard order.contains(path) else { return }
             if !paths.insert(path).inserted { paths.remove(path) }

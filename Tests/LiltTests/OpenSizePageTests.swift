@@ -42,7 +42,8 @@ struct OpenSizePageTests {
     private struct Place {
         let name: String
         /// From the middle of the page's top edge, or in the header from its middle, in points of the Standard size.
-        let frame: CGRect
+        var frame: CGRect
+        let isPageButton: Bool
     }
 
     /// The page's outline in the view, below the header.
@@ -64,11 +65,17 @@ struct OpenSizePageTests {
         let body = body(of: island), scale = island.controller.layout.openSize.factor
         func place(_ name: String, _ frame: CGRect) -> Place {
             // The header is as tall as the notch at every size, and what is in it is in its middle.
-            let top = frame.maxY <= body.minY + 1 ? body.minY / 2 : body.minY
+            let isInHeader = frame.maxY <= body.minY + 1
+            let top = isInHeader ? body.minY / 2 : body.minY
             return Place(name: name, frame: CGRect(x: (frame.minX - body.midX) / scale, y: (frame.minY - top) / scale,
-                                                   width: frame.width / scale, height: frame.height / scale))
+                                                   width: frame.width / scale, height: frame.height / scale),
+                         isPageButton: isInHeader && frame.minX > body.midX)
         }
-        let spoken = await island.spoken().filter { !$0.words.isEmpty }.map { place($0.words, island.pointer.area(of: $0)) }
+        var spoken = await island.spoken().filter { !$0.words.isEmpty }.map { place($0.words, island.pointer.area(of: $0)) }
+        // The page buttons stand beside the notch, and the notch has one size. So they are measured from the first of them.
+        if let first = spoken.filter(\.isPageButton).map(\.frame.minX).min() {
+            for index in spoken.indices where spoken[index].isPageButton { spoken[index].frame.origin.x -= first }
+        }
         let drawn = island.controller.state.morphFrames.filter { $0.anchor.stage == .expanded }
         #expect(drawn.allSatisfy { body.contains($0.frame) }, "Something is cut.")
         return spoken + drawn.map { place("the drawn \($0.anchor.id.role)", $0.frame) }

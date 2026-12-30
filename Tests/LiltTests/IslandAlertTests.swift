@@ -18,7 +18,7 @@ struct IslandAlertTests {
         for effect in ledger.reduce(.checkClock, now: now + 10) {
             if case .publish(let activity, let alert) = effect {
                 let effects = model.reduce(.upsert(activity, alert: alert), now: now + 10)
-                if effects.contains(.haptic(.alert)) { haptics += 1 }
+                if effects.contains(.feedback(.voicedAlert)) { haptics += 1 }
             }
         }
         guard case .peek(let activity, _) = model.presentation else {
