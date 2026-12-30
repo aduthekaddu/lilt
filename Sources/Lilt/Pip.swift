@@ -8,6 +8,8 @@ struct PipView: View {
     let tint: ActivityColor
     var gaze: CompanionGaze = .center
     let size: CGFloat
+    /// It is shown much smaller than it is drawn, so it leaves out what would not be seen.
+    var isTiny = false
     /// Pip hops once each time this changes.
     var beat = 0
     /// Blinks now and then. Only for where the user is looking, since it wakes the Mac.
@@ -22,7 +24,7 @@ struct PipView: View {
         var pose = PipPose(mood)
         if moves { pose.look(gaze) }
         if isBlinking { pose.blink() }
-        return PipDrawing(pose: pose, tint: tint)
+        return PipDrawing(pose: pose, tint: tint, detail: size > 30 && !isTiny)
             .frame(width: size, height: size)
             .animation(moves ? .spring(response: isBlinking ? 0.12 : 0.34, dampingFraction: 0.62) : nil, value: pose)
             .keyframeAnimator(initialValue: 0.0, trigger: moves ? beat : 0) { view, hop in
@@ -105,6 +107,7 @@ private struct PipDrawing: View, Animatable {
 
     var pose: PipPose
     let tint: ActivityColor
+    let detail: Bool
 
     var animatableData: PipPose {
         get { pose }
@@ -117,13 +120,13 @@ private struct PipDrawing: View, Animatable {
             Canvas { canvas, _ in
                 canvas.translateBy(x: margin, y: margin)
                 canvas.scaleBy(x: size / 100, y: size / 100)
-                draw(canvas, detail: size > 30)
+                draw(canvas)
             }
             .padding(-margin)
         }
     }
 
-    private func draw(_ canvas: GraphicsContext, detail: Bool) {
+    private func draw(_ canvas: GraphicsContext) {
         var canvas = canvas
         // It leans and flattens around the point it stands on.
         canvas.translateBy(x: 42, y: 92 - pose.lift)
@@ -159,10 +162,10 @@ private struct PipDrawing: View, Animatable {
             shine.fill(Path(ellipseIn: CGRect(x: 15, y: 40, width: 24, height: 9)).applying(CGAffineTransform(translationX: 27, y: 44).rotated(by: -0.42).translatedBy(x: -27, y: -44)),
                        with: .color(.white.opacity(0.55)))
         }
-        face(canvas, ink: ink, detail: detail)
+        face(canvas, ink: ink)
     }
 
-    private func face(_ canvas: GraphicsContext, ink: Color, detail: Bool) {
+    private func face(_ canvas: GraphicsContext, ink: Color) {
         var face = canvas
         face.translateBy(x: 42 + pose.lookX * 7, y: 62 + pose.lookY * 5.5)
         // A small Pip has no room for a mouth, so its eyes are larger.

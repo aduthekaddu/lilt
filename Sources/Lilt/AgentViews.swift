@@ -37,9 +37,10 @@ private struct AgentMark: View {
 struct AgentPip: View {
     let session: AgentSession
     let size: CGFloat
+    var isTiny = false
 
     var body: some View {
-        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, beat: session.steps.last?.id ?? 0)
+        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: session.steps.last?.id ?? 0)
     }
 }
 

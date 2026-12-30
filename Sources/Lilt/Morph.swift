@@ -255,7 +255,12 @@ struct SharedElement: View {
                 .fixedSize()
                 .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
         case (.symbol, .agents(let board)):
-            AgentPip(session: board.front, size: MorphMetrics.size(.symbol, template: .agents, stage: stage, openSize: openSize).width)
+            // Drawn at the open island's size and scaled too. At a size that moves, it would be drawn again for every frame.
+            let full = MorphMetrics.size(.symbol, template: .agents, stage: .expanded, openSize: openSize).width
+            let size = MorphMetrics.size(.symbol, template: .agents, stage: stage, openSize: openSize).width
+            AgentPip(session: board.front, size: full, isTiny: size <= 30)
+                .fixedSize()
+                .scaleEffect(size / full)
         default:
             EmptyView()
         }

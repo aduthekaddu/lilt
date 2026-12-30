@@ -95,13 +95,7 @@ struct IslandSurface: View {
             }
             .overlay {
                 if showGlow, open, let ambientTint {
-                    LinearGradient(
-                        colors: [.clear, ambientTint.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
+                    Glow(tint: ambientTint.opacity(0.08), seen: shape)
                 }
             }
             .shadow(color: .black.opacity(0.45 * shadow), radius: 20 * shadow, x: 0, y: 9 * shadow)
@@ -111,14 +105,7 @@ struct IslandSurface: View {
                 if highContrast, !dormant {
                     shape.stroke(Color.white.opacity(0.28), lineWidth: 1)
                 } else if showGlow, let ambientTint {
-                    shape.stroke(
-                        LinearGradient(
-                            colors: [.clear, ambientTint.opacity(open ? 0.30 : 0.24)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
+                    Glow(tint: ambientTint.opacity(open ? 0.30 : 0.24), seen: shape.stroke(lineWidth: 1))
                 } else if glassShows {
                     shape.stroke(Color.white.opacity(0.12), lineWidth: 1)
                 }
@@ -130,6 +117,20 @@ struct IslandSurface: View {
     /// wallpapers, and keeps every pixel of the open island opaque enough for the window server
     /// to route clicks to it rather than through it.
     static let glassFloor = 0.3
+}
+
+/// The activity's colour, growing towards the bottom, where `seen` lets it through. It is painted once and the
+/// moving shape only uncovers it. A shape filled with a gradient is painted anew for every frame of a spring,
+/// which doubled what opening the island costs.
+private struct Glow<Seen: View>: View {
+    let tint: Color
+    let seen: Seen
+
+    var body: some View {
+        LinearGradient(colors: [.clear, tint], startPoint: .top, endPoint: .bottom)
+            .mask { seen }
+            .allowsHitTesting(false)
+    }
 }
 
 /// Liquid Glass in the island's shape, where the system supports it.
