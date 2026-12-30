@@ -72,6 +72,33 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         stage = new
     }
 
+    mutating func begin(_ call: AgentToolCall) {
+        if let id = call.id, steps.contains(where: { $0.callID == id }) { return }
+        steps.append(AgentStep(id: nextStep, work: call.work, outcome: .running, weight: AgentStep.weight(of: call), callID: call.id))
+        nextStep += 1
+        if steps.count > Self.maximumSteps { steps.removeFirst() }
+    }
+
+    mutating func finish(_ call: AgentToolCall, failed: Bool) {
+        let match = steps.lastIndex { step in
+            step.outcome == .running && (call.id != nil ? step.callID == call.id : step.work == call.work)
+        }
+        guard let match else {
+            // Its start was never reported.
+            if let id = call.id, steps.contains(where: { $0.callID == id }) { return }
+            begin(call)
+            steps[steps.count - 1].outcome = failed ? .failed : .done
+            return
+        }
+        steps[match].outcome = failed ? .failed : .done
+        steps[match].weight = max(steps[match].weight, AgentStep.weight(of: call))
+    }
+
+    /// The turn is over, so nothing runs any more.
+    mutating func settle() {
+        for index in steps.indices where steps[index].outcome == .running { steps[index].outcome = .done }
+    }
+
     /// How long the turn has taken so far, or took.
     public func turnLength(at date: Date) -> TimeInterval { max(0, (turnEndedAt ?? date).timeIntervalSince(turnStartedAt)) }
 }

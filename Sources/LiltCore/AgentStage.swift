@@ -130,7 +130,8 @@ public struct AgentToolCall: Equatable, Sendable {
 
     /// "Editing IslandModel.swift"
     public var sentence: String {
-        subject.isEmpty ? (work == .other ? "Using \(name)" : "\(work.verb)…") : "\(work.verb) \(subject)"
+        if ["AskUserQuestion", "question"].contains(name) { return "Waiting for your answer" }
+        return subject.isEmpty ? (work == .other ? "Using \(name)" : "\(work.verb)…") : "\(work.verb) \(subject)"
     }
 
     var diff: AgentDiff? { if case .diff(let diff) = stage { diff } else { nil } }

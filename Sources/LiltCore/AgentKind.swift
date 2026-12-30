@@ -83,7 +83,7 @@ public enum AgentWork: String, Sendable, CaseIterable {
         if name.hasPrefix("mcp__") || name.hasPrefix("mcp_") { self = .other; return }
         let key = name.filter { $0.isLetter }
         switch key {
-        case "todowrite", "todoread", "taskcreate", "taskupdate", "tasklist", "updateplan", "exitplanmode", "enterplanmode", "writetodos":
+        case "todowrite", "todoread", "taskcreate", "taskupdate", "tasklist", "updateplan", "exitplanmode", "enterplanmode", "writetodos", "askuserquestion", "question":
             self = .plan
         case "agent", "task", "workflow", "spawnagent", "delegate", "subagent": self = .delegate
         case "webfetch", "websearch", "googlewebsearch", "fetch", "openurl", "searchweb", "readurlcontent": self = .browse

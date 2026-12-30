@@ -150,7 +150,7 @@ public struct AgentLedger: Equatable, Sendable {
         case .toolStarted(let call):
             resume(&session, now: now)
             session.state = .working
-            begin(call, in: &session)
+            session.begin(call)
             // What its helpers do shows in the score, and the session keeps saying what it does itself.
             if !hook.isHelper {
                 session.headline = call.sentence
@@ -166,7 +166,7 @@ public struct AgentLedger: Equatable, Sendable {
                 effects.append(.reply(requestID: request.id, .elsewhere))
                 return true
             }
-            finish(call, failed: failed, in: &session)
+            session.finish(call, failed: failed)
             if !hook.isHelper {
                 session.state = .thinking
                 session.headline = "Thinking…"
@@ -202,7 +202,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.turnEndedAt = now
             session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
             if let words { session.stage = .message(words) }
-            settleSteps(&session)
+            session.settle()
             session.helpers = 0
             session.isQuiet = false
             effects.append(.companion(.agentFinished))
@@ -216,7 +216,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.turnEndedAt = now
             session.headline = "Stopped early"
             session.stage = .failure(words)
-            settleSteps(&session)
+            session.settle()
             session.isQuiet = false
             effects.append(.companion(.agentFailed))
             guard !isInFront else { return false }
@@ -228,7 +228,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.state = .ready
             session.turnEndedAt = now
             session.headline = "Stopped"
-            settleSteps(&session)
+            session.settle()
             session.helpers = 0
             // The user did it, so there is nothing to tell.
             session.isQuiet = true
@@ -254,32 +254,6 @@ public struct AgentLedger: Equatable, Sendable {
         session.turnStartedAt = now
         session.steps = []
         session.diff = AgentDiffStats()
-    }
-
-    private func begin(_ call: AgentToolCall, in session: inout AgentSession) {
-        if let id = call.id, session.steps.contains(where: { $0.callID == id }) { return }
-        session.steps.append(AgentStep(id: session.nextStep, work: call.work, outcome: .running, weight: AgentStep.weight(of: call), callID: call.id))
-        session.nextStep += 1
-        if session.steps.count > AgentSession.maximumSteps { session.steps.removeFirst() }
-    }
-
-    private func finish(_ call: AgentToolCall, failed: Bool, in session: inout AgentSession) {
-        let match = session.steps.lastIndex { step in
-            step.outcome == .running && (call.id != nil ? step.callID == call.id : step.work == call.work)
-        }
-        guard let match else {
-            // Its start was never reported.
-            if let id = call.id, session.steps.contains(where: { $0.callID == id }) { return }
-            begin(call, in: &session)
-            session.steps[session.steps.count - 1].outcome = failed ? .failed : .done
-            return
-        }
-        session.steps[match].outcome = failed ? .failed : .done
-        session.steps[match].weight = max(session.steps[match].weight, AgentStep.weight(of: call))
-    }
-
-    private func settleSteps(_ session: inout AgentSession) {
-        for index in session.steps.indices where session.steps[index].outcome == .running { session.steps[index].outcome = .done }
     }
 
     // MARK: - The user
@@ -341,7 +315,10 @@ public struct AgentLedger: Equatable, Sendable {
             session.headline = "Thinking…"
             if case .permission(let call, _) = request.subject {
                 session.stage = call.stage
-                if answer != .deny {
+                if answer == .deny {
+                    // It never runs, so no hook reports its end.
+                    session.finish(call, failed: true)
+                } else {
                     session.state = .working
                     session.headline = call.sentence
                 }

@@ -57,6 +57,15 @@ struct AgentLedgerTests {
         #expect(ledger.sessions.map(\.stage) == [.prompt("a"), .prompt("b")])
     }
 
+    /// No hook reports the end of a call that never ran.
+    @Test func aDeniedCallIsRedInTheScore() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Bash", subject: "rm x", stage: .command(AgentCommand("rm x")))))
+        send(&ledger, one, ask("rm x"), request: "r")
+        _ = ledger.reduce(.action(AgentAction.deny("r").id), now: t0 + 1)
+        #expect(ledger.sessions[0].steps.map(\.outcome) == [.failed])
+    }
+
     @Test func requestsOfOneSessionWaitInLine() {
         var ledger = AgentLedger()
         send(&ledger, one, ask("ls"), request: "r1")
