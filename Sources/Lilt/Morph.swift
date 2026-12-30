@@ -335,12 +335,15 @@ private struct TimerRemaining: View {
 
 // MARK: - Fades and titles
 
-private struct LightFade: ViewModifier {
+/// While the Mac reduces motion, SwiftUI replaces every transition that may move something with a fade on
+/// the surrounding animation, and its own timing is lost: an old page then stayed under the new one. This
+/// one says that it moves nothing.
+private struct LightFade: Transition {
+    static let properties = TransitionProperties(hasMotion: false)
     let blur: CGFloat
-    let opacity: Double
 
-    func body(content: Content) -> some View {
-        content.blur(radius: blur).opacity(opacity)
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content.blur(radius: phase.isIdentity ? 0 : blur).opacity(phase.isIdentity ? 1 : 0)
     }
 }
 
@@ -408,7 +411,7 @@ extension AnyTransition {
     }
 
     @MainActor private static func lightFade(blur: Double) -> AnyTransition {
-        .modifier(active: LightFade(blur: blur, opacity: 0), identity: LightFade(blur: 0, opacity: 1))
+        AnyTransition(LightFade(blur: blur))
     }
 }
 
