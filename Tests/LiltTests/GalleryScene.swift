@@ -65,7 +65,7 @@ struct GalleryScene {
         let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
             .frame(width: canvas.width, height: canvas.height)
             .background(Self.wallpaper)
-        try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + ".png"))
+        try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
     }
 
     static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
