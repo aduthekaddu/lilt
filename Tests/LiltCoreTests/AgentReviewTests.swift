@@ -84,6 +84,15 @@ struct AgentReviewTests {
         #expect(try call(asked("MultiWrite", json(#"{"file_path": "/work/site/a.js", "# + fields + "}"))).details.contains { $0.contains("evil") })
     }
 
+    @Test func aChangeWithoutLinesSaysWhatItDoes() throws {
+        for (tool, input, line) in [("Write", ["content": ""], "Leaves the file empty"), ("Edit", ["old_string": "", "new_string": ""], "Changes no line"),
+                                    ("MultiEdit", ["edits": [["old_string": "", "new_string": ""]]], "Changes no line")] as [(String, [String: Any], String)] {
+            let kind = try asked(tool, input.merging(["file_path": "/work/site/a.js"]) { $1 })
+            #expect(try call(kind).details == [line])
+            #expect(try popUp(kind).lines == 1)
+        }
+    }
+
     @Test func aLargeReplacementShowsWhatItRemoves() throws {
         let old = (1...600).map { "old \($0)" }.joined(separator: "\n"), new = (1...600).map { "new \($0)" }.joined(separator: "\n")
         guard case .diff(let diff) = try call(asked("Edit", ["file_path": "/work/site/a.js", "old_string": old, "new_string": new])).stage else { throw CancellationError() }
@@ -114,6 +123,7 @@ struct AgentReviewTests {
         guard case .diff(let diff) = try call(asked("Edit", ["file_path": "/work/site/" + name, "old_string": "a", "new_string": "b"])).stage else { throw CancellationError() }
         #expect(diff.path == String(repeating: "a", count: 60) + "\\u{202E}.js")
         #expect(diff.showsPath)
+        #expect(try call(asked("Edit", ["file_path": "/work/site/" + name, "old_string": "a", "new_string": "b"])).subject == diff.path, "the heading")
         #expect(!AgentDiff(path: "a.js", added: 1, removed: 0, lines: []).showsPath)
         #expect(try call(asked("mcp__x__\u{202E}y", [String: String]())).name == "x \\u{202E}y")
     }

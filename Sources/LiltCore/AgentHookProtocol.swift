@@ -270,6 +270,9 @@ public enum AgentHookProtocol {
         default: break
         }
         call.details = input.keys.sorted().filter { !shown.contains($0) }.flatMap { key in lines(of: input[key]!, after: key + ": ") }
+        if call.diff?.lines.isEmpty == true {
+            call.details.insert(shown.isDisjoint(with: contentKeys) ? "Changes no line" : "Leaves the file empty", at: 0)
+        }
         return call
     }
 
