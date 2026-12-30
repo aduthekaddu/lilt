@@ -589,9 +589,11 @@ struct AgentPeekDetail: View {
     let width: Double
     let hovered: Bool
     let dismiss: () -> Void
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let session = board.front, request = session.request, actions = board.actions
+        let shift = (motion ?? MotionSystem()).spring(.shift)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(session.project).font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.primary).layoutPriority(1)
@@ -608,6 +610,10 @@ struct AgentPeekDetail: View {
                 }
             }
             .lineLimit(1)
+            // Makes room for the close button, which shows under the pointer.
+            .padding(.leading, hovered ? 13 : 0)
+            .jumpsWithReduceMotion()
+            .animation(.spring(response: shift.response, dampingFraction: shift.dampingRatio), value: hovered)
             .frame(height: AgentPeek.titleHeight)
             .padding(.top, AgentPeek.titleTop)
             if peek.lines > 0 {
