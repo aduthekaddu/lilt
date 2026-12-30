@@ -373,6 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func accessibilityChanged() {
+        preferences.macReducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)

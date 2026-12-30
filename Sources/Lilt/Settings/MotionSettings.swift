@@ -5,7 +5,6 @@ struct MotionSettings: View {
     @Bindable var preferences: Preferences
     /// The preview plays only while someone can see it.
     let isOnScreen: Bool
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var motion: MotionSystem { preferences.motion }
 
@@ -23,7 +22,7 @@ struct MotionSettings: View {
             }
             Section {
                 HStack(alignment: .center, spacing: 18) {
-                    MotionPreview(playing: isOnScreen && !motion.reduceMotion && !systemReduceMotion ? motion : nil,
+                    MotionPreview(playing: isOnScreen && !motion.reduceMotion ? motion : nil,
                                   motion: motion)
                         .frame(width: 230, height: 118)
                     VStack(alignment: .leading, spacing: 8) {
