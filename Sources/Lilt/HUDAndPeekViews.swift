@@ -245,6 +245,14 @@ struct PeekDetail: View {
             case .lowPowerOn: ("Low Power Mode", "On")
             }
         case .generic(let g): (g.title, g.subtitle)
+        case .agent(let a):
+            if let approval = a.pendingApproval {
+                let prefix = approval.queueCount > 1 ? "[\(approval.queuePosition)/\(approval.queueCount)] " : ""
+                let summary = approval.detail.isEmpty ? "\(a.kind.displayName) wants to run \(approval.tool)" : "\(approval.tool): \(approval.detail)"
+                return ("\(prefix)\(a.project)", summary)
+            }
+            let detail = a.detailLine ?? "\(a.kind.displayName) · \(a.statusLine)"
+            return (a.project, detail)
         case .shelf(let s): ("\(s.items.count) on the shelf", s.items.last?.name)
         }
     }

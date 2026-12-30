@@ -32,6 +32,7 @@ struct SettingsView: View {
         case .motion: MotionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
+        case .agents: AgentSettings(preferences: preferences)
         case .nowPlaying: MediaSettings(preferences: preferences)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .general: GeneralSettings(preferences: preferences, hotKey: hotKey, state: state, loginItems: loginItems)
@@ -53,7 +54,7 @@ final class SettingsState {
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, motion, appearance, companion, nowPlaying, activities, general, automation
+    case island, motion, appearance, companion, agents, nowPlaying, activities, general, automation
 
     var title: String {
         switch self {
@@ -61,6 +62,7 @@ enum SettingsPage: CaseIterable {
         case .motion: "Motion"
         case .appearance: "Appearance"
         case .companion: "Companion"
+        case .agents: "AI Agents"
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
         case .general: "General"
@@ -74,6 +76,7 @@ enum SettingsPage: CaseIterable {
         case .motion: "wind"
         case .appearance: "paintpalette.fill"
         case .companion: "face.smiling.inverse"
+        case .agents: "sparkles"
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
         case .general: "gearshape.fill"
@@ -87,8 +90,9 @@ enum SettingsPage: CaseIterable {
         case .motion: .teal
         case .appearance: .blue
         case .companion: .purple
+        case .agents: .orange
         case .nowPlaying: .pink
-        case .activities: .orange
+        case .activities: .yellow
         case .general: .gray
         case .automation: .green
         }

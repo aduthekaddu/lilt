@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LiltCore
 
@@ -21,6 +22,10 @@ usage:
            [--timeout <duration>]        without it, waits as long as it takes
   lilt run [--title <text>] [--symbol <sf-symbol>] -- <command> [argument]...
                                          runs the command as it is and shows it, then its result
+  lilt hook [--agent <name>] [--socket <path>]
+                                         reads AI coding agent hook JSON from stdin and streams it to Lilt
+  lilt agent install|uninstall <claude|gemini|agy|copilot|opencode|all> [--cli <path>]
+  lilt agent status                       shows installed AI coding agent hooks
   lilt open | close | toggle | settings
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
@@ -199,12 +204,166 @@ if target == nil, let text = ProcessInfo.processInfo.environment[CommandAddress.
 }
 guard !args.isEmpty else { print(usage); exit(0) }
 
+/// Streams a single coding-agent hook payload from stdin to Lilt's local Unix socket.
+/// Exits 0 cleanly (with protocol fail-safe output if needed) when Lilt is not running.
+func runHook(options: [String: String]) -> Never {
+    let rawInput = FileHandle.standardInput.readData(ofLength: AgentHookProtocol.maxPayloadBytes)
+    guard !rawInput.isEmpty else { exit(0) }
+
+    let env = ProcessInfo.processInfo.environment
+    let agentName = options["agent"]
+    let agentKind = agentName.map(AgentKind.init(rawIdentifier:)) ?? .claude
+
+    let outbound: Data
+    if let parsedPayload = (try? JSONSerialization.jsonObject(with: rawInput)) as? [String: Any] {
+        var envelope: [String: Any] = [
+            "cwd": FileManager.default.currentDirectoryPath,
+            "payload": parsedPayload,
+        ]
+        if let agentName, !agentName.isEmpty { envelope["agent"] = agentName }
+        if let bundle = env["__CFBundleIdentifier"], !bundle.isEmpty { envelope["bundle_id"] = bundle }
+        if let term = env["TERM_PROGRAM"], !term.isEmpty { envelope["term_program"] = term }
+        outbound = (try? JSONSerialization.data(withJSONObject: envelope)) ?? rawInput
+    } else {
+        outbound = rawInput
+    }
+
+    let socketPath = options["socket"] ?? AgentHookInstaller.socketPath()
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+        let fallback = AgentHookProtocol.offlineFallback(for: agentKind, payloadData: outbound)
+        if !fallback.isEmpty { FileHandle.standardOutput.write(fallback) }
+        exit(0)
+    }
+    defer { close(fd) }
+
+    var noSigPipe: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(socketPath.utf8)
+    let maxLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
+    guard pathBytes.count <= maxLen else { exit(0) }
+    withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: maxLen + 1) { dst in
+            for (i, byte) in pathBytes.enumerated() { dst[i] = CChar(bitPattern: byte) }
+            dst[pathBytes.count] = 0
+        }
+    }
+
+    let connected = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+            Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard connected == 0 else {
+        let fallback = AgentHookProtocol.offlineFallback(for: agentKind, payloadData: outbound)
+        if !fallback.isEmpty { FileHandle.standardOutput.write(fallback) }
+        exit(0)
+    }
+
+    var framed = outbound
+    if framed.last != 0x0A { framed.append(0x0A) }
+    framed.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var sent = 0
+        while sent < framed.count {
+            let n = Darwin.write(fd, base.advanced(by: sent), framed.count - sent)
+            if n > 0 { sent += n }
+            else if errno == EINTR { continue }
+            else { break }
+        }
+    }
+
+    var response = Data()
+    var chunk = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let n = Darwin.read(fd, &chunk, chunk.count)
+        if n > 0 { response.append(contentsOf: chunk[0..<n]) }
+        else if n == 0 { break }
+        else if errno == EINTR { continue }
+        else { break }
+    }
+    // Only forward actual approval decisions to stdout, not fire-and-forget acks.
+    if !response.isEmpty {
+        let trimmed = String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != "{\"ok\":true}" {
+            FileHandle.standardOutput.write(response)
+        }
+    }
+    exit(0)
+}
+
+func runAgentAdmin(args: [String], options: [String: String]) -> Never {
+    guard let verb = args.first else {
+        fail("agent expects install, uninstall, or status")
+    }
+    switch verb {
+    case "status":
+        for target in AgentHookTarget.allCases {
+            let state = AgentHookInstaller.isInstalled(target) ? "installed" : "not installed"
+            print("\(target.cliAlias)\t\(state)\t~/\(target.relativeConfigPath)")
+        }
+        exit(0)
+
+    case "install", "uninstall":
+        let rawTargets = Array(args.dropFirst())
+        guard !rawTargets.isEmpty else {
+            fail("agent \(verb) needs an agent name (claude, gemini, agy, copilot, opencode, or all)")
+        }
+        let targets: [AgentHookTarget]
+        if rawTargets.contains(where: { $0.lowercased() == "all" }) {
+            targets = AgentHookTarget.allCases
+        } else {
+            var resolved: [AgentHookTarget] = []
+            for item in rawTargets {
+                guard let target = AgentHookTarget(argument: item) else {
+                    fail("unknown agent '\(item)' (use claude, gemini, agy, copilot, opencode, or all)")
+                }
+                resolved.append(target)
+            }
+            targets = resolved
+        }
+
+        let cliPath: String = {
+            if let explicit = options["cli"], !explicit.isEmpty { return explicit }
+            if let selfPath = LiltProcesses.executablePath(ProcessInfo.processInfo.processIdentifier), !selfPath.isEmpty {
+                return selfPath
+            }
+            return AgentHookInstaller.resolvedCLIPath()
+        }()
+
+        for target in targets {
+            do {
+                if verb == "install" {
+                    try AgentHookInstaller.install(target, cliPath: cliPath)
+                    print("installed \(target.title) hooks in ~/\(target.relativeConfigPath)")
+                } else {
+                    try AgentHookInstaller.uninstall(target)
+                    print("removed \(target.title) hooks from ~/\(target.relativeConfigPath)")
+                }
+            } catch {
+                fail("\(target.title): \(error.localizedDescription)", status: 1)
+            }
+        }
+        exit(0)
+
+    default:
+        fail("unknown agent subcommand '\(verb)' (use install, uninstall, or status)")
+    }
+}
+
 // A wrong command is refused inside `LiltCommand` before it looks for a running Lilt.
 let lookup = { LiltProcesses.lookup(matching: target) }
 let process = ProcessInfo.processInfo.processIdentifier
 do {
     let report: LiltCommand.Report
     switch args[0] {
+    case "hook":
+        runHook(options: opts)
+    case "agent":
+        runAgentAdmin(args: Array(args.dropFirst()), options: opts)
     case "run":
         if let warning = try LiltCommand.announceRun(parsed, process: process, target: target, lookup: lookup, now: Date(),
                                                      send: { send($0, to: $1, timeout: CommandRun.replyTimeout) }) { warn(warning) }

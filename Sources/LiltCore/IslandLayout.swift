@@ -121,6 +121,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .timer: 62
         case .battery: 54
         case .generic: 58
+        case .agent: 64
         }
     }
 
@@ -205,6 +206,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: (370, 52)
         // The symbol and the words beside it.
         case .generic: (390, 40)
+        // Agent header with diff badge, current command/detail strip, and action row.
+        case .agent: (430, 108)
         // The time over the date.
         case nil: (390, 57)
         }

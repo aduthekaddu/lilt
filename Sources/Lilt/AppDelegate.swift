@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
+    private let agents = AgentSource()
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
@@ -200,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        agents.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -247,11 +249,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
         }
+        agents.onSound = { SoundEngine.shared.play($0) }
+        agents.onCompanionEvent = { [weak self] event in
+            switch event {
+            case .agentFinished: self?.companion.agentFinished()
+            case .agentFailed: self?.companion.agentFailed()
+            default: break
+            }
+        }
+        agents.onOpenApp = { [weak self] bundleID in self?.actions.openApp(bundleID) }
     }
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
-        [DriveSource.source: drives, CalendarSource.source: calendar, QuestionRequest.source: questions, WelcomeStep.source: welcome]
+        [
+            DriveSource.source: drives,
+            CalendarSource.source: calendar,
+            QuestionRequest.source: questions,
+            AgentSource.source: agents,
+            WelcomeStep.source: welcome,
+        ]
     }
 
     /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.
@@ -260,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(brightness, preferences.brightnessHUD)
         setRunning(drives, preferences.drives)
         setRunning(audioOutput, preferences.audioOutputChanges)
+        setRunning(agents, preferences.agentHooksEnabled)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound
@@ -389,10 +407,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if case .nowPlaying(let np) = $0.content { return np.isPlaying }
             return false
         }
+        let hasWaitingAgent = current.activities.ranked.contains {
+            if case .agent(let a) = $0.content { return a.phase.needsAttention }
+            return false
+        }
+        let hasWorkingAgent = current.activities.ranked.contains {
+            if case .agent(let a) = $0.content { return a.phase.isBusy }
+            return false
+        }
         companion.updateContext(CompanionContext(
             isDraggingFiles: current.isDragging,
-            hasWaitingAgent: false,
-            hasWorkingAgent: false,
+            hasWaitingAgent: hasWaitingAgent,
+            hasWorkingAgent: hasWorkingAgent,
             isPlayingMusic: isPlayingMusic,
             isHovering: current.pointer != .outside,
             isLowPowerMode: power.isLowPowerMode

@@ -13,7 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
-        case showCompanion, companionSkin, companionTracksPointer
+        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -70,6 +70,7 @@ final class Preferences {
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
+    var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -116,6 +117,7 @@ final class Preferences {
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
+            Key.agentHooksEnabled.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -156,6 +158,7 @@ final class Preferences {
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
+        agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

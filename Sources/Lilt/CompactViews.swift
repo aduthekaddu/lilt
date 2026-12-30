@@ -138,6 +138,8 @@ private struct BubbleContent: View {
             }
         case .battery:
             SharedElement(activity: activity, role: .symbol, stage: .compact).scaleEffect(0.75)
+        case .agent:
+            SharedElement(activity: activity, role: .symbol, stage: .compact)
         case .shelf:
             ShelfSymbol()
         }
@@ -183,7 +185,7 @@ struct CompactLeading: View {
             SharedSlot(activity: activity, role: .artwork, stage: stage)
         case .timer:
             SharedSlot(activity: activity, role: .ring, stage: stage)
-        case .battery, .generic:
+        case .battery, .generic, .agent:
             SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
             ShelfSymbol()
@@ -221,6 +223,8 @@ struct CompactTrailing: View {
             } else {
                 Circle().fill(LiltStyle.accent(generic.accent)).frame(width: 6, height: 6)
             }
+        case .agent(let agent):
+            AgentCompactTrailing(agent: agent)
         }
     }
 }
@@ -324,6 +328,7 @@ enum ActivityText {
         case .battery(let b): "Battery \(Int((b.level * 100).rounded())) percent\(b.isCharging ? ", charging" : "")"
         case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
+        case .agent(let a): "\(a.kind.displayName) on \(a.project), \(a.statusLine)"
         }
     }
 }

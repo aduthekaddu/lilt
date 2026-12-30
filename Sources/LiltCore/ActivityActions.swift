@@ -12,17 +12,25 @@ extension GenericContent {
 }
 
 extension Activity {
-    /// The actions this activity offers. Only generic activities from built-in sources have any.
+    /// The actions this activity offers. Built-in generic and agent activities may carry actions.
     public var actions: [ActivityAction] {
-        guard case .generic(let generic) = content, !isExternal else { return [] }
-        return generic.shownActions
+        guard !isExternal else { return [] }
+        switch content {
+        case .generic(let generic): return generic.shownActions
+        case .agent(let agent): return agent.shownActions
+        default: return []
+        }
     }
 
     /// The action the peek shows as a button beside its text, if any. A peek that stays has a row
     /// of buttons instead (`peekAnswers`).
     public var peekAction: ActivityAction? {
-        guard case .generic(let generic) = content, !isExternal, !holdsPeek else { return nil }
-        return generic.peekAction
+        guard !isExternal, !holdsPeek else { return nil }
+        switch content {
+        case .generic(let generic): return generic.peekAction
+        case .agent(let agent): return agent.peekAction
+        default: return nil
+        }
     }
 
     /// The actions a peek that stays shows in a row below its text: all of them, since showing
