@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Agents that support one-click idempotent hook installation from Lilt Settings or `lilt agent install`.
@@ -88,11 +89,16 @@ public enum AgentHookInstaller {
     }
 
     /// Default socket path shared between Lilt.app and `lilt hook`.
+    /// Falls back to `/tmp/lilt-<uid>.sock` when a long home path would exceed Darwin's 104-byte `sun_path` limit.
     public static func socketPath(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
         if let env = ProcessInfo.processInfo.environment["LILT_SOCKET"], !env.isEmpty {
             return env
         }
-        return home.appendingPathComponent("Library/Application Support/Lilt/lilt.sock").path
+        let preferred = home.appendingPathComponent("Library/Application Support/Lilt/lilt.sock").path
+        if preferred.utf8.count <= 100 {
+            return preferred
+        }
+        return "/tmp/lilt-\(getuid()).sock"
     }
 
     /// Resolves the executable path to invoke from hooks: prefers the app's bundled helper when

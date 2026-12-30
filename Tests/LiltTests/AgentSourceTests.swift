@@ -51,10 +51,8 @@ struct AgentSourceTests {
     }
 
     @Test func blockingApprovalStreamsOverUnixSocketAndRepliesOnAllow() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-sock-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let sockPath = dir.appendingPathComponent("lilt.sock").path
+        let sockPath = "/tmp/lilt-t-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(sockPath) }
 
         let controller = IslandController(
             notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
@@ -105,10 +103,8 @@ struct AgentSourceTests {
     }
 
     @Test func closingClientSocketClearsPendingApproval() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-sock-disc-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let sockPath = dir.appendingPathComponent("lilt.sock").path
+        let sockPath = "/tmp/lilt-d-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(sockPath) }
 
         let controller = IslandController(
             notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
