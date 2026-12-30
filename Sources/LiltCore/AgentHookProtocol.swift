@@ -171,22 +171,57 @@ public enum AgentHookProtocol {
                 return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
             }
             if call.isPlan, let plan = input.string("plan") {
-                return .asked(.plan(AgentText.prose(AgentText.visible(plan), limit: nil)), allowsAlways: false)
+                return .asked(.plan(self.plan(plan, input)), allowsAlways: false)
             }
         }
         var warning: String?
         if case .command(let command) = call.stage {
             warning = AgentCommandWarning.text(for: command.text)
-        } else if call.work == .edit, let folder, changedFiles(payload).contains(where: { AgentText.isOutside($0, folder) }) {
+        } else if call.work == .edit, let folder, changedFiles(payload).contains(where: { AgentText.outside($0, folder) != nil }) {
             warning = "Outside the project's folder"
         }
+        var call = whole(call, payload, folder: folder)
         let suggestions = payload.raw["permission_suggestions"] as? [Any] ?? []
-        return .asked(.permission(whole(call, payload, folder: folder), warning: warning), allowsAlways: !suggestions.isEmpty)
+        // Beside a warning there is no Always.
+        if !suggestions.isEmpty, warning == nil { call.details += lines(of: suggestions.map(rule).joined(separator: ", "), after: "Always covers: ") }
+        return .asked(.permission(call, warning: warning), allowsAlways: !suggestions.isEmpty)
+    }
+
+    /// The agent's plan, and what else a press on Start lets it do.
+    private static func plan(_ text: String, _ input: AgentFields) -> String {
+        let more = input.raw.keys.sorted().filter { $0 != "plan" && $0 != "planFilePath" }.flatMap { key in
+            let prompts = (input.list("allowedPrompts") ?? []).map { $0.string("prompt") }
+            guard key == "allowedPrompts", !prompts.isEmpty, !prompts.contains(nil) else { return lines(of: input.raw[key]!, after: key + ": ") }
+            return lines(of: prompts.compactMap { $0 }.joined(separator: ", "), after: "Start also allows: ")
+        }
+        return ([AgentText.prose(AgentText.visible(text), limit: nil)] + more).joined(separator: "\n")
+    }
+
+    /// What one suggestion of the agent lets it do from now on.
+    private static func rule(_ suggestion: Any) -> String {
+        if let pattern = suggestion as? String { return pattern }
+        let fields = (suggestion as? [String: Any]).map(AgentFields.init) ?? AgentFields([:])
+        switch fields.string("type") {
+        case "addRules" where fields.string("behavior") == "allow":
+            let rules = (fields.list("rules") ?? []).compactMap { rule -> String? in
+                guard let tool = rule.string("toolName") else { return nil }
+                guard let content = rule.string("ruleContent") else { return toolName(tool) }
+                return tool == "Bash" ? content : toolName(tool) + " " + content
+            }
+            if !rules.isEmpty { return rules.joined(separator: ", ") }
+        case "setMode" where fields.string("mode") == "acceptEdits": return "every edit in this session"
+        case "addDirectories":
+            if let folders = fields.raw["directories"] as? [String], !folders.isEmpty { return "files in " + folders.joined(separator: ", ") }
+        default: break
+        }
+        return lines(of: suggestion).joined(separator: " ")
     }
 
     /// The call with all that a press on Allow lets it do, so nothing of it is out of sight.
     private static func whole(_ call: AgentToolCall, _ payload: AgentFields, folder: String?) -> AgentToolCall {
         var call = call
+        call.name = AgentText.visible(call.name)
+        call.subject = AgentText.visible(call.subject)
         let given = toolInput(payload)
         guard let input = given as? [String: Any] else {
             call.details = given.map { lines(of: $0) } ?? []
@@ -195,11 +230,11 @@ public enum AgentHookProtocol {
         let fields = AgentFields(input)
         // What the stage shows, and the agent's own words about it.
         var shown: Set<String> = []
-        func isShown(_ keys: [String]) { if let key = keys.first(where: { fields.string($0) != nil }) ?? keys.first(where: { fields.text($0) != nil }) { shown.insert(key) } }
+        func isShown(_ keys: [String]) { if let key = keys.first(where: { fields.text($0) != nil }) { shown.insert(key) } }
         switch call.stage {
         case .command(let command):
             call.stage = .command(AgentCommand(AgentText.visible(command.text)))
-            isShown(commandKeys)
+            shown.formUnion(commandKeys.first { fields.string($0) != nil }.map { [$0] } ?? [])
             shown.formUnion(["description", "timeout"])
             if let place = fields.string("workdir"), place == folder { shown.insert("workdir") }
         case .diff(var diff):
@@ -211,17 +246,25 @@ public enum AgentHookProtocol {
                 shown.formUnion(input.keys.filter { fields.raw[$0] as? String == text })
             } else {
                 // `diff` reads one of these three forms.
-                isShown(pathKeys)
+                shown.formUnion(pathKeys.first { fields.string($0) != nil }.map { [$0] } ?? [])
                 if newTextKeys.contains(where: { fields.text($0) != nil }) {
                     isShown(oldTextKeys)
                     isShown(newTextKeys)
                 } else if let edits = fields.list("edits", "ReplacementChunks"), !edits.isEmpty {
-                    if edits.allSatisfy({ edit in newTextKeys.contains { edit.text($0) != nil } }) { shown.insert(fields.raw["edits"] is [[String: Any]] ? "edits" : "ReplacementChunks") }
+                    // One old text and one new one each, and nothing else.
+                    func isPlain(_ edit: AgentFields) -> Bool {
+                        let old = oldTextKeys.count { edit.text($0) != nil }, new = newTextKeys.count { edit.text($0) != nil }
+                        return new == 1 && old <= 1 && edit.raw.count == old + new
+                    }
+                    if edits.allSatisfy(isPlain) { shown.insert(fields.raw["edits"] is [[String: Any]] ? "edits" : "ReplacementChunks") }
                 } else {
                     isShown(contentKeys)
                 }
             }
-            diff.path = AgentText.path(diff.path, in: folder)
+            // A file that a link leads to is named with the place it really has.
+            let given = AgentText.path(diff.path, in: folder)
+            let place = given.hasPrefix("/") || given.hasPrefix("~") ? nil : folder.flatMap { AgentText.outside(diff.path, $0) }
+            diff.path = AgentText.visible(place.map { given + " → " + $0 } ?? given)
             diff.lines = diff.lines.map { AgentDiffLine($0.kind, AgentText.visible($0.text), number: $0.number) }
             call.stage = .diff(diff)
         default: break
@@ -244,10 +287,11 @@ public enum AgentHookProtocol {
         guard let asked = input.list("questions"), !asked.isEmpty else { return nil }
         let questions = asked.compactMap { question -> AgentQuestion? in
             let options = (question.list("options") ?? []).compactMap { option in
-                option.string("label").map { AgentQuestion.Option($0, detail: option.string("description").map { AgentText.line($0) } ?? "") }
+                option.string("label").map { AgentQuestion.Option(AgentText.visible($0), detail: option.string("description").map { AgentText.line(AgentText.visible($0)) } ?? "") }
             }
             guard let text = question.string("question"), (1...maximumOptions).contains(options.count), options.count == question.list("options")?.count else { return nil }
-            return AgentQuestion(text: text, header: question.string("header") ?? "", options: options, allowsSeveral: question.flag("multiSelect"))
+            let whole = AgentQuestion(text: AgentText.visible(text), header: question.string("header") ?? "", options: options, allowsSeveral: question.flag("multiSelect"))
+            return whole.rows <= AgentPeek.mostQuestionRows && options.allSatisfy { $0.label.count <= 60 } ? whole : nil
         }
         return questions.count == asked.count ? questions : nil
     }
@@ -301,13 +345,15 @@ public enum AgentHookProtocol {
 
     /// What the agent gives the tool, whatever form it has.
     private static func toolInput(_ payload: AgentFields) -> Any? {
-        ["tool_input", "toolInput", "input"].lazy.compactMap { payload.raw[$0] }.first ?? payload.object("toolCall")?.raw["args"]
+        let names = ["tool_input", "toolInput", "input"], call = payload.object("toolCall")
+        return names.lazy.compactMap { payload.object($0)?.raw }.first ?? call?.object("args")?.raw
+            ?? names.lazy.compactMap { payload.raw[$0] }.first { !($0 is NSNull) } ?? call?.raw["args"]
     }
 
     private static func toolCall(_ payload: AgentFields, folder: String?) -> AgentToolCall {
         let call = payload.object("toolCall")
         let raw = payload.string("tool_name", "toolName", "tool") ?? call?.string("name") ?? "a tool"
-        let input = payload.object("tool_input", "toolInput", "input") ?? call?.object("args") ?? AgentFields([:])
+        let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
         let work = AgentWork(tool: raw)
         let path = input.string(pathKeys)
         let command = input.string(commandKeys)
@@ -397,7 +443,7 @@ public enum AgentHookProtocol {
 
     /// Every file a change writes, moves or deletes.
     private static func changedFiles(_ payload: AgentFields) -> [String] {
-        let input = (toolInput(payload) as? [String: Any]).map(AgentFields.init) ?? AgentFields([:])
+        let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
         guard let text = patchText(input) else { return input.string(pathKeys).map { [$0] } ?? [] }
         return text.components(separatedBy: "\n").compactMap { line in
             ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/", "--- a/", "rename to "].first(where: line.hasPrefix)

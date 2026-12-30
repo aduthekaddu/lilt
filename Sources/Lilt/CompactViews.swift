@@ -49,7 +49,7 @@ struct ActivityWings: View {
     }
 }
 
-/// The wings as VoiceOver reads them: the activity in one phrase, which offers all its actions, and
+/// The wings as VoiceOver reads them: the activity in one phrase, which offers its `closedActions`, and
 /// its first action as a button over the trailing wing, unless it is one of several answers. The
 /// wings draw no button, but a drive or event stays in them after its peek, and its action must
 /// stay reachable. Neither element takes clicks: the closed island claims those, and an
@@ -66,7 +66,7 @@ private struct WingsAccessibility: View {
                 .accessibilityLabel(Text(ActivityText.title(activity)))
                 .accessibilityAddTraits(.isStaticText)
                 .accessibilityActions {
-                    ForEach(activity.actions) { action in
+                    ForEach(activity.closedActions) { action in
                         Button(action.title) { actions?.performAction(activity.id, action.id) }
                     }
                 }

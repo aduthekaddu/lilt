@@ -367,7 +367,8 @@ private struct AgentReview: View {
             let warning: String? = if case .permission(_, let warning) = request { warning } else { nil }
             let needed = AgentPeek.rowsNeeded(by: request, width: (card.size.width - 2 * side) / scale(1), most: 60) ?? 0
             let room = card.size.height - 2 * edge
-            let isLong = Double(needed) * scale(AgentPeek.lineHeight) > room - (warning == nil ? 0 : foot)
+            let row = if case .plan = request { AgentPeek.wordHeight } else { AgentPeek.lineHeight }
+            let isLong = Double(needed) * scale(row) > room - (warning == nil ? 0 : foot)
             VStack(spacing: 0) {
                 ScrollView(.vertical) {
                     AgentReviewLines(request: request, scale: scale)
@@ -398,45 +399,58 @@ struct AgentReviewLines: View {
     var most = Int.max
     let scale: (Double) -> Double
 
+    private enum Line {
+        case words(String), command(String, isFirst: Bool), change(AgentDiffLine, hasNumber: Bool), tool(AgentToolCall), detail(String)
+    }
+
     var body: some View {
+        // One list, because a lazy stack does not draw a second one whose rows have the same numbers.
         LazyVStack(alignment: .leading, spacing: 0) {
-            switch request {
-            case .plan(let plan):
-                ForEach(Array(plan.components(separatedBy: "\n").prefix(most).enumerated()), id: \.offset) { _, line in
-                    row { Text(line).font(.system(size: scale(12.5), weight: .medium)).foregroundStyle(LiltStyle.primary.opacity(0.9)) }
-                }
-            case .permission(let call, _):
-                switch call.stage {
-                case .command(let command):
-                    ForEach(Array(command.text.components(separatedBy: "\n").prefix(most).enumerated()), id: \.offset) { index, line in
-                        row {
-                            Text("$").foregroundStyle(AgentWork.run.color).opacity(index == 0 ? 1 : 0).accessibilityHidden(true)
-                            Text(line).foregroundStyle(LiltStyle.primary)
-                        }
-                        .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
-                    }
-                case .diff(let diff):
-                    if diff.path != diff.file { detail(diff.path) }
-                    let hasNumbers = diff.lines.contains { $0.number != nil }
-                    ForEach(Array(diff.lines.prefix(most).enumerated()), id: \.offset) { _, line in AgentDiffRow(line: line, hasNumber: hasNumbers, wraps: true, scale: scale) }
-                default:
-                    row {
-                        Image(systemName: call.work.symbol).font(.system(size: scale(11), weight: .semibold)).foregroundStyle(call.work.color).frame(width: scale(16)).accessibilityHidden(true)
-                        Text(call.name).font(.system(size: scale(11.5), weight: .semibold, design: .monospaced)).foregroundStyle(LiltStyle.primary)
-                    }
-                }
-                ForEach(Array(call.details.prefix(most).enumerated()), id: \.offset) { _, line in detail(line) }
-            case .questions: EmptyView()
-            }
+            ForEach(Array(lines.prefix(most).enumerated()), id: \.offset) { _, line in row(line) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func detail(_ text: String) -> some View {
-        row { Text(text).font(.system(size: scale(11), design: .monospaced)).foregroundStyle(LiltStyle.secondary) }
+    private var lines: [Line] {
+        switch request {
+        case .questions: return []
+        case .plan(let plan): return plan.components(separatedBy: "\n").map(Line.words)
+        case .permission(let call, _):
+            let details = call.details.map(Line.detail)
+            switch call.stage {
+            case .command(let command):
+                return command.text.components(separatedBy: "\n").enumerated().map { .command($1, isFirst: $0 == 0) } + details
+            case .diff(let diff):
+                let hasNumber = diff.lines.contains { $0.number != nil }
+                return (diff.showsPath ? [.detail(diff.path)] : []) + diff.lines.map { .change($0, hasNumber: hasNumber) } + details
+            default: return [.tool(call)] + details
+            }
+        }
     }
 
-    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+    @ViewBuilder private func row(_ line: Line) -> some View {
+        switch line {
+        case .words(let text):
+            whole { Text(text).font(.system(size: scale(12.5), weight: .medium)).foregroundStyle(LiltStyle.primary.opacity(0.9)) }
+        case .command(let text, let isFirst):
+            whole {
+                Text("$").foregroundStyle(AgentWork.run.color).opacity(isFirst ? 1 : 0).accessibilityHidden(true)
+                Text(text).foregroundStyle(LiltStyle.primary)
+            }
+            .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
+        case .change(let change, let hasNumber):
+            AgentDiffRow(line: change, hasNumber: hasNumber, wraps: true, scale: scale)
+        case .tool(let call):
+            whole {
+                Image(systemName: call.work.symbol).font(.system(size: scale(11), weight: .semibold)).foregroundStyle(call.work.color).frame(width: scale(16)).accessibilityHidden(true)
+                Text(call.name).font(.system(size: scale(11.5), weight: .semibold, design: .monospaced)).foregroundStyle(LiltStyle.primary)
+            }
+        case .detail(let text):
+            whole { Text(text).font(.system(size: scale(11), design: .monospaced)).foregroundStyle(LiltStyle.secondary) }
+        }
+    }
+
+    private func whole(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: scale(7)) { content() }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), alignment: .leading)
@@ -565,18 +579,18 @@ private struct AgentQuestionCard: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let actions = board.actions
+        let actions = board.actions, room = question.onPage
         VStack(alignment: .leading, spacing: openSize.scale(7)) {
             HStack(alignment: .center, spacing: openSize.scale(10)) {
-                Text(question.text).font(.system(size: openSize.scale(13.5), weight: .semibold)).foregroundStyle(LiltStyle.primary)
-                    .lineLimit(2).minimumScaleFactor(0.85)
+                Text(question.text).font(.system(size: openSize.scale(room.letters), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    .lineLimit(AgentPeek.mostQuestionRows).minimumScaleFactor(AgentPeek.smallestQuestion)
                 Spacer(minLength: 0)
                 // The last action of a question with several answers sends them.
                 if question.allowsSeveral, let send = actions.last {
                     AgentButton(activity: activity.id, action: send, isMain: true, height: openSize.scale(28), size: openSize.scale(12)).fixedSize()
                 }
             }
-            .frame(height: openSize.scale(34))
+            .frame(height: openSize.scale(room.height))
             let rows = stride(from: 0, to: question.options.count, by: 2).map { Array($0..<min($0 + 2, question.options.count)) }
             VStack(spacing: openSize.scale(6)) {
                 ForEach(rows, id: \.first) { row in
@@ -608,7 +622,7 @@ struct AgentOption: View {
             HStack(spacing: scale(8)) {
                 if let symbol = action.symbol { Image(systemName: symbol).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(isPicked ? AgentWork.edit.color : LiltStyle.secondary) }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(action.title).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    Text(action.title).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary).minimumScaleFactor(0.75)
                     if !detail.isEmpty { Text(detail).font(.system(size: scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.secondary) }
                 }
                 .lineLimit(1)
@@ -739,6 +753,7 @@ struct AgentPeekDetail: View {
             }
             if let question = request?.question {
                 Text(question.text).font(.system(size: 13, weight: .medium)).foregroundStyle(LiltStyle.primary).lineLimit(peek.questionLines)
+                    .minimumScaleFactor(AgentPeek.smallestQuestion)
                     .frame(height: peek.questionHeight, alignment: .topLeading).padding(.top, 4)
                 VStack(spacing: AgentPeek.optionGap) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in

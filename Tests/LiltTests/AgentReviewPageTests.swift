@@ -1,5 +1,5 @@
 import AppKit
-import LiltCore
+@testable import LiltCore
 import SwiftUI
 import Testing
 @testable import Lilt
@@ -29,6 +29,8 @@ struct AgentReviewPageTests {
         let path = "/Users/me/Library/Application-Support/a-very-long-folder/another_long_folder/file.swift"
         return ["ls", words, words + "\n\n" + words, path + path + path, String(repeating: "W", count: 200), String(repeating: "数字 ", count: 60),
                 String(repeating: "👩‍💻", count: 70), "a" + String(repeating: " ", count: 150) + "b", "echo ok" + String(repeating: " ", count: 700) + "; ls", "\n\n\nx", String(repeating: "ab-", count: 90)]
+            + (0x21...0x7E).map { String(repeating: Character(UnicodeScalar($0)!), count: 130) }
+            + ["देवनागरी में लिखा हुआ ", "نص عربي طويل ", "ภาษาไทย ", "한국어 문장 ", "ⅷ ℀ ⟶ ▓ "].map { String(repeating: $0, count: 30) }
             + random
     }()
 
@@ -45,6 +47,9 @@ struct AgentReviewPageTests {
                 let sign = signs[next(next(3) == 0 ? signs.count : 40)]
                 return String(repeating: sign, count: sign == " " && index % 2 == 0 ? 1 + next(90) : 1)
             }.joined()
+        } + (0..<300).map { _ in
+            // Any sign there is, as the island writes it.
+            AgentText.visible(String(String.UnicodeScalarView((0..<(10 + next(150))).compactMap { _ in UnicodeScalar(next(4) == 0 ? 0x1F300 + next(0x800) : next(0xFFFF)) })))
         }
     }()
 
@@ -56,6 +61,40 @@ struct AgentReviewPageTests {
             let height = NSHostingView(rootView: AgentReviewLines(request: request, scale: { $0 }).frame(width: Self.width)).fittingSize.height
             let isPlan = if case .plan = request { true } else { false }
             #expect(height <= Double(rows) * (isPlan ? AgentPeek.wordHeight : AgentPeek.lineHeight) + 1, "\(rows) rows")
+        }
+    }
+
+    /// At the size it can shrink to, a question has no word too many for the pop-up or for the page beside its Send button.
+    @Test(arguments: texts)
+    func aQuestionThatIsAskedFits(text: String) {
+        let question = AgentQuestion(text: text, options: [])
+        guard question.rows <= AgentPeek.mostQuestionRows else { return }
+        func height(_ size: Double, _ width: Double, _ weight: Font.Weight) -> Double {
+            NSHostingView(rootView: Text(text).font(.system(size: size * AgentPeek.smallestQuestion, weight: weight)).fixedSize(horizontal: false, vertical: true).frame(width: width)).fittingSize.height
+        }
+        #expect(height(13, 185 + 2 * AgentPeek.wing - 2 * AgentPeek.inset, .medium) <= Double(question.rows) * 17 + 1)
+        #expect(height(question.onPage.letters, 380, .semibold) <= question.onPage.height + 1)
+    }
+
+    /// Every row of a request has words in it, whatever kinds of rows it has.
+    @Test func eachRowIsDrawn() throws {
+        var change = AgentToolCall(name: "Edit", subject: "a", stage: .diff(AgentDiff(path: "Sources/a.swift", added: 3, removed: 0, lines: ["one", "two", "three"].map { AgentDiffLine(.context, $0) })))
+        change.details = ["replace_all: true", "Always covers: Edit"]
+        var command = AgentToolCall(name: "Bash", subject: "x", stage: .command(AgentCommand("one\ntwo\nthree")))
+        command.details = ["background: true", "Always covers: one"]
+        for (call, rows) in [(change, 6), (command, 5)] {
+            let request = AgentRequest.Subject.permission(call, warning: nil)
+            #expect(AgentPeek.rowsNeeded(by: request, width: Self.width, most: 200) == rows)
+            let view = NSHostingView(rootView: AgentReviewLines(request: request, scale: { $0 }).frame(width: Self.width).background(.black))
+            view.frame = CGRect(x: 0, y: 0, width: Self.width, height: Double(rows) * AgentPeek.lineHeight)
+            let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            let scale = Double(picture.pixelsHigh) / view.bounds.height
+            for row in 0..<rows {
+                let lines = Int((Double(row) + 0.15) * AgentPeek.lineHeight * scale)..<Int((Double(row) + 0.85) * AgentPeek.lineHeight * scale)
+                let hasInk = lines.contains { y in stride(from: 0, to: picture.pixelsWide, by: 1).contains { (picture.colorAt(x: $0, y: y)?.brightnessComponent ?? 0) > 0.3 } }
+                #expect(hasInk, "row \(row) of \(call.name) is empty")
+            }
         }
     }
 
@@ -72,6 +111,8 @@ struct AgentReviewPageTests {
         session.requests = [AgentRequest(id: "r", subject: Self.command(text))]
         island.controller.send(.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
                                                 content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: Date()), alert: false))
+        await island.pointer.settle(0.2)
+        #expect(await !island.pointer.spoken().contains { $0.words == "Allow" }, "the closed island reads one phrase and not the command")
         await island.open()
         // On the page, as a hand that scrolls it is.
         island.controller.send(.pointerEntered)

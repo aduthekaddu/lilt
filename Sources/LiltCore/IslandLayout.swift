@@ -137,7 +137,8 @@ public struct IslandLayout: Equatable, Sendable {
             + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight)]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
         let tallest = largest.map(\.height).max() ?? 0
-        return (widest * 1.1 + 64, tallest * 1.1 + 56)
+        // An agent's longest question is taller than the pages. Below it the room is for the shadow alone.
+        return (widest * 1.1 + 64, max(tallest * 1.1 + 56, notch.height + AgentPeek.tallest + 48))
     }
 
     /// Every kind of open page: home (`nil`) and one per template.

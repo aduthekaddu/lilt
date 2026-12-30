@@ -20,11 +20,20 @@ public struct AgentPeek: Equatable, Sendable {
     /// The button that leads to the agent's window is as wide as the window's name needs.
     public static func jumpWidth(_ name: String) -> Double { min(38 + 7.2 * Double(name.count), 120) }
 
+    /// A question with the most words and the most answers, and a button to send them.
+    static let tallest = titleTop + titleHeight + 4 + Double(mostQuestionRows) * questionRow + 2 * gap
+        + Double(AgentHookProtocol.maximumOptions) * (optionHeight + optionGap) - optionGap + buttonHeight + bottom
+    static let questionRow = 17.0
+
     /// How lines of text are counted before they are laid out: how wide a letter of code and one of words is.
     /// Requests count with the widest letters (`rowsNeeded`), because a row too few would hide something.
     static let codeLetter = 7.15, wordLetter = 6.4
     /// The most rows of a request that gets its buttons here.
     static let mostRows = 8
+    /// A question has all its words on the island, or the agent asks it in its own window. Counted with letters of
+    /// ordinary width; words that are wider than that are drawn down to `smallestQuestion` of their size.
+    public static let mostQuestionRows = 4, smallestQuestion = 0.8
+    static let questionLetters = 70
 
     /// Lines of the card with the command, the change or the agent's words. 0 without a card.
     public let lines: Int
@@ -69,7 +78,7 @@ public struct AgentPeek: Equatable, Sendable {
             (lines, hasWarning) = (0, false)
             options = session.request?.question?.options.count ?? 0
             buttons = session.request?.question?.allowsSeveral == true ? 1 : 0
-            questionLines = rows(session.request?.question?.text ?? "", padding: 0, most: 2)
+            questionLines = min(Self.mostQuestionRows, session.request?.question?.rows ?? 0)
         case nil:
             (lines, hasWarning, options, buttons, questionLines) = (rows(session.stage, most: 2), false, 0, 0, 0)
         }
@@ -80,7 +89,7 @@ public struct AgentPeek: Equatable, Sendable {
     }
 
     public var cardHeight: Double { lines == 0 ? 0 : Double(lines) * (isWords ? Self.wordHeight : Self.lineHeight) + 2 * Self.cardPadding }
-    public var questionHeight: Double { Double(questionLines) * 17 }
+    public var questionHeight: Double { Double(questionLines) * Self.questionRow }
 
     /// From the bottom of the wings to the first button.
     var words: Double {
@@ -107,7 +116,7 @@ public struct AgentPeek: Equatable, Sendable {
             // The text stands beside a mark or a line number.
             case .command(let command): add(command.text, letters - 2)
             case .diff(let diff):
-                if diff.path != diff.file { add(diff.path, letters) }
+                if diff.showsPath { add(diff.path, letters) }
                 for line in diff.lines where total <= most { add(line.text, letters - 5) }
             default: add(call.name, letters - 4)
             }
@@ -116,13 +125,25 @@ public struct AgentPeek: Equatable, Sendable {
         return total
     }
 
+    /// Writing whose letters are at most as wide as an emoji. Others can be as wide as a word, so each counts as a row.
+    private static let commonLetters: [ClosedRange<UInt32>] = [
+        0x20...0x52F, 0x590...0x6FF, 0x900...0xBEF, 0xC00...0xEFF, 0x2010...0x205E, 0x20A0...0x20BF, 0x2100...0x27BF,
+        0x3000...0x30FF, 0x4E00...0x9FFF, 0xAC00...0xD7A3, 0xFF01...0xFF5E, 0x1F300...0x1FAFF,
+    ]
+
     static func rows(_ text: String, letters: Int, isCode: Bool = true, most: Int = .max) -> Int {
         guard letters > 3 else { return most == .max ? most : most + 1 }
         // A letter that does not fit leaves up to its own width empty at a row's end.
         let room = Double(letters - 1)
         func width(_ letter: Character) -> Double {
-            guard letter.isASCII else { return 2.4 }
-            return isCode || !(letter.isUppercase || "mw%@".contains(letter)) ? 1 : 1.6
+            if letter.isASCII { return isCode ? 1 : letter.isUppercase || "mw%@&#".contains(letter) ? 1.6 : letter.isNumber ? 1.25 : 1 }
+            // Letter by letter of what it is made of: a font draws joined emoji apart when it does not know the group.
+            return letter.unicodeScalars.reduce(0) { all, sign in
+                switch sign.properties.generalCategory {
+                case .nonspacingMark, .enclosingMark, .format: all
+                default: all + (commonLetters.contains { $0.contains(sign.value) } ? 2.4 : room)
+                }
+            }
         }
         /// Fills row after row with pieces that stay together. A piece longer than a row is broken.
         func fill(_ line: Substring, endsPiece: (Character) -> Bool) -> Int {

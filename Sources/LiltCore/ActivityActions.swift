@@ -22,6 +22,12 @@ extension Activity {
         }
     }
 
+    /// The actions VoiceOver finds on the closed island, which reads only the activity's title. An agent's request
+    /// is read on the pop-up or the page, and answered there.
+    public var closedActions: [ActivityAction] {
+        if case .agents(let board) = content, board.front.request != nil { [] } else { actions }
+    }
+
     /// What its open page offers beside its buttons.
     var sideActions: [ActivityAction] {
         if case .agents(let board) = content { board.sideActions } else { [] }
@@ -33,7 +39,7 @@ extension Activity {
         guard !isExternal, !holdsPeek else { return nil }
         switch content {
         case .generic(let generic): return generic.peekAction
-        case .agents(let board): return board.actions.first
+        case .agents: return closedActions.first
         default: return nil
         }
     }

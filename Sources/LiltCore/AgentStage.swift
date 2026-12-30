@@ -35,13 +35,15 @@ public struct AgentDiff: Equatable, Sendable {
     var shortened: AgentDiff { AgentDiff(path: path, added: added, removed: removed, lines: Array(lines.prefix(Self.maximumLines))) }
 
     public var file: String { AgentText.fileName(path) }
+    /// Whether a request has the path in a line of its own. A short name in the project's own folder is in the title already.
+    public var showsPath: Bool { path != file || path.count > 30 }
 
     /// The change from one text to another, with up to `context` equal lines around it.
     public init(path: String, old: String, new: String, firstLine: Int? = nil, context: Int = 2) {
         let before = Self.split(old), after = Self.split(new)
         // Comparing long texts line by line takes time that grows with their product.
         guard before.count * after.count <= 250_000 else {
-            self.init(path: path, added: after.count, removed: before.count, lines: after.map { AgentDiffLine(.added, $0) })
+            self.init(path: path, added: after.count, removed: before.count, lines: before.map { AgentDiffLine(.removed, $0) } + after.map { AgentDiffLine(.added, $0) })
             return
         }
         var gone = Set<Int>(), came = Set<Int>()
@@ -269,9 +271,37 @@ enum AgentText {
         return (file as NSString).abbreviatingWithTildeInPath
     }
 
-    static func isOutside(_ path: String, _ folder: String) -> Bool {
-        let (file, start) = places(path, folder)
-        return !file.hasPrefix(start ?? "")
+    /// Where a file of a request really is when that is not in the project's folder. It follows links on the disk, and both
+    /// ways to read `link/..`: from where the link is, and from where it leads.
+    static func outside(_ path: String, _ folder: String) -> String? {
+        let start = real(folder)
+        let written = path.hasPrefix("/") ? path : folder + "/" + path
+        return [places(path, folder).file, written].map(real).first { !$0.hasPrefix(start == "/" ? start : start + "/") }
+    }
+
+    /// The path without links, also for a file that is not there yet.
+    private static func real(_ path: String) -> String {
+        var head = path, tail: [String] = [], links = 0
+        while head != "/", !head.isEmpty {
+            if let found = realpath(head, nil) {
+                defer { free(found) }
+                head = String(cString: found)
+                break
+            }
+            let parent = (head as NSString).deletingLastPathComponent
+            // `realpath` refuses a link to a file that is not there. Writing to it makes the file.
+            if links < 40, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: head) {
+                links += 1
+                head = target.hasPrefix("/") ? target : parent + "/" + target
+            } else {
+                tail.append((head as NSString).lastPathComponent)
+                head = parent
+            }
+        }
+        // `standardizedFileURL` would write `/private/tmp` in two ways, with and without a file there.
+        var parts = head.split(separator: "/").map(String.init)
+        for part in tail.reversed() where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(part) } }
+        return "/" + parts.joined(separator: "/")
     }
 
     /// Both written the same way: `/tmp`, `/var` and `/etc` are also in `/private`.
@@ -286,17 +316,26 @@ enum AgentText {
     }
 
     /// Text with nothing in it that a reader cannot see: signs that turn the direction of writing, take no
-    /// room or move the cursor are written out.
+    /// room, move the cursor or pile up on one letter are written out.
     static func visible(_ text: String) -> String {
-        var shown = String.UnicodeScalarView()
-        for sign in text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
-            switch sign.value {
-            case 0x0A: shown.append(sign)
-            case 0x09: shown.append(contentsOf: "    ".unicodeScalars)
-            case 0...0x1F, 0x7F...0x9F, 0xAD, 0x061C, 0x180E, 0x200B...0x200C, 0x200E...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0xFEFF, 0xE0000...0xE007F:
-                shown.append(contentsOf: "\\u{\(String(sign.value, radix: 16, uppercase: true))}".unicodeScalars)
-            default: shown.append(sign)
+        let signs = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
+        var shown = String.UnicodeScalarView(), marks = 0
+        func isPicture(_ index: Int) -> Bool { signs.indices.contains(index) && signs[index].value > 0xFF && (signs[index].properties.isEmoji || signs[index].value == 0xFE0F) }
+        for (index, sign) in signs.enumerated() {
+            let kind = sign.properties.generalCategory
+            marks = kind == .nonspacingMark || kind == .enclosingMark ? marks + 1 : 0
+            let isSeen = switch sign.value {
+            case 0x09, 0x0A: true
+            // They join one emoji out of several.
+            case 0x200D: isPicture(index - 1) && isPicture(index + 1)
+            case 0xFE0F: isPicture(index - 1)
+            // A blank that is no blank.
+            case 0x2800: false
+            default:
+                !sign.properties.isDefaultIgnorableCodePoint && marks <= 2
+                    && ![.control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned].contains(kind)
             }
+            shown.append(contentsOf: (!isSeen ? "\\u{\(String(sign.value, radix: 16, uppercase: true))}" : sign == "\t" ? "    " : String(sign)).unicodeScalars)
         }
         return String(shown)
     }
@@ -307,7 +346,11 @@ enum AgentText {
         var fenced = false
         let lines = text.components(separatedBy: .newlines).compactMap { raw -> String? in
             var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") { fenced.toggle(); return nil }
+            if line.hasPrefix("```") {
+                fenced.toggle()
+                // The name of a language can go, and words cannot.
+                return limit == nil && line.contains(where: \.isWhitespace) ? raw : nil
+            }
             guard !line.isEmpty, !fenced || limit == nil else { return nil }
             if fenced { return raw }
             if line.allSatisfy({ "-=*_|: ".contains($0) }) { return nil }

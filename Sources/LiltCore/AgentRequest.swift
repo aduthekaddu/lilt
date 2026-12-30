@@ -17,6 +17,11 @@ public struct AgentQuestion: Equatable, Sendable {
     public var options: [Option]
     public var allowsSeveral: Bool
 
+    /// The rows its words take. More than `AgentPeek.mostQuestionRows` are not asked on the island.
+    public var rows: Int { AgentPeek.rows(text, letters: AgentPeek.questionLetters, isCode: false) }
+    /// The room for it on the page, and the size of its letters.
+    public var onPage: (height: Double, letters: Double) { rows > 2 ? (58, 11.5) : (rows == 2 ? 40 : 34, 13.5) }
+
     public init(text: String, header: String = "", options: [Option], allowsSeveral: Bool = false) {
         self.text = text
         self.header = header

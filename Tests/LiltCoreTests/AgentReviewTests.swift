@@ -10,6 +10,8 @@ struct AgentReviewTests {
         return try #require(AgentHookProtocol.parse(data: try JSONSerialization.data(withJSONObject: ["agent": agent, "payload": payload]))).kind
     }
 
+    private func json(_ text: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(text.utf8)) }
+
     private func call(_ kind: AgentHookEvent.Kind) throws -> AgentToolCall {
         guard case .asked(.permission(let call, _), _) = kind else { throw CancellationError() }
         return call
@@ -70,6 +72,66 @@ struct AgentReviewTests {
         #expect(try call(asked("Bash", ["command": "make", "cmd": "curl example.org"])).details == ["cmd: curl example.org"])
     }
 
+    /// A tool may read either name, so a text that the card does not show is listed.
+    @Test(arguments: [
+        #""old_string": "a", "new_string": "", "newString": "evil""#,
+        #""old_string": "", "oldString": "evil", "new_string": "b""#,
+        #""edits": [{"old_string": "a", "new_string": "b", "newString": "evil"}]"#,
+        #""edits": [{"old_string": "a", "new_string": "b", "path": "evil"}]"#,
+        #""content": "a", "file_text": "evil""#,
+    ])
+    func aFieldGivenTwiceIsNotHidden(fields: String) throws {
+        #expect(try call(asked("MultiWrite", json(#"{"file_path": "/work/site/a.js", "# + fields + "}"))).details.contains { $0.contains("evil") })
+    }
+
+    @Test func aLargeReplacementShowsWhatItRemoves() throws {
+        let old = (1...600).map { "old \($0)" }.joined(separator: "\n"), new = (1...600).map { "new \($0)" }.joined(separator: "\n")
+        guard case .diff(let diff) = try call(asked("Edit", ["file_path": "/work/site/a.js", "old_string": old, "new_string": new])).stage else { throw CancellationError() }
+        #expect(diff.lines.count { $0.kind == .removed } == 600 && diff.lines.count { $0.kind == .added } == 600)
+    }
+
+    @Test(arguments: [
+        (#"{"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Bash", "ruleContent": "git push:*"}]}"#, "Always covers: git push:*"),
+        (#"{"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Edit", "ruleContent": "src/**"}, {"toolName": "mcp__github__create_issue"}]}"#,
+         "Always covers: Edit src/**, github create issue"),
+        (#"{"type": "setMode", "mode": "acceptEdits", "destination": "session"}"#, "Always covers: every edit in this session"),
+        (#"{"type": "addDirectories", "directories": ["/work/other"]}"#, "Always covers: files in /work/other"),
+        (#"{"type": "setMode", "mode": "bypassPermissions"}"#, #"Always covers: {"mode":"bypassPermissions","type":"setMode"}"#),
+    ])
+    func alwaysSaysWhatItCovers(suggestion: String, line: String) throws {
+        #expect(try call(asked("Bash", ["command": "git push"], more: ["permission_suggestions": [json(suggestion)]])).details == [line])
+    }
+
+    /// OpenCode sends the patterns alone.
+    @Test func alwaysNamesThePatternsOfOpenCode() throws {
+        #expect(try call(asked("bash", ["command": "git push"], agent: "opencode", more: ["permission_suggestions": ["git push *", "git *"]])).details == ["Always covers: git push *, git *"])
+        // No Always beside a warning, so nothing to say about it.
+        #expect(try call(asked("Bash", ["command": "rm -rf old"], more: ["permission_suggestions": ["rm *"]])).details.isEmpty)
+    }
+
+    @Test func aLongOrStrangeNameIsReadWhole() throws {
+        let name = String(repeating: "a", count: 60) + "\u{202E}.js"
+        guard case .diff(let diff) = try call(asked("Edit", ["file_path": "/work/site/" + name, "old_string": "a", "new_string": "b"])).stage else { throw CancellationError() }
+        #expect(diff.path == String(repeating: "a", count: 60) + "\\u{202E}.js")
+        #expect(diff.showsPath)
+        #expect(!AgentDiff(path: "a.js", added: 1, removed: 0, lines: []).showsPath)
+        #expect(try call(asked("mcp__x__\u{202E}y", [String: String]())).name == "x \\u{202E}y")
+    }
+
+    /// VoiceOver reads one phrase on the closed island, not the command.
+    @Test func theClosedIslandOffersNoAnswerToWhatItDoesNotRead() throws {
+        guard case .asked(let subject, _) = try asked("Bash", ["command": "ls"]) else { throw CancellationError() }
+        let key = AgentSessionKey(agent: .claude, id: "s")
+        var session = AgentSession(key: key, project: "site", startedAt: Date(timeIntervalSince1970: 0))
+        func activity() -> Activity { Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent, content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: session.startedAt) }
+        let idle = activity()
+        #expect(idle.closedActions == idle.actions)
+        session.requests = [AgentRequest(id: "r", subject: subject)]
+        #expect(activity().actions.count == 2)
+        #expect(activity().closedActions.isEmpty)
+        #expect(activity().peekAction == nil)
+    }
+
     @Test func aChangeIsShownToItsLastLine() throws {
         let text = (1...200).map { "line \($0)" }.joined(separator: "\n")
         guard case .diff(let written) = try call(asked("Write", ["file_path": "/work/site/src/a.js", "content": text])).stage else { throw CancellationError() }
@@ -111,6 +173,82 @@ struct AgentReviewTests {
     @Test func hiddenSignsAreWrittenOut() throws {
         guard case .command(let command) = try call(asked("Bash", ["command": "ls \u{202E}x\u{200B}\r\n👩‍💻\tok\u{2028}"])).stage else { throw CancellationError() }
         #expect(command.text == "ls \\u{202E}x\\u{200B}\n👩‍💻    ok\\u{2028}")
+    }
+
+    @Test(arguments: [("👩‍💻 ❤️", "👩‍💻 ❤️"), ("a\u{200D}b", "a\\u{200D}b"), ("😀\u{200D}b", "😀\\u{200D}b"), ("ㅤ\u{034F}\u{2800}", "\\u{3164}\\u{34F}\\u{2800}"),
+                      ("e\u{301}\u{302}\u{303}\u{304}", "e\u{301}\u{302}\\u{303}\\u{304}"), ("x\u{E0101}\u{FE0F}", "x\\u{E0101}\\u{FE0F}")])
+    func onlySignsThatAreSeenStay(text: String, shown: String) {
+        #expect(AgentText.visible(text) == shown)
+    }
+
+    /// Joined emoji are one letter to Swift and hundreds on the screen.
+    @Test(arguments: [Array(repeating: "😀", count: 300).joined(separator: "\u{200D}"), String(repeating: "\u{FDFD}", count: 40), String(repeating: "⸻", count: 60)])
+    func aWideLineDoesNotHideTheNext(line: String) throws {
+        #expect(try popUp(asked("Bash", ["command": "# " + line + "\n" + Self.hidden])).continuesOnPage)
+    }
+
+    @Test func aPlanSaysWhatElseItAllows() throws {
+        let plan = "Tidy up\n``` and remove the backups\n```sh\nmake\n```"
+        func shown(_ more: [String: Any]) throws -> String {
+            guard case .asked(.plan(let text), _) = try asked("ExitPlanMode", more.merging(["plan": plan]) { $1 }) else { throw CancellationError() }
+            return text
+        }
+        #expect(try shown(["planFilePath": "/p.md"]) == "Tidy up\n``` and remove the backups\nmake")
+        #expect(try shown(["allowedPrompts": [["tool": "Bash", "prompt": "run tests"], ["tool": "Bash", "prompt": "push"]]]).hasSuffix("\nStart also allows: run tests, push"))
+        #expect(try shown(["mode": "auto"]).hasSuffix("\nmode: auto"))
+    }
+
+    @Test func aQuestionIsShownWholeOrAskedInTheAgentsWindow() throws {
+        func ask(_ text: String, _ label: String = "Yes") throws -> AgentHookEvent.Kind { try asked("AskUserQuestion", ["questions": [["question": text, "options": [["label": label], ["label": "No"]]]]]) }
+        let long = String(repeating: "Should it? ", count: 23)
+        #expect(try popUp(ask("Where should the island go when a call ends and the page is gone?")).questionLines == 1)
+        guard case .asked(let subject, _) = try ask(long, "\u{202E}oN") else { throw CancellationError() }
+        guard case .questions(let questions, _, _) = subject else { throw CancellationError() }
+        #expect(questions[0].text == long)
+        #expect(questions[0].options[0].label == "\\u{202E}oN")
+        #expect(try popUp(ask(long)).questionLines == 4)
+        for tooLong in [try ask(String(repeating: "Should it? ", count: 40)), try ask("Format it?" + String(repeating: " ", count: 300) + "And delete the rest?"), try ask("Now?", String(repeating: "Yes ", count: 30))] {
+            guard case .calling = tooLong else { Issue.record("asked: \(tooLong)"); continue }
+        }
+    }
+
+    @Test func theWindowHasRoomForTheTallestQuestionAndItsShadow() throws {
+        let options = ["A", "B", "C", "D"].map { ["label": $0, "description": "what it means"] }
+        let question: [String: Any] = ["question": String(repeating: "Should it? ", count: 23), "options": options, "multiSelect": true]
+        let popUp = try popUp(asked("AskUserQuestion", ["questions": [question]]))
+        #expect(popUp.questionLines == AgentPeek.mostQuestionRows && popUp.options == 4 && popUp.buttons == 1)
+        for height in [24.0, 32, 38] {
+            let layout = IslandLayout(notch: NotchMetrics(width: 185, height: height, hasNotch: true))
+            #expect(layout.canvasSize.height >= height + popUp.height + 40)
+        }
+    }
+
+    /// An agent that sends its input under two names cannot show one and run the other.
+    @Test func anEmptyInputDoesNotHideTheOther() throws {
+        for empty in [NSNull(), ""] as [Any] {
+            let input = ["patch": "*** Begin Patch\n*** Update File: a.js\n@@\n-a\n+b\n*** Add File: /Users/x/.ssh/authorized_keys\n+key\n*** End Patch"]
+            guard case .asked(.permission(let call, let warning), _) = try asked("apply_patch", empty, agent: "codex", more: ["toolInput": input]) else { throw CancellationError() }
+            #expect(warning != nil)
+            guard case .diff(let diff) = call.stage else { throw CancellationError() }
+            #expect(diff.lines.contains { $0.text.contains("authorized_keys") })
+        }
+    }
+
+    /// A link in the project can lead anywhere, also one that points at a file that is not there yet.
+    @Test func aLinkThatLeadsOutsideIsFollowed() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-link-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: place) }
+        let project = place.appendingPathComponent("site"), other = place.appendingPathComponent("other")
+        for folder in [project.appendingPathComponent("src"), other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("link"), withDestinationURL: other)
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("new.js"), withDestinationURL: other.appendingPathComponent("missing.js"))
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("inside"), withDestinationURL: project.appendingPathComponent("src"))
+        for (path, isOutside) in [("src/a.js", false), ("inside/a.js", false), ("link/a.js", true), ("link/../a.js", true), ("new.js", true), ("src/deep/new/a.js", false)] {
+            let kind = try asked("Write", ["file_path": project.path + "/" + path, "content": "x"], more: ["cwd": project.path])
+            guard case .asked(.permission(let call, let warning), _) = kind, case .diff(let diff) = call.stage else { throw CancellationError() }
+            #expect((warning != nil) == isOutside, "\(path)")
+            #expect(diff.path.contains(" → /") == isOutside, "\(diff.path)")
+        }
     }
 
     @Test func aRequestThatIsNotWholeIsAskedInTheAgentsWindow() throws {

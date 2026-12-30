@@ -114,8 +114,10 @@ extension GalleryScene {
         """
 
     private static func ask(_ rig: Rig, _ name: String, _ input: [String: Any], suggestions: Bool = true) {
+        var rule = ["toolName": name]
+        if let command = input["command"] as? String { rule["ruleContent"] = command.split(separator: " ").prefix(2).joined(separator: " ") + ":*" }
         rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": name, "tool_input": input,
-                            "permission_suggestions": suggestions ? [["type": "addRules"]] : []])
+                            "permission_suggestions": suggestions ? [["type": "addRules", "behavior": "allow", "rules": [rule]]] : []])
     }
 
     /// A turn of Claude, in the middle of an edit or after it.
@@ -151,6 +153,12 @@ extension GalleryScene {
     private static let question: [String: Any] = ["questions": [[
         "question": "Where should the island go when a call ends and the page is gone?", "header": "Fallback", "multiSelect": false,
         "options": [["label": "Home", "description": "Always there, never surprising"], ["label": "Now playing", "description": "Only when music plays"], ["label": "Close it", "description": "Get out of the way"]],
+    ]]]
+
+    private static let longQuestion: [String: Any] = ["questions": [[
+        "question": "The old settings file has 14 keys that the new one does not know, and three of them hold paths to folders that are gone. Should the update keep them in a copy beside the new file, or drop them and write what it dropped into the log?",
+        "header": "Settings", "multiSelect": true,
+        "options": [["label": "Keep a copy beside it", "description": "settings.old.json"], ["label": "Drop them", "description": "Only a line in the log"], ["label": "Ask for each key", "description": "Slower, and nothing is lost"], ["label": "Stop the update", "description": "Nothing changes"]],
     ]]]
 
     private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
@@ -207,6 +215,7 @@ extension GalleryScene {
         },
         agents("open-approval") { working($0, isDone: true); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
         agents("open-question") { working($0, isDone: true); ask($0, "AskUserQuestion", question) },
+        agents("open-question-long") { working($0, isDone: true); ask($0, "AskUserQuestion", longQuestion) },
         agents("open-done") { rig in
             working(rig, isDone: true)
             others(rig)
@@ -227,6 +236,7 @@ extension GalleryScene {
         agents("peek-outside", .peek) { working($0); ask($0, "Edit", ["file_path": "/Users/me/.zshrc", "old_string": "", "new_string": "export EDITOR=vim"]) },
         agents("peek-tool", .peek) { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back.", "labels": ["island"]]) },
         agents("peek-question", .peek) { working($0); ask($0, "AskUserQuestion", question) },
+        agents("peek-question-long", .peek) { working($0); ask($0, "AskUserQuestion", longQuestion) },
         agents("peek-plan", .peek) { rig in
             working(rig)
             ask(rig, "ExitPlanMode", ["plan": "Remember the page\n1. Store the page when a call starts\n2. Go back to it when the call ends\n3. Forget it if the page closes"])
