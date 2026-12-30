@@ -64,7 +64,7 @@ public enum AgentHookProtocol {
         let folder = payload.string("cwd") ?? payload.strings("workspacePaths").first ?? payload.strings("workspace_roots").first ?? root.string("cwd")
         // Agents without a session id still have one session per folder.
         let id = payload.id("session_id", "sessionId", "sessionID", "conversation_id", "conversationId")
-            ?? folder.map(AgentText.fileName) ?? "default"
+            ?? folder ?? "default"
         let call = toolCall(payload, folder: folder)
         guard let kind = kind(of: name, payload, agent: agent, call: call, now: now) else { return nil }
 

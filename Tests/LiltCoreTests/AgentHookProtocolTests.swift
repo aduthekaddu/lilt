@@ -253,6 +253,14 @@ struct AgentHookProtocolTests {
         #expect(moved?.tasks == .set(id: "4", .done))
     }
 
+    @Test func withoutASessionIDEveryFolderIsASessionOfItsOwn() throws {
+        func key(_ folder: String) throws -> AgentSessionKey {
+            try #require(try event("My script", ["event": "stop", "cwd": folder])).key
+        }
+        #expect(try key("/work/a/api") == key("/work/a/api"))
+        #expect(try key("/work/a/api") != key("/work/b/api"))
+    }
+
     @Test(arguments: ["", "[]", "{", "{}", #"{"payload":{}}"#, #"{"payload":{"hook_event_name":"Nonsense"}}"#])
     func brokenMessagesAreNoEvent(text: String) {
         #expect(AgentHookProtocol.parse(data: Data(text.utf8)) == nil)

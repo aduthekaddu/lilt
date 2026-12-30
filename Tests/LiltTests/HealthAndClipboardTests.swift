@@ -59,6 +59,19 @@ struct HealthAndClipboardTests {
         }
     }
 
+    /// Safari copies a picture together with its address, as a link and as plain text.
+    @Test func aCopiedPictureStaysAPicture() throws {
+        try capture { pb, directory in
+            let picture = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+            pb.setData(try #require(picture.tiffRepresentation), forType: .tiff)
+            pb.setString("https://example.org/cat.png", forType: .URL)
+            pb.setString("https://example.org/cat.png", forType: .string)
+            let file = try #require(ClipboardShelf.capture(pb, directory: directory).first)
+            #expect(file.pathExtension == "png")
+            #expect(NSImage(contentsOf: file) != nil)
+        }
+    }
+
     @Test(arguments: [true, false])
     func formattedText(bold: Bool) throws {
         try capture { pb, directory in

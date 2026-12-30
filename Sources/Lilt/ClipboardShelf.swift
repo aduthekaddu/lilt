@@ -26,7 +26,7 @@ enum ClipboardShelf {
         let address = item.string(forType: .URL)
         let png = pngData(from: item)
         // A picture copied in a browser comes with its address, and the picture is what was wanted.
-        if let url = webURL(plain) ?? (png == nil ? webURL(address) : nil), let host = url.host,
+        if png == nil, let url = webURL(plain) ?? webURL(address), let host = url.host,
            let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0) {
             let titles = item.propertyList(forType: .init("WebURLsWithTitlesPboardType")) as? [[String]]
             let title = (item.string(forType: .init("public.url-name")) ?? titles?.last?.first)?
