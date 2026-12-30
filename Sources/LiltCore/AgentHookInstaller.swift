@@ -365,6 +365,10 @@ public enum AgentHookInstaller {
           : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, clip(inner)]))
           : value;
 
+        // Lilt never asks for what it was not sent whole.
+        const isLong = (value) =>
+          typeof value === "string" ? value.length > 60000 : value !== null && typeof value === "object" && Object.values(value).some(isLong);
+
         export default {
           id: "lilt",
           async setup(ctx) {
@@ -376,7 +380,7 @@ public enum AgentHookInstaller {
               send(folder, { hook_event_name: event, session_id: data.sessionID, ...more }, onAnswer);
 
             await ctx.tool.hook("execute.before", (event) => {
-              const call = { tool_name: event.tool, tool_input: clip(event.input), tool_use_id: event.id };
+              const call = { tool_name: event.tool, tool_input: clip(event.input), tool_use_id: event.id, shortened: isLong(event.input) };
               calls.set(event.id, call);
               tell("PreToolUse", event, call);
             });

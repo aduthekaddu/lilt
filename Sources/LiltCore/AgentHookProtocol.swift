@@ -54,6 +54,8 @@ public struct AgentHookEvent: Equatable, Sendable {
 public enum AgentHookProtocol {
     /// The most one message may hold. `lilt hook` shortens longer ones.
     public static let maximumBytes = 4_194_304
+    /// The most bytes of text a request can have on the island.
+    static let maximumRequest = 60_000
 
     /// Reads what `lilt hook` sends: `{"agent", "cwd", "place", "pid", "payload"}`, or a payload alone.
     public static func parse(data: Data, now: Date = Date()) -> AgentHookEvent? {
@@ -66,7 +68,11 @@ public enum AgentHookProtocol {
         let id = payload.id("session_id", "sessionId", "sessionID", "conversation_id", "conversationId")
             ?? folder ?? "default"
         let call = toolCall(payload, folder: folder)
-        guard let kind = kind(of: name, payload, agent: agent, call: call, now: now) else { return nil }
+        guard var kind = kind(of: name, payload, agent: agent, call: call, folder: folder, now: now) else { return nil }
+        // Allow covers all of a request, so one that did not come whole, or that nobody would read here, is asked in the agent's own window.
+        if case .asked(let subject, _) = kind, root.flag("shortened") || payload.flag("shortened") || subject.length > maximumRequest {
+            kind = .calling("Asks for something too long to show here")
+        }
 
         var event = AgentHookEvent(key: AgentSessionKey(agent: agent, id: id), folder: folder, kind: kind)
         event.place = root.object("place").flatMap(AgentPlace.init)
@@ -88,7 +94,10 @@ public enum AgentHookProtocol {
         if !place.isEmpty { root["place"] = place }
         if let process { root["pid"] = process }
         // The output of one command can be larger than Lilt takes. The island shows a few lines of it.
-        if data.count > maximumBytes / 2 { root["payload"] = shortened(payload) }
+        if data.count > maximumBytes / 2 {
+            root["payload"] = shortened(payload)
+            root["shortened"] = true
+        }
         guard let message = try? JSONSerialization.data(withJSONObject: root), message.count < maximumBytes else { return nil }
         return message + Data("\n".utf8)
     }
@@ -104,7 +113,7 @@ public enum AgentHookProtocol {
 
     // MARK: - What happened
 
-    private static func kind(of name: String, _ payload: AgentFields, agent: AgentKind, call: AgentToolCall, now: Date) -> AgentHookEvent.Kind? {
+    private static func kind(of name: String, _ payload: AgentFields, agent: AgentKind, call: AgentToolCall, folder: String?, now: Date) -> AgentHookEvent.Kind? {
         switch name.lowercased().filter(\.isLetter) {
         case "sessionstart": return .started
         case "userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "prompt", "thinking":
@@ -126,7 +135,7 @@ public enum AgentHookProtocol {
         case "subagentstart": return .helpers(1)
         case "subagentstop": return .helpers(-1)
 
-        case "permissionrequest", "approvalrequest", "approval": return asked(payload, call: call, agent: agent)
+        case "permissionrequest", "approvalrequest", "approval": return asked(payload, call: call, agent: agent, folder: folder)
         case "notification": return notification(payload, agent: agent)
 
         case "stop", "afteragent", "agentstop", "done", "finished", "complete":
@@ -154,7 +163,7 @@ public enum AgentHookProtocol {
         }
     }
 
-    private static func asked(_ payload: AgentFields, call: AgentToolCall, agent: AgentKind) -> AgentHookEvent.Kind {
+    private static func asked(_ payload: AgentFields, call: AgentToolCall, agent: AgentKind, folder: String?) -> AgentHookEvent.Kind {
         // Only Claude's own two tools take an answer. A press on any other tool lets it run, so the island shows what runs.
         if agent == .claude, let input = payload.object("tool_input") {
             if call.isQuestion {
@@ -162,12 +171,69 @@ public enum AgentHookProtocol {
                 return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
             }
             if call.isPlan, let plan = input.string("plan") {
-                return .asked(.plan(AgentText.prose(plan, limit: 1600)), allowsAlways: false)
+                return .asked(.plan(AgentText.prose(AgentText.visible(plan), limit: nil)), allowsAlways: false)
             }
         }
-        let warning: String? = if case .command(let command) = call.stage { AgentCommandWarning.text(for: command.text) } else { nil }
+        var warning: String?
+        if case .command(let command) = call.stage {
+            warning = AgentCommandWarning.text(for: command.text)
+        } else if call.work == .edit, let folder, changedFiles(payload).contains(where: { AgentText.isOutside($0, folder) }) {
+            warning = "Outside the project's folder"
+        }
         let suggestions = payload.raw["permission_suggestions"] as? [Any] ?? []
-        return .asked(.permission(call, warning: warning), allowsAlways: !suggestions.isEmpty)
+        return .asked(.permission(whole(call, payload, folder: folder), warning: warning), allowsAlways: !suggestions.isEmpty)
+    }
+
+    /// The call with all that a press on Allow lets it do, so nothing of it is out of sight.
+    private static func whole(_ call: AgentToolCall, _ payload: AgentFields, folder: String?) -> AgentToolCall {
+        var call = call
+        let given = toolInput(payload)
+        guard let input = given as? [String: Any] else {
+            call.details = given.map { lines(of: $0) } ?? []
+            return call
+        }
+        let fields = AgentFields(input)
+        // What the stage shows, and the agent's own words about it.
+        var shown: Set<String> = []
+        func isShown(_ keys: [String]) { if let key = keys.first(where: { fields.string($0) != nil }) ?? keys.first(where: { fields.text($0) != nil }) { shown.insert(key) } }
+        switch call.stage {
+        case .command(let command):
+            call.stage = .command(AgentCommand(AgentText.visible(command.text)))
+            isShown(commandKeys)
+            shown.formUnion(["description", "timeout"])
+            if let place = fields.string("workdir"), place == folder { shown.insert("workdir") }
+        case .diff(var diff):
+            if let text = patchText(fields) {
+                // Every file of it, and not only the first.
+                diff.lines = text.components(separatedBy: "\n").map { line in
+                    AgentDiffLine(line.hasPrefix("+") ? .added : line.hasPrefix("-") ? .removed : .context, line)
+                }
+                shown.formUnion(input.keys.filter { fields.raw[$0] as? String == text })
+            } else {
+                // `diff` reads one of these three forms.
+                isShown(pathKeys)
+                if newTextKeys.contains(where: { fields.text($0) != nil }) {
+                    isShown(oldTextKeys)
+                    isShown(newTextKeys)
+                } else if let edits = fields.list("edits", "ReplacementChunks"), !edits.isEmpty {
+                    if edits.allSatisfy({ edit in newTextKeys.contains { edit.text($0) != nil } }) { shown.insert(fields.raw["edits"] is [[String: Any]] ? "edits" : "ReplacementChunks") }
+                } else {
+                    isShown(contentKeys)
+                }
+            }
+            diff.path = AgentText.path(diff.path, in: folder)
+            diff.lines = diff.lines.map { AgentDiffLine($0.kind, AgentText.visible($0.text), number: $0.number) }
+            call.stage = .diff(diff)
+        default: break
+        }
+        call.details = input.keys.sorted().filter { !shown.contains($0) }.flatMap { key in lines(of: input[key]!, after: key + ": ") }
+        return call
+    }
+
+    private static func lines(of value: Any, after name: String = "") -> [String] {
+        let text = value as? String ?? (try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "\(value)"
+        return AgentText.visible(name + text).components(separatedBy: "\n")
     }
 
     /// The most answers a question can have on the island, where each has a row of its own.
@@ -227,13 +293,24 @@ public enum AgentHookProtocol {
         return raw.dropFirst(5).replacingOccurrences(of: "__", with: " ").replacingOccurrences(of: "_", with: " ")
     }
 
+    private static let pathKeys = ["file_path", "filePath", "notebook_path", "path", "Path", "TargetFile", "AbsolutePath", "DirectoryPath"]
+    private static let commandKeys = ["command", "CommandLine", "cmd"]
+    private static let oldTextKeys = ["old_string", "oldString", "Target", "TargetContent"]
+    private static let newTextKeys = ["new_string", "newString", "Replacement", "ReplacementContent"]
+    private static let contentKeys = ["content", "Content", "CodeContent", "file_text"]
+
+    /// What the agent gives the tool, whatever form it has.
+    private static func toolInput(_ payload: AgentFields) -> Any? {
+        ["tool_input", "toolInput", "input"].lazy.compactMap { payload.raw[$0] }.first ?? payload.object("toolCall")?.raw["args"]
+    }
+
     private static func toolCall(_ payload: AgentFields, folder: String?) -> AgentToolCall {
         let call = payload.object("toolCall")
         let raw = payload.string("tool_name", "toolName", "tool") ?? call?.string("name") ?? "a tool"
         let input = payload.object("tool_input", "toolInput", "input") ?? call?.object("args") ?? AgentFields([:])
         let work = AgentWork(tool: raw)
-        let path = input.string("file_path", "filePath", "notebook_path", "path", "Path", "TargetFile", "AbsolutePath", "DirectoryPath")
-        let command = input.string("command", "CommandLine", "cmd")
+        let path = input.string(pathKeys)
+        let command = input.string(commandKeys)
         var subject = "", stage: AgentStage?
 
         switch work {
@@ -314,20 +391,32 @@ public enum AgentHookProtocol {
 
     // MARK: - Changes to files
 
-    static func diff(_ input: AgentFields, path: String?, isWholeFile: Bool) -> AgentDiff? {
-        if let text = input.string("patch", "diff") ?? input.string("command", "input").flatMap({ $0.contains("*** Begin Patch") ? $0 : nil }) {
-            return patch(text, path: path)
+    private static func patchText(_ input: AgentFields) -> String? {
+        input.string("patch", "diff") ?? input.string("command", "input").flatMap { $0.contains("*** Begin Patch") ? $0 : nil }
+    }
+
+    /// Every file a change writes, moves or deletes.
+    private static func changedFiles(_ payload: AgentFields) -> [String] {
+        let input = (toolInput(payload) as? [String: Any]).map(AgentFields.init) ?? AgentFields([:])
+        guard let text = patchText(input) else { return input.string(pathKeys).map { [$0] } ?? [] }
+        return text.components(separatedBy: "\n").compactMap { line in
+            ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/", "--- a/", "rename to "].first(where: line.hasPrefix)
+                .map { line.dropFirst($0.count).trimmingCharacters(in: .whitespaces) }
         }
+    }
+
+    static func diff(_ input: AgentFields, path: String?, isWholeFile: Bool) -> AgentDiff? {
+        if let text = patchText(input) { return patch(text, path: path) }
         guard let path else { return nil }
         func change(_ fields: AgentFields) -> AgentDiff? {
-            guard let new = fields.text("new_string", "newString", "Replacement", "ReplacementContent") else { return nil }
-            return AgentDiff(path: path, old: fields.text("old_string", "oldString", "Target", "TargetContent") ?? "", new: new)
+            guard let new = fields.text(newTextKeys) else { return nil }
+            return AgentDiff(path: path, old: fields.text(oldTextKeys) ?? "", new: new)
         }
         if let one = change(input) { return one }
         if let several = input.list("edits", "ReplacementChunks")?.compactMap(change), !several.isEmpty {
             return AgentDiff(path: path, added: several.reduce(0) { $0 + $1.added }, removed: several.reduce(0) { $0 + $1.removed }, lines: several.flatMap(\.lines))
         }
-        guard isWholeFile, let content = input.text("content", "Content", "CodeContent", "file_text") else { return nil }
+        guard isWholeFile, let content = input.text(contentKeys) else { return nil }
         return AgentDiff(path: path, old: "", new: content, firstLine: 1)
     }
 

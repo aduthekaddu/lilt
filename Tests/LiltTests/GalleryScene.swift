@@ -101,6 +101,18 @@ extension GalleryScene {
         if isDone { rig.hook(agent, call.merging(["hook_event_name": "PostToolUse", "tool_response": response ?? [String: Any]()]) { $1 }, folder: folder, after: 3) }
     }
 
+    private static let long = """
+        set -euo pipefail
+        version=$(git describe --tags --abbrev=0)
+        swift build -c release --arch arm64 --arch x86_64
+        codesign --force --options runtime --sign "$IDENTITY" build/Lilt.app
+        ditto -c -k --keepParent build/Lilt.app "Lilt-$version.zip"
+        xcrun notarytool submit "Lilt-$version.zip" --wait
+        xcrun stapler staple build/Lilt.app
+        shasum -a 256 "Lilt-$version.zip" > checksums.txt
+        gh release create "$version" "Lilt-$version.zip" checksums.txt
+        """
+
     private static func ask(_ rig: Rig, _ name: String, _ input: [String: Any], suggestions: Bool = true) {
         rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": name, "tool_input": input,
                             "permission_suggestions": suggestions ? [["type": "addRules"]] : []])
@@ -206,6 +218,14 @@ extension GalleryScene {
             ask(rig, "Edit", ["file_path": model, "old_string": "    case .callEnded:\n        page = .home", "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil"])
         },
         agents("peek-risky", .peek) { working($0); ask($0, "Bash", ["command": "git push --force origin main"]) },
+        agents("open-long") { rig in
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": long, "dangerouslyDisableSandbox": true])
+        },
+        agents("open-tool") { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back to the page from before.", "labels": ["island"]]) },
+        agents("peek-long", .peek) { working($0); ask($0, "Bash", ["command": long]) },
+        agents("peek-outside", .peek) { working($0); ask($0, "Edit", ["file_path": "/Users/me/.zshrc", "old_string": "", "new_string": "export EDITOR=vim"]) },
+        agents("peek-tool", .peek) { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back.", "labels": ["island"]]) },
         agents("peek-question", .peek) { working($0); ask($0, "AskUserQuestion", question) },
         agents("peek-plan", .peek) { rig in
             working(rig)

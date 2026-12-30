@@ -59,26 +59,13 @@ struct AgentExpanded: View {
                 if let request = session.request, let question = request.question {
                     AgentQuestionCard(activity: activity, board: board, question: question)
                 } else {
-                    AgentStageCard(stage: stage(session), warning: warning(session), scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                    AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
                         .frame(maxHeight: .infinity)
                     AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
                 }
             }
             if board.sessions.count > 1 { AgentRail(activity: activity, board: board) }
         }
-    }
-
-    /// What it asks for comes before what it did last.
-    private func stage(_ session: AgentSession) -> AgentStage {
-        switch session.request?.subject {
-        case .permission(let call, _): call.stage
-        case .plan(let plan): .message(plan)
-        case .questions, nil: session.stage
-        }
-    }
-
-    private func warning(_ session: AgentSession) -> String? {
-        if case .permission(_, let warning) = session.request?.subject { warning } else { nil }
     }
 }
 
@@ -285,7 +272,10 @@ private struct AgentRailStyle: ButtonStyle {
 /// What the agent does, drawn as the thing it is: the change, the command with the end of its output, or words.
 struct AgentStageCard: View {
     let stage: AgentStage
-    var warning: String?
+    /// Comes before what the agent did last.
+    var request: AgentRequest.Subject?
+    /// The page shows all of a request, however long. The pop-up shows all of it or its beginning.
+    var scrolls = false
     let scale: (Double) -> Double
     /// The most lines of code, and of words, it has room for.
     let lines: Int, wordLines: Int
@@ -295,15 +285,16 @@ struct AgentStageCard: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: scale(11), style: .continuous).fill(Color.white.opacity(0.055))
                 .overlay { RoundedRectangle(cornerRadius: scale(11), style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1) }
-            VStack(alignment: .leading, spacing: 0) {
-                content
-                if let warning {
-                    Spacer(minLength: 0)
-                    AgentWarning(text: warning, size: scale(11))
+            Group {
+                if let request {
+                    if scrolls { AgentReview(request: request, scale: scale) } else {
+                        // A pop-up that shows only the beginning does not lay out the rest.
+                        Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) { content }.padding(insets)
                 }
             }
-            .padding(.horizontal, scale(AgentPeek.cardPadding + 1))
-            .padding(.vertical, scale(AgentPeek.cardPadding))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
             .id(identity)
             .transition(.textReplace(motion ?? MotionSystem()))
@@ -311,7 +302,11 @@ struct AgentStageCard: View {
         .clipShape(RoundedRectangle(cornerRadius: scale(11), style: .continuous))
     }
 
-    private var isSmall: Bool { if case .tool = stage { true } else { false } }
+    private var insets: EdgeInsets {
+        EdgeInsets(top: scale(AgentPeek.cardPadding), leading: scale(AgentPeek.cardPadding + 1), bottom: scale(AgentPeek.cardPadding), trailing: scale(AgentPeek.cardPadding + 1))
+    }
+
+    private var isSmall: Bool { if case .tool = stage, request == nil { true } else { false } }
 
     @ViewBuilder private var content: some View {
         switch stage {
@@ -344,7 +339,12 @@ struct AgentStageCard: View {
 
     /// The same work going on keeps its place, and other work replaces it.
     private var identity: String {
-        switch stage {
+        switch request {
+        case .permission(let call, _): return "asks \(call.name) \(call.subject)"
+        case .plan: return "plan"
+        case .questions, nil: break
+        }
+        return switch stage {
         case .idle: "idle"
         case .prompt: "prompt"
         case .tool(_, let name, _): "tool \(name)"
@@ -353,6 +353,93 @@ struct AgentStageCard: View {
         case .message: "message"
         case .failure: "failure"
         }
+    }
+}
+
+/// All of a request in a card that scrolls, with a word about it when some of it is below the edge.
+private struct AgentReview: View {
+    let request: AgentRequest.Subject
+    let scale: (Double) -> Double
+
+    var body: some View {
+        GeometryReader { card in
+            let side = scale(AgentPeek.cardPadding + 1), edge = scale(AgentPeek.cardPadding), foot = scale(18)
+            let warning: String? = if case .permission(_, let warning) = request { warning } else { nil }
+            let needed = AgentPeek.rowsNeeded(by: request, width: (card.size.width - 2 * side) / scale(1), most: 60) ?? 0
+            let room = card.size.height - 2 * edge
+            let isLong = Double(needed) * scale(AgentPeek.lineHeight) > room - (warning == nil ? 0 : foot)
+            VStack(spacing: 0) {
+                ScrollView(.vertical) {
+                    AgentReviewLines(request: request, scale: scale)
+                        .padding(.horizontal, side).padding(.top, edge).padding(.bottom, isLong ? scale(12) : 0)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .mask { if isLong { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: scale(12)) } } else { Color.black } }
+                if warning != nil || isLong {
+                    HStack(spacing: scale(8)) {
+                        if let warning { AgentWarning(text: warning, size: scale(11)) }
+                        Spacer(minLength: 0)
+                        if isLong {
+                            Label("Scroll to read all of it", systemImage: "arrow.down").labelStyle(.titleAndIcon)
+                                .font(.system(size: scale(11), weight: .semibold)).foregroundStyle(LiltStyle.secondary).lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, side).frame(height: foot).padding(.bottom, edge - scale(3))
+                }
+            }
+        }
+    }
+}
+
+/// Every line of a request, broken where it has to be and never cut. `AgentPeek.rowsNeeded` counts these rows.
+struct AgentReviewLines: View {
+    let request: AgentRequest.Subject
+    /// Only this many lines, for the beginning of a long request.
+    var most = Int.max
+    let scale: (Double) -> Double
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            switch request {
+            case .plan(let plan):
+                ForEach(Array(plan.components(separatedBy: "\n").prefix(most).enumerated()), id: \.offset) { _, line in
+                    row { Text(line).font(.system(size: scale(12.5), weight: .medium)).foregroundStyle(LiltStyle.primary.opacity(0.9)) }
+                }
+            case .permission(let call, _):
+                switch call.stage {
+                case .command(let command):
+                    ForEach(Array(command.text.components(separatedBy: "\n").prefix(most).enumerated()), id: \.offset) { index, line in
+                        row {
+                            Text("$").foregroundStyle(AgentWork.run.color).opacity(index == 0 ? 1 : 0).accessibilityHidden(true)
+                            Text(line).foregroundStyle(LiltStyle.primary)
+                        }
+                        .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
+                    }
+                case .diff(let diff):
+                    if diff.path != diff.file { detail(diff.path) }
+                    let hasNumbers = diff.lines.contains { $0.number != nil }
+                    ForEach(Array(diff.lines.prefix(most).enumerated()), id: \.offset) { _, line in AgentDiffRow(line: line, hasNumber: hasNumbers, wraps: true, scale: scale) }
+                default:
+                    row {
+                        Image(systemName: call.work.symbol).font(.system(size: scale(11), weight: .semibold)).foregroundStyle(call.work.color).frame(width: scale(16)).accessibilityHidden(true)
+                        Text(call.name).font(.system(size: scale(11.5), weight: .semibold, design: .monospaced)).foregroundStyle(LiltStyle.primary)
+                    }
+                }
+                ForEach(Array(call.details.prefix(most).enumerated()), id: \.offset) { _, line in detail(line) }
+            case .questions: EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detail(_ text: String) -> some View {
+        row { Text(text).font(.system(size: scale(11), design: .monospaced)).foregroundStyle(LiltStyle.secondary) }
+    }
+
+    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: scale(7)) { content() }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), alignment: .leading)
     }
 }
 
@@ -380,19 +467,7 @@ private struct AgentDiffLines: View {
         let hasNumbers = diff.lines.contains { $0.number != nil }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(shown, id: \.offset) { _, line in
-                HStack(spacing: scale(7)) {
-                    if hasNumbers {
-                        Text(line.number.map(String.init) ?? "").foregroundStyle(color(line).opacity(line.kind == .context ? 0.32 : 0.75))
-                            .frame(width: scale(27), alignment: .trailing)
-                    } else {
-                        Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color(line))
-                    }
-                    Text(line.text.replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
-                }
-                .font(.system(size: scale(11), weight: .medium, design: .monospaced))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), maxHeight: scale(AgentPeek.lineHeight), alignment: .leading)
-                .background { if line.kind != .context { Rectangle().fill(color(line).opacity(0.13)).padding(.horizontal, -scale(AgentPeek.cardPadding + 1)) } }
+                AgentDiffRow(line: line, hasNumber: hasNumbers, wraps: false, scale: scale)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -413,8 +488,33 @@ private struct AgentDiffLines: View {
         guard diff.lines.count > lines, let first = diff.lines.firstIndex(where: { $0.kind != .context }) else { return diff.lines.prefix(lines) }
         return diff.lines.dropFirst(min(max(0, first - 1), diff.lines.count - lines)).prefix(lines)
     }
+}
 
-    private func color(_ line: AgentDiffLine) -> Color {
+private struct AgentDiffRow: View {
+    let line: AgentDiffLine
+    let hasNumber: Bool
+    /// In a request, where no part of a line may be out of sight.
+    let wraps: Bool
+    let scale: (Double) -> Double
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
+            if hasNumber {
+                Text(line.number.map(String.init) ?? "").foregroundStyle(color.opacity(line.kind == .context ? 0.32 : 0.75)).lineLimit(1)
+                    .frame(width: scale(27), alignment: .trailing)
+            } else {
+                Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color)
+            }
+            Text(line.text.replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
+                .fixedSize(horizontal: false, vertical: wraps)
+        }
+        .font(.system(size: scale(11), weight: .medium, design: .monospaced))
+        .lineLimit(wraps ? nil : 1)
+        .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), maxHeight: wraps ? nil : scale(AgentPeek.lineHeight), alignment: .leading)
+        .background { if line.kind != .context { Rectangle().fill(color.opacity(0.13)).padding(.horizontal, -scale(AgentPeek.cardPadding + 1)) } }
+    }
+
+    private var color: Color {
         switch line.kind {
         case .added: AgentWork.edit.color
         case .removed: LiltStyle.warning
@@ -629,8 +729,9 @@ struct AgentPeekDetail: View {
             .frame(height: AgentPeek.titleHeight)
             .padding(.top, AgentPeek.titleTop)
             if peek.lines > 0 {
-                AgentStageCard(stage: shown(session), scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
+                AgentStageCard(stage: session.stage, request: request?.subject, scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
                     .frame(height: peek.cardHeight)
+                    .mask { if peek.continuesOnPage { LinearGradient(stops: [.init(color: .black, location: 0.45), .init(color: .black.opacity(0.25), location: 1)], startPoint: .top, endPoint: .bottom) } else { Color.black } }
                     .padding(.top, AgentPeek.gap)
             }
             if peek.hasWarning, case .permission(_, let warning?) = request?.subject {
@@ -646,6 +747,14 @@ struct AgentPeekDetail: View {
                     }
                 }
                 .padding(.top, AgentPeek.gap)
+            }
+            if peek.continuesOnPage {
+                // Not a button of its own: a press anywhere on the pop-up opens the page.
+                Label("Read all of it to answer", systemImage: "arrow.down.left.and.arrow.up.right").labelStyle(.titleAndIcon)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity).frame(height: AgentPeek.buttonHeight)
+                    .background(Capsule().fill(LiltStyle.primary))
+                    .padding(.top, AgentPeek.gap)
             }
             if peek.buttons > 0 {
                 HStack(spacing: AgentPeek.gap) {
@@ -663,14 +772,6 @@ struct AgentPeekDetail: View {
             PeekDismissButton(shows: hovered, dismiss: dismiss)
                 .frame(width: AgentPeek.inset, height: AgentPeek.titleHeight)
                 .padding(.top, AgentPeek.titleTop)
-        }
-    }
-
-    private func shown(_ session: AgentSession) -> AgentStage {
-        switch session.request?.subject {
-        case .permission(let call, _): call.stage
-        case .plan(let plan): .message(plan)
-        case .questions, nil: session.stage
         }
     }
 }

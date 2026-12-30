@@ -32,6 +32,22 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
         /// One to four questions, answered one after the other. `picks` holds the options chosen for each.
         case questions([AgentQuestion], picks: [[Int]], position: Int)
         case plan(String)
+
+        /// How much there is to read.
+        var length: Int {
+            switch self {
+            case .questions: 0
+            case .plan(let plan): plan.utf8.count
+            case .permission(let call, _):
+                call.details.reduce(0) { $0 + $1.utf8.count } + {
+                    switch call.stage {
+                    case .command(let command): command.text.utf8.count
+                    case .diff(let diff): diff.lines.reduce(0) { $0 + $1.text.utf8.count }
+                    default: 0
+                    }
+                }()
+            }
+        }
     }
 
     public var id: String

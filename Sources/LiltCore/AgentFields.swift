@@ -12,7 +12,9 @@ struct AgentFields {
     }
 
     /// The first of these that is a text with something in it.
-    func string(_ keys: String...) -> String? {
+    func string(_ keys: String...) -> String? { string(keys) }
+
+    func string(_ keys: [String]) -> String? {
         for key in keys {
             if let text = raw[key] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
         }
@@ -20,7 +22,8 @@ struct AgentFields {
     }
 
     /// The first of these that is a text, even an empty one.
-    func text(_ keys: String...) -> String? { keys.lazy.compactMap { raw[$0] as? String }.first }
+    func text(_ keys: String...) -> String? { text(keys) }
+    func text(_ keys: [String]) -> String? { keys.lazy.compactMap { raw[$0] as? String }.first }
     func object(_ keys: String...) -> AgentFields? { keys.lazy.compactMap { raw[$0] as? [String: Any] }.first.map(AgentFields.init) }
     func list(_ keys: String...) -> [AgentFields]? { keys.lazy.compactMap { raw[$0] as? [[String: Any]] }.first.map { $0.map(AgentFields.init) } }
     func number(_ keys: String...) -> Double? { keys.lazy.compactMap { (raw[$0] as? NSNumber)?.doubleValue }.first }

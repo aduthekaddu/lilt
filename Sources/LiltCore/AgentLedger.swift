@@ -295,7 +295,7 @@ public struct AgentLedger: Equatable, Sendable {
                 release(&session, &effects)
                 session.state = .calling
                 session.headline = "Waits for your answer"
-                if case .permission(let call, _) = request.subject { session.stage = call.stage }
+                if case .permission(let call, _) = request.subject { session.stage = call.stage.shortened }
                 sessions[index] = session
             }
             effects.append(.jump(place, folder: session.folder))
@@ -331,7 +331,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.state = .thinking
             session.headline = "Thinking…"
             if case .permission(let call, _) = request.subject {
-                session.stage = call.stage
+                session.stage = call.stage.shortened
                 if answer == .deny {
                     // It never runs, so no hook reports its end.
                     session.finish(call, failed: true)

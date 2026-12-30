@@ -17,8 +17,8 @@ public struct AgentDiffLine: Equatable, Sendable {
 
 /// A change to one file, as far as the island shows it.
 public struct AgentDiff: Equatable, Sendable {
-    /// More lines than any open size shows.
-    public static let maximumLines = 24
+    /// More lines than any open size shows of work that goes on. A request keeps them all.
+    static let maximumLines = 24
 
     public var path: String
     public var added: Int
@@ -29,8 +29,10 @@ public struct AgentDiff: Equatable, Sendable {
         self.path = path
         self.added = added
         self.removed = removed
-        self.lines = Array(lines.prefix(Self.maximumLines))
+        self.lines = lines
     }
+
+    var shortened: AgentDiff { AgentDiff(path: path, added: added, removed: removed, lines: Array(lines.prefix(Self.maximumLines))) }
 
     public var file: String { AgentText.fileName(path) }
 
@@ -109,6 +111,9 @@ public enum AgentStage: Equatable, Sendable {
     /// The agent's own words.
     case message(String)
     case failure(String)
+
+    /// As much as the page shows once nothing is asked.
+    var shortened: AgentStage { if case .diff(let diff) = self { .diff(diff.shortened) } else { self } }
 }
 
 /// A tool call as its hook describes it.
@@ -119,6 +124,8 @@ public struct AgentToolCall: Equatable, Sendable {
     /// What it works on in a few words: a file's name, a command, a pattern.
     public var subject: String
     public var stage: AgentStage
+    /// In a request: all it was given that `stage` does not show, one line each.
+    public var details: [String] = []
 
     public init(id: String? = nil, name: String, work: AgentWork? = nil, subject: String = "", stage: AgentStage? = nil) {
         self.id = id
@@ -255,20 +262,62 @@ enum AgentText {
         return words.count <= limit ? words : words.prefix(limit - 1) + "…"
     }
 
+    /// The path from the project's folder, and from the home folder or the disk for a file that is somewhere else.
+    static func path(_ path: String, in folder: String?) -> String {
+        let (file, start) = places(path, folder)
+        if let start, file.hasPrefix(start) { return String(file.dropFirst(start.count)) }
+        return (file as NSString).abbreviatingWithTildeInPath
+    }
+
+    static func isOutside(_ path: String, _ folder: String) -> Bool {
+        let (file, start) = places(path, folder)
+        return !file.hasPrefix(start ?? "")
+    }
+
+    /// Both written the same way: `/tmp`, `/var` and `/etc` are also in `/private`.
+    private static func places(_ path: String, _ folder: String?) -> (file: String, start: String?) {
+        func written(_ url: URL) -> String {
+            let path = url.standardizedFileURL.path
+            return ["/private/tmp", "/private/var", "/private/etc"].contains(where: path.hasPrefix) ? String(path.dropFirst(8)) : path
+        }
+        let project = folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let start = project.map(written)
+        return (written(URL(fileURLWithPath: path, relativeTo: project)), start.map { $0 == "/" ? $0 : $0 + "/" })
+    }
+
+    /// Text with nothing in it that a reader cannot see: signs that turn the direction of writing, take no
+    /// room or move the cursor are written out.
+    static func visible(_ text: String) -> String {
+        var shown = String.UnicodeScalarView()
+        for sign in text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
+            switch sign.value {
+            case 0x0A: shown.append(sign)
+            case 0x09: shown.append(contentsOf: "    ".unicodeScalars)
+            case 0...0x1F, 0x7F...0x9F, 0xAD, 0x061C, 0x180E, 0x200B...0x200C, 0x200E...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0xFEFF, 0xE0000...0xE007F:
+                shown.append(contentsOf: "\\u{\(String(sign.value, radix: 16, uppercase: true))}".unicodeScalars)
+            default: shown.append(sign)
+            }
+        }
+        return String(shown)
+    }
+
     /// The agent's words as the island shows them: no Markdown marks, no empty lines, not endless.
-    static func prose(_ text: String, limit: Int = 600) -> String {
+    /// - Parameter limit: Nil keeps all of it, with its code.
+    static func prose(_ text: String, limit: Int? = 600) -> String {
         var fenced = false
         let lines = text.components(separatedBy: .newlines).compactMap { raw -> String? in
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") { fenced.toggle(); return nil }
-            guard !line.isEmpty, !fenced else { return nil }
+            guard !line.isEmpty, !fenced || limit == nil else { return nil }
+            if fenced { return raw }
             if line.allSatisfy({ "-=*_|: ".contains($0) }) { return nil }
             while line.hasPrefix("#") { line.removeFirst() }
             if line.hasPrefix("- ") || line.hasPrefix("* ") { line = "• " + line.dropFirst(2) }
             return line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
         }
         let whole = lines.joined(separator: "\n")
-        return whole.count <= limit ? whole : whole.prefix(limit - 1) + "…"
+        guard let limit, whole.count > limit else { return whole }
+        return whole.prefix(limit - 1) + "…"
     }
 
     /// The last lines of a command's output, without terminal colours or progress that was overwritten.

@@ -71,7 +71,7 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
             default: break
             }
         }
-        stage = new
+        stage = new.shortened
     }
 
     mutating func begin(_ call: AgentToolCall) {

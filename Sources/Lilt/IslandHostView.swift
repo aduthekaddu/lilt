@@ -29,6 +29,7 @@ final class IslandHostView: NSView {
     /// The window whose click or key opened a menu; nil when VoiceOver opened it. Tests replace it.
     var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
     private var swipe = SwipeAccumulator()
+    private var scrollsText = false
     /// The mouse buttons held down. Tests replace it.
     var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
@@ -110,9 +111,21 @@ final class IslandHostView: NSView {
 
     /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages
     /// or open and close the island.
-    func scrolled(_ event: NSEvent) {
+    func scrolled(_ event: NSEvent, at point: NSPoint? = nil) {
         slidePages(event)
+        if event.phase.contains(.began) { scrollsText = scrollsText(at: point ?? event.locationInWindow) }
+        guard !scrollsText else { return }
         if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+    }
+
+    /// Whether the fingers are on something that has more to show, so that moving them up reads on and does not close the island.
+    private func scrollsText(at point: NSPoint) -> Bool {
+        func search(_ view: NSView) -> Bool {
+            if let scroll = view as? NSScrollView, let text = scroll.documentView,
+               text.frame.height > scroll.contentView.bounds.height + 1, scroll.bounds.contains(scroll.convert(point, from: nil)) { return true }
+            return view.subviews.contains(where: search)
+        }
+        return search(hosting)
     }
 
     /// Hands the open pages the fingers' movement. Momentum is not theirs: they have lifted by then.
