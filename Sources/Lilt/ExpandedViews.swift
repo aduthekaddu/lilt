@@ -62,7 +62,7 @@ struct ExpandedView: View {
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .agent(let agent): AgentExpanded(activity: activity, content: agent)
+                case .agents(let board): AgentExpanded(activity: activity, board: board)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
                 }
             } else {
@@ -196,7 +196,7 @@ struct PageButtons: View {
 }
 
 /// How every button of the island takes a press: it dips. With Reduce Motion it dims where it is.
-private struct PressDip: ViewModifier {
+struct PressDip: ViewModifier {
     let isPressed: Bool
     let scale: CGFloat
     @Environment(\.islandMotion) private var motion
@@ -329,42 +329,36 @@ struct HomeExpanded: View {
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
             if let companion {
-                PipFaceView(
-                    mood: companion.mood,
-                    skin: companion.skin,
-                    gaze: companion.gaze,
-                    size: openSize.scale(42),
-                    blinks: true
-                ) {
-                    companion.poke()
+                Button { companion.poke() } label: {
+                    PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                        .contentShape(Rectangle())
                 }
-                .padding(.trailing, openSize.scale(10))
+                .buttonStyle(.plain)
+                .padding(.trailing, openSize.scale(12))
             }
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    Text(context.date, format: .dateTime.hour().minute())
-                        .font(.system(size: openSize.scale(34), weight: .light, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(LiltStyle.primary)
+                    let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
+                    InPlaceSwap(key: words, alignment: .leading) {
+                        Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
+                    }
                     Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                        .font(.system(size: openSize.scale(12), weight: .medium))
+                        .font(.system(size: openSize.scale(12), weight: .medium)).monospacedDigit()
                         .foregroundStyle(LiltStyle.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
             Spacer(minLength: openSize.scale(10))
-            VStack(alignment: .trailing, spacing: openSize.scale(8)) {
-                Text("Timer")
-                    .font(.system(size: openSize.scale(11), weight: .semibold))
-                    .foregroundStyle(LiltStyle.tertiary)
-                HStack(spacing: openSize.scale(6)) {
-                    ForEach([5, 10, 25], id: \.self) { minutes in
-                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                            .buttonStyle(PillButtonStyle())
-                            .fixedSize()
-                            .accessibilityLabel("\(minutes) minute timer")
-                    }
+            HStack(spacing: openSize.scale(6)) {
+                Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                    .accessibilityHidden(true)
+                ForEach([5, 10, 25], id: \.self) { minutes in
+                    Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                        .help("Start a timer for \(minutes) minutes")
+                        .accessibilityLabel("\(minutes) minute timer")
                 }
             }
             .layoutPriority(1)
@@ -377,6 +371,29 @@ struct HomeExpanded: View {
             case .ended:
                 companion.pointerLeft()
             }
+        }
+    }
+}
+
+/// What Home says. Pip speaks for itself when something is going on.
+enum HomeWords {
+    static func line(mood: CompanionMood, at date: Date, calendar: Calendar = .current) -> String {
+        switch mood {
+        case .poked: return "Hey!"
+        case .annoyed: return "Please stop."
+        case .dizzy: return "Whoa…"
+        case .dancing: return "I like this one."
+        case .celebrating: return "All done!"
+        case .startled: return "Something broke."
+        case .waiting: return "You're needed."
+        case .swallowing: return "Drop it here."
+        case .calm, .curious, .working, .sleepy: break
+        }
+        return switch calendar.component(.hour, from: date) {
+        case 5..<12: "Good morning"
+        case 12..<18: "Good afternoon"
+        case 18..<23: "Good evening"
+        default: "Still up?"
         }
     }
 }

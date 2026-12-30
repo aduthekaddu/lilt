@@ -334,7 +334,7 @@ final class IslandHostView: NSView {
     private var peekButtonRects: [NSRect] {
         guard case .peek(let activity, _) = controller.state.presentation else { return [] }
         let layout = controller.layout
-        let frames = [layout.peekDismissFrame()] + layout.peekActionFrames(for: activity)
+        let frames = [layout.peekDismissFrame(for: activity)] + layout.peekActionFrames(for: activity)
         return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 

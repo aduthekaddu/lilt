@@ -1,260 +1,176 @@
 import Foundation
 
-/// Wire protocol family spoken by an AI coding agent's hook mechanism.
-public enum AgentWireFormat: String, Equatable, Hashable, Sendable, Codable {
-    case claude
-    case gemini
-    case antigravity
-    case copilot
-    case opencode
-    case generic
+public enum AgentPhase: String, Sendable, CaseIterable {
+    /// Started, and nothing asked of it yet.
+    case ready
+    case thinking, working
+    /// It waits for an answer the island can give.
+    case waiting
+    /// It waits for something only its own window can give.
+    case calling
+    case finished, failed
+
+    public var isBusy: Bool { self == .thinking || self == .working }
+    public var needsUser: Bool { self == .waiting || self == .calling }
 }
 
-/// Supported AI coding agents that can stream live activity and approvals to Lilt.
-public enum AgentKind: Equatable, Hashable, Sendable, Codable {
-    case claude
-    case codex
-    case cursor
-    case gemini
-    case antigravity
-    case opencode
-    case copilot
-    case custom(String)
+/// One session of a coding agent, as the island shows it.
+public struct AgentSession: Equatable, Sendable, Identifiable {
+    /// The score shows the newest of these that fit.
+    public static let maximumSteps = 60
 
-    public init(rawIdentifier: String) {
-        let trimmed = rawIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch trimmed.lowercased() {
-        case "claude", "claude-code", "claudecode", "claude_code": self = .claude
-        case "codex", "openai-codex": self = .codex
-        case "cursor", "cursor-cli": self = .cursor
-        case "gemini", "gemini-cli", "geminicli": self = .gemini
-        case "antigravity", "agy": self = .antigravity
-        case "opencode", "open-code": self = .opencode
-        case "copilot", "copilot-cli", "github-copilot": self = .copilot
-        default:
-            self = trimmed.isEmpty ? .custom("Agent") : .custom(trimmed)
-        }
-    }
-
-    public var rawIdentifier: String {
-        switch self {
-        case .claude: "claude"
-        case .codex: "codex"
-        case .cursor: "cursor"
-        case .gemini: "gemini"
-        case .antigravity: "antigravity"
-        case .opencode: "opencode"
-        case .copilot: "copilot"
-        case .custom(let name): name.lowercased()
-        }
-    }
-
-    public var displayName: String {
-        switch self {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .cursor: "Cursor"
-        case .gemini: "Gemini CLI"
-        case .antigravity: "Antigravity"
-        case .opencode: "OpenCode"
-        case .copilot: "Copilot CLI"
-        case .custom(let name): name
-        }
-    }
-
-    public var symbol: String {
-        switch self {
-        case .claude: "sparkles"
-        case .codex: "terminal.fill"
-        case .cursor: "cursorarrow.rays"
-        case .gemini: "sparkle"
-        case .antigravity: "atom"
-        case .opencode: "chevron.left.forwardslash.chevron.right"
-        case .copilot: "paperplane.fill"
-        case .custom: "cpu"
-        }
-    }
-
-    public var brandAccent: ActivityColor {
-        switch self {
-        case .claude: ActivityColor(red: 0.96, green: 0.56, blue: 0.36)
-        case .codex: ActivityColor(red: 0.38, green: 0.78, blue: 1.00)
-        case .cursor: ActivityColor(red: 0.68, green: 0.52, blue: 1.00)
-        case .gemini: ActivityColor(red: 0.32, green: 0.66, blue: 1.00)
-        case .antigravity: ActivityColor(red: 0.24, green: 0.88, blue: 0.86)
-        case .opencode: ActivityColor(red: 0.28, green: 0.86, blue: 0.56)
-        case .copilot: ActivityColor(red: 0.52, green: 0.58, blue: 1.00)
-        case .custom: ActivityColor(red: 0.70, green: 0.78, blue: 0.92)
-        }
-    }
-
-    public var wireFormat: AgentWireFormat {
-        switch self {
-        case .claude: .claude
-        case .gemini: .gemini
-        case .antigravity: .antigravity
-        case .copilot: .copilot
-        case .opencode: .opencode
-        case .codex, .cursor, .custom: .generic
-        }
-    }
-}
-
-/// Lifecycle phase of a coding agent session.
-public enum AgentPhase: String, Equatable, Sendable, Codable {
-    case thinking
-    case working
-    case waitingApproval
-    case waitingQuestion
-    case finished
-    case error
-
-    public var badgeTitle: String {
-        switch self {
-        case .thinking: "Thinking"
-        case .working: "Working"
-        case .waitingApproval: "Approve"
-        case .waitingQuestion: "Question"
-        case .finished: "Done"
-        case .error: "Error"
-        }
-    }
-
-    public var isBusy: Bool {
-        self == .thinking || self == .working
-    }
-
-    public var needsAttention: Bool {
-        self == .waitingApproval || self == .waitingQuestion
-    }
-}
-
-/// Running line-diff tally observed from an agent's edit and write tool calls.
-public struct AgentDiffStats: Equatable, Sendable, Codable {
-    public var added: Int
-    public var removed: Int
-    public var files: [String]
-
-    public static let maxTrackedFiles = 32
-
-    public init(added: Int = 0, removed: Int = 0, files: [String] = []) {
-        self.added = max(0, added)
-        self.removed = max(0, removed)
-        self.files = files
-    }
-
-    public var hasChanges: Bool {
-        added > 0 || removed > 0 || !files.isEmpty
-    }
-
-    public var summary: String {
-        if added > 0, removed > 0 { return "+\(added) −\(removed)" }
-        if added > 0 { return "+\(added)" }
-        if removed > 0 { return "−\(removed)" }
-        if !files.isEmpty { return "\(files.count) \(files.count == 1 ? "file" : "files")" }
-        return ""
-    }
-
-    public mutating func record(added: Int, removed: Int, file: String?) {
-        self.added += max(0, added)
-        self.removed += max(0, removed)
-        guard let file, !file.isEmpty else { return }
-        let base = URL(fileURLWithPath: file).lastPathComponent
-        guard !base.isEmpty, !files.contains(base) else { return }
-        if files.count < Self.maxTrackedFiles {
-            files.append(base)
-        }
-    }
-}
-
-/// A single recent tool call or milestone shown inside the expanded agent card.
-public struct AgentStep: Equatable, Sendable, Codable, Identifiable {
-    public var id: String
-    public var tool: String
-    public var detail: String
-    public var failed: Bool
-
-    public init(id: String, tool: String, detail: String, failed: Bool = false) {
-        self.id = id
-        self.tool = tool
-        self.detail = detail
-        self.failed = failed
-    }
-}
-
-/// Blocking tool permission prompt waiting on the user inside the notch.
-public struct AgentApproval: Equatable, Sendable, Codable {
-    public var requestID: String
-    public var tool: String
-    public var detail: String
-    public var supportsAlways: Bool
-    public var queuePosition: Int
-    public var queueCount: Int
-
-    public init(requestID: String, tool: String, detail: String, supportsAlways: Bool = true,
-                queuePosition: Int = 1, queueCount: Int = 1) {
-        self.requestID = requestID
-        self.tool = tool
-        self.detail = detail
-        self.supportsAlways = supportsAlways
-        self.queuePosition = max(1, queuePosition)
-        self.queueCount = max(1, queueCount)
-    }
-}
-
-/// Live content rendered for an AI coding agent activity in the compact wings, peek, and open page.
-public struct AgentActivityContent: Equatable, Sendable {
-    public var sessionID: String
-    public var kind: AgentKind
+    public let key: AgentSessionKey
     public var project: String
-    public var cwd: String?
-    public var phase: AgentPhase
-    public var statusLine: String
-    public var detailLine: String?
-    public var diff: AgentDiffStats
-    public var recentSteps: [AgentStep]
-    public var pendingApproval: AgentApproval?
-    public var terminalBundleID: String?
-    public var terminalName: String?
-    public var actions: [ActivityAction]
+    public var folder: String?
+    public var branch: String?
+    public var model: String?
+    public var headline = "Ready"
+    public var stage: AgentStage = .idle
+    public var steps: [AgentStep] = []
+    public var diff = AgentDiffStats()
+    public var tasks: AgentTasks?
+    /// How many agents work for it at the moment.
+    public var helpers = 0
+    /// How full its memory is, 0...1, when the agent says.
+    public var context: Double?
+    public var place: AgentPlace?
+    /// What it waits for, oldest first. The first is on screen.
+    public var requests: [AgentRequest] = []
+    public var startedAt: Date
+    public var turnStartedAt: Date
+    public var lastEventAt: Date
+    /// Set while no turn is running.
+    public var turnEndedAt: Date?
+    /// It has had nothing to say for a while, so the closed island does not show it.
+    public var isQuiet = false
+    var state: AgentPhase = .ready
+    var process: Int32?
+    var nextStep = 0
 
-    public init(sessionID: String, kind: AgentKind, project: String, cwd: String? = nil, phase: AgentPhase,
-                statusLine: String, detailLine: String? = nil, diff: AgentDiffStats = AgentDiffStats(),
-                recentSteps: [AgentStep] = [], pendingApproval: AgentApproval? = nil,
-                terminalBundleID: String? = nil, terminalName: String? = nil, actions: [ActivityAction] = []) {
-        self.sessionID = sessionID
-        self.kind = kind
+    public var id: AgentSessionKey { key }
+    public var request: AgentRequest? { requests.first }
+    /// A waiting request comes before whatever the session did last.
+    public var phase: AgentPhase { requests.isEmpty ? state : .waiting }
+
+    public init(key: AgentSessionKey, project: String, folder: String? = nil, startedAt: Date) {
+        self.key = key
         self.project = project
-        self.cwd = cwd
-        self.phase = phase
-        self.statusLine = statusLine
-        self.detailLine = detailLine
-        self.diff = diff
-        self.recentSteps = recentSteps
-        self.pendingApproval = pendingApproval
-        self.terminalBundleID = terminalBundleID
-        self.terminalName = terminalName
-        self.actions = actions
+        self.folder = folder
+        self.startedAt = startedAt
+        turnStartedAt = startedAt
+        lastEventAt = startedAt
     }
 
-    public var accent: ActivityColor {
-        switch phase {
-        case .waitingApproval, .waitingQuestion:
-            ActivityColor(red: 1.00, green: 0.76, blue: 0.22)
-        case .finished:
-            ActivityColor(red: 0.30, green: 0.88, blue: 0.54)
-        case .error:
-            ActivityColor(red: 1.00, green: 0.38, blue: 0.34)
-        case .thinking, .working:
-            kind.brandAccent
+    /// Reading and searching have little to show, so they leave the last change or command of the turn on screen.
+    mutating func show(_ new: AgentStage) {
+        if case .tool = new {
+            switch stage {
+            case .diff, .command: return
+            default: break
+            }
+        }
+        stage = new
+    }
+
+    /// How long the turn has taken so far, or took.
+    public func turnLength(at date: Date) -> TimeInterval { max(0, (turnEndedAt ?? date).timeIntervalSince(turnStartedAt)) }
+}
+
+/// Every session, and the one in front.
+public struct AgentBoard: Equatable, Sendable {
+    public var sessions: [AgentSession]
+    public var focus: AgentSessionKey
+    public var limits: [AgentLimits]
+
+    public init(sessions: [AgentSession], focus: AgentSessionKey, limits: [AgentLimits] = []) {
+        self.sessions = sessions
+        self.focus = focus
+        self.limits = limits
+    }
+
+    /// Never empty: a board without sessions is not published.
+    public var front: AgentSession { sessions.first { $0.key == focus } ?? sessions[0] }
+    public var showsWhenClosed: Bool { sessions.contains { !$0.isQuiet } }
+    public var waiting: Int { sessions.reduce(0) { $0 + $1.requests.count } }
+    public var busy: Int { sessions.count { $0.phase.isBusy } }
+    /// The limits of the agent in front.
+    public var frontLimits: AgentLimits? { limits.first { $0.agent == focus.agent } }
+
+    /// What the front session offers, in the order of the number keys.
+    public var actions: [ActivityAction] {
+        if let request = front.request { return AgentAction.answers(to: request) }
+        guard let place = front.place else { return [] }
+        return [ActivityAction(id: AgentAction.jump(focus).id, title: place.name, symbol: "arrow.up.forward", role: .normal)]
+    }
+
+    /// What the page offers beside them: another session, or to put one away.
+    public var sideActions: [ActivityAction] {
+        sessions.flatMap { session in
+            [ActivityAction(id: AgentAction.focus(session.key).id, title: "Show \(session.project)", symbol: nil, role: .normal),
+             ActivityAction(id: AgentAction.dismiss(session.key).id, title: "Put \(session.project) away", symbol: "xmark", role: .normal)]
+        } + (front.request != nil && front.place != nil
+            ? [ActivityAction(id: AgentAction.jump(focus).id, title: "Answer in \(front.place!.name)", symbol: "arrow.up.forward", role: .normal)] : [])
+    }
+}
+
+/// A press on the agents' page. The id names the request it was drawn for, so a press meant for one
+/// request can never answer the next.
+public enum AgentAction: Equatable, Sendable {
+    case allow(String), always(String), deny(String)
+    case pick(String, Int)
+    case send(String)
+    case jump(AgentSessionKey), focus(AgentSessionKey), dismiss(AgentSessionKey)
+
+    public var id: String {
+        switch self {
+        case .allow(let request): "allow:\(request)"
+        case .always(let request): "always:\(request)"
+        case .deny(let request): "deny:\(request)"
+        case .pick(let request, let option): "pick\(option):\(request)"
+        case .send(let request): "send:\(request)"
+        case .jump(let key): "jump:\(key.rawValue)"
+        case .focus(let key): "focus:\(key.rawValue)"
+        case .dismiss(let key): "dismiss:\(key.rawValue)"
         }
     }
 
-    public var shownActions: [ActivityAction] {
-        Array(actions.prefix(GenericContent.maximumShownActions))
+    init?(id: String, sessions: [AgentSession]) {
+        guard let colon = id.firstIndex(of: ":") else { return nil }
+        let verb = String(id[..<colon]), rest = String(id[id.index(after: colon)...])
+        let key = sessions.first { $0.key.rawValue == rest }?.key
+        switch verb {
+        case "allow": self = .allow(rest)
+        case "always": self = .always(rest)
+        case "deny": self = .deny(rest)
+        case "send": self = .send(rest)
+        case "jump": guard let key else { return nil }; self = .jump(key)
+        case "focus": guard let key else { return nil }; self = .focus(key)
+        case "dismiss": guard let key else { return nil }; self = .dismiss(key)
+        default:
+            guard verb.hasPrefix("pick"), let option = Int(verb.dropFirst(4)) else { return nil }
+            self = .pick(rest, option)
+        }
     }
 
-    public var peekAction: ActivityAction? {
-        actions.first
+    static func answers(to request: AgentRequest) -> [ActivityAction] {
+        switch request.subject {
+        case .permission(_, let warning):
+            var all = [ActivityAction(id: allow(request.id).id, title: "Allow", symbol: "checkmark", role: .normal)]
+            // What is hard to take back is allowed one at a time.
+            if request.allowsAlways, warning == nil { all.append(ActivityAction(id: always(request.id).id, title: "Always", symbol: "checkmark.circle", role: .normal)) }
+            all.append(ActivityAction(id: deny(request.id).id, title: "Deny", symbol: "xmark", role: .destructive))
+            return all
+        case .plan:
+            return [ActivityAction(id: allow(request.id).id, title: "Start", symbol: "play.fill", role: .normal),
+                    ActivityAction(id: deny(request.id).id, title: "Keep planning", symbol: "pencil", role: .normal)]
+        case .questions:
+            guard let question = request.question else { return [] }
+            var all = question.options.enumerated().map { index, option in
+                ActivityAction(id: pick(request.id, index).id, title: option.label,
+                               symbol: question.allowsSeveral ? (request.picked.contains(index) ? "checkmark.square.fill" : "square") : nil, role: .normal)
+            }
+            if question.allowsSeveral { all.append(ActivityAction(id: send(request.id).id, title: "Done", symbol: "arrow.right", role: .normal)) }
+            return all
+        }
     }
 }

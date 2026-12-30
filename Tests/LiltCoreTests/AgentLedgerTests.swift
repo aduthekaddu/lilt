@@ -1,0 +1,269 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("The sessions of the coding agents")
+struct AgentLedgerTests {
+    private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let one = AgentSessionKey(agent: .claude, id: "1"), two = AgentSessionKey(agent: .codex, id: "2")
+
+    private func hook(_ key: AgentSessionKey, _ kind: AgentHookEvent.Kind, folder: String = "/p/lilt", process: Int32? = 100) -> AgentHookEvent {
+        AgentHookEvent(key: key, folder: folder, place: AgentPlace(bundleID: "com.apple.Terminal"), process: process, kind: kind)
+    }
+
+    @discardableResult
+    private func send(_ ledger: inout AgentLedger, _ key: AgentSessionKey, _ kind: AgentHookEvent.Kind, request: String? = nil, inFront: Bool = false,
+                      after seconds: TimeInterval = 0) -> [AgentLedgerEffect] {
+        ledger.reduce(.hook(hook(key, kind), requestID: request, isInFront: inFront), now: t0 + seconds)
+    }
+
+    private func ask(_ command: String) -> AgentHookEvent.Kind {
+        .asked(.permission(AgentToolCall(name: "Bash", subject: command, stage: .command(AgentCommand(command))), warning: nil), allowsAlways: true)
+    }
+
+    private func alerts(_ effects: [AgentLedgerEffect]) -> Bool { effects.contains { if case .publish(_, alert: true) = $0 { true } else { false } } }
+    private func replies(_ effects: [AgentLedgerEffect]) -> [String: AgentAnswer] {
+        effects.reduce(into: [:]) { if case .reply(let id, let answer) = $1 { $0[id] = answer } }
+    }
+
+    // MARK: - Reported on the pull request
+
+    @Test func aNewTurnShowsNothingOfTheLastOne() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Edit", subject: "Old.swift", stage: .diff(AgentDiff(path: "Old.swift", old: "a", new: "b")))))
+        send(&ledger, one, .finished("Changed Old.swift"), after: 5)
+        send(&ledger, one, .prompt("Now do something else"), after: 60)
+        let session = ledger.sessions[0]
+        #expect(session.headline == "Thinking…" && session.stage == .prompt("Now do something else"))
+        #expect(session.steps.isEmpty && !session.diff.hasChanges)
+        #expect(session.turnLength(at: t0 + 63) == 3)
+    }
+
+    @Test func readingAFileLeavesTheLastChangeOnScreen() {
+        var ledger = AgentLedger()
+        let edit = AgentStage.diff(AgentDiff(path: "New.swift", old: "a", new: "b"))
+        send(&ledger, one, .prompt("Go"))
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Read", subject: "Old.swift", stage: .tool(.read, name: "Read", subject: "Old.swift"))))
+        #expect(ledger.sessions[0].stage == .tool(.read, name: "Read", subject: "Old.swift"))
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "b", name: "Edit", subject: "New.swift", stage: edit)))
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "c", name: "Read", subject: "Old.swift", stage: .tool(.read, name: "Read", subject: "Old.swift"))))
+        #expect(ledger.sessions[0].stage == edit)
+    }
+
+    @Test func twoAgentsMayUseTheSameSessionID() {
+        var ledger = AgentLedger()
+        send(&ledger, AgentSessionKey(agent: .claude, id: "x"), .prompt("a"))
+        send(&ledger, AgentSessionKey(agent: .codex, id: "x"), .prompt("b"))
+        #expect(ledger.sessions.map(\.stage) == [.prompt("a"), .prompt("b")])
+    }
+
+    @Test func requestsOfOneSessionWaitInLine() {
+        var ledger = AgentLedger()
+        send(&ledger, one, ask("ls"), request: "r1")
+        #expect(replies(send(&ledger, one, ask("rm x"), request: "r2", after: 1)).isEmpty)
+        #expect(ledger.board?.front.request?.id == "r1" && ledger.board?.waiting == 2)
+        #expect(replies(ledger.reduce(.action(AgentAction.allow("r1").id), now: t0 + 2)) == ["r1": .allow])
+        #expect(ledger.board?.front.request?.id == "r2")
+        // A second press on the button that is gone answers nothing.
+        #expect(replies(ledger.reduce(.action(AgentAction.allow("r1").id), now: t0 + 2)).isEmpty)
+        #expect(ledger.board?.front.request?.id == "r2")
+    }
+
+    @Test func aNoticeAboutARequestIsNoSecondAlarm() {
+        var ledger = AgentLedger()
+        #expect(alerts(send(&ledger, one, ask("ls"), request: "r1")))
+        #expect(!alerts(send(&ledger, one, .calling("Claude needs your permission"), after: 6)))
+        #expect(ledger.board?.front.phase == .waiting)
+    }
+
+    // MARK: - Requests
+
+    @Test func answeringInTheTerminalTakesTheRequestAway() {
+        var ledger = AgentLedger()
+        send(&ledger, one, ask("ls"), request: "r1")
+        _ = ledger.reduce(.requestGone("r1"), now: t0 + 1)
+        #expect(ledger.board?.front.request == nil)
+        // The agent may also just go on, with the connection still open.
+        send(&ledger, one, ask("ls"), request: "r2", after: 2)
+        let done = send(&ledger, one, .toolEnded(AgentToolCall(name: "Bash", subject: "ls"), failed: false), after: 3)
+        #expect(replies(done) == ["r2": .elsewhere])
+    }
+
+    @Test func questionsAreAnsweredOneAfterTheOther() {
+        var ledger = AgentLedger()
+        let questions = [AgentQuestion(text: "Which?", options: [.init("A"), .init("B")]),
+                         AgentQuestion(text: "What?", options: [.init("C"), .init("D"), .init("E")], allowsSeveral: true)]
+        send(&ledger, one, .asked(.questions(questions, picks: [[], []], position: 0), allowsAlways: false), request: "q")
+        #expect(ledger.board?.actions.map(\.title) == ["A", "B"])
+        #expect(replies(ledger.reduce(.action(AgentAction.pick("q", 1).id), now: t0)).isEmpty)
+        #expect(ledger.board?.front.request?.question?.text == "What?")
+        // Nothing is picked yet, so there is nothing to send.
+        #expect(replies(ledger.reduce(.action(AgentAction.send("q").id), now: t0)).isEmpty)
+        for option in [2, 0, 1, 1] { _ = ledger.reduce(.action(AgentAction.pick("q", option).id), now: t0) }
+        #expect(replies(ledger.reduce(.action(AgentAction.send("q").id), now: t0)) == ["q": .answers([["B"], ["C", "E"]])])
+        #expect(ledger.board?.front.request == nil)
+    }
+
+    @Test func whatIsHardToTakeBackIsNeverAllowedForGood() {
+        var ledger = AgentLedger()
+        let call = AgentToolCall(name: "Bash", subject: "rm -rf /tmp/x")
+        send(&ledger, one, .asked(.permission(call, warning: "Deletes files for good"), allowsAlways: true), request: "r")
+        #expect(ledger.board?.actions.map(\.title) == ["Allow", "Deny"])
+    }
+
+    @Test func quittingLeavesEveryRequestToTheAgent() {
+        var ledger = AgentLedger()
+        send(&ledger, one, ask("a"), request: "r1")
+        send(&ledger, two, ask("b"), request: "r2")
+        let effects = ledger.reduce(.releaseAll, now: t0)
+        #expect(replies(effects) == ["r1": .elsewhere, "r2": .elsewhere])
+        #expect(effects.contains(.end) && ledger.board == nil)
+    }
+
+    // MARK: - The score
+
+    @Test func everyToolCallIsOneBar() {
+        var ledger = AgentLedger()
+        let edit = AgentToolCall(id: "1", name: "Edit", subject: "a.swift", stage: .diff(AgentDiff(path: "a.swift", old: "a", new: "b\nc")))
+        let run = AgentToolCall(id: "2", name: "Bash", subject: "make", stage: .command(AgentCommand("make")))
+        send(&ledger, one, .toolStarted(edit))
+        send(&ledger, one, .toolStarted(edit))
+        send(&ledger, one, .toolStarted(run))
+        #expect(ledger.sessions[0].steps.map(\.outcome) == [.running, .running])
+        send(&ledger, one, .toolEnded(run, failed: true))
+        send(&ledger, one, .toolEnded(edit, failed: false))
+        #expect(ledger.sessions[0].steps.map(\.outcome) == [.done, .failed])
+        #expect(ledger.sessions[0].diff == AgentDiffStats(added: 2, removed: 1, files: ["a.swift"]))
+    }
+
+    @Test func helpersPlayInTheScoreButKeepQuietOtherwise() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .toolStarted(AgentToolCall(id: "1", name: "Task", subject: "Look for callers")))
+        var read = hook(one, .toolStarted(AgentToolCall(id: "2", name: "Read", subject: "a.swift")))
+        read.isHelper = true
+        _ = ledger.reduce(.hook(read, requestID: nil, isInFront: false), now: t0)
+        #expect(ledger.sessions[0].headline == "Delegating Look for callers")
+        #expect(ledger.sessions[0].steps.count == 2)
+    }
+
+    @Test func theScoreHasAnEnd() {
+        var ledger = AgentLedger()
+        for index in 0..<200 { send(&ledger, one, .toolStarted(AgentToolCall(id: "\(index)", name: "Read"))) }
+        #expect(ledger.sessions[0].steps.count == AgentSession.maximumSteps)
+        #expect(ledger.sessions[0].steps.last?.id == 199)
+    }
+
+    // MARK: - Which one is in front
+
+    @Test func theFrontStaysWhileItWorks() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt(nil))
+        send(&ledger, two, .prompt(nil), after: 1)
+        send(&ledger, two, .toolStarted(AgentToolCall(name: "Read")), after: 2)
+        #expect(ledger.board?.focus == one)
+        send(&ledger, two, ask("ls"), request: "r", after: 3)
+        #expect(ledger.board?.focus == two)
+        // Another request must not slide under a press that is on its way.
+        send(&ledger, one, ask("rm x"), request: "s", after: 4)
+        #expect(ledger.board?.focus == two)
+        _ = ledger.reduce(.action(AgentAction.deny("r").id), now: t0 + 5)
+        #expect(ledger.board?.focus == one)
+    }
+
+    @Test func aPickedSessionStaysInFront() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .finished(nil))
+        send(&ledger, two, .prompt(nil), after: 1)
+        #expect(ledger.board?.focus == two)
+        _ = ledger.reduce(.action(AgentAction.focus(one).id), now: t0 + 2)
+        send(&ledger, two, .toolStarted(AgentToolCall(name: "Read")), after: 3)
+        #expect(ledger.board?.focus == one)
+    }
+
+    // MARK: - News and rest
+
+    @Test func aTurnYouWatchedEndQuietly() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt(nil))
+        #expect(!alerts(send(&ledger, one, .finished("Done"), inFront: true, after: 3)))
+        send(&ledger, one, .prompt(nil), after: 10)
+        let told = send(&ledger, one, .finished("Done"), after: 82)
+        #expect(alerts(told) && told.contains(.sound(.agentDone)))
+        #expect(ledger.sessions[0].headline == "Done in 1m 12s")
+    }
+
+    @Test func theClosedIslandForgetsAFinishedTurn() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt(nil))
+        send(&ledger, one, .finished(nil), after: 5)
+        #expect(ledger.board?.showsWhenClosed == true)
+        _ = ledger.reduce(.sweep, now: t0 + 5 + AgentLedger.newsLifetime)
+        #expect(ledger.board?.showsWhenClosed == false)
+        #expect(ledger.reduce(.sweep, now: t0 + 5 + AgentLedger.finishedLifetime).contains(.end))
+    }
+
+    @Test func aStoppedTurnIsNoNews() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt(nil))
+        send(&ledger, one, ask("ls"), request: "r")
+        let stopped = send(&ledger, one, .interrupted, after: 1)
+        #expect(!alerts(stopped) && replies(stopped) == ["r": .elsewhere])
+        #expect(ledger.board?.showsWhenClosed == false && ledger.board?.busy == 0)
+    }
+
+    @Test func aSessionEndsWithItsProcess() {
+        var ledger = AgentLedger()
+        #expect(send(&ledger, one, .prompt(nil)).contains(.watch(100)))
+        #expect(!send(&ledger, one, .toolStarted(AgentToolCall(name: "Read"))).contains(.watch(100)))
+        #expect(ledger.reduce(.processEnded(100), now: t0 + 1).contains(.end))
+    }
+
+    /// Without a timer nothing wakes the Mac. A busy agent's process is watched instead.
+    @Test func aWatchedBusySessionNeedsNoTimer() {
+        var ledger = AgentLedger()
+        #expect(send(&ledger, one, .prompt(nil)).contains(.sweep(after: nil)))
+        let blind = ledger.reduce(.hook(hook(two, .prompt(nil), process: nil), requestID: nil, isInFront: false), now: t0)
+        #expect(blind.contains(.sweep(after: AgentLedger.silence)))
+    }
+
+    @Test func aStatusLineAloneIsNoSession() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .vitals(context: 0.5, limits: nil))
+        #expect(ledger.board == nil)
+    }
+
+    @Test func thereIsRoomForTheNewestSession() {
+        var ledger = AgentLedger()
+        for index in 0...AgentLedger.maximumSessions { send(&ledger, AgentSessionKey(agent: .claude, id: "\(index)"), .finished(nil), after: Double(index)) }
+        #expect(ledger.sessions.count == AgentLedger.maximumSessions)
+        #expect(!ledger.sessions.contains { $0.key.id == "0" })
+    }
+
+    // MARK: - Words
+
+    @Test(arguments: [("/Users/a/code/lilt", "lilt"), ("/Users/a/code/.worktrees/lilt/agent-island", "lilt"), ("/", nil)] as [(String, String?)])
+    func aWorktreeIsNamedAfterItsProject(folder: String, name: String?) { #expect(AgentLedger.project(folder) == name) }
+
+    @Test(arguments: [(3.2, "3s"), (60, "1m"), (252, "4m 12s"), (3900, "1h 5m")])
+    func lengthsAreShort(seconds: Double, words: String) { #expect(AgentLedger.length(seconds) == words) }
+
+    @Test func limitsOnlyFillUpUntilTheyReset() {
+        func limits(_ used: Double, resets: TimeInterval) -> AgentLimits { AgentLimits(agent: .claude, windows: [.init(name: "5h", used: used, resetsAt: t0 + resets)], readAt: t0) }
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt(nil))
+        _ = ledger.reduce(.limits(limits(0.6, resets: 100)), now: t0)
+        _ = ledger.reduce(.limits(limits(0.4, resets: 100)), now: t0)
+        #expect(ledger.limits[0].windows[0].used == 0.6)
+        _ = ledger.reduce(.limits(limits(0.1, resets: 18_100)), now: t0)
+        #expect(ledger.limits[0].windows[0].used == 0.1)
+        #expect(ledger.limits[0].tightest(at: t0 + 20_000)?.used(at: t0 + 20_000) == 0)
+    }
+
+    @Test func aCodexSessionFileEndsWithItsLimits() {
+        let line = #"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":100000},"model_context_window":400000},"rate_limits":{"primary":{"used_percent":30,"resets_at":800003600},"secondary":{"used_percent":12.5,"resets_at":800600000}}}}"#
+        let tail = Data(("half a line\n" + line + "\n{\"type\":\"other\"}\n").utf8)
+        let read = AgentLimits.codexTail(tail, now: Date(timeIntervalSince1970: 800_000_000))
+        #expect(read.context == 0.25)
+        #expect(read.limits?.windows.map(\.used) == [0.3, 0.125])
+    }
+}

@@ -14,8 +14,11 @@ struct GalleryTests {
 
     @Test func island() async throws {
         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        for scene in GalleryScene.all {
-            try await scene.draw(to: Self.folder)
+        // Each picture waits for its animations to end, and they do not depend on each other.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for scene in GalleryScene.all { group.addTask { try await scene.draw(to: Self.folder) } }
+            group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
+            try await group.waitForAll()
         }
     }
 }

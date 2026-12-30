@@ -4,140 +4,124 @@ import LiltCore
 import Testing
 @testable import Lilt
 
+/// The island at one end of a real socket, and `lilt hook` at the other.
 @MainActor
-@Suite("AgentSource Unix socket end-to-end", .serialized)
+@Suite("Agents over the socket", .serialized)
 struct AgentSourceTests {
-    private func connectAndWrite(_ path: String, data: Data) throws -> Int32 {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        try #require(fd >= 0)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        let pathCapacity = MemoryLayout.size(ofValue: addr.sun_path)
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: pathCapacity) { dst in
-                for (i, b) in bytes.enumerated() { dst[i] = CChar(bitPattern: b) }
-                dst[bytes.count] = 0
-            }
+    @MainActor
+    private final class Rig {
+        let path = "/tmp/lilt-t-\(UUID().uuidString.prefix(8)).sock"
+        let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+        let host: ActivityHost
+        let source: AgentSource
+        var jumps: [AgentPlace] = []
+
+        init() {
+            host = ActivityHost(controller: controller)
+            source = AgentSource(socketPath: path)
+            source.frontApp = { nil }
+            source.onJump = { [weak self] place, _ in self?.jumps.append(place) }
+            source.start(host)
         }
-        let rc = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
+
+        func close() { source.stop() }
+
+        var board: AgentBoard? {
+            if case .agents(let board) = controller.model.activities[AgentLedger.activityID]?.content { board } else { nil }
         }
-        guard rc == 0 else {
-            close(fd)
-            throw CocoaError(.fileReadUnknown)
+
+        /// Sends one hook as the command-line tool does, and returns the open connection.
+        func hook(_ payload: [String: Any], place: [String: String] = [:], process: Int32? = nil) throws -> Int32 {
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let message = try #require(AgentHookProtocol.message(agent: .claude, payload: data, folder: "/tmp/demo", place: place, process: process))
+            return try send(message)
         }
-        var framed = data
-        if framed.last != 0x0A { framed.append(0x0A) }
-        framed.withUnsafeBytes { raw in
-            if let base = raw.baseAddress {
-                _ = Darwin.write(fd, base, framed.count)
-            }
+
+        func send(_ message: Data) throws -> Int32 {
+            let descriptor = try #require(LocalSocket.connect(path))
+            #expect(LocalSocket.write(message, to: descriptor))
+            return descriptor
         }
-        return fd
+
+        func act(_ action: AgentAction) { source.perform(action.id, on: AgentLedger.activityID) }
     }
 
-    nonisolated private static func readAll(_ fd: Int32) -> Data {
-        var out = Data()
-        var buf = [UInt8](repeating: 0, count: 4096)
-        while true {
-            let n = Darwin.read(fd, &buf, buf.count)
-            if n > 0 { out.append(contentsOf: buf[0..<n]) }
-            else { break }
-        }
-        return out
+    /// What Lilt answers, or nil if it still keeps the connection open after two seconds.
+    private func answer(_ descriptor: Int32) async -> Data? {
+        defer { close(descriptor) }
+        return await Task.detached {
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            return poll(&ready, 1, 2000) > 0 ? LocalSocket.readToEnd(descriptor) : nil
+        }.value
     }
 
-    @Test func blockingApprovalStreamsOverUnixSocketAndRepliesOnAllow() async throws {
-        let sockPath = "/tmp/lilt-t-\(UUID().uuidString.prefix(8)).sock"
-        defer { unlink(sockPath) }
+    private static let asks: [String: Any] = ["session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": ["command": "swift test"]]
 
-        let controller = IslandController(
-            notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
-            behavior: IslandBehavior(haptics: false),
-            motion: MotionSystem()
-        )
-        let host = ActivityHost(controller: controller)
-        let source = AgentSource(socketPath: sockPath)
-        source.start(host)
-        defer { source.stop() }
-
-        let payload = try JSONSerialization.data(withJSONObject: [
-            "agent": "claude",
-            "cwd": "/tmp/demo-project",
-            "payload": [
-                "session_id": "s-sock",
-                "hook_event_name": "PermissionRequest",
-                "tool_name": "Bash",
-                "tool_input": ["command": "swift test"],
-            ],
-        ])
-
-        let clientFD = try connectAndWrite(sockPath, data: payload)
-        defer { close(clientFD) }
-
-        let activityID = ActivityID("agent:s-sock")
-        let appeared = await until(looks: 200) {
-            controller.model.activities[activityID] != nil
-        }
-        #expect(appeared)
-        #expect(controller.model.activities[activityID]?.holdsPeek == true)
-
-        let replyBox = ReplyBox()
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            replyBox.data = Self.readAll(clientFD)
-            done.signal()
-        }
-
-        source.perform(AgentActionID.allow, on: activityID)
-
-        let waited = await until(looks: 200) { done.wait(timeout: .now()) == .success }
-        #expect(waited)
-        let json = try #require(try JSONSerialization.jsonObject(with: replyBox.data) as? [String: Any])
-        let hookOut = try #require(json["hookSpecificOutput"] as? [String: Any])
-        let decision = try #require(hookOut["decision"] as? [String: Any])
-        #expect(decision["behavior"] as? String == "allow")
+    @Test func theAnswerGivenOnTheIslandReachesTheAgent() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let waiting = try rig.hook(Self.asks)
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        #expect(rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == true)
+        rig.act(.allow(try #require(rig.board?.front.request?.id)))
+        let reply = try #require(await answer(waiting))
+        #expect(AgentHookProtocol.decode(reply) == .allow)
+        #expect(rig.board?.front.request == nil)
     }
 
-    @Test func closingClientSocketClearsPendingApproval() async throws {
-        let sockPath = "/tmp/lilt-d-\(UUID().uuidString.prefix(8)).sock"
-        defer { unlink(sockPath) }
-
-        let controller = IslandController(
-            notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
-            behavior: IslandBehavior(haptics: false),
-            motion: MotionSystem()
-        )
-        let host = ActivityHost(controller: controller)
-        let source = AgentSource(socketPath: sockPath)
-        source.start(host)
-        defer { source.stop() }
-
-        let payload = try JSONSerialization.data(withJSONObject: [
-            "agent": "claude",
-            "payload": [
-                "session_id": "s-disc",
-                "hook_event_name": "PermissionRequest",
-                "tool_name": "Bash",
-                "tool_input": ["command": "ls"],
-            ],
-        ])
-
-        let clientFD = try connectAndWrite(sockPath, data: payload)
-        let activityID = ActivityID("agent:s-disc")
-        #expect(await until(looks: 200) { controller.model.activities[activityID]?.holdsPeek == true })
-
-        close(clientFD)
-        let cleared = await until(looks: 200) {
-            controller.model.activities[activityID]?.holdsPeek == false
-        }
-        #expect(cleared)
+    @Test func anAgentThatStopsWaitingTakesItsRequestAway() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let waiting = try rig.hook(Self.asks)
+        #expect(await until(looks: 200) { rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == true })
+        close(waiting)
+        #expect(await until(looks: 200) { rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == false })
     }
-}
 
-private final class ReplyBox: @unchecked Sendable {
-    var data = Data()
+    /// The agent runs on: only a request makes it wait.
+    @Test func aReportIsLetGoAtOnce() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        #expect(try await answer(rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"])) == Data())
+    }
+
+    @Test(arguments: ["not json", "{}", #"{"agent":"claude","payload":{"hook_event_name":"PermissionRequest"}"#, "[1,2]"])
+    func aMessageLiltCannotReadIsLetGoAtOnce(message: String) async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        #expect(try await answer(rig.send(Data((message + "\n").utf8))) == Data())
+        #expect(rig.board == nil)
+    }
+
+    @Test func quittingLetsEveryAgentGoOn() async throws {
+        let rig = Rig()
+        let waiting = try rig.hook(Self.asks)
+        #expect(await until(looks: 200) { rig.board != nil })
+        rig.close()
+        #expect(await answer(waiting) == Data())
+        #expect(!FileManager.default.fileExists(atPath: rig.path))
+    }
+
+    @Test func aSessionGoesWhenItsProcessEnds() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let agent = Process()
+        agent.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        agent.arguments = ["30"]
+        try agent.run()
+        defer { if agent.isRunning { agent.terminate() } }
+        close(try rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"], process: agent.processIdentifier))
+        #expect(await until(looks: 200) { rig.board != nil })
+        agent.terminate()
+        #expect(await until(looks: 200) { rig.board == nil })
+    }
+
+    @Test func openGoesToThePlaceTheSessionRunsIn() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        close(try rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"], place: ["bundle_id": "com.apple.Terminal", "tty": "/dev/ttys004"]))
+        #expect(await until(looks: 200) { rig.board != nil })
+        rig.act(.jump(try #require(rig.board).focus))
+        #expect(rig.jumps.map(\.bundleID) == ["com.apple.Terminal"])
+    }
 }

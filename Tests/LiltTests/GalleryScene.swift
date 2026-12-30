@@ -25,18 +25,23 @@ struct GalleryScene {
         init(openSize: OpenSize) {
             controller = IslandController(notch: GalleryTests.notch, behavior: IslandBehavior(haptics: false), motion: MotionSystem(), openSize: openSize)
             controller.watchClicks = { _ in nil }
+            controller.state.showsCompanion = true
             host = ActivityHost(controller: controller)
         }
 
         /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
-        func hook(_ agent: String, _ payload: [String: Any], after seconds: TimeInterval = 1) {
+        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
             clock += seconds
-            let envelope: [String: Any] = ["agent": agent, "cwd": payload["cwd"] ?? "/Users/me/code/lilt", "term_program": "ghostty", "payload": payload]
-            guard let data = try? JSONSerialization.data(withJSONObject: envelope), let event = AgentHookProtocol.parse(data: data) else { return }
-            for effect in ledger.handle(event, approvalRequestID: event.isBlocking ? UUID().uuidString : nil, now: clock) {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "payload": payload]),
+                  let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
+            send(.hook(event, requestID: UUID().uuidString, isInFront: false))
+        }
+
+        func send(_ event: AgentLedgerEvent) {
+            for effect in ledger.reduce(event, now: clock) {
                 switch effect {
                 case .publish(let activity, let alert): host.upsert(activity, alert: alert)
-                case .end(let id): host.end(id)
+                case .end: host.end(AgentLedger.activityID)
                 default: break
                 }
             }
@@ -60,6 +65,10 @@ struct GalleryScene {
         let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
             .frame(width: canvas.width, height: canvas.height)
             .background(Self.wallpaper)
+        try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + ".png"))
+    }
+
+    static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: canvas.width, height: canvas.height), styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = hosting
@@ -72,7 +81,7 @@ struct GalleryScene {
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return }
         rep.size = canvas
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        try rep.representation(using: .png, properties: [:])?.write(to: file)
         window.orderOut(nil)
         window.contentView = nil
     }
@@ -83,35 +92,115 @@ struct GalleryScene {
 }
 
 extension GalleryScene {
-    static let session = "0f3c-gallery"
+    private static let session = "0f3c-gallery"
+    private static let model = "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift"
 
+    private static func tool(_ rig: Rig, _ name: String, _ input: [String: Any], of agent: String = "claude", in session: String = "0f3c-gallery", response: Any? = nil, isDone: Bool = true, folder: String = "/Users/me/code/lilt") {
+        let call: [String: Any] = ["session_id": session, "tool_name": name, "tool_use_id": UUID().uuidString, "tool_input": input]
+        rig.hook(agent, call.merging(["hook_event_name": "PreToolUse"]) { $1 }, folder: folder)
+        if isDone { rig.hook(agent, call.merging(["hook_event_name": "PostToolUse", "tool_response": response ?? [String: Any]()]) { $1 }, folder: folder, after: 3) }
+    }
+
+    private static func ask(_ rig: Rig, _ name: String, _ input: [String: Any], suggestions: Bool = true) {
+        rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": name, "tool_input": input,
+                            "permission_suggestions": suggestions ? [["type": "addRules"]] : []])
+    }
+
+    /// A turn of Claude in the middle of an edit.
     private static func working(_ rig: Rig) {
-        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session])
+        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-opus-5-6"])
         rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
-        rig.hook("claude", ["hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Read", "tool_use_id": "a", "tool_input": ["file_path": "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift"]])
-        rig.hook("claude", ["hook_event_name": "PostToolUse", "session_id": session, "tool_name": "Read", "tool_use_id": "a", "tool_input": ["file_path": "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift"]])
-        rig.hook("claude", ["hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Edit", "tool_use_id": "b", "tool_input": [
-            "file_path": "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift",
+        for file in ["IslandModel", "IslandState", "Activity"] { tool(rig, "Read", ["file_path": "/Users/me/code/lilt/Sources/LiltCore/\(file).swift"]) }
+        tool(rig, "Grep", ["pattern": "callEnded"])
+        tool(rig, "Bash", ["command": "swift build", "description": "Build"], response: ["stdout": "Build complete! (4.21 secs)"])
+        tool(rig, "Read", ["file_path": "/Users/me/code/lilt/docs/architecture.md"])
+        tool(rig, "Edit", ["file_path": model, "old_string": "    var page: Page", "new_string": "    var page: Page\n    var lastPage: Page?"])
+        tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"], response: ["stdout": "1 test failed"])
+        rig.send(.branch(AgentSessionKey(agent: .claude, id: session), "feat/remember-page"))
+        rig.send(.context(AgentSessionKey(agent: .claude, id: session), 0.42))
+        tool(rig, "Edit", [
+            "file_path": model,
             "old_string": "    case .callEnded:\n        page = .home\n        send(.collapse)",
             "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil\n        send(.collapse)",
-        ]])
+        ], isDone: false)
+    }
+
+    private static func others(_ rig: Rig) {
+        rig.hook("codex", ["hook_event_name": "UserPromptSubmit", "session_id": "codex-1", "prompt": "Find the slow query"], folder: "/Users/me/code/shop")
+        tool(rig, "Bash", ["command": "psql -c 'explain analyze select …'"], of: "codex", in: "codex-1", isDone: false, folder: "/Users/me/code/shop")
+        rig.hook("gemini", ["hook_event_name": "BeforeAgent", "session_id": "gemini-1", "prompt": "Write the release notes"], folder: "/Users/me/code/site")
+        rig.hook("gemini", ["hook_event_name": "AfterAgent", "session_id": "gemini-1", "prompt_response": "The notes are in CHANGELOG.md."], folder: "/Users/me/code/site")
+        rig.send(.action(AgentAction.focus(AgentSessionKey(agent: .claude, id: session)).id))
+    }
+
+    private static let question: [String: Any] = ["questions": [[
+        "question": "Where should the island go when a call ends and the page is gone?", "header": "Fallback", "multiSelect": false,
+        "options": [["label": "Home", "description": "Always there, never surprising"], ["label": "Now playing", "description": "Only when music plays"], ["label": "Close it", "description": "Get out of the way"]],
+    ]]]
+
+    private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
+        GalleryScene(name: "agent-" + name, look: look, feed: feed)
     }
 
     static let all: [GalleryScene] = [
-        GalleryScene(name: "agent-compact", look: .compact, feed: working),
-        GalleryScene(name: "agent-open-working", look: .open(ActivityID("agent:\(session)")), feed: working),
-        GalleryScene(name: "agent-peek-approval", look: .peek) { rig in
+        agents("compact-working", .compact, working),
+        agents("compact-waiting", .compact) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("compact-done", .compact) { working($0); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
+        agents("open-working") { working($0) },
+        agents("open-several") { working($0); others($0) },
+        agents("open-command") { rig in
             working(rig)
-            rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": "Bash", "tool_input": ["command": "npx prisma migrate deploy"]])
+            tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],
+                 response: ["stdout": "◇ Test run started.\n✔ Test callEndsOnTheSamePage() passed\n✔ Test closedPageIsForgotten() passed\n✔ Test homeIsTheFallback() passed\n✔ Test run with 41 tests in 3 suites passed after 0.6 seconds."])
         },
-        GalleryScene(name: "agent-open-approval", look: .open(ActivityID("agent:\(session)"))) { rig in
+        agents("open-approval") { working($0); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
+        agents("open-question") { working($0); ask($0, "AskUserQuestion", question) },
+        agents("open-done") { rig in
             working(rig)
-            rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": "Bash", "tool_input": ["command": "npx prisma migrate deploy"]])
+            others(rig)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. If that page has closed since, it goes home.\n\n41 tests pass, three of them new."], after: 134)
         },
-        GalleryScene(name: "agent-open-done", look: .open(ActivityID("agent:\(session)"))) { rig in
+        agents("peek-command", .peek) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("peek-edit", .peek) { rig in
             working(rig)
-            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call."])
+            ask(rig, "Edit", ["file_path": model, "old_string": "    case .callEnded:\n        page = .home", "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil"])
+        },
+        agents("peek-risky", .peek) { working($0); ask($0, "Bash", ["command": "git push --force origin main"]) },
+        agents("peek-question", .peek) { working($0); ask($0, "AskUserQuestion", question) },
+        agents("peek-plan", .peek) { rig in
+            working(rig)
+            ask(rig, "ExitPlanMode", ["plan": "Remember the page\n1. Store the page when a call starts\n2. Go back to it when the call ends\n3. Forget it if the page closes"])
+        },
+        agents("peek-done", .peek) { rig in
+            working(rig)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
         },
         GalleryScene(name: "home", look: .open(nil)) { _ in },
+        GalleryScene(name: "home-dancing", look: .open(nil)) { rig in
+            rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
+        },
     ]
+
+    /// Every face of Pip at the size of a page, and in the closed island.
+    static var faces: some View {
+        VStack(spacing: 22) {
+            ForEach([CompanionMood.allCases.prefix(6), CompanionMood.allCases.suffix(6)], id: \.first) { moods in
+                HStack(spacing: 22) {
+                    ForEach(Array(moods), id: \.self) { mood in
+                        VStack(spacing: 8) {
+                            PipView(mood: mood, tint: CompanionSkin.aurora.primaryColor, size: 88)
+                            HStack(spacing: 10) {
+                                PipView(mood: mood, tint: AgentKind.claude.tint, size: 38)
+                                PipView(mood: mood, tint: AgentKind.codex.tint, size: 22)
+                            }
+                            Text(mood.rawValue).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+                        }
+                        .frame(width: 100)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .background(.black)
+    }
 }

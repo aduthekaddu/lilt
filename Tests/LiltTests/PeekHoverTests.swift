@@ -15,7 +15,7 @@ struct PeekHoverTests {
         let rig = try PointerRig()
         defer { rig.close() }
         rig.controller.send(.upsert(PointerRig.activity(actions: []), alert: true))
-        let button = rig.controller.layout.peekDismissFrame()
+        let button = rig.controller.layout.peekDismissFrame(for: PointerRig.activity(actions: []))
         let centre = NSPoint(x: rig.host.bounds.midX + button.x + button.width / 2,
                              y: rig.host.bounds.maxY - button.y - button.height / 2)
         rig.jump(to: centre)
@@ -28,7 +28,7 @@ struct PeekHoverTests {
     @Test func theCloseButtonShowsWhileThePointerIsOnThePeek() async throws {
         let island = DrawnIsland(MotionSystem())
         defer { island.close() }
-        let button = island.controller.layout.peekDismissFrame()
+        let button = island.controller.layout.peekDismissFrame(for: PointerRig.activity(actions: []))
         func becomes(shown: Bool) async throws -> Bool {
             try await until(looks: 170, every: .milliseconds(30)) {
                 try island.picture().hasLight(x: button.x, y: button.y, width: button.width, height: button.height) == shown

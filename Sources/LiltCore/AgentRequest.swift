@@ -1,0 +1,87 @@
+import Foundation
+
+/// One question of an agent, with the answers it offers.
+public struct AgentQuestion: Equatable, Sendable {
+    public struct Option: Equatable, Sendable {
+        public var label: String
+        public var detail: String
+
+        public init(_ label: String, detail: String = "") {
+            self.label = label
+            self.detail = detail
+        }
+    }
+
+    public var text: String
+    public var header: String
+    public var options: [Option]
+    public var allowsSeveral: Bool
+
+    public init(text: String, header: String = "", options: [Option], allowsSeveral: Bool = false) {
+        self.text = text
+        self.header = header
+        self.options = options
+        self.allowsSeveral = allowsSeveral
+    }
+}
+
+/// Something an agent waits for the user to decide.
+public struct AgentRequest: Equatable, Sendable, Identifiable {
+    public enum Subject: Equatable, Sendable {
+        case permission(AgentToolCall, warning: String?)
+        /// One to four questions, answered one after the other. `picks` holds the options chosen for each.
+        case questions([AgentQuestion], picks: [[Int]], position: Int)
+        case plan(String)
+    }
+
+    public var id: String
+    public var subject: Subject
+    public var allowsAlways: Bool
+
+    public init(id: String, subject: Subject, allowsAlways: Bool = false) {
+        self.id = id
+        self.subject = subject
+        self.allowsAlways = allowsAlways
+    }
+
+    /// The question on screen now.
+    public var question: AgentQuestion? {
+        guard case .questions(let all, _, let position) = subject, all.indices.contains(position) else { return nil }
+        return all[position]
+    }
+
+    /// The options picked for the question on screen now.
+    public var picked: [Int] {
+        guard case .questions(_, let picks, let position) = subject, picks.indices.contains(position) else { return [] }
+        return picks[position]
+    }
+}
+
+/// What the user decided.
+public enum AgentAnswer: Equatable, Sendable {
+    case allow
+    case always
+    case deny
+    /// The option labels chosen for each question.
+    case answers([[String]])
+    /// Lilt gives no answer, so the agent asks in its own window.
+    case elsewhere
+}
+
+/// Points out what a command does that is hard to take back. It informs; it never decides.
+public enum AgentCommandWarning {
+    public static func text(for command: String) -> String? {
+        let words = command.lowercased()
+        func has(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
+        if has(#"\b(mkfs|diskutil\s+(erase|partition)|dd\s+.*of=/dev/)"#) { return "Can erase a disk" }
+        if has(#"(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b"#) { return "Runs code from the internet" }
+        if has(#"\brm\s+(-\w+\s+)*-\w*[rf]"#) || has(#"\bfind\b.*\s-delete\b"#) { return "Deletes files for good" }
+        if has(#"\bgit\s+push\b.*(\s-f\b|--force)"#) { return "Overwrites the remote branch" }
+        if has(#"\bgit\s+(reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|restore\s)"#) { return "Drops uncommitted changes" }
+        if has(#"\b(drop\s+(table|database|schema)|truncate\s+table|migrate\s+reset|db\s+push\s+.*--force)"#) { return "Deletes data" }
+        if has(#"\b(terraform|tofu)\s+(apply|destroy)|\bkubectl\s+delete|\bmigrate\s+deploy"#) { return "Changes live systems" }
+        if has(#"\b(npm|pnpm|yarn|cargo|gem)\s+publish|\btwine\s+upload|\bgh\s+release\s+create"#) { return "Publishes to everyone" }
+        if has(#"(^|[;&|]\s*)sudo\b"#) { return "Runs as administrator" }
+        return nil
+    }
+}

@@ -245,19 +245,9 @@ struct PeekDetail: View {
             case .lowPowerOn: ("Low Power Mode", "On")
             }
         case .generic(let g): (g.title, g.subtitle)
-        case .agent(let a): agentLines(a)
+        case .agents(let board): (board.front.project, AgentWords.peek(board.front))
         case .shelf(let s): ("\(s.items.count) on the shelf", s.items.last?.name)
         }
-    }
-
-    private static func agentLines(_ a: AgentActivityContent) -> (String, String?) {
-        if let approval = a.pendingApproval {
-            let prefix = approval.queueCount > 1 ? "[\(approval.queuePosition)/\(approval.queueCount)] " : ""
-            let summary = approval.detail.isEmpty ? "\(a.kind.displayName) wants to run \(approval.tool)" : "\(approval.tool): \(approval.detail)"
-            return ("\(prefix)\(a.project)", summary)
-        }
-        let detail = a.detailLine ?? "\(a.kind.displayName) · \(a.statusLine)"
-        return (a.project, detail)
     }
 
     private static func duration(_ minutes: Int) -> String {
@@ -285,7 +275,7 @@ struct PeekAnswers: View {
 
 /// Sends a peek away before its time. It shows while the pointer is on the peek, and VoiceOver
 /// finds it whether it shows or not.
-private struct PeekDismissButton: View {
+struct PeekDismissButton: View {
     let shows: Bool
     let dismiss: () -> Void
 

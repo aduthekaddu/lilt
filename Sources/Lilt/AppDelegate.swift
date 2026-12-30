@@ -254,11 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
         actions.openApp = { bundleID in
-            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                running.activate(options: [.activateAllWindows])
-            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            }
+            AgentJump.activate(bundleID)
         }
         agents.onSound = { SoundEngine.shared.play($0) }
         agents.onCompanionEvent = { [weak self] event in
@@ -268,7 +264,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             default: break
             }
         }
-        agents.onOpenApp = { [weak self] bundleID in self?.actions.openApp(bundleID) }
     }
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
@@ -419,11 +414,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return false
         }
         let hasWaitingAgent = current.activities.ranked.contains {
-            if case .agent(let a) = $0.content { return a.phase.needsAttention }
+            if case .agents(let board) = $0.content { return board.waiting > 0 }
             return false
         }
         let hasWorkingAgent = current.activities.ranked.contains {
-            if case .agent(let a) = $0.content { return a.phase.isBusy }
+            if case .agents(let board) = $0.content { return board.busy > 0 }
             return false
         }
         companion.updateContext(CompanionContext(

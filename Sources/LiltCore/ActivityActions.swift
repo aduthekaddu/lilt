@@ -12,14 +12,19 @@ extension GenericContent {
 }
 
 extension Activity {
-    /// The actions this activity offers. Built-in generic and agent activities may carry actions.
+    /// The actions this activity offers. Only built-in ones carry any.
     public var actions: [ActivityAction] {
         guard !isExternal else { return [] }
         switch content {
         case .generic(let generic): return generic.shownActions
-        case .agent(let agent): return agent.shownActions
+        case .agents(let board): return board.actions
         default: return []
         }
+    }
+
+    /// What its open page offers beside its buttons.
+    var sideActions: [ActivityAction] {
+        if case .agents(let board) = content { board.sideActions } else { [] }
     }
 
     /// The action the peek shows as a button beside its text, if any. A peek that stays has a row
@@ -28,7 +33,7 @@ extension Activity {
         guard !isExternal, !holdsPeek else { return nil }
         switch content {
         case .generic(let generic): return generic.peekAction
-        case .agent(let agent): return agent.peekAction
+        case .agents(let board): return board.actions.first
         default: return nil
         }
     }
@@ -56,7 +61,7 @@ public enum ActivityActionRouting {
     public static func resolve(activity activityID: ActivityID, action actionID: String,
                                in activities: ActivityStore) -> ActionTarget? {
         guard let activity = activities[activityID],
-              let action = activity.actions.first(where: { $0.id == actionID }) else { return nil }
+              let action = (activity.actions + activity.sideActions).first(where: { $0.id == actionID }) else { return nil }
         return ActionTarget(source: activity.source, activity: activityID, action: action)
     }
 }
@@ -76,6 +81,11 @@ extension IslandLayout {
 
     /// The buttons of the peek of `activity`, in order, placed as `peekActionFrame` is.
     public func peekActionFrames(for activity: Activity) -> [(x: Double, y: Double, width: Double, height: Double)] {
+        if let peek = agentPeek(activity) {
+            // The button beside the words of a peek that only tells something.
+            if !activity.holdsPeek { return activity.actions.isEmpty ? [] : [agentPeekJumpFrame] }
+            return peek.frames(width: notch.width + 2 * AgentPeek.wing).map { ($0.x, notch.height + $0.y, $0.width, $0.height) }
+        }
         let count = activity.peekAnswers.count
         guard count > 0 else { return activity.peekAction == nil ? [] : [peekActionFrame()] }
         let width = Self.peekAnswerWidth(count: count, notchWidth: notch.width), step = width + Self.peekAnswerGap
@@ -102,13 +112,22 @@ extension IslandLayout {
                 size.width, size.height)
     }
 
+    /// The button that leads to the agent, at the end of the title's line.
+    var agentPeekJumpFrame: (x: Double, y: Double, width: Double, height: Double) {
+        let size = Self.peekActionSize
+        return (notch.width / 2 + AgentPeek.wing - AgentPeek.inset - size.width, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - size.height) / 2, size.width, size.height)
+    }
+
     /// The side of the square the peek's close button takes a press in. It fits in the inset left
     /// of the text, so it covers no words and moves none when it shows.
     public static let peekDismissSide = 20.0
 
     /// The peek's close button, placed as `peekActionFrame` is.
-    public func peekDismissFrame() -> (x: Double, y: Double, width: Double, height: Double) {
+    public func peekDismissFrame(for activity: Activity) -> (x: Double, y: Double, width: Double, height: Double) {
         let side = Self.peekDismissSide
+        if case .agents = activity.content {
+            return (-(notch.width / 2 + AgentPeek.wing) + (AgentPeek.inset - side) / 2, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - side) / 2, side, side)
+        }
         return (-(notch.width / 2 + Self.peekWing) + (Self.peekInset - side) / 2,
                 notch.height + (Self.peekDetailHeight - side) / 2,
                 side, side)

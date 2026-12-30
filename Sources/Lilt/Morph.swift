@@ -254,13 +254,8 @@ struct SharedElement: View {
                 .foregroundStyle(LiltStyle.accent(generic.accent))
                 .fixedSize()
                 .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
-        case (.symbol, .agent(let agent)):
-            Image(systemName: agent.kind.symbol)
-                .font(.system(size: MorphMetrics.symbolPointSize(.expanded, openSize), weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(LiltStyle.accent(agent.accent))
-                .fixedSize()
-                .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
+        case (.symbol, .agents(let board)):
+            AgentPip(session: board.front, size: MorphMetrics.size(.symbol, template: .agents, stage: stage, openSize: openSize).width)
         default:
             EmptyView()
         }

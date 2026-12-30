@@ -40,16 +40,14 @@ struct CompanionSettings: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(Color.black)
-                        PipFaceView(
-                            mood: demoMood ?? previewModel.mood,
-                            skin: activeSkin,
-                            gaze: previewModel.gaze,
-                            size: 76,
-                            blinks: isOnScreen
-                        ) {
+                        Button {
                             demoMood = nil
                             previewModel.poke()
+                        } label: {
+                            PipView(mood: demoMood ?? previewModel.mood, tint: activeSkin.primaryColor, gaze: previewModel.gaze, size: 84, blinks: isOnScreen)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                     .frame(height: 118)
                     .onContinuousHover { phase in
@@ -99,14 +97,17 @@ private struct SkinSwatch: View {
     var body: some View {
         Button(action: choose) {
             VStack(spacing: 4) {
-                PipFaceView(mood: .calm, skin: skin, gaze: .center, size: 36, blinks: false)
+                PipView(mood: .calm, tint: skin.primaryColor, size: 34)
+                    .padding(7)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black))
                     .overlay {
                         if selected {
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(Color.accentColor, lineWidth: 2)
                                 .padding(-3)
                         }
                     }
+                    .contentShape(Rectangle())
                 Text(skin.title)
                     .font(.system(size: 10, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)

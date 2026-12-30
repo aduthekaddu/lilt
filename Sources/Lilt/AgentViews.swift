@@ -1,215 +1,701 @@
 import LiltCore
 import SwiftUI
 
-/// Compact trailing wing indicator for an AI coding agent: shows live diff counts when files
-/// changed, an urgent amber dot while waiting for approval, a check when finished, or a quiet dot.
+// MARK: - The closed island
+
+/// The right wing: the score of the session in front, or why the island asks for the user.
 struct AgentCompactTrailing: View {
-    let agent: AgentActivityContent
+    let board: AgentBoard
 
     var body: some View {
-        switch agent.phase {
-        case .waitingApproval, .waitingQuestion:
-            HStack(spacing: 4) {
-                if let approval = agent.pendingApproval, approval.queueCount > 1 {
-                    Text("\(approval.queueCount)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded)).monospacedDigit()
-                        .foregroundStyle(LiltStyle.accent(agent.accent))
-                }
-                Circle()
-                    .fill(LiltStyle.accent(agent.accent))
-                    .frame(width: 8, height: 8)
-            }
-        case .finished:
-            if agent.diff.hasChanges {
-                diffCompact
-            } else {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(LiltStyle.accent(agent.accent))
-            }
-        case .error:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(LiltStyle.accent(agent.accent))
-        case .thinking, .working:
-            if agent.diff.hasChanges {
-                diffCompact
-            } else {
-                Circle()
-                    .fill(LiltStyle.accent(agent.accent))
-                    .frame(width: 7, height: 7)
+        let session = board.front
+        ZStack(alignment: .trailing) {
+            switch session.phase {
+            case .waiting, .calling:
+                AgentMark(symbol: board.waiting > 1 ? "\(min(board.waiting, 50)).circle.fill" : session.phase == .calling ? "bell.fill" : "hand.raised.fill",
+                          color: LiltStyle.lowPower)
+                    .modifier(Breath(isLive: true))
+            case .finished: AgentMark(symbol: "checkmark", color: LiltStyle.charging)
+            case .failed: AgentMark(symbol: "xmark", color: LiltStyle.warning)
+            case .ready, .thinking, .working:
+                AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: 8, height: 16)
             }
         }
-    }
-
-    private var diffCompact: some View {
-        HStack(spacing: 3) {
-            if agent.diff.added > 0 {
-                Text("+\(agent.diff.added)")
-                    .foregroundStyle(LiltStyle.charging)
-            }
-            if agent.diff.removed > 0 {
-                Text("−\(agent.diff.removed)")
-                    .foregroundStyle(LiltStyle.warning)
-            }
-        }
-        .font(.system(size: 10, weight: .semibold, design: .monospaced)).monospacedDigit()
-        .lineLimit(1)
     }
 }
 
-/// Expanded AI coding agent command card: project identity, live phase & diff stats,
-/// active tool/command strip, and one-tap approval or terminal jump actions.
+private struct AgentMark: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
+            .transition(.scale(scale: 0.4).combined(with: .opacity))
+    }
+}
+
+/// Pip as one session.
+struct AgentPip: View {
+    let session: AgentSession
+    let size: CGFloat
+
+    var body: some View {
+        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, beat: session.steps.last?.id ?? 0)
+    }
+}
+
+// MARK: - The open page
+
 struct AgentExpanded: View {
     let activity: Activity
-    let content: AgentActivityContent
+    let board: AgentBoard
     @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let session = board.front
+        HStack(spacing: openSize.scale(12)) {
+            VStack(alignment: .leading, spacing: openSize.scale(8)) {
+                AgentHeader(activity: activity, board: board).frame(height: openSize.scale(38))
+                if let request = session.request, let question = request.question {
+                    AgentQuestionCard(activity: activity, board: board, question: question)
+                } else {
+                    AgentStageCard(stage: stage(session), warning: warning(session), scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                        .frame(maxHeight: .infinity)
+                    AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
+                }
+            }
+            if board.sessions.count > 1 { AgentRail(activity: activity, board: board) }
+        }
+    }
+
+    /// What it asks for comes before what it did last.
+    private func stage(_ session: AgentSession) -> AgentStage {
+        switch session.request?.subject {
+        case .permission(let call, _): call.stage
+        case .plan(let plan): .message(plan)
+        case .questions, nil: session.stage
+        }
+    }
+
+    private func warning(_ session: AgentSession) -> String? {
+        if case .permission(_, let warning) = session.request?.subject { warning } else { nil }
+    }
+}
+
+/// Who works on what, for how long, and how much is left.
+private struct AgentHeader: View {
+    let activity: Activity
+    let board: AgentBoard
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let session = board.front
+        HStack(spacing: openSize.scale(10)) {
+            SharedSlot(activity: activity, role: .symbol, stage: .expanded)
+            VStack(alignment: .leading, spacing: openSize.scale(1)) {
+                HStack(spacing: openSize.scale(6)) {
+                    Text(session.project).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                        .layoutPriority(1)
+                    if let branch = session.branch {
+                        AgentChip(symbol: "arrow.triangle.branch", text: branch).truncationMode(.middle)
+                    }
+                }
+                .lineLimit(1)
+                let status = AgentWords.status(session)
+                InPlaceSwap(key: status, alignment: .leading) {
+                    Text(status).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(AgentWords.color(session.phase)).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            AgentVitals(session: session, limits: board.frontLimits)
+        }
+    }
+}
+
+private struct AgentChip: View {
+    let symbol: String
+    let text: String
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        HStack(spacing: openSize.scale(3)) {
+            Image(systemName: symbol).font(.system(size: openSize.scale(8), weight: .bold))
+            Text(text).font(.system(size: openSize.scale(10.5), weight: .medium, design: .monospaced))
+        }
+        .foregroundStyle(LiltStyle.secondary)
+        .padding(.horizontal, openSize.scale(6))
+        .frame(height: openSize.scale(17))
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+    }
+}
+
+/// The time of the turn, how full the agent's memory is, and how much of the plan is used.
+private struct AgentVitals: View {
+    let session: AgentSession
+    let limits: AgentLimits?
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        HStack(spacing: openSize.scale(10)) {
+            if let window = limits?.tightest(at: Date()), window.used(at: Date()) >= 0.5 {
+                gauge(window.used(at: Date()), label: window.name, help: "\(window.name) limit: \(percent(window.used)) used, resets \(window.resetsAt.formatted(date: .omitted, time: .shortened))")
+            }
+            if let context = session.context { gauge(context, label: percent(context), help: "Its memory is \(percent(context)) full") }
+            if session.phase.isBusy {
+                TimelineView(.periodic(from: session.turnStartedAt, by: 1)) { time($0.date) }
+            } else if session.turnEndedAt != nil {
+                time(Date())
+            }
+        }
+    }
+
+    private func time(_ date: Date) -> some View {
+        Text(Duration.seconds(session.turnLength(at: date).rounded(.down)), format: .time(pattern: session.turnLength(at: date) >= 3600 ? .hourMinuteSecond : .minuteSecond))
+            .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded)).monospacedDigit()
+            .foregroundStyle(LiltStyle.secondary)
+            .fixedSize()
+    }
+
+    private func percent(_ share: Double) -> String { "\(Int((share * 100).rounded()))%" }
+
+    private func gauge(_ share: Double, label: String, help: String) -> some View {
+        HStack(spacing: openSize.scale(4)) {
+            ProgressRing(progress: share, color: share >= 0.9 ? LiltStyle.warning : share >= 0.75 ? LiltStyle.lowPower : LiltStyle.primary, lineWidth: openSize.scale(2.2))
+                .frame(width: openSize.scale(12), height: openSize.scale(12))
+            Text(label).font(.system(size: openSize.scale(10.5), weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(LiltStyle.secondary)
+        }
+        .fixedSize()
+        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(help))
+    }
+}
+
+/// The score of the turn, what it changed, and the buttons.
+private struct AgentFooter: View {
+    let activity: Activity
+    let board: AgentBoard
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let session = board.front
+        HStack(spacing: openSize.scale(12)) {
+            GeometryReader { proxy in
+                let bar = openSize.scale(4), gap = openSize.scale(3)
+                AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
+                           height: proxy.size.height * 0.86)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            }
+            if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12)) }
+            if let tasks = session.tasks, session.request == nil { AgentTaskCount(tasks: tasks) }
+            if session.helpers > 0 { AgentChip(symbol: "person.2.fill", text: "\(session.helpers)") }
+            HStack(spacing: openSize.scale(7)) {
+                ForEach(Array(board.actions.enumerated()), id: \.element.id) { index, action in
+                    AgentButton(activity: activity.id, action: action, isMain: index == 0 && session.request != nil, height: openSize.scale(28), size: openSize.scale(12))
+                        .fixedSize()
+                }
+            }
+        }
+    }
+}
+
+struct AgentDiffCount: View {
+    let added: Int, removed: Int
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: size * 0.35) {
+            if added > 0 { Text("+\(added)").foregroundStyle(AgentWork.edit.color) }
+            if removed > 0 { Text("−\(removed)").foregroundStyle(LiltStyle.warning) }
+        }
+        .font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
+        .contentTransition(.numericText())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(added) lines added, \(removed) removed"))
+    }
+}
+
+private struct AgentTaskCount: View {
+    let tasks: AgentTasks
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        HStack(spacing: openSize.scale(4)) {
+            ProgressRing(progress: Double(tasks.done) / Double(max(1, tasks.total)), color: AgentWork.edit.color, lineWidth: openSize.scale(2.2))
+                .frame(width: openSize.scale(12), height: openSize.scale(12))
+            Text("\(tasks.done)/\(tasks.total)").font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(LiltStyle.secondary)
+        }
+        .fixedSize()
+        .help(tasks.current.map { "Now: \($0)" } ?? "Tasks")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(tasks.done) of \(tasks.total) tasks done"))
+    }
+}
+
+/// The other sessions, one small Pip each. A click brings one in front.
+private struct AgentRail: View {
+    let activity: Activity
+    let board: AgentBoard
+    @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: openSize.scale(4)) {
+                ForEach(board.sessions) { session in
+                    let isFront = session.key == board.focus
+                    Button { actions?.performAction(activity.id, AgentAction.focus(session.key).id) } label: {
+                        AgentPip(session: session, size: openSize.scale(24))
+                            .opacity(isFront || !session.isQuiet ? 1 : 0.55)
+                            .frame(width: openSize.scale(36), height: openSize.scale(34))
+                            .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(isFront ? 0.13 : 0.0001)))
+                            .overlay(alignment: .topTrailing) {
+                                if session.phase.needsUser { Circle().fill(LiltStyle.lowPower).frame(width: openSize.scale(7), height: openSize.scale(7)).padding(openSize.scale(3)) }
+                            }
+                    }
+                    .buttonStyle(AgentRailStyle())
+                    .help("\(session.key.agent.displayName) on \(session.project)")
+                    .accessibilityLabel(Text("\(session.key.agent.displayName) on \(session.project), \(AgentWords.status(session))"))
+                    .accessibilityAddTraits(isFront ? .isSelected : [])
+                }
+            }
+        }
+        .frame(width: openSize.scale(36))
+    }
+}
+
+private struct AgentRailStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).modifier(PressDip(isPressed: configuration.isPressed, scale: 0.9))
+    }
+}
+
+// MARK: - The stage
+
+/// What the agent does, drawn as the thing it is: the change, the command with the end of its output, or words.
+struct AgentStageCard: View {
+    let stage: AgentStage
+    var warning: String?
+    let scale: (Double) -> Double
+    /// The most lines of code, and of words, it has room for.
+    let lines: Int, wordLines: Int
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        let accentColor = LiltStyle.accent(content.accent)
-        VStack(alignment: .leading, spacing: openSize.scale(8)) {
-            // Top row: agent symbol, project + status, diff pill, and status badge.
-            HStack(spacing: openSize.scale(10)) {
-                SharedSlot(activity: activity, role: .symbol, stage: .expanded)
-                    .background(
-                        RoundedRectangle(cornerRadius: openSize.scale(11), style: .continuous)
-                            .fill(accentColor.opacity(0.18))
-                    )
-
-                VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    InPlaceSwap(key: content.project) {
-                        Text(content.project)
-                            .font(.system(size: openSize.scale(15), weight: .semibold))
-                            .foregroundStyle(LiltStyle.primary)
-                            .lineLimit(1)
-                    }
-                    .morphTitle(activity)
-
-                    InPlaceSwap(key: subtitleLine) {
-                        Text(subtitleLine)
-                            .font(.system(size: openSize.scale(12), weight: .medium))
-                            .foregroundStyle(LiltStyle.secondary)
-                            .lineLimit(1)
-                    }
-                    .transition(.textReplace(motion ?? MotionSystem()))
-                }
-
-                Spacer(minLength: openSize.scale(6))
-
-                VStack(alignment: .trailing, spacing: openSize.scale(3)) {
-                    statusBadge(accentColor)
-                    if content.diff.hasChanges {
-                        diffBadge
-                    }
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: scale(11), style: .continuous).fill(Color.white.opacity(0.055))
+                .overlay { RoundedRectangle(cornerRadius: scale(11), style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1) }
+            VStack(alignment: .leading, spacing: 0) {
+                content
+                if let warning {
+                    Spacer(minLength: 0)
+                    AgentWarning(text: warning, size: scale(11))
                 }
             }
-            .frame(height: MorphMetrics.frame(.symbol, activity, .expanded, openSize).height)
+            .padding(.horizontal, scale(AgentPeek.cardPadding + 1))
+            .padding(.vertical, scale(AgentPeek.cardPadding))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
+            .id(identity)
+            .transition(.textReplace(motion ?? MotionSystem()))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: scale(11), style: .continuous))
+    }
 
-            // Middle strip: current tool command, approval target, or latest file edit.
-            HStack(spacing: openSize.scale(6)) {
-                Image(systemName: detailSymbol)
-                    .font(.system(size: openSize.scale(10.5), weight: .semibold))
-                    .foregroundStyle(accentColor)
-                    .accessibilityHidden(true)
-                InPlaceSwap(key: detailText) {
-                    Text(detailText)
-                        .font(.system(size: openSize.scale(11.5), weight: .medium, design: .monospaced))
-                        .foregroundStyle(LiltStyle.primary.opacity(0.9))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .transition(.textReplace(motion ?? MotionSystem()))
-                Spacer(minLength: 0)
+    private var isSmall: Bool { if case .tool = stage { true } else { false } }
+
+    @ViewBuilder private var content: some View {
+        switch stage {
+        case .idle:
+            words("Ready when you are.", color: LiltStyle.tertiary)
+        case .prompt(let text):
+            HStack(alignment: .top, spacing: scale(7)) {
+                Text("❯").foregroundStyle(LiltStyle.tertiary)
+                words(text, color: LiltStyle.primary)
             }
-            .padding(.horizontal, openSize.scale(9))
-            .frame(height: openSize.scale(26))
-            .background(
-                RoundedRectangle(cornerRadius: openSize.scale(8), style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-            )
-
-            // Bottom action row: Allow / Always / Deny when waiting, or Open Terminal + Dismiss.
-            HStack(spacing: openSize.scale(8)) {
-                ForEach(activity.actions) { action in
-                    ActionButton(activityID: activity.id, action: action)
-                }
-                Spacer(minLength: 0)
-                if content.pendingApproval != nil {
-                    Text(shortcutHint)
-                        .font(.system(size: openSize.scale(10), weight: .medium, design: .monospaced))
-                        .foregroundStyle(LiltStyle.tertiary)
-                        .accessibilityHidden(true)
-                }
+            .font(.system(size: scale(12.5), weight: .medium))
+        case .message(let text): words(text, color: LiltStyle.primary.opacity(0.88))
+        case .failure(let text): words(text, color: LiltStyle.warning)
+        case .tool(let work, let name, let subject):
+            HStack(spacing: scale(8)) {
+                Image(systemName: work.symbol).font(.system(size: scale(13), weight: .semibold)).foregroundStyle(work.color).frame(width: scale(18))
+                Text(subject.isEmpty ? name : subject).font(.system(size: scale(12), weight: .medium, design: subject.isEmpty ? .default : .monospaced))
+                    .foregroundStyle(LiltStyle.primary).lineLimit(1).truncationMode(.middle)
             }
-            .frame(height: openSize.scale(26))
+        case .diff(let diff): AgentDiffLines(diff: diff, scale: scale, lines: lines)
+        case .command(let command): AgentCommandLines(command: command, scale: scale, lines: lines)
         }
     }
 
-    private var subtitleLine: String {
-        "\(content.kind.displayName) · \(content.statusLine)"
+    private func words(_ text: String, color: Color) -> some View {
+        Text(text).font(.system(size: scale(12.5), weight: .medium)).lineSpacing(scale(1)).foregroundStyle(color)
+            .lineLimit(wordLines)
+            .textSelection(.disabled)
     }
 
-    private var detailSymbol: String {
-        switch content.phase {
-        case .waitingApproval: "hand.raised.fill"
-        case .waitingQuestion: "questionmark.bubble.fill"
-        case .finished: "checkmark.circle.fill"
-        case .error: "exclamationmark.triangle.fill"
-        case .thinking, .working: "chevron.right"
+    /// The same work going on keeps its place, and other work replaces it.
+    private var identity: String {
+        switch stage {
+        case .idle: "idle"
+        case .prompt: "prompt"
+        case .tool(_, let name, _): "tool \(name)"
+        case .diff(let diff): "diff \(diff.path) \(diff.lines.first?.text ?? "")"
+        case .command(let command): "command \(command.text)"
+        case .message: "message"
+        case .failure: "failure"
         }
     }
+}
 
-    private var detailText: String {
-        if let approval = content.pendingApproval {
-            return approval.detail.isEmpty ? approval.tool : "\(approval.tool): \(approval.detail)"
-        }
-        if let detail = content.detailLine, !detail.isEmpty {
-            return detail
-        }
-        if let last = content.recentSteps.last {
-            return last.detail.isEmpty ? last.tool : "\(last.tool): \(last.detail)"
-        }
-        if let cwd = content.cwd, !cwd.isEmpty {
-            return cwd
-        }
-        return content.statusLine
-    }
+struct AgentWarning: View {
+    let text: String
+    let size: CGFloat
 
-    private var shortcutHint: String {
-        let count = activity.actions.count
-        guard count > 0 else { return "" }
-        return (1...count).map(String.init).joined(separator: "·")
-    }
-
-    private func statusBadge(_ color: Color) -> some View {
-        let label: String = {
-            if let approval = content.pendingApproval, approval.queueCount > 1 {
-                return "\(content.phase.badgeTitle) \(approval.queuePosition)/\(approval.queueCount)"
-            }
-            return content.phase.badgeTitle
-        }()
-        return Text(label)
-            .font(.system(size: openSize.scale(10), weight: .semibold, design: .rounded))
-            .foregroundStyle(color)
-            .padding(.horizontal, openSize.scale(7))
-            .padding(.vertical, openSize.scale(2))
-            .background(Capsule().fill(color.opacity(0.18)))
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(LiltStyle.lowPower)
             .lineLimit(1)
     }
+}
 
-    private var diffBadge: some View {
-        HStack(spacing: openSize.scale(4)) {
-            if content.diff.added > 0 {
-                Text("+\(content.diff.added)")
-                    .foregroundStyle(LiltStyle.charging)
-            }
-            if content.diff.removed > 0 {
-                Text("−\(content.diff.removed)")
-                    .foregroundStyle(LiltStyle.warning)
+/// A change as in an editor: line numbers, and a tint behind what came and what went.
+private struct AgentDiffLines: View {
+    let diff: AgentDiff
+    let scale: (Double) -> Double
+    let lines: Int
+
+    var body: some View {
+        let shown = Array(window.enumerated())
+        let hasNumbers = diff.lines.contains { $0.number != nil }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(shown, id: \.offset) { _, line in
+                HStack(spacing: scale(7)) {
+                    if hasNumbers {
+                        Text(line.number.map(String.init) ?? "").foregroundStyle(color(line).opacity(line.kind == .context ? 0.32 : 0.75))
+                            .frame(width: scale(27), alignment: .trailing)
+                    } else {
+                        Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color(line))
+                    }
+                    Text(line.text.replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
+                }
+                .font(.system(size: scale(11), weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), maxHeight: scale(AgentPeek.lineHeight), alignment: .leading)
+                .background { if line.kind != .context { Rectangle().fill(color(line).opacity(0.13)).padding(.horizontal, -scale(AgentPeek.cardPadding + 1)) } }
             }
         }
-        .font(.system(size: openSize.scale(10.5), weight: .semibold, design: .monospaced)).monospacedDigit()
-        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(diff.file), \(diff.added) lines added, \(diff.removed) removed"))
+    }
+
+    /// Starts where the change starts, with a line before it when the rest still fits.
+    private var window: ArraySlice<AgentDiffLine> {
+        guard diff.lines.count > lines, let first = diff.lines.firstIndex(where: { $0.kind != .context }) else { return diff.lines.prefix(lines) }
+        return diff.lines.dropFirst(min(max(0, first - 1), diff.lines.count - lines)).prefix(lines)
+    }
+
+    private func color(_ line: AgentDiffLine) -> Color {
+        switch line.kind {
+        case .added: AgentWork.edit.color
+        case .removed: LiltStyle.warning
+        case .context: LiltStyle.primary
+        }
+    }
+}
+
+private struct AgentCommandLines: View {
+    let command: AgentCommand
+    let scale: (Double) -> Double
+    let lines: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
+                Text("$").foregroundStyle(AgentWork.run.color)
+                Text(command.text).foregroundStyle(LiltStyle.primary)
+                    .lineLimit(command.output.isEmpty ? lines : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                switch command.outcome {
+                case .running: EmptyView()
+                case .succeeded: Image(systemName: "checkmark").foregroundStyle(LiltStyle.charging)
+                case .failed: Image(systemName: "xmark").foregroundStyle(LiltStyle.warning)
+                }
+            }
+            .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
+            .frame(minHeight: scale(AgentPeek.lineHeight))
+            ForEach(Array(command.output.suffix(max(0, lines - 1)).enumerated()), id: \.offset) { _, line in
+                Text(line).font(.system(size: scale(11), design: .monospaced))
+                    .foregroundStyle(command.outcome == .failed ? LiltStyle.warning.opacity(0.9) : LiltStyle.secondary)
+                    .lineLimit(1)
+                    // Signs of another font are taller than the line.
+                    .frame(height: scale(AgentPeek.lineHeight))
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Questions
+
+private struct AgentQuestionCard: View {
+    let activity: Activity
+    let board: AgentBoard
+    let question: AgentQuestion
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let actions = board.actions
+        VStack(alignment: .leading, spacing: openSize.scale(7)) {
+            HStack(alignment: .center, spacing: openSize.scale(10)) {
+                Text(question.text).font(.system(size: openSize.scale(13.5), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                // The last action of a question with several answers sends them.
+                if question.allowsSeveral, let send = actions.last {
+                    AgentButton(activity: activity.id, action: send, isMain: true, height: openSize.scale(28), size: openSize.scale(12)).fixedSize()
+                }
+            }
+            .frame(height: openSize.scale(34))
+            let rows = stride(from: 0, to: question.options.count, by: 2).map { Array($0..<min($0 + 2, question.options.count)) }
+            VStack(spacing: openSize.scale(6)) {
+                ForEach(rows, id: \.first) { row in
+                    HStack(spacing: openSize.scale(6)) {
+                        ForEach(row, id: \.self) { index in
+                            AgentOption(activity: activity.id, action: actions[index], detail: question.options[index].detail,
+                                        isPicked: board.front.request?.picked.contains(index) == true, scale: { openSize.scale($0) })
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+}
+
+/// One answer: its words, and below them what it means.
+struct AgentOption: View {
+    let activity: ActivityID
+    let action: ActivityAction
+    let detail: String
+    let isPicked: Bool
+    let scale: (Double) -> Double
+    @Environment(\.islandActions) private var actions
+    @Environment(\.selectedAction) private var selected
+
+    var body: some View {
+        Button { actions?.performAction(activity, action.id) } label: {
+            HStack(spacing: scale(8)) {
+                if let symbol = action.symbol { Image(systemName: symbol).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(isPicked ? AgentWork.edit.color : LiltStyle.secondary) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(action.title).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    if !detail.isEmpty { Text(detail).font(.system(size: scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.secondary) }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, scale(10))
+        }
+        .buttonStyle(AgentOptionStyle(isPicked: isPicked, isSelected: selected == action.id, radius: scale(9)))
+        .help(detail)
+        .accessibilityLabel(Text(detail.isEmpty ? action.title : "\(action.title). \(detail)"))
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+}
+
+private struct AgentOptionStyle: ButtonStyle {
+    let isPicked: Bool, isSelected: Bool
+    let radius: CGFloat
+    @LocalState private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        configuration.label
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.24 : isPicked ? 0.18 : isHovered ? 0.16 : 0.09)))
+            .overlay { shape.strokeBorder(isSelected ? LiltStyle.primary : Color.white.opacity(0.06), lineWidth: isSelected ? 2 : 1) }
+            .contentShape(shape)
+            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.98))
+            .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Buttons
+
+/// An answer to an agent. The one that lets it go on is filled, so the eye finds it first.
+struct AgentButton: View {
+    let activity: ActivityID
+    let action: ActivityAction
+    let isMain: Bool
+    let height: CGFloat, size: CGFloat
+    var fills = false
+    @Environment(\.islandActions) private var actions
+    @Environment(\.selectedAction) private var selected
+
+    var body: some View {
+        Button { actions?.performAction(activity, action.id) } label: {
+            HStack(spacing: size * 0.4) {
+                if let symbol = action.symbol { Image(systemName: symbol).font(.system(size: size * 0.86, weight: .bold)).accessibilityHidden(true) }
+                Text(action.title).lineLimit(1)
+            }
+        }
+        .buttonStyle(AgentButtonStyle(isMain: isMain, isDanger: action.role == .destructive, height: height, size: size, fills: fills))
+        .overlay { if selected == action.id { Capsule().strokeBorder(isMain ? AgentWork.search.color : LiltStyle.primary, lineWidth: 2) } }
+        .accessibilityLabel(Text(action.title))
+    }
+}
+
+private struct AgentButtonStyle: ButtonStyle {
+    let isMain: Bool, isDanger: Bool
+    let height: CGFloat, size: CGFloat
+    let fills: Bool
+    @LocalState private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .foregroundStyle(isMain ? Color.black : isDanger && isHovered ? LiltStyle.warning : LiltStyle.primary)
+            .padding(.horizontal, size)
+            .frame(maxWidth: fills ? .infinity : nil)
+            .frame(height: height)
+            .background(Capsule().fill(fill(isPressed: configuration.isPressed)))
+            .contentShape(Capsule())
+            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.95))
+            .onHover { isHovered = $0 }
+    }
+
+    private func fill(isPressed: Bool) -> Color {
+        if isMain { return Color.white.opacity(isPressed ? 0.8 : isHovered ? 1 : 0.93) }
+        return (isDanger && isHovered ? LiltStyle.warning : Color.white).opacity(isPressed ? 0.28 : isHovered ? 0.2 : 0.12)
+    }
+}
+
+// MARK: - The peek
+
+/// What drops below the wings when an agent asks, is done, or needs the user. Its measures are `AgentPeek`'s.
+struct AgentPeekDetail: View {
+    let activity: Activity
+    let board: AgentBoard
+    let peek: AgentPeek
+    let width: Double
+    let hovered: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        let session = board.front, request = session.request, actions = board.actions
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(session.project).font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.primary).layoutPriority(1)
+                Text(AgentWords.peek(session)).font(.system(size: 12, weight: .medium)).foregroundStyle(AgentWords.color(session.phase))
+                Spacer(minLength: 0)
+                if request == nil {
+                    if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: 11.5) }
+                    if let jump = actions.first {
+                        AgentButton(activity: activity.id, action: jump, isMain: false, height: IslandLayout.peekActionSize.height, size: 11, fills: true)
+                            .frame(width: IslandLayout.peekActionSize.width)
+                    }
+                } else if board.waiting > 1 {
+                    Text("1 of \(board.waiting)").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.secondary)
+                }
+            }
+            .lineLimit(1)
+            .frame(height: AgentPeek.titleHeight)
+            .padding(.top, AgentPeek.titleTop)
+            if peek.lines > 0 {
+                AgentStageCard(stage: shown(session), scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
+                    .frame(height: peek.cardHeight)
+                    .padding(.top, AgentPeek.gap)
+            }
+            if peek.hasWarning, case .permission(_, let warning?) = request?.subject {
+                AgentWarning(text: warning, size: 11.5).frame(height: AgentPeek.warningHeight).padding(.top, AgentPeek.gap - 2)
+            }
+            if let question = request?.question {
+                Text(question.text).font(.system(size: 13, weight: .medium)).foregroundStyle(LiltStyle.primary).lineLimit(peek.questionLines)
+                    .frame(height: peek.questionHeight, alignment: .topLeading).padding(.top, 4)
+                VStack(spacing: AgentPeek.optionGap) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                        AgentOption(activity: activity.id, action: actions[index], detail: option.detail, isPicked: request?.picked.contains(index) == true, scale: { $0 })
+                            .frame(height: AgentPeek.optionHeight)
+                    }
+                }
+                .padding(.top, AgentPeek.gap)
+            }
+            if peek.buttons > 0 {
+                HStack(spacing: AgentPeek.gap) {
+                    ForEach(Array(actions.suffix(peek.buttons).enumerated()), id: \.element.id) { index, action in
+                        AgentButton(activity: activity.id, action: action, isMain: index == 0, height: AgentPeek.buttonHeight, size: 12, fills: true)
+                    }
+                }
+                .padding(.top, AgentPeek.gap)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, AgentPeek.inset)
+        .frame(width: width, height: peek.height, alignment: .top)
+        .overlay(alignment: .topLeading) {
+            PeekDismissButton(shows: hovered, dismiss: dismiss)
+                .frame(width: AgentPeek.inset, height: AgentPeek.titleHeight)
+                .padding(.top, AgentPeek.titleTop)
+        }
+    }
+
+    private func shown(_ session: AgentSession) -> AgentStage {
+        switch session.request?.subject {
+        case .permission(let call, _): call.stage
+        case .plan(let plan): .message(plan)
+        case .questions, nil: session.stage
+        }
+    }
+}
+
+// MARK: - Words
+
+enum AgentWords {
+    /// The line under the project's name.
+    static func status(_ session: AgentSession) -> String {
+        switch session.request?.subject {
+        case .permission(let call, _): "Wants to \(verb(call))"
+        case .plan: "Has a plan for you"
+        case .questions(let all, _, let position): all.count > 1 ? "Question \(position + 1) of \(all.count)" : "Has a question"
+        case nil: session.headline
+        }
+    }
+
+    static func peek(_ session: AgentSession) -> String {
+        guard let request = session.request else { return session.phase == .calling ? "Needs you" : session.headline }
+        let name = session.key.agent.displayName
+        return switch request.subject {
+        case .permission(let call, _): "\(name) wants to \(verb(call))"
+        case .plan: "\(name) has a plan"
+        case .questions(let all, _, let position): all.count > 1 ? "\(name) asks, \(position + 1) of \(all.count)" : "\(name) asks"
+        }
+    }
+
+    private static func verb(_ call: AgentToolCall) -> String {
+        switch call.work {
+        case .edit: "edit \(call.subject)"
+        case .run: "run this"
+        case .read: "read \(call.subject)"
+        case .search: "search"
+        case .browse: "open \(call.subject)"
+        case .delegate, .plan, .other: "use \(call.name)"
+        }
+    }
+
+    static func color(_ phase: AgentPhase) -> Color {
+        switch phase {
+        case .waiting, .calling: LiltStyle.lowPower
+        case .finished: LiltStyle.charging
+        case .failed: LiltStyle.warning
+        case .ready, .thinking, .working: LiltStyle.secondary
+        }
+    }
+
+    static func spoken(_ board: AgentBoard) -> String {
+        let session = board.front
+        return "\(session.key.agent.displayName) on \(session.project), \(status(session))"
     }
 }

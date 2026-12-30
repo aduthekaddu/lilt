@@ -32,11 +32,16 @@ struct ActivityWings: View {
                     .accessibilityHidden(peeking)
             }
             if peeking {
-                PeekDetail(activity: activity, notch: notch, hovered: hovered, dismiss: dismissPeek)
-                    .transition(.islandFade(motion ?? MotionSystem()))
-                if !activity.peekAnswers.isEmpty {
-                    PeekAnswers(activity: activity, notch: notch)
+                if case .agents(let board) = activity.content, let peek = IslandLayout(notch: notch).agentPeek(activity) {
+                    AgentPeekDetail(activity: activity, board: board, peek: peek, width: notch.width + 2 * AgentPeek.wing, hovered: hovered, dismiss: dismissPeek)
                         .transition(.islandFade(motion ?? MotionSystem()))
+                } else {
+                    PeekDetail(activity: activity, notch: notch, hovered: hovered, dismiss: dismissPeek)
+                        .transition(.islandFade(motion ?? MotionSystem()))
+                    if !activity.peekAnswers.isEmpty {
+                        PeekAnswers(activity: activity, notch: notch)
+                            .transition(.islandFade(motion ?? MotionSystem()))
+                    }
                 }
             }
         }
@@ -138,7 +143,7 @@ private struct BubbleContent: View {
             }
         case .battery:
             SharedElement(activity: activity, role: .symbol, stage: .compact).scaleEffect(0.75)
-        case .agent:
+        case .agents:
             SharedElement(activity: activity, role: .symbol, stage: .compact)
         case .shelf:
             ShelfSymbol()
@@ -185,7 +190,7 @@ struct CompactLeading: View {
             SharedSlot(activity: activity, role: .artwork, stage: stage)
         case .timer:
             SharedSlot(activity: activity, role: .ring, stage: stage)
-        case .battery, .generic, .agent:
+        case .battery, .generic, .agents:
             SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
             ShelfSymbol()
@@ -223,8 +228,8 @@ struct CompactTrailing: View {
             } else {
                 Circle().fill(LiltStyle.accent(generic.accent)).frame(width: 6, height: 6)
             }
-        case .agent(let agent):
-            AgentCompactTrailing(agent: agent)
+        case .agents(let board):
+            AgentCompactTrailing(board: board)
         }
     }
 }
@@ -328,7 +333,7 @@ enum ActivityText {
         case .battery(let b): "Battery \(Int((b.level * 100).rounded())) percent\(b.isCharging ? ", charging" : "")"
         case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
-        case .agent(let a): "\(a.kind.displayName) on \(a.project), \(a.statusLine)"
+        case .agents(let board): AgentWords.spoken(board)
         }
     }
 }

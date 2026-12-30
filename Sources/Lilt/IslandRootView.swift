@@ -27,8 +27,8 @@ struct IslandRootView: View {
             return BatteryGlyph.color(for: battery)
         case .generic(let generic):
             return LiltStyle.accent(generic.accent)
-        case .agent(let agent):
-            return LiltStyle.accent(agent.accent)
+        case .agents(let board):
+            return LiltStyle.accent(board.focus.agent.tint)
         case .shelf:
             return LiltStyle.defaultAccent
         }
