@@ -5,7 +5,7 @@ import Testing
 @testable import Lilt
 
 @MainActor
-@Suite("Cover and shelf clicks", .serialized)
+@Suite("Clicks that open and pick", .serialized)
 struct OpenPlayerTests {
     @Test func aClickOnTheCoverOpensThePlayerAndKeepsTheIslandOpen() async throws {
         let island = PointedIsland()
@@ -61,6 +61,17 @@ struct OpenPlayerTests {
         let needed = NSHostingView(rootView: AgentButton(activity: activity.id, action: jump, isMain: false, height: 24, size: 11).fixedSize()).fittingSize.width
         let frame = try #require(IslandLayout(notch: NotchMetrics(width: 185, height: 32, hasNotch: true)).peekActionFrames(for: activity).first)
         #expect(frame.width >= needed)
+    }
+
+    /// From the face at the top of the tile down to its name.
+    @Test(arguments: [12.0, 28.0, 44.0, 60.0])
+    func aSkinIsPickedByItsFaceAndByItsName(y: Double) async {
+        var picks = 0
+        let size = CGSize(width: 60, height: 66)
+        let pointer = OffscreenPointer(SkinSwatch(skin: .aurora, selected: false) { picks += 1 }.frame(width: size.width, height: size.height), size: size)
+        defer { pointer.close() }
+        await pointer.click(CGPoint(x: 30, y: y))
+        #expect(picks == 1)
     }
 
     /// Trackpads without a secondary click use Control for the menu.

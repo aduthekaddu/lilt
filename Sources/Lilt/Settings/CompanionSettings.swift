@@ -90,7 +90,7 @@ struct CompanionSettings: View {
     }
 }
 
-private struct SkinSwatch: View {
+struct SkinSwatch: View {
     let skin: CompanionSkin
     let selected: Bool
     let choose: () -> Void
