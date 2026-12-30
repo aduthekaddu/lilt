@@ -33,6 +33,8 @@ final class IslandViewState {
     var accent: ActivityColor?
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow = false
+    /// Whether Pip is shown on the open Home page and agent cards.
+    var showsCompanion = false
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.

@@ -21,7 +21,7 @@ struct MotionSettings: View {
                 Text("Gentle settles softly, Snappy responds fast, Playful adds expressive bounce. Closing never bounces.")
                     .foregroundStyle(.secondary)
             }
-            Section("Preview") {
+            Section {
                 HStack(alignment: .center, spacing: 18) {
                     MotionPreview(playing: isOnScreen && !motion.reduceMotion && !systemReduceMotion ? motion : nil,
                                   motion: motion)
@@ -34,6 +34,8 @@ struct MotionSettings: View {
                     }
                 }
                 .padding(.vertical, 4)
+            } header: {
+                Text("Preview")
             } footer: {
                 Text("Click the preview to toggle and interrupt the spring mid-flight.")
                     .foregroundStyle(.secondary)

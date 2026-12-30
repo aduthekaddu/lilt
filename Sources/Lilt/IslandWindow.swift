@@ -25,10 +25,10 @@ final class IslandWindow {
     let panel: IslandPanel
     let host: IslandHostView
 
-    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
         panel = IslandPanel(frame: NSRect(origin: .zero, size: size))
-        host = IslandHostView(controller: controller, actions: actions, artwork: artwork)
+        host = IslandHostView(controller: controller, actions: actions, artwork: artwork, companion: companion)
         panel.contentView = host
         panel.keyContent = host.focusTarget
         panel.onEscape = { [weak controller] in controller?.send(.escape) }

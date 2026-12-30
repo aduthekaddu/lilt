@@ -55,7 +55,7 @@ final class SoundEngine {
 
     /// Creates the custom sounds folder if absent and opens it in Finder.
     func revealCustomFolder() {
-        guard let dir = customFolder else { return }
+        guard let dir = Self.customFolder else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.activateFileViewerSelecting([dir])
     }

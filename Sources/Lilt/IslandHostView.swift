@@ -68,10 +68,10 @@ final class IslandHostView: NSView {
         reconcilePointer()
     }
 
-    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         self.controller = controller
         target = controller.state.geometry
-        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork) { [weak controller] event in
+        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork, companion: companion) { [weak controller] event in
             controller?.send(event)
         })
         super.init(frame: .zero)
@@ -553,12 +553,14 @@ struct IslandEnvironment: View {
     let state: IslandViewState
     let actions: IslandActions
     let artwork: ArtworkProvider
+    var companion: CompanionModel? = nil
     let send: (IslandEvent) -> Void
 
     var body: some View {
         IslandRootView(state: state, send: send)
             .environment(\.islandActions, actions)
             .environment(\.artwork, artwork)
+            .environment(\.companion, state.showsCompanion ? companion : nil)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedAction, state.selectedAction)
             .environment(\.islandMotion, state.motion)

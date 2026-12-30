@@ -13,6 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
+        case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -66,6 +67,9 @@ final class Preferences {
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
     var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
+    var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
+    var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
+    var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -109,6 +113,9 @@ final class Preferences {
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
+            Key.showCompanion.rawValue: true,
+            Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
+            Key.companionTracksPointer.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -146,6 +153,9 @@ final class Preferences {
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
+        showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
+        companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
+        companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

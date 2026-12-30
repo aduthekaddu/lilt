@@ -31,6 +31,7 @@ struct SettingsView: View {
         case .island: IslandSettings(preferences: preferences)
         case .motion: MotionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .appearance: AppearanceSettings(preferences: preferences)
+        case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .nowPlaying: MediaSettings(preferences: preferences)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .general: GeneralSettings(preferences: preferences, hotKey: hotKey, state: state, loginItems: loginItems)
@@ -52,13 +53,14 @@ final class SettingsState {
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, motion, appearance, nowPlaying, activities, general, automation
+    case island, motion, appearance, companion, nowPlaying, activities, general, automation
 
     var title: String {
         switch self {
         case .island: "Island"
         case .motion: "Motion"
         case .appearance: "Appearance"
+        case .companion: "Companion"
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
         case .general: "General"
@@ -71,6 +73,7 @@ enum SettingsPage: CaseIterable {
         case .island: "capsule.fill"
         case .motion: "wind"
         case .appearance: "paintpalette.fill"
+        case .companion: "face.smiling.inverse"
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
         case .general: "gearshape.fill"
@@ -83,6 +86,7 @@ enum SettingsPage: CaseIterable {
         case .island: .indigo
         case .motion: .teal
         case .appearance: .blue
+        case .companion: .purple
         case .nowPlaying: .pink
         case .activities: .orange
         case .general: .gray

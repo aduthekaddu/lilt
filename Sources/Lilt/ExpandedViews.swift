@@ -323,9 +323,22 @@ struct PillButtonStyle: ButtonStyle {
 struct HomeExpanded: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.companion) private var companion
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
+            if let companion {
+                PipFaceView(
+                    mood: companion.mood,
+                    skin: companion.skin,
+                    gaze: companion.gaze,
+                    size: openSize.scale(42),
+                    blinks: true
+                ) {
+                    companion.poke()
+                }
+                .padding(.trailing, openSize.scale(10))
+            }
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: openSize.scale(2)) {
                     Text(context.date, format: .dateTime.hour().minute())
@@ -339,7 +352,7 @@ struct HomeExpanded: View {
                         .minimumScaleFactor(0.85)
                 }
             }
-            Spacer(minLength: openSize.scale(12))
+            Spacer(minLength: openSize.scale(10))
             VStack(alignment: .trailing, spacing: openSize.scale(8)) {
                 Text("Timer")
                     .font(.system(size: openSize.scale(11), weight: .semibold))
@@ -354,6 +367,15 @@ struct HomeExpanded: View {
                 }
             }
             .layoutPriority(1)
+        }
+        .onContinuousHover { phase in
+            guard let companion else { return }
+            switch phase {
+            case .active(let point):
+                companion.setGaze(CompanionGaze.looking(dx: point.x - openSize.scale(21), dy: point.y - openSize.scale(28), radius: openSize.scale(110)))
+            case .ended:
+                companion.pointerLeft()
+            }
         }
     }
 }

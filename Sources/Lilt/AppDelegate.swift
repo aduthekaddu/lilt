@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
+    private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
     private var host: ActivityHost!
@@ -52,9 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion,
                                       openSize: preferences.openSize)
         syncSoundEngine()
+        syncCompanion()
         controller.onSound = { SoundEngine.shared.play($0) }
+        companion.onSound = { SoundEngine.shared.play($0) }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
-        window = IslandWindow(controller: controller, actions: actions, artwork: artwork)
+        window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
 
@@ -77,9 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.battery.powerChanged(from: previous, to: current)
             self?.updateVisualizerMode()
         }
-        power.onLowPowerModeChange = { [weak self] in self?.updateVisualizerMode() }
+        power.onLowPowerModeChange = { [weak self] in
+            self?.updateVisualizerMode()
+            self?.updateCompanionContext()
+        }
         power.start()
         updateVisualizerMode()
+        updateCompanionContext()
         wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
@@ -127,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func keep(_ urls: [URL]) -> Bool {
         guard shelf.add(urls) else { return false }
         welcome.send(.fileLanded)
+        companion.fileDropped()
         return true
     }
 
@@ -170,9 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
             $0.brightnessDisplay = brightness.keyDisplay
         }
-        controller.onModelChange = { model in
+        controller.onModelChange = { [weak self] model in
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
+            self?.updateCompanionContext(model: model)
         }
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
@@ -314,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
         syncSoundEngine()
+        syncCompanion()
         updateVisualizerMode()
         if preferences.showMenuBarIcon, statusItem == nil {
             installStatusItem()
@@ -364,6 +374,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+    }
+
+    private func syncCompanion() {
+        controller.state.showsCompanion = preferences.showCompanion
+        companion.skin = CompanionSkin(rawValue: preferences.companionSkin) ?? .obsidian
+        companion.tracksPointer = preferences.companionTracksPointer
+        companion.hapticsEnabled = preferences.haptics
+    }
+
+    private func updateCompanionContext(model: IslandModel? = nil) {
+        let current = model ?? controller.model
+        let isPlayingMusic = current.activities.ranked.contains {
+            if case .nowPlaying(let np) = $0.content { return np.isPlaying }
+            return false
+        }
+        companion.updateContext(CompanionContext(
+            isDraggingFiles: current.isDragging,
+            hasWaitingAgent: false,
+            hasWorkingAgent: false,
+            isPlayingMusic: isPlayingMusic,
+            isHovering: current.pointer != .outside,
+            isLowPowerMode: power.isLowPowerMode
+        ))
     }
 
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
