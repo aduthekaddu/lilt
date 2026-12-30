@@ -187,9 +187,11 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
     /// False while the file cannot be found: it was deleted, is in the Trash, or its volume is
     /// gone. It keeps its place on the shelf, cannot be dragged out, and may come back.
     public var isAvailable: Bool
+    public var link: URL?
     public var id: String { path }
 
-    public init(path: String, name: String, isDirectory: Bool, isAvailable: Bool = true) {
+    public init(path: String, name: String, isDirectory: Bool, isAvailable: Bool = true, link: URL? = nil) {
+        self.link = link
         self.path = path
         self.name = name
         self.isDirectory = isDirectory

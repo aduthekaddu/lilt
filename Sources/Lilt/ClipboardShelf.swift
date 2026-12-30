@@ -10,30 +10,73 @@ enum ClipboardShelf {
     }
 
     @MainActor
-    static func urlsFromPasteboard(_ pasteboard: NSPasteboard = .general, now: Date = Date()) -> [URL] {
-        // 1. Direct file URLs copied in Finder or other apps.
-        if let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !objects.isEmpty {
-            return objects
+    static func urlsFromPasteboard(_ pasteboard: NSPasteboard = .general, directory: URL = cacheDirectory) -> [URL] {
+        if let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !files.isEmpty { return files }
+        guard let items = pasteboard.pasteboardItems, let first = items.first else { return [] }
+        if items.count == 1 { return capture(first, directory: directory) }
+        let text = items.compactMap { $0.string(forType: .string) ?? $0.string(forType: .URL) }.joined(separator: "\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return write(directory, text, "txt", Data(text.utf8))
+    }
+
+    @MainActor
+    static func capture(_ item: NSPasteboardItem, directory: URL) -> [URL] {
+        let plain = item.string(forType: .string)
+        let address = item.string(forType: .URL)
+        if let url = webURL(plain ?? address), let host = url.host,
+           let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0) {
+            let titles = item.propertyList(forType: .init("WebURLsWithTitlesPboardType")) as? [[String]]
+            let title = (item.string(forType: .init("public.url-name")) ?? titles?.last?.first)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let part = url.lastPathComponent
+            let fallback = part.isEmpty || part == "/" ? host : "\(host) \(part)"
+            return write(directory, title.flatMap { $0.isEmpty ? nil : $0 } ?? fallback, "webloc", data)
+        }
+        if let png = pngData(from: item) {
+            let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
+            return write(directory, "Screenshot " + stamp, "png", png)
         }
 
-        // 2. Copied images or screenshots (saved as crisp PNG).
-        if let pngData = pngData(from: pasteboard) {
-            if let file = writeCacheFile(prefix: "Clip", ext: "png", data: pngData, now: now) {
-                return [file]
+        let rtf = item.data(forType: .rtf)
+        let rich = rtf.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+        guard let text = plain ?? rich?.string ?? address,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        if let rich, let rtf, hasFormatting(rich) { return write(directory, text, "rtf", rtf) }
+        return write(directory, text, "txt", Data(text.utf8))
+    }
+
+    private static func webURL(_ string: String?) -> URL? {
+        guard let text = string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = URL(string: text, encodingInvalidCharacters: false),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
+    static func link(in file: URL) -> URL? {
+        guard file.pathExtension.lowercased() == "webloc",
+              let size = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              size.isRegularFile == true, let bytes = size.fileSize, bytes <= 1_048_576,
+              let data = try? Data(contentsOf: file),
+              let link = try? PropertyListDecoder().decode([String: String].self, from: data) else { return nil }
+        return webURL(link["URL"])
+    }
+
+    private static func hasFormatting(_ text: NSAttributedString) -> Bool {
+        var formatted = false
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, stop in
+            let font = attributes[.font] as? NSFont
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle
+            if !traits.intersection([.bold, .italic]).isEmpty || attributes[.link] != nil
+                || (attributes[.underlineStyle] as? Int ?? 0) != 0
+                || paragraph?.textLists.isEmpty == false || (paragraph?.headerLevel ?? 0) > 0 {
+                formatted = true
+                stop.pointee = true
             }
         }
-
-        // 3. Copied plain text or URL snippets.
-        if let text = pasteboard.string(forType: .string) {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty,
-               let file = writeCacheFile(prefix: "Note", ext: "txt", data: Data(trimmed.utf8), now: now) {
-                return [file]
-            }
-        }
-
-        return []
+        return formatted
     }
 
     static func discard(_ candidates: Set<String>, in directory: URL, keeping retained: Set<String>) {
@@ -47,7 +90,7 @@ enum ClipboardShelf {
     }
 
     @MainActor
-    private static func pngData(from pasteboard: NSPasteboard) -> Data? {
+    private static func pngData(from pasteboard: NSPasteboardItem) -> Data? {
         if let direct = pasteboard.data(forType: .png), !direct.isEmpty { return direct }
         guard let tiff = pasteboard.data(forType: .tiff),
               let rep = NSBitmapImageRep(data: tiff),
@@ -55,25 +98,29 @@ enum ClipboardShelf {
         return png
     }
 
-    private static func writeCacheFile(prefix: String, ext: String, data: Data, now: Date) -> URL? {
+    private static func write(_ directory: URL, _ name: String, _ ext: String, _ data: Data) -> [URL] {
+        let separators = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(CharacterSet(charactersIn: "/:"))
+        let words = String(name.drop(while: \.isWhitespace).prefix(64)).components(separatedBy: separators).filter { !$0.isEmpty }
+        let stem = String(words.joined(separator: " ").prefix(32)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        var base = stem
+        while base.utf8.count > 240 { base.removeLast() }
+        if base.isEmpty { base = "Note" }
         let fm = FileManager.default
-        let dir = cacheDirectory
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HHmmss"
-        let stamp = formatter.string(from: now)
-        var candidate = dir.appendingPathComponent("\(prefix)-\(stamp).\(ext)")
-        var suffix = 2
-        while fm.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(prefix)-\(stamp)-\(suffix).\(ext)")
-            suffix += 1
-        }
         do {
-            try data.write(to: candidate, options: .atomic)
-            return candidate
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            var number = 1
+            while true {
+                let suffix = number == 1 ? "" : " \(number)"
+                let file = directory.appendingPathComponent(String(base.prefix(32 - suffix.count)) + suffix + "." + ext)
+                do {
+                    try data.write(to: file, options: .withoutOverwriting)
+                    return [file]
+                } catch CocoaError.fileWriteFileExists {
+                    number += 1
+                }
+            }
         } catch {
-            return nil
+            return []
         }
     }
 }

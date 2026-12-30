@@ -482,6 +482,8 @@ private enum ShelfFinder {
     private static func item(at path: String) -> ShelfItem? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
-        return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
+        let url = URL(fileURLWithPath: path, isDirectory: isDirectory.boolValue)
+        return ShelfItem(path: path, name: url.lastPathComponent, isDirectory: isDirectory.boolValue,
+                         link: isDirectory.boolValue ? nil : ClipboardShelf.link(in: url))
     }
 }
