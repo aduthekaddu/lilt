@@ -563,6 +563,7 @@ struct IslandEnvironment: View {
             .environment(\.companion, state.showsCompanion ? companion : nil)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedAction, state.selectedAction)
+            .environment(\.shelfSelection, state.shelfSelection)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })

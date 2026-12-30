@@ -39,7 +39,7 @@ final class IslandActions {
     var media: (MediaCommand) -> Void = { _ in }
     var openShelfItem: (ShelfItem) -> Void = { _ in }
     var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
-    var removeShelfItem: (String) -> Void = { _ in }
+    var removeShelfItems: ([String]) -> Void = { _ in }
     var clearShelf: () -> Void = {}
     /// Puts back the files just removed.
     var undoShelf: () -> Void = {}
@@ -71,7 +71,16 @@ private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
 }
 
+private struct ShelfSelectionKey: EnvironmentKey {
+    static let defaultValue = ShelfSelection()
+}
+
 extension EnvironmentValues {
+    var shelfSelection: ShelfSelection {
+        get { self[ShelfSelectionKey.self] }
+        set { self[ShelfSelectionKey.self] = newValue }
+    }
+
     var islandActions: IslandActions? {
         get { self[IslandActionsKey.self] }
         set { self[IslandActionsKey.self] = newValue }

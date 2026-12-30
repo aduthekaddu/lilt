@@ -370,8 +370,8 @@ final class ShelfSource: ActivitySource {
         return true
     }
 
-    func remove(_ path: String) {
-        send(.remove(path: path))
+    func remove(_ paths: [String]) {
+        send(.remove(paths: Set(paths)))
     }
 
     func clear() {

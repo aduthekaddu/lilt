@@ -150,7 +150,24 @@ extension GalleryScene {
         }
     }
 
+    private static func shelf(_ name: String, selection: [ShelfSelection.Action]) -> GalleryScene {
+        GalleryScene(name: name, look: .open(IslandModel.shelfID)) { rig in
+            let items = ["Brief.rtf", "Reference.webloc", "Artwork", "Schedule.txt", "Slides.key"].map { name in
+                ShelfItem(path: "/tmp/gallery/\(name)", name: name, isDirectory: name == "Artwork",
+                          link: name.hasSuffix("webloc") ? URL(string: "https://example.org/help") : nil)
+            }
+            rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                                     content: .shelf(ShelfContent(items: items)), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            for action in selection { rig.controller.send(.shelfSelection(action)) }
+        }
+    }
+
     static let all: [GalleryScene] = [
+        shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
+        shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
+        shelf("shelf-all", selection: []),
         GalleryScene(name: "timers-pair", look: .peek) { ring(["Rice", "Pasta"], in: $0) },
         GalleryScene(name: "timers-three", look: .peek) { ring(["Rice", "Pasta", "Tea"], in: $0) },
         GalleryScene(name: "timers-header", look: .peek) { rig in

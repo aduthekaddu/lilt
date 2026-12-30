@@ -70,14 +70,14 @@ final class OffscreenPointer {
         await settle()
     }
 
-    func click(_ point: CGPoint) async {
-        await press(point)
+    func click(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
+        await press(point, modifiers: modifiers)
         await release(point)
     }
 
-    func press(_ point: CGPoint) async {
+    func press(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
         await move(to: point)
-        if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
+        if let down = event(.leftMouseDown, at: point, modifiers: modifiers) { panel.sendEvent(down) }
         await settle()
     }
 
@@ -181,8 +181,8 @@ final class OffscreenPointer {
 
     private func location(_ point: CGPoint) -> NSPoint { NSPoint(x: point.x, y: size.height - point.y) }
 
-    private func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent? {
-        NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+    private func event(_ type: NSEvent.EventType, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
     }
 }
@@ -206,7 +206,7 @@ final class PointedIsland {
         let shelf = ShelfSource(defaults: defaults)
         let timers = TimerSource(defaults: defaults)
         actions.clearShelf = { shelf.clear() }
-        actions.removeShelfItem = { shelf.remove($0) }
+        actions.removeShelfItems = { shelf.remove($0) }
         actions.undoShelf = { shelf.undo() }
         actions.toggleTimer = { timers.toggle($0) }
         actions.endActivity = { timers.cancel($0) }

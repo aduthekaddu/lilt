@@ -192,7 +192,7 @@ struct OpenPageVoiceOverTests {
         case .timer: ["Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
         case .battery: ["Battery", "Home"]
         case .generic: ["Backup", "Home", "Dismiss Backup", "Eject"]
-        case .shelf: ["Shelf", "Home", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
+        case .shelf: ["Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])

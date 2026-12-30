@@ -228,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
         actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
-        actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
+        actions.removeShelfItems = { [weak self] paths in self?.shelf.remove(paths) }
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }

@@ -26,6 +26,7 @@ final class IslandViewState {
     var pages: [PageLabel] = []
     /// The action button the keyboard is on.
     var selectedAction: String?
+    var shelfSelection = ShelfSelection()
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -300,6 +301,7 @@ final class IslandController {
         if state.openHUD != openHUD { state.openHUD = openHUD }
         let alert = model.headerAlert
         if state.headerAlert != alert { state.headerAlert = alert }
+        if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }

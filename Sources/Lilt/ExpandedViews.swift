@@ -56,7 +56,7 @@ struct ExpandedView: View {
         return Group {
             if page == .dropZone {
                 ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
-                              dropping: true, width: width)
+                              dropping: true, width: width, send: send)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
@@ -64,7 +64,7 @@ struct ExpandedView: View {
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
                 case .agents(let board): AgentExpanded(activity: activity, board: board)
-                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 }
             } else {
                 HomeExpanded()
@@ -770,23 +770,52 @@ struct ShelfExpanded: View {
     let shelf: ShelfContent
     let dropping: Bool
     let width: Double
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
-    @LocalState private var page = 0
+    @Environment(\.shelfSelection) private var selection
     private var tileHeight: CGFloat { openSize.scale(ShelfItemView.tileSize.height) }
 
     var body: some View {
-        let row = ShelfRow(width: width, tile: openSize.scale(ShelfItemView.tileSize.width), gap: openSize.scale(8))
-        let shown = ShelfPage(turned: page, files: shelf.items.count, dropping: dropping, row: row)
+        let row = ShelfRow(width: width, size: openSize)
+        let shown = ShelfPage(turned: selection.turned, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: openSize.scale(8)) {
             HStack(spacing: openSize.scale(6)) {
-                Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
-                    .font(.system(size: openSize.scale(12), weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
+                if !dropping, !selection.paths.isEmpty {
+                    Text("\(selection.paths.count) selected")
+                        .font(.system(size: openSize.scale(12), weight: .semibold))
+                        .foregroundStyle(LiltStyle.defaultAccent)
+                        .fixedSize()
+                    if selection.paths.count > 1 || selection.focus != nil {
+                        Text(selection.paths.count > 1 ? "Drag them out together" : "Space to preview")
+                            .font(.system(size: openSize.scale(12)))
+                            .foregroundStyle(LiltStyle.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                } else {
+                    Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
+                        .font(.system(size: openSize.scale(12), weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 if !dropping {
+                    if shelf.items.count > 1 {
+                        Button { send(.shelfSelection(.all)) } label: {
+                            Label("All", systemImage: "square.stack")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                        .overlay {
+                            ShelfPickup(files: shelf.items.filter(\.isAvailable)) { _ in send(.shelfSelection(.all)) }
+                                .accessibilityHidden(true)
+                        }
+                        .help("Drag all files together or click to select all")
+                        .accessibilityLabel("Select all files")
+                    }
                     if shelf.removed > 0 {
                         Button("Undo") { actions?.undoShelf() }
                             .buttonStyle(PillButtonStyle())
@@ -809,7 +838,7 @@ struct ShelfExpanded: View {
                     pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
                 ForEach(shelf.items[shown.items]) { item in
-                    ShelfItemView(item: item)
+                    ShelfItemView(item: item, files: selection.pickup(shelf.items, dragging: item), send: send)
                 }
                 if shown.number > 1 {
                     pager("chevron.right", help: "Newer") { turn(to: shown.number - 2) }
@@ -828,6 +857,11 @@ struct ShelfExpanded: View {
             .frame(height: tileHeight)
             .jumpsWithReduceMotion()
         }
+        .background {
+            if !selection.paths.isEmpty {
+                Color.clear.contentShape(Rectangle()).onTapGesture { send(.shelfSelection(.clear)) }
+            }
+        }
         .task {
             // Files can move or disappear while the shelf is open; a few dozen checks every few seconds
             // cost nothing measurable, and only while the shelf is on screen.
@@ -841,7 +875,7 @@ struct ShelfExpanded: View {
     private func turn(to newPage: Int) {
         let spring = motion?.spring(.content)
         withAnimation(spring.map { Animation.spring(response: $0.response, dampingFraction: $0.dampingRatio) }) {
-            page = newPage
+            send(.shelfSelection(.turn(newPage)))
         }
     }
 
@@ -1072,7 +1106,11 @@ private struct ShelfNameCaption: View {
     }
 
     private var lines: [String] {
-        item.isAvailable ? ShelfName.lines(item.name, fits: fits) : [ShelfName.shortened(item.name, fits: fits)]
+        let name = item.link?.host ?? item.name
+        guard item.isAvailable else { return [ShelfName.shortened(name, fits: fits)] }
+        let lines = ShelfName.lines(name, fits: fits)
+        if lines.count == 2, lines[1].count == 1, !lines[1].contains("…") { return [name] }
+        return lines
     }
 
     var body: some View {
@@ -1080,6 +1118,7 @@ private struct ShelfNameCaption: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
             }
             if !item.isAvailable {
@@ -1128,8 +1167,15 @@ struct ShelfItemView: View {
     static let tileSize = CGSize(width: 64, height: 76)
     private var imageSide: CGFloat { openSize.scale(38) }
 
-    init(item: ShelfItem) {
+    let files: [ShelfItem]
+    let send: (IslandEvent) -> Void
+    @Environment(\.shelfSelection) private var selection
+    private var selected: Bool { selection.paths.contains(item.path) }
+
+    init(item: ShelfItem, files: [ShelfItem]? = nil, send: @escaping (IslandEvent) -> Void = { _ in }) {
         self.item = item
+        self.files = files ?? (item.isAvailable ? [item] : [])
+        self.send = send
         _icon = LocalState(initialValue: FileIconCache.shared.cached(item.path))
     }
 
@@ -1141,7 +1187,12 @@ struct ShelfItemView: View {
         let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
         VStack(spacing: openSize.scale(3)) {
             Group {
-                if let picture {
+                if item.link != nil {
+                    Image(systemName: "link.circle.fill")
+                        .font(.system(size: imageSide - 2))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, LiltStyle.defaultAccent)
+                } else if let picture {
                     Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: openSize.scale(3), style: .continuous))
                 } else {
@@ -1154,23 +1205,36 @@ struct ShelfItemView: View {
         }
         .padding(.top, openSize.scale(5))
         .frame(width: openSize.scale(Self.tileSize.width), height: openSize.scale(Self.tileSize.height), alignment: .top)
-        .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
+            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.12 : 0.06))
+            if selected {
+                shape.strokeBorder(LiltStyle.defaultAccent, lineWidth: selection.focus == item.path ? 2.5 : 1)
+            }
+        }
+        .overlay {
+            ShelfPickup(files: files) { flags in
+                if flags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
+                else if flags.contains(.command) { send(.shelfSelection(.toggle(item.path))) }
+            }
+        }
         .overlay(alignment: .topTrailing) {
             // Inside the tile: the pointer has to stay on the tile to keep the button there.
             if hovering {
-                Button { actions?.removeShelfItem(item.path) } label: {
+                Button { actions?.removeShelfItems([item.path]) } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
                         .frame(width: openSize.scale(24), height: openSize.scale(24))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove from Shelf")
                 .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
             }
         }
         .onHover { hovering = $0 }
         // Asked for again when the file comes back.
         .task(id: item) {
-            guard item.isAvailable else { return }
+            guard item.isAvailable, item.link == nil else { return }
             if let read = await FileIconCache.shared.icon(for: item.path) { icon = read }
         }
         .task(id: wantsThumbnail ? thumbnailKey : nil) {
@@ -1178,20 +1242,33 @@ struct ShelfItemView: View {
             let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: imageSide, scale: displayScale)
             if !Task.isCancelled { thumbnail = made }
         }
-        .onDrag { ShelfDrag.provider(for: item) }
         // One element named by the file's name and kind. Its children (and their tooltips) are not
         // read, so the path is never spoken as the label; removing works without the hover button.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(ShelfFile.spokenLabel(for: item)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text(selected ? "Deselect" : "Select")) { send(.shelfSelection(.toggle(item.path))) }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(Text(item.isAvailable ? "drag out to use" : ""))
-        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItem(item.path) }
+        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItems([item.path]) }
         .help(item.isAvailable ? item.path : "\(ShelfFile.notFound). Last seen at \(item.path)")
         .contextMenu {
-            Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            if let link = item.link {
+                Button("Open Link") { NSWorkspace.shared.open(link) }
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([link as NSURL])
+                }
+                Button("Copy as Text") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                }
+            } else {
+                Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            }
             Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
             Divider()
-            Button { actions?.removeShelfItem(item.path) } label: {
+            Button { actions?.removeShelfItems([item.path]) } label: {
                 Text("Remove from Shelf")
                 if item.isAvailable { Text(ShelfFile.staysInPlace) }
             }

@@ -38,6 +38,7 @@ final class IslandWindow {
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
                 return self?.onPaste?() ?? false
             }
+            if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
                 controller.send(event)
                 return true

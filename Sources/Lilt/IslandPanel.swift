@@ -1,5 +1,6 @@
 import AppKit
 import LiltCore
+import Quartz
 
 /// The borderless window that hosts one island. It never resizes, and it becomes key only
 /// when a deliberate open asks it to. Becoming key does not activate Lilt. The app in front
@@ -13,6 +14,7 @@ final class IslandPanel: NSPanel {
     /// True only while this panel has asked to be key. AppKit must not pick it on its own,
     /// or closing Settings could hand it the keyboard after a hover open.
     private var wantsKey = false
+    private var previewURL: NSURL?
     private var keyMonitor: Any?
     /// The view that should be first responder while the panel is key, so Tab can move among controls.
     var keyContent: NSView?
@@ -85,6 +87,8 @@ final class IslandPanel: NSPanel {
     /// AppKit has no way to resign while a window stays visible, so this hides and shows
     /// it in one turn. A no-op when the panel is not key, so a hover close does not hide it.
     func yieldKey() {
+        if previewURL != nil { QLPreviewPanel.shared()?.orderOut(nil) }
+        previewURL = nil
         wantsKey = false
         removeKeyMonitor()
         guard isKeyWindow else { return }
@@ -209,4 +213,29 @@ final class IslandPanel: NSPanel {
                               option: flags.contains(.option),
                               command: flags.contains(.command))
     }
+}
+
+extension IslandPanel: QLPreviewPanelDataSource {
+    func preview(_ url: URL) {
+        guard let preview = QLPreviewPanel.shared() else { return }
+        if preview.isVisible && previewURL == url as NSURL {
+            preview.orderOut(nil)
+            previewURL = nil
+            return
+        }
+        previewURL = url as NSURL
+        preview.updateController()
+        preview.reloadData()
+        preview.orderFront(nil)
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { previewURL != nil }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = nil }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { previewURL }
 }

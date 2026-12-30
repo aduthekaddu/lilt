@@ -114,7 +114,7 @@ struct ShelfSourceTests {
         await rig.expect(["first.txt", "alpha.txt"])
         try rig.delete("alpha.txt")
         await rig.expect(["first.txt", "alpha.txt"], notFound: ["alpha.txt"])
-        rig.shelf.remove(rig.path("alpha.txt"))
+        rig.shelf.remove([rig.path("alpha.txt")])
         await rig.expect(["first.txt"])
     }
 
