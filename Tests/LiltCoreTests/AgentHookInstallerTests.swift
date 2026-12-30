@@ -37,7 +37,7 @@ struct AgentHookInstallerTests {
         }
     }
 
-    @Test(arguments: [AgentHookTarget.claude, .codex, .gemini, .cursor, .antigravity])
+    @Test(arguments: [AgentHookTarget.claude, .codex, .gemini, .cursor, .antigravity, .copilot])
     func theUsersOwnSettingsStay(target: AgentHookTarget) throws {
         let own = target == .antigravity
             ? #"{"guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"lint.sh"}]}]}}"#
@@ -48,7 +48,7 @@ struct AgentHookInstallerTests {
             #expect(try root(file) != before)
             try AgentHookInstaller.uninstall(target, home: home)
             let after = try root(file).mutableCopy() as! NSMutableDictionary
-            if target == .cursor { after.removeObject(forKey: "version") }
+            if target == .cursor || target == .copilot { after.removeObject(forKey: "version") }
             #expect(after == before)
         }
     }

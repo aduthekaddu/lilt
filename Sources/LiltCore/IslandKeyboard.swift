@@ -7,13 +7,16 @@ public struct IslandKeyChord: Equatable, Sendable {
     public var control: Bool
     public var option: Bool
     public var command: Bool
+    /// The key is held down, and this is not its first press.
+    public var isRepeat: Bool
 
-    public init(code: UInt16, shift: Bool = false, control: Bool = false, option: Bool = false, command: Bool = false) {
+    public init(code: UInt16, shift: Bool = false, control: Bool = false, option: Bool = false, command: Bool = false, isRepeat: Bool = false) {
         self.code = code
         self.shift = shift
         self.control = control
         self.option = option
         self.command = command
+        self.isRepeat = isRepeat
     }
 
     /// Hardware code for Escape. Plain Escape closes the island. Any modifier keeps it.
@@ -45,6 +48,14 @@ public struct IslandKeyChord: Equatable, Sendable {
         case 36, 49: return .pressSelectedAction
         case 123, 126: return .selectAction(forward: false)
         default: return .selectAction(forward: !shift)
+        }
+    }
+
+    /// A held key walks on, but it presses a button only once: the next question may be there by then.
+    public var isHeldPress: Bool {
+        switch actionEvent {
+        case .pressAction, .pressSelectedAction: isRepeat
+        default: false
         }
     }
 

@@ -13,9 +13,10 @@ struct PipView: View {
     /// Blinks now and then. Only for where the user is looking, since it wakes the Mac.
     var blinks = false
     @Environment(\.islandMotion) private var motion
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @LocalState private var isBlinking = false
 
-    private var moves: Bool { motion?.reduceMotion != true }
+    private var moves: Bool { motion?.reduceMotion != true && !reducesMotion }
 
     var body: some View {
         var pose = PipPose(mood)

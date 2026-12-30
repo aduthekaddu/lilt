@@ -147,7 +147,7 @@ final class CalendarSource: ActivitySource, ActionHandling {
         refreshWork = nil
         let now = Date()
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-UpcomingEvents.linger),
-                                                 end: now.addingTimeInterval(UpcomingEvents.window), calendars: nil)
+                                                 end: UpcomingEvents.readsUntil(now), calendars: nil)
         events = store.events(matching: predicate).map(Self.facts)
         publish(at: now)
         schedule(at: plan.read(at: now, events: events))

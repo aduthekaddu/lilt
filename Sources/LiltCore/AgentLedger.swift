@@ -267,7 +267,8 @@ public struct AgentLedger: Equatable, Sendable {
         case .always(let id): answer(id, .always, now: now, &effects)
         case .deny(let id): answer(id, .deny, now: now, &effects)
 
-        case .pick(let id, let option):
+        case .pick(let asked, let option):
+            guard let id = request(asking: asked) else { return }
             var isSettled = false
             edit(requestID: id) { session, index in
                 guard case .questions(let questions, var picks, let position) = session.requests[index].subject,
@@ -282,8 +283,8 @@ public struct AgentLedger: Equatable, Sendable {
             }
             if isSettled { nextQuestion(id, now: now, &effects) }
 
-        case .send(let id):
-            nextQuestion(id, now: now, &effects)
+        case .send(let asked):
+            if let id = request(asking: asked) { nextQuestion(id, now: now, &effects) }
 
         case .jump(let key):
             guard let session = sessions.first(where: { $0.key == key }), let place = session.place else { return }
@@ -297,6 +298,9 @@ public struct AgentLedger: Equatable, Sendable {
             remove(key, &effects)
         }
     }
+
+    /// The request whose question on screen is this one.
+    private func request(asking asked: String) -> String? { sessions.lazy.flatMap(\.requests).first { $0.asks == asked }?.id }
 
     private mutating func nextQuestion(_ id: String, now: Date, _ effects: inout [AgentLedgerEffect]) {
         guard let request = sessions.lazy.flatMap(\.requests).first(where: { $0.id == id }),

@@ -113,12 +113,15 @@ struct AgentLedgerTests {
                          AgentQuestion(text: "What?", options: [.init("C"), .init("D"), .init("E")], allowsSeveral: true)]
         send(&ledger, one, .asked(.questions(questions, picks: [[], []], position: 0), allowsAlways: false), request: "q")
         #expect(ledger.board?.actions.map(\.title) == ["A", "B"])
-        #expect(replies(ledger.reduce(.action(AgentAction.pick("q", 1).id), now: t0)).isEmpty)
+        #expect(replies(ledger.reduce(.action(AgentAction.pick("q#0", 1).id), now: t0)).isEmpty)
         #expect(ledger.board?.front.request?.question?.text == "What?")
+        // A late press on the first question is no answer to the second.
+        _ = ledger.reduce(.action(AgentAction.pick("q#0", 0).id), now: t0)
+        #expect(ledger.board?.front.request?.picked == [])
         // Nothing is picked yet, so there is nothing to send.
-        #expect(replies(ledger.reduce(.action(AgentAction.send("q").id), now: t0)).isEmpty)
-        for option in [2, 0, 1, 1] { _ = ledger.reduce(.action(AgentAction.pick("q", option).id), now: t0) }
-        #expect(replies(ledger.reduce(.action(AgentAction.send("q").id), now: t0)) == ["q": .answers([["B"], ["C", "E"]])])
+        #expect(replies(ledger.reduce(.action(AgentAction.send("q#1").id), now: t0)).isEmpty)
+        for option in [2, 0, 1, 1] { _ = ledger.reduce(.action(AgentAction.pick("q#1", option).id), now: t0) }
+        #expect(replies(ledger.reduce(.action(AgentAction.send("q#1").id), now: t0)) == ["q": .answers([["B"], ["C", "E"]])])
         #expect(ledger.board?.front.request == nil)
     }
 

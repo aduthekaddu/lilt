@@ -153,6 +153,41 @@ struct HeldPeekTests {
         #expect(island.peeking == "deploy")
     }
 
+    /// All agents share one activity. What another one says must not bring back a question that was put away.
+    @Test func newsFromAnotherAgentDoesNotBringAQuestionBack() {
+        var island = Island(), ledger = AgentLedger()
+        func hook(_ session: String, _ kind: AgentHookEvent.Kind, request: String? = nil) {
+            let event = AgentHookEvent(key: AgentSessionKey(agent: .claude, id: session), kind: kind)
+            for effect in ledger.reduce(.hook(event, requestID: request, isInFront: false), now: t0) {
+                if case .publish(let activity, let alert) = effect { island.send(.upsert(activity, alert: alert)) }
+            }
+        }
+        let asks = AgentHookEvent.Kind.asked(.permission(AgentToolCall(name: "Bash", subject: "ls"), warning: nil), allowsAlways: false)
+        hook("b", .prompt("Go"))
+        hook("a", asks, request: "1")
+        #expect(island.peeking == AgentLedger.activityID)
+        island.send(.dismissPeek)
+        hook("b", .finished("Done."))
+        #expect(island.peeking == nil)
+        // One more question is news.
+        hook("b", asks, request: "2")
+        #expect(island.peeking == AgentLedger.activityID)
+    }
+
+    /// A timer's alert is short, but it is not lost.
+    @Test func anUrgentAlertUnderThePointerPeeksWhenThePointerLeaves() {
+        var island = Island()
+        var welcome = track("welcome"), rice = question("rice")
+        welcome.holdsPeek = true
+        rice.holdsPeek = false
+        island.send(.upsert(welcome, alert: true), .pointerEntered, .upsert(rice, alert: true))
+        #expect(island.peeking == "welcome")
+        island.send(.pointerExited)
+        #expect(island.peeking == "rice")
+        island.wait()
+        #expect(island.peeking == "welcome")
+    }
+
     @Test func openingItsPageIsEnough() {
         var island = Island()
         island.send(.upsert(question("deploy"), alert: true), .clicked)
@@ -259,6 +294,11 @@ struct ActionSelectionTests {
         #expect(IslandKeyChord(code: 123).actionEvent == .selectAction(forward: false))
         #expect(IslandKeyChord(code: 36).actionEvent == .pressSelectedAction)
         #expect(IslandKeyChord(code: 49).actionEvent == .pressSelectedAction)
+        // Held down, a key walks on, but presses only once.
+        #expect(IslandKeyChord(code: 18, isRepeat: true).isHeldPress)
+        #expect(IslandKeyChord(code: 36, isRepeat: true).isHeldPress)
+        #expect(!IslandKeyChord(code: 48, isRepeat: true).isHeldPress)
+        #expect(!IslandKeyChord(code: 18).isHeldPress)
         // Command-Return and letters are not for the buttons.
         #expect(IslandKeyChord(code: 36, command: true).actionEvent == nil)
         #expect(IslandKeyChord(code: 0).actionEvent == nil)

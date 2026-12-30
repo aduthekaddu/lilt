@@ -97,10 +97,11 @@ public enum AgentHookInstaller {
     public static func uninstall(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
         let file = url(target, home: home)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
-        if target != .opencode, target != .copilot {
+        if target != .opencode {
             var root = removed(target, from: try read(file))
             if target == .claude { root = withoutStatusLine(root) }
-            return try write(json(root), to: file)
+            // Copilot's file is Lilt's own, unless someone added to it.
+            if target != .copilot || !root.isEmpty { return try write(json(root), to: file) }
         }
         do { try FileManager.default.removeItem(at: file) }
         catch { throw InstallError.writeFailed("Could not remove \(file.path): \(error.localizedDescription)") }
@@ -190,22 +191,22 @@ public enum AgentHookInstaller {
             root["lilt"] = definition
         case .copilot:
             // With names written like this, Copilot says in each message which event it is.
-            var hooks: [String: Any] = [:]
-            for event in events(target) { hooks[event] = [["type": "command", "bash": command, "timeoutSec": seconds(event)] as [String: Any]] }
-            root = ["version": 1, "hooks": hooks]
+            var hooks = root["hooks"] as? [String: Any] ?? [:]
+            for event in events(target) { hooks[event] = (hooks[event] as? [Any] ?? []) + [["type": "command", "bash": command, "timeoutSec": seconds(event)] as [String: Any]] }
+            root["hooks"] = hooks
+            if root["version"] == nil { root["version"] = 1 }
         case .opencode: break
         }
         return root
     }
 
     static func removed(_ target: AgentHookTarget, from old: [String: Any]) -> [String: Any] {
-        if target == .copilot { return [:] }
         var root = old
         if let hooks = root["hooks"] as? [String: Any] {
             let rest = hooks.compactMapValues(withoutLilt)
             // An empty object the user wrote stays; one that only held Lilt goes.
             root["hooks"] = rest.isEmpty && !hooks.isEmpty ? nil : rest
-            if target == .cursor, rest.isEmpty, Set(root.keys) == ["version"] { root = [:] }
+            if target == .cursor || target == .copilot, rest.isEmpty, Set(root.keys) == ["version"] { root = [:] }
         }
         if target == .antigravity {
             root["lilt"] = nil

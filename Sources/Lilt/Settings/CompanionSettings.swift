@@ -78,6 +78,7 @@ struct CompanionSettings: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .environment(\.islandMotion, preferences.motion)
         .onAppear {
             previewModel.skin = activeSkin
             previewModel.tracksPointer = preferences.companionTracksPointer

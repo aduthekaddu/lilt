@@ -140,8 +140,8 @@ public struct AgentBoard: Equatable, Sendable {
     }
 }
 
-/// A press on the agents' page. The id names the request it was drawn for, so a press meant for one
-/// request can never answer the next.
+/// A press on the agents' page. The id names the request it was drawn for, and which of its questions
+/// (`AgentRequest.asks`), so a press meant for one can never answer the next.
 public enum AgentAction: Equatable, Sendable {
     case allow(String), always(String), deny(String)
     case pick(String, Int)
@@ -201,10 +201,10 @@ public enum AgentAction: Equatable, Sendable {
         case .questions:
             guard let question = request.question else { return [] }
             var all = question.options.enumerated().map { index, option in
-                ActivityAction(id: pick(request.id, index).id, title: option.label,
+                ActivityAction(id: pick(request.asks, index).id, title: option.label,
                                symbol: question.allowsSeveral ? (request.picked.contains(index) ? "checkmark.square.fill" : "square") : nil, role: .normal)
             }
-            if question.allowsSeveral { all.append(ActivityAction(id: send(request.id).id, title: "Done", symbol: "arrow.right", role: .normal)) }
+            if question.allowsSeveral { all.append(ActivityAction(id: send(request.asks).id, title: "Done", symbol: "arrow.right", role: .normal)) }
             return all
         }
     }

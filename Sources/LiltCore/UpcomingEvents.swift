@@ -33,7 +33,7 @@ public enum UpcomingEvents {
     public static let lead: TimeInterval = 10 * 60
     public static let linger: TimeInterval = 5 * 60
     public static let minimumRefreshInterval: TimeInterval = 60
-    /// How far ahead the source reads the calendar. It looks again before this runs out.
+    /// How far ahead the source reads the calendar at least. It looks again before this runs out.
     public static let window: TimeInterval = 4 * 60 * 60
     public static let joinAction = ActivityAction(id: "join", title: "Join", symbol: "video.fill")
 
@@ -69,11 +69,16 @@ public enum UpcomingEvents {
                         startedAt: now, expiresAt: start.addingTimeInterval(linger))
     }
 
-    /// The next event that starts today, for Home.
+    /// How far a look at `now` reads: Home names the next event of the day, however late it is.
+    public static func readsUntil(_ now: Date, calendar: Calendar = .current) -> Date {
+        max(now.addingTimeInterval(window), calendar.dateInterval(of: .day, for: now)?.end ?? now)
+    }
+
+    /// The next event that starts today or, late in the evening, soon after midnight. For Home.
     public static func next(in events: [CalendarEventFacts], after now: Date, calendar: Calendar = .current) -> CalendarEventFacts? {
         events.filter { event in
             guard let start = event.start, !event.isAllDay, !event.isDeclined else { return false }
-            return start > now && calendar.isDate(start, inSameDayAs: now)
+            return start > now && (calendar.isDate(start, inSameDayAs: now) || start < now.addingTimeInterval(window))
         }
         .min { ($0.start ?? now) < ($1.start ?? now) }
     }

@@ -40,7 +40,7 @@ final class IslandWindow {
             }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
-                controller.send(event)
+                if !chord.isHeldPress { controller.send(event) }
                 return true
             }
             if controller.model.isExpanded, let event = chord.pageStepEvent {

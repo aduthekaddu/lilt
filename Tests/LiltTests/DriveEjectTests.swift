@@ -44,7 +44,11 @@ struct DriveEjectTests {
         _ = try hdiutil(["create", "-size", "100m", "-fs", format, "-volname", "LiltTest", image.path])
         _ = try hdiutil(["attach", "-nobrowse", "-mountpoint", volume.path, image.path])
         try #require(try device() != nil)
-        try DriveEject.eject(volume)
+        let uuid = try volume.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+        // Another volume took this path since the user saw the first one.
+        #expect(throws: (any Error).self) { try DriveEject.eject(volume, uuid: "another") }
+        try #require(try device() != nil)
+        try DriveEject.eject(volume, uuid: uuid)
         #expect(try device() == nil)
     }
 }

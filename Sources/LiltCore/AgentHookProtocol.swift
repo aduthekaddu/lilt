@@ -156,7 +156,8 @@ public enum AgentHookProtocol {
 
     private static func asked(_ payload: AgentFields, call: AgentToolCall) -> AgentHookEvent.Kind {
         let input = payload.object("tool_input")
-        if let questions = input.flatMap(questions), !questions.isEmpty {
+        if let input, input.list("questions") != nil {
+            guard let questions = questions(input) else { return .calling("Has a question") }
             return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
         }
         if call.name == "ExitPlanMode", let plan = input?.string("plan") {
@@ -167,14 +168,20 @@ public enum AgentHookProtocol {
         return .asked(.permission(call, warning: warning), allowsAlways: !suggestions.isEmpty)
     }
 
+    /// The most answers a question can have on the island, where each has a row of its own.
+    static let maximumOptions = 4
+
+    /// Nil when the island cannot ask all of it. The agent then asks in its own window.
     static func questions(_ input: AgentFields) -> [AgentQuestion]? {
-        input.list("questions")?.compactMap { question in
+        guard let asked = input.list("questions"), !asked.isEmpty else { return nil }
+        let questions = asked.compactMap { question -> AgentQuestion? in
             let options = (question.list("options") ?? []).compactMap { option in
                 option.string("label").map { AgentQuestion.Option($0, detail: option.string("description").map { AgentText.line($0) } ?? "") }
             }
-            guard let text = question.string("question"), !options.isEmpty else { return nil }
+            guard let text = question.string("question"), (1...maximumOptions).contains(options.count), options.count == question.list("options")?.count else { return nil }
             return AgentQuestion(text: text, header: question.string("header") ?? "", options: options, allowsSeveral: question.flag("multiSelect"))
         }
+        return questions.count == asked.count ? questions : nil
     }
 
     private static func notification(_ payload: AgentFields, agent: AgentKind) -> AgentHookEvent.Kind? {

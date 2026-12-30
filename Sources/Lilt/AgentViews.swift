@@ -14,7 +14,6 @@ struct AgentCompactTrailing: View {
             case .waiting, .calling:
                 AgentMark(symbol: board.waiting > 1 ? "\(min(board.waiting, 50)).circle.fill" : session.phase == .calling ? "bell.fill" : "hand.raised.fill",
                           color: LiltStyle.lowPower)
-                    .modifier(Breath(isLive: true))
             case .finished: AgentMark(symbol: "checkmark", color: LiltStyle.charging)
             case .failed: AgentMark(symbol: "xmark", color: LiltStyle.warning)
             case .ready, .thinking, .working:
@@ -143,8 +142,6 @@ private struct AgentVitals: View {
             if let context = session.context { gauge(context, label: percent(context), help: "Its memory is \(percent(context)) full") }
             if session.phase.isBusy {
                 TimelineView(.periodic(from: session.turnStartedAt, by: 1)) { time($0.date) }
-            } else if session.turnEndedAt != nil {
-                time(Date())
             }
         }
     }
@@ -389,6 +386,15 @@ private struct AgentDiffLines: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(diff.file), \(diff.added) lines added, \(diff.removed) removed"))
+        .accessibilityValue(Text(spoken))
+    }
+
+    /// The lines on screen, as VoiceOver reads them.
+    private var spoken: String {
+        window.map { line in
+            let kind = switch line.kind { case .added: "Added"; case .removed: "Removed"; case .context: "Unchanged" }
+            return "\(kind): \(line.text.trimmingCharacters(in: .whitespaces))"
+        }.joined(separator: "\n")
     }
 
     /// Starts where the change starts, with a line before it when the rest still fits.

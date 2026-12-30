@@ -87,6 +87,9 @@ public enum ActivityContent: Equatable, Sendable {
         if case .agents(let board) = self { board.front.request?.asks } else { nil }
     }
 
+    /// How many answers it waits for.
+    public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
+
     public enum Template: String, Sendable, CaseIterable {
         case nowPlaying, shelf, timer, battery, generic, agents
     }

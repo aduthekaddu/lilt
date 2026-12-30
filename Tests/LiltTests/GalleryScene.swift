@@ -106,8 +106,8 @@ extension GalleryScene {
                             "permission_suggestions": suggestions ? [["type": "addRules"]] : []])
     }
 
-    /// A turn of Claude in the middle of an edit.
-    private static func working(_ rig: Rig) {
+    /// A turn of Claude, in the middle of an edit or after it.
+    private static func working(_ rig: Rig, isDone: Bool = false) {
         rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-opus-5-6"])
         rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
         for file in ["IslandModel", "IslandState", "Activity"] { tool(rig, "Read", ["file_path": "/Users/me/code/lilt/Sources/LiltCore/\(file).swift"]) }
@@ -115,14 +115,17 @@ extension GalleryScene {
         tool(rig, "Bash", ["command": "swift build", "description": "Build"], response: ["stdout": "Build complete! (4.21 secs)"])
         tool(rig, "Read", ["file_path": "/Users/me/code/lilt/docs/architecture.md"])
         tool(rig, "Edit", ["file_path": model, "old_string": "    var page: Page", "new_string": "    var page: Page\n    var lastPage: Page?"])
-        tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"], response: ["stdout": "1 test failed"])
+        tool(rig, "Write", ["file_path": "/Users/me/code/lilt/Tests/RememberedPageTests.swift", "content": Array(repeating: "    #expect(page == lastPage)", count: 34).joined(separator: "\n")])
+        let test: [String: Any] = ["session_id": session, "tool_name": "Bash", "tool_use_id": "red", "tool_input": ["command": "swift test --filter IslandModel"]]
+        rig.hook("claude", test.merging(["hook_event_name": "PreToolUse"]) { $1 })
+        rig.hook("claude", test.merging(["hook_event_name": "PostToolUseFailure", "error": "Exit code 1\n1 test failed"]) { $1 }, after: 8)
         rig.send(.branch(AgentSessionKey(agent: .claude, id: session), "feat/remember-page"))
         rig.send(.context(AgentSessionKey(agent: .claude, id: session), 0.42))
         tool(rig, "Edit", [
             "file_path": model,
             "old_string": "    case .callEnded:\n        page = .home\n        send(.collapse)",
             "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil\n        send(.collapse)",
-        ], isDone: false)
+        ], isDone: isDone)
     }
 
     private static func others(_ rig: Rig) {
@@ -180,20 +183,20 @@ extension GalleryScene {
                                      content: .generic(GenericContent(title: "Deploy to production?", symbol: "questionmark")),
                                      startedAt: rig.clock, holdsPeek: true), alert: true)
         },
-        agents("compact-working", .compact, working),
+        agents("compact-working", .compact) { working($0) },
         agents("compact-waiting", .compact) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
-        agents("compact-done", .compact) { working($0); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
+        agents("compact-done", .compact) { working($0, isDone: true); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
         agents("open-working") { working($0) },
         agents("open-several") { working($0); others($0) },
         agents("open-command") { rig in
-            working(rig)
+            working(rig, isDone: true)
             tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],
                  response: ["stdout": "◇ Test run started.\n✔ Test callEndsOnTheSamePage() passed\n✔ Test closedPageIsForgotten() passed\n✔ Test homeIsTheFallback() passed\n✔ Test run with 41 tests in 3 suites passed after 0.6 seconds."])
         },
-        agents("open-approval") { working($0); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
-        agents("open-question") { working($0); ask($0, "AskUserQuestion", question) },
+        agents("open-approval") { working($0, isDone: true); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
+        agents("open-question") { working($0, isDone: true); ask($0, "AskUserQuestion", question) },
         agents("open-done") { rig in
-            working(rig)
+            working(rig, isDone: true)
             others(rig)
             rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. If that page has closed since, it goes home.\n\n41 tests pass, three of them new."], after: 134)
         },
@@ -209,7 +212,7 @@ extension GalleryScene {
             ask(rig, "ExitPlanMode", ["plan": "Remember the page\n1. Store the page when a call starts\n2. Go back to it when the call ends\n3. Forget it if the page closes"])
         },
         agents("peek-done", .peek) { rig in
-            working(rig)
+            working(rig, isDone: true)
             rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
         },
         GalleryScene(name: "home", look: .open(nil)) { _ in },

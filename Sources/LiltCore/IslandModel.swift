@@ -259,6 +259,12 @@ public struct IslandModel: Equatable, Sendable {
     /// Activities whose peek stays (`Activity.holdsPeek`) and that the user has neither dismissed
     /// nor opened, oldest first. The most urgent of them peeks whenever the island is closed and shown.
     private var heldPeeks: [ActivityID] = []
+    /// What an activity asked when the user put its peek away or opened its page, and how many answers it
+    /// waited for. News about something else does not bring the same question back.
+    private var seenAsks: [ActivityID: SeenAsk] = [:]
+    private struct SeenAsk: Equatable, Sendable { var asks: String; var waiting: Int }
+    /// An urgent alert that came while the pointer was on a peek that waits. It peeks when the pointer leaves.
+    private var deferredPeek: ActivityID?
     /// The action button the keyboard is on, on the open page.
     public private(set) var selectedAction: String?
     public private(set) var shelfSelection = ShelfSelection()
@@ -459,18 +465,22 @@ public struct IslandModel: Equatable, Sendable {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
+            if expansion.page == .activity(stored.id) { see(stored.id) }
             if !stored.holdsPeek, heldPeeks.contains(stored.id) {
                 // It was answered, here or elsewhere, so it no longer waits on the island.
                 heldPeeks.removeAll { $0 == stored.id }
                 if peek == stored.id { clearPeek(&effects) }
             }
-            if alert, stored.holdsPeek, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
+            let isSeen = seenAsks[stored.id].map { $0.asks == stored.content.asks && $0.waiting >= stored.content.waiting } ?? false
+            if alert, stored.holdsPeek, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
             if alert, !isSuppressed, !isDragging {
                 if isExpanded, page != .activity(stored.id) {
                     includeInRing(stored, now: now)
                     headerID = stored.id
                     schedule(.header, after: behavior.peekDuration, &effects)
-                } else if !isExpanded, peekMakesWay(for: stored) {
+                } else if !isExpanded, !isSeen, !peekMakesWay(for: stored) {
+                    if let peek, stored.priority > priority(of: peek) { deferredPeek = stored.id }
+                } else if !isExpanded, !isSeen {
                     includeInRing(stored, now: now)
                     peek = stored.id
                     if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
@@ -609,6 +619,11 @@ public struct IslandModel: Equatable, Sendable {
         if let headerID, !isExpanded || isDragging || expansion.page == .activity(headerID) || activities[headerID] == nil {
             self.headerID = nil
             cancel(.header, &effects)
+        }
+        if isExpanded { deferredPeek = nil }
+        if !isSuppressed, let next = deferredPeek.flatMap({ activities[$0] }), peekMakesWay(for: next) {
+            peek = next.id
+            deferredPeek = nil
         }
         if !isExpanded, !isSuppressed, let waiting = nextHeldPeek, let next = activities[waiting], peek == nil || (peekIsHeld && peekMakesWay(for: next)) {
             peek = waiting
@@ -795,7 +810,13 @@ public struct IslandModel: Equatable, Sendable {
         expansion = .expanded(page: page, origin: origin)
         viewedPage = page
         newActivities = []
-        if case .activity(let id) = page { heldPeeks.removeAll { $0 == id } }
+        if case .activity(let id) = page { see(id) }
+    }
+
+    /// The user has seen what the activity asks, so its peek need not wait any longer.
+    private mutating func see(_ id: ActivityID) {
+        heldPeeks.removeAll { $0 == id }
+        seenAsks[id] = activities[id].flatMap { shown in shown.content.asks.map { SeenAsk(asks: $0, waiting: shown.content.waiting) } }
     }
 
     private mutating func collapse(now: Date, _ effects: inout [IslandEffect]) {
@@ -834,6 +855,7 @@ public struct IslandModel: Equatable, Sendable {
         openPages?.removeAll { $0 == .activity(id) }
         newActivities.remove(id)
         heldPeeks.removeAll { $0 == id }
+        seenAsks[id] = nil
         if timers[.expiry(id)] != nil { cancel(.expiry(id), &effects) }
         if peek == id { clearPeek(&effects) }
         if case .expanded(.activity(id), let origin) = expansion {
@@ -844,7 +866,7 @@ public struct IslandModel: Equatable, Sendable {
     /// The user sent the peek away. A pointer that was on it only for that does not open the island.
     private mutating func dismissPeek(_ effects: inout [IslandEffect]) {
         guard let peek else { return }
-        heldPeeks.removeAll { $0 == peek }
+        see(peek)
         clearPeek(&effects)
         if pointer != .outside { restCanOpen = false }
     }

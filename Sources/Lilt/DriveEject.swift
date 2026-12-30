@@ -18,12 +18,14 @@ final class DriveEject {
         request.completed.signal()
     }
 
-    static func eject(_ url: URL) throws {
+    /// `uuid` is the volume the user saw. Another one may be mounted at its path by now, and that one stays.
+    static func eject(_ url: URL, uuid: String?) throws {
         guard let session = DASessionCreate(nil),
               let volume = DADiskCreateFromVolumePath(nil, session, url as CFURL),
               let info = DADiskCopyDescription(volume) as? [String: Any],
               let mount = info[kDADiskDescriptionVolumePathKey as String] as? URL,
               mount.standardizedFileURL.path == url.standardizedFileURL.path,
+              try url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString == uuid,
               let whole = DADiskCopyWholeDisk(volume) else { throw CocoaError(.fileNoSuchFile) }
 
         guard let device = physicalDisk(whole, session: session),

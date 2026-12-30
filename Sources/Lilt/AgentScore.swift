@@ -33,7 +33,7 @@ struct AgentScore: View {
         let isBetween = isLive && steps.last?.outcome != .running
         HStack(spacing: gap) {
             ForEach(steps.suffix(places - (isBetween ? 1 : 0))) { step in
-                Bar(step: step, width: bar, height: height)
+                Bar(step: step, isLast: step.id == steps.last?.id, width: bar, height: height)
                     .transition(.scale(scale: 0.1).combined(with: .opacity))
             }
             // Where the next bar comes, while the agent thinks.
@@ -60,6 +60,8 @@ struct AgentScore: View {
 
     private struct Bar: View {
         let step: AgentStep
+        /// Of several that run at once, only the last one breathes.
+        let isLast: Bool
         let width: CGFloat, height: CGFloat
 
         var body: some View {
@@ -67,7 +69,7 @@ struct AgentScore: View {
             Capsule()
                 .fill(color.gradient)
                 .frame(width: width, height: max(width, height * step.weight))
-                .modifier(Breath(isLive: step.outcome == .running))
+                .modifier(Breath(isLive: isLast && step.outcome == .running))
                 .opacity(step.outcome == .running ? 1 : 0.86)
         }
     }

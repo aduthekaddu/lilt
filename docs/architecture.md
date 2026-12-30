@@ -135,7 +135,7 @@ The presentation follows a fixed order. A suppressed island is hidden. Otherwise
 A question (`Activity.holdsPeek`) must not leave before it is answered, so its peek has no timer and only a more urgent one takes its place. The rules, applied in `IslandModel`:
 
 - It shows whenever the island is closed and not hidden. One that arrives while the island is open, hidden or under a file drag peeks afterwards. Several peek one after the other, the most urgent first and then the oldest. A more urgent one that arrives takes the place at once, or when the pointer leaves the island, and the other comes back after it. A HUD covers it for as long as the HUD lasts.
-- Putting the peek away (its close button or a swipe up) or opening the activity's page ends the peek for good, but not the activity, which stays on the island with its actions on its page. Opening another page, such as that of the activity in the bubble, only interrupts the peek.
+- Putting the peek away (its close button or a swipe up) or opening the activity's page ends the peek for good, but not the activity, which stays on the island with its actions on its page. Opening another page, such as that of the activity in the bubble, only interrupts the peek. All agents share one activity, so an agent's question that was put away stays away when another agent has news, and comes back with a new question (`seenAsks`).
 - It shows all of its actions, in a row below its text (`IslandLayout.peekActionFrames`), and is taller by `peekAnswerRowHeight`.
 
 ### Coding agents

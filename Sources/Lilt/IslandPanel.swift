@@ -211,7 +211,8 @@ final class IslandPanel: NSPanel {
                               shift: flags.contains(.shift),
                               control: flags.contains(.control),
                               option: flags.contains(.option),
-                              command: flags.contains(.command))
+                              command: flags.contains(.command),
+                              isRepeat: event.isARepeat)
     }
 }
 

@@ -171,6 +171,17 @@ struct AgentHookProtocolTests {
                                                  picks: [[]], position: 0), allowsAlways: false))
     }
 
+    /// The island has room for four answers. The agent's own window takes any number, and words too.
+    @Test(arguments: [["A", "B", "C", "D", "E"], []])
+    func aQuestionTheIslandCannotShowIsLeftToTheAgent(options: [String]) throws {
+        let fits: [String: Any] = ["question": "Which?", "options": [["label": "A"], ["label": "B"]]]
+        let asked = try #require(try event("claude", ["hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": "AskUserQuestion", "tool_input": [
+            "questions": [fits, ["question": "And?", "options": options.map { ["label": $0] }]],
+        ]]))
+        #expect(asked.kind == .calling("Has a question"))
+        #expect(!asked.isBlocking)
+    }
+
     // MARK: - Answers
 
     private func decision(_ answer: AgentAnswer, agent: AgentKind = .claude, _ payload: [String: Any]) throws -> [String: Any] {
