@@ -30,6 +30,8 @@ final class IslandHostView: NSView {
     var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
     private var swipe = SwipeAccumulator()
     private var scrollsText = false
+    /// The fingers of this gesture go from agent to agent.
+    private var slidesAgents = false
     /// The mouse buttons held down. Tests replace it.
     var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
@@ -94,8 +96,9 @@ final class IslandHostView: NSView {
                 // A press opens the island, and AppKit does not track an area installed during a press:
                 // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
                 self.updateTrackingAreas()
-            } else {
-                self.scrolled(event)
+            } else if self.scrolled(event) {
+                // The faces are in a list of their own, which would scroll under the same fingers.
+                return nil
             }
             return event
         }
@@ -109,13 +112,39 @@ final class IslandHostView: NSView {
         return { link.invalidate() }
     }
 
-    /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages
-    /// or open and close the island.
-    func scrolled(_ event: NSEvent, at point: NSPoint? = nil) {
-        slidePages(event)
-        if event.phase.contains(.began) { scrollsText = scrollsText(at: point ?? event.locationInWindow) }
-        guard !scrollsText else { return }
+    /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages, go from agent to
+    /// agent, or open and close the island. Returns whether the views below must not hear of it.
+    @discardableResult
+    func scrolled(_ event: NSEvent, at point: NSPoint? = nil) -> Bool {
+        if startsSlide(event), controller.model.isExpanded { controller.pageSwipeBegan(at: event.timestamp) }
+        if controller.model.pageSwipe.isHeld { slide(event) { .pageSwipe($0) } }
+        if event.phase.contains(.began) {
+            let point = point ?? event.locationInWindow
+            scrollsText = scrollsText(at: point)
+            slidesAgents = slidesAgents(at: point)
+        } else if event.phase.isEmpty, event.momentumPhase.isEmpty {
+            // A mouse wheel has no fingers that came down anywhere.
+            slidesAgents = false
+        }
+        if slidesAgents {
+            if startsSlide(event) { controller.agentSwipeBegan(at: event.timestamp) }
+            if controller.model.agentSwipe.isHeld { slide(event) { .agentSwipe($0) } }
+            return event.hasPreciseScrollingDeltas
+        }
+        guard !scrollsText else { return false }
         if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+        return false
+    }
+
+    /// Whether the fingers are where they go from agent to agent. A long request is read there instead, but not on the faces.
+    private func slidesAgents(at point: NSPoint) -> Bool {
+        guard controller.model.agentsCanSwipe else { return false }
+        let place = convert(point, from: nil)
+        switch controller.layout.agentPart(x: place.x - bounds.midX, y: isFlipped ? place.y : bounds.maxY - place.y) {
+        case .name: return false
+        case .card: return !scrollsText
+        case .faces: return true
+        }
     }
 
     /// Whether the fingers are on something that has more to show, so that moving them up reads on and does not close the island.
@@ -128,23 +157,22 @@ final class IslandHostView: NSView {
         return search(hosting)
     }
 
-    /// Hands the open pages the fingers' movement. Momentum is not theirs: they have lifted by then.
-    private func slidePages(_ event: NSEvent) {
+    /// Whether fingers come down here to slide something. A button held down drags the track's slider or a file out of the shelf.
+    private func startsSlide(_ event: NSEvent) -> Bool {
+        event.hasPreciseScrollingDeltas && event.phase.contains(.began) && pressedButtons() == 0
+    }
+
+    /// Hands what the fingers hold, a page or an agent, their movement. Momentum is not theirs: they have lifted by then.
+    private func slide(_ event: NSEvent, as touch: (SwipeTouch) -> IslandEvent) {
         guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
-        if event.phase.contains(.began) {
-            // A button held down drags the track's slider or a file out of the shelf.
-            guard controller.model.isExpanded, pressedButtons() == 0 else { return }
-            controller.pageSwipeBegan(at: event.timestamp)
-        }
-        guard controller.model.pageSwipe.isHeld else { return }
         // As every scroll view does: the page goes with the fingers under natural scrolling, and against them without it.
         if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
-            controller.send(.pageSwipe(.moved(x: event.scrollingDeltaX, y: event.scrollingDeltaY, at: event.timestamp)))
+            controller.send(touch(.moved(x: event.scrollingDeltaX, y: event.scrollingDeltaY, at: event.timestamp)))
         }
         if event.phase.contains(.ended) {
-            controller.send(.pageSwipe(.lifted(at: event.timestamp)))
+            controller.send(touch(.lifted(at: event.timestamp)))
         } else if event.phase.contains(.cancelled) {
-            controller.send(.pageSwipe(.cancelled))
+            controller.send(touch(.cancelled))
         }
     }
 
@@ -623,7 +651,7 @@ struct SwipeAccumulator {
             fired = true
             return dy > 0 ? .down : .up
         }
-        // A sideways gesture belongs to the open pages (`slidePages`), and drift in it can't fire a vertical swipe.
+        // A sideways gesture belongs to the open pages (`Swipe`), and drift in it can't fire a vertical swipe.
         if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
             fired = true
         }

@@ -23,6 +23,8 @@ final class IslandViewState {
     var headerAlert: Activity?
     /// The pages sliding through the open island. Nil at rest, and always with Reduce Motion.
     var slide: PageSlide?
+    /// The same for the agents on their page.
+    var agentSlide: AgentSlide?
     var pages: [PageLabel] = []
     /// The action button the keyboard is on.
     var selectedAction: String?
@@ -201,7 +203,7 @@ final class IslandController {
     }
 
     /// Reducer timers, render-settling callbacks and a glide's frames still pending, for leak checks in the debug state.
-    var pendingWork: Int { timers.count + pendingSettles + (glide?.stop == nil ? 0 : 1) }
+    var pendingWork: Int { timers.count + pendingSettles + glides.values.count { $0.stop != nil } }
 
     /// Render-settling callbacks scheduled and not yet run.
     private var pendingSettles = 0
@@ -219,45 +221,69 @@ final class IslandController {
     /// Calls back before each frame the display draws, with the seconds since the last one drawn before
     /// the first call, until what it returns is called. The host view supplies it; tests replace it.
     var everyFrame: (_ draw: @escaping (TimeInterval) -> Void) -> (() -> Void)? = { _ in nil }
-    /// The glide being drawn, and how far it has got.
-    private var glide: (curve: PageSwipe.Glide, elapsed: TimeInterval, stop: (() -> Void)?)?
+    private enum Sliding { case pages, agents }
+    /// The glides being drawn, where they end and how far they have got.
+    private var glides: [Sliding: (page: AnyHashable, curve: SwipeGlide, elapsed: TimeInterval, stop: (() -> Void)?)] = [:]
 
     /// Two fingers began to scroll over the open island.
     func pageSwipeBegan(at time: TimeInterval) {
         send(.pageSwipe(.began(drawn: state.slide?.offset ?? 0,
-                               pageWidth: IslandLayout.pageDistance(notch: layout.notch, openSize: layout.openSize), at: time)))
+                               distance: IslandLayout.pageDistance(notch: layout.notch, openSize: layout.openSize), at: time)))
+    }
+
+    /// Two fingers began to scroll where they go from agent to agent.
+    func agentSwipeBegan(at time: TimeInterval) {
+        send(.agentSwipe(.began(drawn: state.agentSlide?.offset ?? 0, distance: IslandLayout.agentDistance(openSize: layout.openSize), at: time)))
     }
 
     /// Where the pages are to be drawn now: where the fingers hold them, or as far as they have glided.
     private func slideToDraw() -> PageSlide? {
         guard !state.motion.reduceMotion, var slide = model.pageSlide else { return nil }
         if case .settling(let settle) = model.pageSwipe {
-            slide.offset = settle.glide.offset(at: glide?.elapsed ?? 0)
+            slide.offset = settle.glide.offset(at: glides[.pages]?.elapsed ?? 0)
         }
         return slide
     }
 
-    /// Starts and stops the glide's frames, which keep the pages and the outline moving exactly as the
+    private func agentSlideToDraw() -> AgentSlide? {
+        guard !state.motion.reduceMotion, var slide = model.agentSlide else { return nil }
+        if case .settling(let settle) = model.agentSwipe {
+            slide.offset = settle.glide.offset(at: glides[.agents]?.elapsed ?? 0)
+        }
+        return slide
+    }
+
+    /// Starts and stops a glide's frames, which keep the pages and the outline moving exactly as the
     /// fingers did. SwiftUI's own animations cannot be caught: one goes on under a value set by hand.
-    private func followGlide() {
-        guard case .settling(let settle) = model.pageSwipe, !state.motion.reduceMotion else {
-            glide?.stop?()
-            glide = nil
+    private func follow<Page>(_ swipe: Swipe<Page>, _ sliding: Sliding, draw: @escaping (IslandController) -> Void) {
+        guard case .settling(let settle) = swipe, !state.motion.reduceMotion else {
+            glides.removeValue(forKey: sliding)?.stop?()
             return
         }
-        guard glide?.curve != settle.glide else { return }
-        glide?.stop?()
-        glide = (settle.glide, 0, nil)
-        glide?.stop = everyFrame { [weak self] elapsed in
-            guard let self, self.glide != nil else { return }
-            self.glide?.elapsed = elapsed
+        if let glide = glides[sliding], glide.curve == settle.glide, glide.page == AnyHashable(settle.page) { return }
+        glides[sliding]?.stop?()
+        glides[sliding] = (settle.page, settle.glide, 0, nil)
+        glides[sliding]?.stop = everyFrame { [weak self] elapsed in
+            guard let self, self.glides[sliding] != nil else { return }
+            self.glides[sliding]?.elapsed = elapsed
             if elapsed >= settle.glide.duration {
-                self.glide?.stop?()
-                self.glide?.stop = nil
+                self.glides[sliding]?.stop?()
+                self.glides[sliding]?.stop = nil
             }
-            self.drawSlide()
+            draw(self)
         }
-        shapeSettles(after: settle.glide.duration)
+        if sliding == .pages { shapeSettles(after: settle.glide.duration) }
+    }
+
+    /// Only the page's own content moves, so the outline stays.
+    private func drawAgentSlide() {
+        let slide = agentSlideToDraw(), presentation = model.presentation
+        // As for pages: an agent that comes into view is the same picture, counted from another agent.
+        if state.presentation != presentation {
+            state.presentation = presentation
+            state.revision += 1
+        }
+        if state.agentSlide != slide { state.agentSlide = slide }
     }
 
     private func drawSlide() {
@@ -289,12 +315,18 @@ final class IslandController {
         defer { onGeometryTarget?(layout.restingGeometry(for: model)) }
         let presentation = model.presentation
         let hover = model.hover
-        followGlide()
-        let slide = slideToDraw()
+        follow(model.pageSwipe, .pages) { $0.drawSlide() }
+        follow(model.agentSwipe, .agents) { $0.drawAgentSlide() }
+        let slide = slideToDraw(), agentSlide = agentSlideToDraw()
         // A page that comes any other way than by sliding, such as by its button, is drawn below.
         if slide != state.slide, presentation.kind == .expanded,
            slide != nil || !Presentation.swapsPage(from: state.presentation, to: presentation) {
             drawSlide()
+        }
+        // The same goes for an agent that comes to the front on its own.
+        if agentSlide != nil || state.agentSlide != nil, presentation.kind == .expanded,
+           agentSlide != nil || presentation.agentInView == state.presentation.agentInView {
+            drawAgentSlide()
         }
         let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover)
         let presentationChanged = presentation != state.presentation
@@ -333,10 +365,12 @@ final class IslandController {
                     withAnimation(state.animation(token)) {
                         state.presentation = presentation
                         state.slide = slide
+                        state.agentSlide = agentSlide
                         state.revision += 1
                     }
                 } else {
                     state.presentation = presentation
+                    state.agentSlide = agentSlide
                     state.revision += 1
                 }
             }
@@ -353,6 +387,7 @@ final class IslandController {
             state.presentation = presentation
             state.hover = hover
             state.slide = slide
+            state.agentSlide = agentSlide
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         }

@@ -55,6 +55,11 @@ public enum Presentation: Equatable, Sendable {
         return oldPage != newPage
     }
 
+    /// The agent on the open agents' page.
+    public var agentInView: AgentSessionKey? {
+        if case .expanded(_, let activity?) = self, case .agents(let board) = activity.content { board.focus } else { nil }
+    }
+
     /// Whether going from `previous` to this changes something SwiftUI has to animate: words,
     /// a symbol, a page, a HUD. A playhead update, or play and pause where no control draws it,
     /// does not. Animating that opens a spring on a shape that did not move, and the spring
@@ -119,7 +124,7 @@ extension IslandModel {
             return .hidden
         }
         if case .expanded(let page, _) = expansion {
-            if case .activity(let id) = page, let activity = activities[id] {
+            if case .activity(let id) = page, let activity = shown(id) {
                 return .expanded(page: page, activity: activity)
             }
             if page == .dropZone {

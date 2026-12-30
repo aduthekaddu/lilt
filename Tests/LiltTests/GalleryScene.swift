@@ -6,7 +6,11 @@ import SwiftUI
 /// One picture of the gallery: what is fed to the island, and how it is looked at.
 @MainActor
 struct GalleryScene {
-    enum Look { case compact, peek, open(ActivityID?) }
+    enum Look {
+        case compact, peek, open(ActivityID?)
+        /// The agents' page while two fingers hold the card so many points from its place.
+        case swiping(Double)
+    }
 
     let name: String
     let look: Look
@@ -60,6 +64,12 @@ struct GalleryScene {
             rig.controller.send(.dismissPeek)
             rig.controller.send(.command(.expand))
             if let id { rig.controller.send(.selectPage(.activity(id))) } else { rig.controller.send(.selectPage(.home)) }
+        case .swiping(let points):
+            // Fingers that say nothing for a while let go. These hold on.
+            rig.controller.after = { _, _ in }
+            for event: IslandEvent in [.dismissPeek, .command(.expand), .selectPage(.activity(AgentLedger.activityID))] { rig.controller.send(event) }
+            rig.controller.agentSwipeBegan(at: 0)
+            for y in [points < 0 ? -10 : 10, points] { rig.controller.send(.agentSwipe(.moved(x: 0, y: y, at: 0.1))) }
         }
         let canvas = rig.controller.canvasSize
         let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
@@ -208,6 +218,9 @@ extension GalleryScene {
         agents("compact-done", .compact) { working($0, isDone: true); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
         agents("open-working") { working($0) },
         agents("open-several") { working($0); others($0) },
+        agents("open-swiping-a-little", .swiping(-30)) { working($0); others($0) },
+        agents("open-swiping", .swiping(-105)) { working($0); others($0) },
+        agents("open-swiping-past-the-end", .swiping(120)) { working($0); others($0) },
         agents("open-command") { rig in
             working(rig, isDone: true)
             tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],

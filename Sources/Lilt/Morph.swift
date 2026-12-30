@@ -168,6 +168,8 @@ struct MorphLayer: View {
     let motion: MotionSystem
     /// The presentation being laid out changed the open island's page (`Presentation.swapsPage`).
     let swapsPage: Bool
+    /// The agents slide through their page.
+    let agentsSlide: Bool
     @Environment(\.morphNamespace) private var namespace
     @Environment(\.reportsMorphFrames) private var reportsFrames
 
@@ -177,6 +179,8 @@ struct MorphLayer: View {
                 ForEach(elements, id: \.id) { element in
                     SharedElement(activity: element.activity, role: element.id.role, stage: element.stage)
                         .background { if reportsFrames { FrameReporter(anchor: MorphAnchor(element.id, stage: element.stage)) } }
+                        // Sliding agents each bring their own Pip, which leaves with its card.
+                        .opacity(agentsSlide && element.stage == .expanded && element.activity.content.template == .agents ? 0 : 1)
                         .matchedGeometryEffect(id: element.id, in: namespace, properties: .position, isSource: false)
                         // Without a counterpart (to or from a HUD, another activity or another page)
                         // it fades like the rest; on a page change, like the page body. A sliding

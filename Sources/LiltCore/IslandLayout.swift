@@ -270,6 +270,24 @@ public struct IslandLayout: Equatable, Sendable {
         templates.map { expandedSize(for: $0, notch: notch, openSize: openSize).width }.max() ?? 0
     }
 
+    /// How far apart the agents are while they slide through their page, from middle to middle.
+    public static func agentDistance(openSize: OpenSize = .standard) -> Double {
+        openSize.scale(openPage(for: .agents).body + pageBottom)
+    }
+
+    /// The agents' page: who is in front, the card below, and the faces of all of them beside both.
+    public static let agentHeader = 38.0, agentGap = 8.0, agentFaces = 36.0, agentFacesGap = 12.0
+
+    public enum AgentPart: Sendable { case name, card, faces }
+
+    /// The part of the open agents' page at a point, counted from the island's middle and its top. Two fingers go from
+    /// agent to agent over the card and the faces, and close the island over the name.
+    public func agentPart(x: Double, y: Double) -> AgentPart {
+        let page = Self.openPage(for: .agents)
+        if y > notch.height, x > openSize.scale(page.width / 2 - Self.pageInset - Self.agentFaces - Self.agentFacesGap / 2) { return .faces }
+        return y > notch.height + openSize.scale(Self.pageTop + Self.agentHeader + Self.agentGap / 2) ? .card : .name
+    }
+
     /// The open island's shape while pages slide through it. It goes from one page's shape to the
     /// next one's as far as the pages have gone, and stays as it is past the last one.
     public func geometry(for presentation: Presentation, sliding slide: PageSlide) -> IslandGeometry {

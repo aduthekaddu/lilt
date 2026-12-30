@@ -49,22 +49,84 @@ struct AgentPip: View {
 struct AgentExpanded: View {
     let activity: Activity
     let board: AgentBoard
+    let send: (IslandEvent) -> Void
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.agentSlide) private var slide
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let distance = IslandLayout.agentDistance(openSize: openSize)
+        let shown = [(place: 0, agent: board.focus)] + (slide?.beside.map { (place: $0.key, agent: $0.value) } ?? [])
+        HStack(spacing: openSize.scale(IslandLayout.agentFacesGap)) {
+            ZStack {
+                ForEach(shown, id: \.agent) { place, agent in
+                    let y = (Double(place) + (slide?.offset ?? 0)) * distance
+                    AgentCard(activity, board: board.showing(agent), isFront: place == 0, slides: slide != nil)
+                        // As pages slide: each frame says where it is, in whole pixels.
+                        .animation(nil) { $0.offset(y: (y * displayScale).rounded() / displayScale) }
+                        .allowsHitTesting(place == 0)
+                        .accessibilityHidden(place != 0)
+                        .transition(slide == nil ? .pageSwap(motion ?? MotionSystem()) : .identity)
+                }
+            }
+            .mask { AgentSlideEdges(slide: slide) }
+            if board.sessions.count > 1 { AgentRail(board: board, send: send) }
+        }
+    }
+}
+
+/// Where a card that slides goes out of sight: softly, under the row beside the notch and at the page's lower end.
+private struct AgentSlideEdges: View {
+    let slide: AgentSlide?
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        // At rest nothing is cut off, also not what stands out from the card, such as a Pip that hops.
+        let room = openSize.scale(IslandLayout.pageBottom)
+        if let slide {
+            // A card that has hardly moved has hardly a soft edge, so none appears from one frame to the next.
+            let edge = min(room, abs(slide.offset) * IslandLayout.agentDistance(openSize: openSize))
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: edge)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: edge)
+            }
+            .padding(.horizontal, -room)
+            // From the row beside the notch to the island's lower end, so a card comes and goes there and not on its way.
+            .padding(.top, -openSize.scale(IslandLayout.pageTop))
+            .padding(.bottom, -room)
+        } else {
+            Color.black.padding(-2 * room)
+        }
+    }
+}
+
+/// All there is to see of one agent.
+private struct AgentCard: View {
+    let activity: Activity
+    let board: AgentBoard
+    let isFront: Bool, slides: Bool
+
+    init(_ activity: Activity, board: AgentBoard, isFront: Bool, slides: Bool) {
+        var activity = activity
+        activity.content = .agents(board)
+        (self.activity, self.board, self.isFront, self.slides) = (activity, board, isFront, slides)
+    }
+
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let session = board.front
-        HStack(spacing: openSize.scale(12)) {
-            VStack(alignment: .leading, spacing: openSize.scale(8)) {
-                AgentHeader(activity: activity, board: board).frame(height: openSize.scale(38))
-                if let request = session.request, let question = request.question {
-                    AgentQuestionCard(activity: activity, board: board, question: question)
-                } else {
-                    AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
-                        .frame(maxHeight: .infinity)
-                    AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
-                }
+        VStack(alignment: .leading, spacing: openSize.scale(IslandLayout.agentGap)) {
+            AgentHeader(activity: activity, board: board, isFront: isFront, slides: slides).frame(height: openSize.scale(IslandLayout.agentHeader))
+            if let request = session.request, let question = request.question {
+                AgentQuestionCard(activity: activity, board: board, question: question)
+            } else {
+                AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                    .frame(maxHeight: .infinity)
+                AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
             }
-            if board.sessions.count > 1 { AgentRail(activity: activity, board: board) }
         }
     }
 }
@@ -73,13 +135,21 @@ struct AgentExpanded: View {
 private struct AgentHeader: View {
     let activity: Activity
     let board: AgentBoard
+    let isFront: Bool, slides: Bool
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandActions) private var actions
 
     var body: some View {
         let session = board.front
+        let pip = MorphMetrics.size(.symbol, template: .agents, stage: .expanded, openSize: openSize)
         HStack(spacing: openSize.scale(10)) {
-            SharedSlot(activity: activity, role: .symbol, stage: .expanded)
+            // One Pip travels between the wings and the page. Those of cards that slide stay in their cards.
+            ZStack { if isFront { SharedSlot(activity: activity, role: .symbol, stage: .expanded) } }
+                .frame(width: pip.width, height: pip.height)
+                .overlay {
+                    // The same view as `MorphLayer` draws, or it would jump a pixel at some sizes.
+                    if slides { SharedElement(activity: activity, role: .symbol, stage: .expanded) }
+                }
             VStack(alignment: .leading, spacing: openSize.scale(1)) {
                 HStack(spacing: openSize.scale(6)) {
                     Text(session.project).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
@@ -229,35 +299,66 @@ private struct AgentTaskCount: View {
     }
 }
 
-/// The other sessions, one small Pip each. A click brings one in front.
+/// All sessions, one small Pip each. A click brings one in front.
 private struct AgentRail: View {
-    let activity: Activity
     let board: AgentBoard
-    @Environment(\.islandActions) private var actions
+    let send: (IslandEvent) -> Void
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.agentSlide) private var slide
+    @Environment(\.islandMotion) private var motion
+
+    private static let face = 34.0, gap = 4.0
+
+    /// How much of the light behind the faces is on this one. It goes along with the cards.
+    private func light(on agent: AgentSessionKey) -> Double {
+        let coming = slide?.coming
+        return agent == coming?.agent ? coming?.share ?? 0 : agent == board.focus ? 1 - (coming?.share ?? 0) : 0
+    }
+
+    /// Which face the light is behind, or between which two.
+    private var lit: Double {
+        board.sessions.enumerated().reduce(0) { $0 + Double($1.offset) * light(on: $1.element.key) }
+    }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: openSize.scale(4)) {
-                ForEach(board.sessions) { session in
-                    let isFront = session.key == board.focus
-                    Button { actions?.performAction(activity.id, AgentAction.focus(session.key).id) } label: {
-                        AgentPip(session: session, size: openSize.scale(24))
-                            .opacity(isFront || !session.isQuiet ? 1 : 0.55)
-                            .frame(width: openSize.scale(36), height: openSize.scale(34))
-                            .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(isFront ? 0.13 : 0.0001)))
-                            .overlay(alignment: .topTrailing) {
-                                if session.phase.needsUser { Circle().fill(LiltStyle.lowPower).frame(width: openSize.scale(7), height: openSize.scale(7)).padding(openSize.scale(3)) }
-                            }
+        ScrollViewReader { faces in
+            ScrollView(.vertical, showsIndicators: false) { list }
+                .onAppear { faces.scrollTo(board.focus) }
+                .onChange(of: board.focus) {
+                    let shift = (motion ?? MotionSystem()).spring(.shift)
+                    withAnimation(motion?.reduceMotion == true ? nil : .spring(response: shift.response, dampingFraction: shift.dampingRatio)) {
+                        faces.scrollTo(board.focus)
                     }
-                    .buttonStyle(AgentRailStyle())
-                    .help("\(session.key.agent.displayName) on \(session.project)")
-                    .accessibilityLabel(Text("\(session.key.agent.displayName) on \(session.project), \(AgentWords.status(session))"))
-                    .accessibilityAddTraits(isFront ? .isSelected : [])
                 }
+        }
+        .frame(width: openSize.scale(IslandLayout.agentFaces))
+    }
+
+    private var list: some View {
+        VStack(spacing: openSize.scale(Self.gap)) {
+            ForEach(board.sessions) { session in
+                let isFront = session.key == board.focus
+                Button { send(.showAgent(session.key, drawn: slide?.offset ?? 0)) } label: {
+                    AgentPip(session: session, size: openSize.scale(24))
+                        .opacity(session.isQuiet ? 0.55 + 0.45 * light(on: session.key) : 1)
+                        .frame(width: openSize.scale(IslandLayout.agentFaces), height: openSize.scale(Self.face))
+                        .overlay(alignment: .topTrailing) {
+                            if session.phase.needsUser { Circle().fill(LiltStyle.lowPower).frame(width: openSize.scale(7), height: openSize.scale(7)).padding(openSize.scale(3)) }
+                        }
+                }
+                .buttonStyle(AgentRailStyle())
+                .help("\(session.key.agent.displayName) on \(session.project)")
+                .accessibilityLabel(Text("\(session.key.agent.displayName) on \(session.project), \(AgentWords.status(session))"))
+                .accessibilityAddTraits(isFront ? .isSelected : [])
+                .id(session.key)
             }
         }
-        .frame(width: openSize.scale(36))
+        .background(alignment: .top) {
+            RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(0.13))
+                .frame(height: openSize.scale(Self.face))
+                .offset(y: lit * openSize.scale(Self.face + Self.gap))
+                .jumpsWithReduceMotion()
+        }
     }
 }
 

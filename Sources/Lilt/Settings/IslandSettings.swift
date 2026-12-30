@@ -12,7 +12,7 @@ struct IslandSettings: View {
                     .disabled(!preferences.expandOnHover)
                 DelaySlider(title: "Wait before closing", seconds: $preferences.collapseDelay, range: 0.1...1.5)
                 Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures)
-                Toggle("Swipe sideways with two fingers to change pages", isOn: $preferences.swipeBetweenPages)
+                Toggle("Swipe sideways to change pages, up or down to change agents", isOn: $preferences.swipeBetweenPages)
                 Toggle("Haptic feedback", isOn: $preferences.haptics)
             }
             Section {

@@ -13,7 +13,7 @@ Lilt is a Dynamic Island for the Mac notch: *a little motion, a lot of magic*. T
 
 ## Usage (the spec)
 
-For people: hover or click the notch to open it, and swipe up or move away to close it. Open, it has a page for each live activity and one for quick timers: press a page button, or swipe sideways with two fingers. Live activities (music, timers, charging, anything a script publishes) sit in the wings beside the notch. When two are live, the second sits in a small round bubble beside the right wing. Volume and brightness show as HUDs in the island, closed or (in the header) open.
+For people: hover or click the notch to open it, and swipe up or move away to close it. Open, it has a page for each live activity and one for quick timers: press a page button, or swipe sideways with two fingers. On the agents' page, swipe up or down to go from agent to agent. Live activities (music, timers, charging, anything a script publishes) sit in the wings beside the notch. When two are live, the second sits in a small round bubble beside the right wing. Volume and brightness show as HUDs in the island, closed or (in the header) open.
 
 For scripts, through the bundled CLI:
 
@@ -64,7 +64,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble, foothold)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
-  PageSwipe                      two fingers sliding the open pages: held, settling or idle, and what leads from one to the next
+  Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
+                                 settling or idle, and what leads from one to the next
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
@@ -121,7 +122,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - which activities are new since the island last closed;
 - whether a file drag is over the island and whether a menu opened from it is open;
 - the page the user is typing on, if any;
-- the two-finger swipe on the open island (`PageSwipe`), if any;
+- the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
 - suppressions (fullscreen, user-hidden, no display);
 - the behaviour settings (hover delays, haptics and the like);
 - the live timer tokens.
@@ -218,6 +219,14 @@ Two fingers that go sideways over the open island take the page with them, as in
 - **The pointer's foothold.** A page swiped in can end above a pointer that lay still, or beside it. The pixels there would be clear, and macOS would give the next swipe to the app underneath, where it goes back a page in a browser. So a patch of 24 by 24 pt around the pointer (`Foothold`) stays part of the island, in black at 1 %, which nobody sees and the window server counts. The model keeps it as the pointer's place (`Pointer.onFoothold`), and `IslandLayout.restingGeometry` adds it to the shape that the host view tracks. It is there until the pointer leaves it, a page that reaches the pointer is in its place, or anything but a swipe changes or closes the page. A swipe on it is one on the page. A click on it is one outside the island. A pointer that leaves it has 2.8 s to come to the page.
 - **Closing.** The island stays open while the fingers are down, wherever the pointer is, and afterwards closes as usual. Fingers that say nothing for 3 s count as lifted, so a lost end of a gesture cannot hold the island open. Whatever else closes or hides the island, or ends the page in front, ends the swipe with it.
 
+### Sliding between agents
+
+On the agents' page two fingers that go up or down take the agent's card with them. It is the same gesture: `PageSwipe` and `AgentSwipe` are both `Swipe`, one along each axis, so the distances, the glide, the rubber band past the ends and Reduce Motion are those of the pages. One setting turns both off. A click on a face glides to its card in the same way (`Swipe.turn`).
+
+- **Where.** `IslandLayout.agentPart` splits the page. Over the card and over the faces the fingers change the agent, and never close the island. Over the row with the name a swipe up closes it. Over a request that is longer than its card they scroll the text, and over the faces beside it they still change the agent. The host view keeps these scroll events from the list of faces, which would scroll along. With one agent there is nothing to change, and a swipe up closes the island as on every page.
+- **Who is in view.** The ledger puts an agent that waits in front, also while the user looks at another. So the open island keeps its own `viewedAgent`, and `IslandModel.shown` puts it in front of the board that everything reads: the page, its buttons and keys, and the rule that a press on new buttons does not count. The ledger hears of the choice too, so the closed island follows it when nobody waits. Fingers that slide a card choose its agent as well, so it stays under them when it is done and another still works. A new request ends the choice, unless the agent in view has one of its own. Closing the island ends it as well.
+- **Drawing.** The two cards are whole and only move. At rest Pip is drawn in the layer of shared elements, as it travels to the wings. While cards slide, each draws its own Pip, which goes out of sight with it. The light behind the faces goes from one to the next by the same share.
+
 ### Windows and input
 
 - One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
@@ -226,7 +235,7 @@ Two fingers that go sideways over the open island take the page with them, as in
 - Hover intent: the island "breathes" (a micro grow) at once. It opens on hover only when the pointer moved onto it and then rested there, slower than about 120 pt/s, for the hover delay (0.35 s by default); fast movement restarts the clock, and an island that grows under a still pointer never opens until the pointer moves. `HoverIntent` decides this from timestamped samples, which the tracking area delivers as mouse-moved events only while the pointer is over the closed island; the reducer hears `.pointerRested` and applies the rules in [Opening the island](#opening-the-island). The open island stays open across brief exits (collapse delay).
 - The tracking areas are replaced whenever one of these rectangles changes, and AppKit sends no exit when an area shrinks away from a still pointer. `PointerTracker` tags each set, knows which of the shapes the pointer is on, ignores events from replaced areas, and after every replacement reconciles with the real cursor position; reconciling never counts as movement. A menu opened from the island (its own, or a shelved file's) holds it open until the menu closes, then reconciles the same way.
 - Keys reach the action buttons of the open page too, while the island has the keyboard. SwiftUI gives focus only in the active app, which Lilt never is, so the panel offers each key press to `IslandKeyChord.actionEvent` first: Tab and the arrows move `IslandModel.selectedAction`, Return and Space press it. No button is selected at first, so a Return typed out of habit answers nothing.
-- Pages change with buttons in the header's right wing, or with a two-finger sideways swipe over the open island ([Sliding between pages](#sliding-between-pages)). A vertical swipe opens (down) and dismisses (up). Each kind of swipe has its own setting. Pages differ in width, so the buttons are placed from the island's middle: they keep their place when the page changes, inside the narrowest page. [Opening the island](#opening-the-island) says which page it opens on.
+- Pages change with buttons in the header's right wing, or with a two-finger sideways swipe over the open island ([Sliding between pages](#sliding-between-pages)). A vertical swipe opens (down) and dismisses (up), except where it [changes the agent](#sliding-between-agents). Each kind of swipe has its own setting. Pages differ in width, so the buttons are placed from the island's middle: they keep their place when the page changes, inside the narrowest page. [Opening the island](#opening-the-island) says which page it opens on.
 - Lilt is never the active app while the island is used, and AppKit shows an inactive app's tooltips only in a window that asks for it (`allowsToolTipsWhenApplicationIsInactive`). `IslandPanel` does.
 
 ### Extensibility

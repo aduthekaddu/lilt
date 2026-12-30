@@ -49,9 +49,9 @@ struct ActivityActionTests {
     @Test func aPressRoutesToTheOwningSource() {
         let store = ActivityStore([generic("drive:/Volumes/USB", actions: [eject]),
                                    generic("event:abc@1", source: "calendar", actions: [UpcomingEvents.joinAction])])
-        let drive = ActivityActionRouting.resolve(activity: "drive:/Volumes/USB", action: "eject", in: store)
+        let drive = ActivityActionRouting.resolve(store["drive:/Volumes/USB"], action: "eject")
         #expect(drive == ActionTarget(source: "drives", activity: "drive:/Volumes/USB", action: eject))
-        let event = ActivityActionRouting.resolve(activity: "event:abc@1", action: "join", in: store)
+        let event = ActivityActionRouting.resolve(store["event:abc@1"], action: "join")
         #expect(event?.source == "calendar")
         #expect(event?.action == UpcomingEvents.joinAction)
     }
@@ -60,9 +60,9 @@ struct ActivityActionTests {
         let store = ActivityStore([generic("drive:/Volumes/USB", actions: [eject]),
                                    generic("ext:cli/build", source: "external:cli", actions: [eject])])
         // The action is not offered, the activity is gone, or it is external.
-        #expect(ActivityActionRouting.resolve(activity: "drive:/Volumes/USB", action: "join", in: store) == nil)
-        #expect(ActivityActionRouting.resolve(activity: "drive:/Volumes/Gone", action: "eject", in: store) == nil)
-        #expect(ActivityActionRouting.resolve(activity: "ext:cli/build", action: "eject", in: store) == nil)
+        #expect(ActivityActionRouting.resolve(store["drive:/Volumes/USB"], action: "join") == nil)
+        #expect(ActivityActionRouting.resolve(store["drive:/Volumes/Gone"], action: "eject") == nil)
+        #expect(ActivityActionRouting.resolve(store["ext:cli/build"], action: "eject") == nil)
     }
 
     @Test func theOpenIslandGrowsForTheActionRow() {

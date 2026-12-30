@@ -63,7 +63,7 @@ private struct Fingers {
 
     private var time: TimeInterval { now.timeIntervalSince(t0) }
 
-    mutating func down() { send(.pageSwipe(.began(drawn: drawn, pageWidth: Self.pageWidth, at: time))) }
+    mutating func down() { send(.pageSwipe(.began(drawn: drawn, distance: Self.pageWidth, at: time))) }
 
     /// Moves by so many points in `seconds`, in steps of 10 ms.
     mutating func move(_ x: Double, _ y: Double = 0, in seconds: TimeInterval) {

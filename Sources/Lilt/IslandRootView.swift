@@ -137,8 +137,9 @@ struct IslandContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.morphSources, sources)
+        .environment(\.agentSlide, state.agentSlide)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
-            MorphLayer(presentation: presentation, beside: beside, anchors: anchors, motion: motion, swapsPage: swapsPage)
+            MorphLayer(presentation: presentation, beside: beside, anchors: anchors, motion: motion, swapsPage: swapsPage, agentsSlide: state.agentSlide != nil)
                 .allowsHitTesting(false)
         }
     }

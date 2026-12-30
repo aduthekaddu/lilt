@@ -128,6 +128,11 @@ final class DebugInterface: NSObject {
         case .pageSwipe(.moved): name = "pageSwipe.moved"
         case .pageSwipe(.lifted): name = "pageSwipe.lifted"
         case .pageSwipe(.cancelled): name = "pageSwipe.cancelled"
+        case .agentSwipe(.began): name = "agentSwipe.began"
+        case .agentSwipe(.moved): name = "agentSwipe.moved"
+        case .agentSwipe(.lifted): name = "agentSwipe.lifted"
+        case .agentSwipe(.cancelled): name = "agentSwipe.cancelled"
+        case .showAgent: name = "showAgent"
         case .escape: name = "escape"
         case .upsert: name = "upsert"
         case .end: name = "end"
@@ -222,6 +227,8 @@ final class DebugInterface: NSObject {
             "heldAfterMenu": model.isHeldAfterMenu,
             // How far right of its place the open page is drawn, in pages, and whether fingers hold it.
             "pageSwipe": ["held": model.pageSwipe.isHeld, "offset": state.slide?.offset ?? 0],
+            // The agent on the open page, and how far below its place its card is drawn, in cards.
+            "agentSwipe": ["agent": state.presentation.agentInView?.rawValue ?? "", "held": model.agentSwipe.isHeld, "offset": state.agentSlide?.offset ?? 0],
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             // The second activity and where its bubble is heading, its centre in the panel's points
             // with a top-left origin, like `morph`.

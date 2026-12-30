@@ -246,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         actions.performAction = { [weak self] id, action in
-            guard let self, let target = ActivityActionRouting.resolve(activity: id, action: action, in: self.controller.model.activities)
+            guard let self, let target = ActivityActionRouting.resolve(self.controller.model.shown(id), action: action)
             else { return }
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }

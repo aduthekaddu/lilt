@@ -48,7 +48,7 @@ public struct PageLabel: Equatable, Sendable {
     /// Every page the open island can show, in the page buttons' order.
     public static func labels(for model: IslandModel) -> [PageLabel] {
         model.pages.map { page in
-            if case .activity(let id) = page { return PageLabel(page: page, activity: model.activities[id]) }
+            if case .activity(let id) = page { return PageLabel(page: page, activity: model.shown(id)) }
             return PageLabel(page: page, activity: nil)
         }
     }
