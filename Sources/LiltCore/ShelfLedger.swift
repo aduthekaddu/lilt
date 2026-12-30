@@ -118,6 +118,9 @@ public struct ShelfLedger: Sendable {
     public var unreachable: Set<String> { Set(flights.filter(\.value.unreachable).keys) }
     public var isRestoring: Bool { !waiting.isEmpty }
 
+    /// Includes files awaiting restore and files that Undo can still bring back.
+    public var retainedPaths: Set<String> { Set(places.keys) }
+
     private struct Flight: Sendable {
         var generation: Int
         /// The tick when the check started, compared against confirmations.

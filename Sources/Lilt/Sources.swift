@@ -332,13 +332,21 @@ final class ShelfSource: ActivitySource {
     private var stopped = false
     private var watchdogs: [Int: Task<Void, Never>] = [:]
 
-    init(defaults: UserDefaults = .standard) {
+    private let captures: URL?
+    private var launchCaptures: Set<String> = []
+
+    init(defaults: UserDefaults = .standard, captures: URL? = nil) {
+        self.captures = captures
         self.defaults = defaults
     }
 
     func start(_ host: ActivityHost) {
         self.host = host
         stopped = false
+        if let captures {
+            let files = try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)
+            launchCaptures = Set((files ?? []).map(\.path))
+        }
         let records = defaults.data(forKey: Self.recordsKey).flatMap { try? PropertyListDecoder().decode([ShelfRecord].self, from: $0) }
         send(.launch(saved: ShelfRecord.saved(paths: defaults.stringArray(forKey: Self.pathsKey) ?? [], records: records ?? [])))
     }
@@ -383,7 +391,20 @@ final class ShelfSource: ActivitySource {
     }
 
     private func send(_ event: ShelfEvent) {
-        for effect in ledger.reduce(event, now: Date()) { perform(effect) }
+        let before = ledger.retainedPaths
+        let effects = ledger.reduce(event, now: Date())
+        if let captures {
+            var candidates = before.subtracting(ledger.retainedPaths)
+            // A bookmark can find a renamed capture during restore.
+            if !ledger.isRestoring && ledger.unreachable.isEmpty {
+                candidates.formUnion(launchCaptures)
+                launchCaptures.removeAll()
+            }
+            if !candidates.isEmpty {
+                ClipboardShelf.discard(candidates, in: captures, keeping: ledger.retainedPaths)
+            }
+        }
+        for effect in effects { perform(effect) }
     }
 
     private func perform(_ effect: ShelfEffect) {

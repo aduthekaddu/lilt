@@ -7,6 +7,44 @@ import LiltCore
 @MainActor
 @Suite("Shelf files on disk")
 struct ShelfSourceTests {
+    @Test func launchKeepsRestoringCapturesAndDiscardsOnlyOrphans() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        try await rig.shelve(["Clipboard/Note-120000.txt", "original.txt"])
+        rig.shelf.stop()
+        try rig.write("Clipboard/orphan.txt")
+        try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: rig.path("Clipboard/Note-120000.txt"))
+        rig.relaunch()
+        await rig.expect(["Note-120000.txt", "original.txt"])
+        #expect(!FileManager.default.fileExists(atPath: rig.path("Clipboard/orphan.txt")))
+    }
+
+    @Test func restoreFollowsARenamedCaptureBeforeCleaningTheDirectory() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        try await rig.shelve(["Clipboard/before.txt"])
+        rig.shelf.stop()
+        try rig.move("Clipboard/before.txt", to: "Clipboard/after.txt")
+        rig.relaunch()
+        await rig.expect(["after.txt"])
+        #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/after.txt")))
+    }
+
+    @Test func onlyCapturesLeaveDiskAfterUndoExpires() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        try await rig.shelve(["Clipboard/note.txt", "original.txt"])
+        rig.shelf.clear()
+        #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/note.txt")))
+        rig.shelf.undo()
+        await rig.expect(["note.txt", "original.txt"])
+        rig.shelf.clear()
+        try await Task.sleep(for: .seconds(UndoOffer<[ShelfItem]>().duration + 0.25))
+        #expect(rig.shelf.shelf.removed == 0)
+        #expect(!FileManager.default.fileExists(atPath: rig.path("Clipboard/note.txt")))
+        #expect(FileManager.default.fileExists(atPath: rig.path("original.txt")))
+    }
+
     @Test func aRenamedFileStaysOnTheShelfUnderItsNewName() async throws {
         let rig = try ShelfRig()
         defer { rig.close() }
@@ -151,7 +189,7 @@ private final class ShelfRig {
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         // As Finder names it: the temporary folder is reached through a link.
         folder = URL(fileURLWithPath: try #require(try temporary.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
-        shelf = ShelfSource(defaults: defaults)
+        shelf = ShelfSource(defaults: defaults, captures: folder.appendingPathComponent("Clipboard"))
         shelf.start(host)
     }
 
@@ -161,7 +199,7 @@ private final class ShelfRig {
     }
 
     func relaunch() {
-        shelf = ShelfSource(defaults: defaults)
+        shelf = ShelfSource(defaults: defaults, captures: folder.appendingPathComponent("Clipboard"))
         shelf.start(host)
     }
 

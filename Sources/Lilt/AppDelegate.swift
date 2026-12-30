@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var volume = VolumeSource(observations: keyObservations)
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
-    private let shelf = ShelfSource()
+    private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
@@ -234,7 +234,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
         window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
-        DispatchQueue.global(qos: .utility).async { ClipboardShelf.pruneExpired() }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }

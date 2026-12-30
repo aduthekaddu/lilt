@@ -36,16 +36,13 @@ enum ClipboardShelf {
         return []
     }
 
-    /// Removes cached clipboard captures older than seven days. Safe to call off the main thread.
-    static func pruneExpired(maxAge: TimeInterval = 7 * 86_400, now: Date = Date()) {
-        let fm = FileManager.default
-        let dir = cacheDirectory
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        for item in items {
-            guard let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { continue }
-            if now.timeIntervalSince(modified) > maxAge {
-                try? fm.removeItem(at: item)
-            }
+    static func discard(_ candidates: Set<String>, in directory: URL, keeping retained: Set<String>) {
+        let protected = Set(retained.map { $0.lowercased() })
+        for path in candidates where !protected.contains(path.lowercased()) {
+            let file = URL(fileURLWithPath: path, isDirectory: false)
+            guard file.deletingLastPathComponent().path == directory.path,
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
