@@ -1,4 +1,6 @@
+import AppKit
 import LiltCore
+import QuartzCore
 import SwiftUI
 
 extension AgentWork {
@@ -75,17 +77,70 @@ struct AgentScore: View {
     }
 }
 
-/// A slow pulse on whatever is going on right now. It is redrawn a few times a second, not on every frame of the
-/// screen, and not at all when the music bars are set to rest.
+/// A slow pulse on whatever is going on right now, or nothing when the music bars are set to rest.
 struct Breath: ViewModifier {
     let isLive: Bool
     @Environment(\.visualizerMode) private var mode
     @Environment(\.islandMotion) private var motion
 
     func body(content: Content) -> some View {
-        let rests = !isLive || mode == .still || motion?.reduceMotion == true
-        TimelineView(.animation(minimumInterval: 1 / 10, paused: rests)) { context in
-            content.opacity(rests ? 1 : 0.78 + 0.22 * sin(context.date.timeIntervalSinceReferenceDate * 2 * .pi / 1.5))
+        content.overlay { if isLive, mode != .still, motion?.reduceMotion != true { BreathShade() } }
+    }
+}
+
+/// Darkens the bar under it and lets it light up again. An agent works for hours, and a pulse that SwiftUI
+/// redraws took 2 to 3 % of a processor all that time. One small layer that a slow display link sets takes a tenth of it.
+private struct BreathShade: NSViewRepresentable {
+    func makeNSView(context: Context) -> Shade { Shade() }
+    func updateNSView(_ view: Shade, context: Context) {}
+
+    final class Shade: NSView {
+        private let shade = CALayer()
+        private var link: CADisplayLink?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            shade.backgroundColor = .black
+            shade.opacity = 0
+            layer?.addSublayer(shade)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        deinit { link?.invalidate() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            set {
+                shade.frame = bounds
+                shade.cornerRadius = min(bounds.width, bounds.height) / 2
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            link?.invalidate()
+            link = nil
+            guard window != nil else { return }
+            let link = displayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 5, maximum: 8, preferred: 6)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            set { shade.opacity = Float(0.22 - 0.22 * cos(link.targetTimestamp * 2 * .pi / 2.4)) }
+        }
+
+        private func set(_ change: () -> Void) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            change()
+            CATransaction.commit()
         }
     }
 }

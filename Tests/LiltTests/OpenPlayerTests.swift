@@ -1,5 +1,6 @@
 import AppKit
 import LiltCore
+import SwiftUI
 import Testing
 @testable import Lilt
 
@@ -45,5 +46,28 @@ struct OpenPlayerTests {
         handle.mouseUp(with: press)
         #expect(below.asked == 1)
         #expect(clicks == 0)
+    }
+}
+
+@MainActor
+@Suite("The pulse of the score")
+struct ScorePulseTests {
+    /// The layer views under the score, which are there only while something pulses.
+    private func pulses(_ steps: [AgentStep], isLive: Bool, mode: VisualizerMode) -> Int {
+        let view = NSHostingView(rootView: AgentScore(steps: steps, isLive: isLive, places: 8, height: 16).environment(\.visualizerMode, mode))
+        view.frame = NSRect(x: 0, y: 0, width: 60, height: 16)
+        view.layoutSubtreeIfNeeded()
+        func count(_ view: NSView) -> Int { (String(describing: type(of: view)) == "Shade" ? 1 : 0) + view.subviews.map(count).reduce(0, +) }
+        return count(view)
+    }
+
+    @Test func onlyWhatRunsNowPulses() {
+        let running = AgentStep(id: 0, work: .run, outcome: .running, weight: 0.5, callID: "a")
+        let alsoRunning = AgentStep(id: 1, work: .read, outcome: .running, weight: 0.5, callID: "b")
+        let done = AgentStep(id: 2, work: .edit, outcome: .done, weight: 0.5, callID: "c")
+        #expect(pulses([running, alsoRunning], isLive: true, mode: .ticked) == 1)
+        #expect(pulses([done], isLive: true, mode: .ticked) == 1)
+        #expect(pulses([done], isLive: false, mode: .ticked) == 0)
+        #expect(pulses([running], isLive: true, mode: .still) == 0)
     }
 }
