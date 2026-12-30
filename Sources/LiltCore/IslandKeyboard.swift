@@ -74,3 +74,34 @@ public struct IslandKeyChord: Equatable, Sendable {
         code == 9 && command && !shift && !control && !option
     }
 }
+
+public enum ShelfCommand: Equatable, Sendable {
+    case select(ShelfSelection.Action)
+    case open(ShelfItem), preview(ShelfItem)
+    case copy([ShelfItem]), remove([ShelfItem])
+}
+
+extension IslandKeyChord {
+    public func shelfCommand(_ shelf: ShelfContent, selection: ShelfSelection, row: ShelfRow) -> ShelfCommand? {
+        guard !control, !option, !shift, !shelf.items.isEmpty else { return nil }
+        if command {
+            switch code {
+            case 0: return .select(.all)
+            case 8:
+                let files = selection.pickup(shelf.items)
+                return files.isEmpty ? nil : .copy(files)
+            default: return nil
+            }
+        }
+        switch code {
+        case 123, 124, 125, 126: return .select(.move(forward: code == 124 || code == 125, row: row))
+        case 36, 76, 49:
+            guard let file = shelf.items.first(where: { $0.path == selection.focus && $0.isAvailable }) else { return nil }
+            return code == 49 ? .preview(file) : .open(file)
+        case 51, 117:
+            let selected = shelf.items.filter { selection.paths.contains($0.path) }
+            return selected.isEmpty ? nil : .remove(selected)
+        default: return nil
+        }
+    }
+}

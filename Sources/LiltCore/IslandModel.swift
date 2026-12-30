@@ -193,6 +193,7 @@ public enum IslandEvent: Equatable, Sendable {
     case stepPage(forward: Bool)
     /// A key moved to the next or the previous of the open page's action buttons.
     case selectAction(forward: Bool)
+    case shelfSelection(ShelfSelection.Action)
     /// A key pressed the action button that `selectAction` reached.
     case pressSelectedAction
     /// A number key pressed the open page's action button at this zero-based index.
@@ -256,6 +257,7 @@ public struct IslandModel: Equatable, Sendable {
     private var heldPeeks: [ActivityID] = []
     /// The action button the keyboard is on, on the open page.
     public private(set) var selectedAction: String?
+    public private(set) var shelfSelection = ShelfSelection()
     /// False after the island closes, or the user dismisses a peek, under the pointer, so resting
     /// there cannot open it until the pointer leaves and comes back.
     public private(set) var restCanOpen = true
@@ -417,6 +419,12 @@ public struct IslandModel: Equatable, Sendable {
 
         case .dismissPeek:
             dismissPeek(&effects)
+
+        case .shelfSelection(let action):
+            if let shelf = openShelf { shelfSelection.apply(action, to: shelf.items) }
+
+        case .escape where !shelfSelection.paths.isEmpty:
+            shelfSelection.apply(.clear, to: [])
 
         case .clickedOutside, .escape:
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
@@ -598,8 +606,13 @@ public struct IslandModel: Equatable, Sendable {
         followPageSwipe(from: oldSwipe, now: now, &effects)
         if expansion.page != page {
             selectedAction = nil
+            shelfSelection = ShelfSelection()
             // Only a swipe leaves a foothold. The host now measures whether the pointer is on what is there instead.
             if case .onFoothold = pointer, pageSwipe == .idle { pointer = .inside }
+        }
+        if case .upsert(let activity, _) = event, expansion.page == .activity(activity.id) {
+            if case .shelf(let shelf) = activity.content { shelfSelection.reconcile(shelf.items) }
+            else { shelfSelection = ShelfSelection() }
         }
         holdOrReleaseTransients(&effects)
         if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
@@ -612,6 +625,11 @@ public struct IslandModel: Equatable, Sendable {
             if isExpanded, behavior.haptics { effects.append(.haptic(.expand)) }
         }
         return effects
+    }
+
+    public var openShelf: ShelfContent? {
+        guard case .activity(let id)? = expansion.page, case .shelf(let shelf)? = activities[id]?.content else { return nil }
+        return shelf
     }
 
     public static let shelfID: ActivityID = "shelf"
