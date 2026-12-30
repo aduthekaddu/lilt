@@ -386,7 +386,7 @@ public struct AgentLedger: Equatable, Sendable {
     private func actionsFor(session: Session, approval: AgentApproval?) -> [ActivityAction] {
         if let approval {
             var list: [ActivityAction] = [
-                ActivityAction(id: AgentActionID.allow, title: "Allow", symbol: "checkmark", role: .primary),
+                ActivityAction(id: AgentActionID.allow, title: "Allow", symbol: "checkmark", role: .normal),
             ]
             if approval.supportsAlways {
                 list.append(ActivityAction(id: AgentActionID.always, title: "Always", symbol: "checkmark.seal", role: .normal))
@@ -396,7 +396,7 @@ public struct AgentLedger: Equatable, Sendable {
         }
         var list: [ActivityAction] = []
         if let terminal = session.terminal {
-            list.append(ActivityAction(id: AgentActionID.terminal, title: terminal.name, symbol: "arrow.up.forward.app", role: .primary))
+            list.append(ActivityAction(id: AgentActionID.terminal, title: terminal.name, symbol: "arrow.up.forward.app", role: .normal))
         }
         list.append(ActivityAction(id: AgentActionID.dismiss, title: "Dismiss", symbol: "xmark", role: .normal))
         return list

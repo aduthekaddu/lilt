@@ -272,20 +272,22 @@ public enum AgentHookProtocol {
 
     // MARK: - Tool Summary & Live Diff Counting
 
+    private static let summaryKeys = [
+        "command", "CommandLine", "cmd", "file_path", "filePath", "TargetFile",
+        "AbsolutePath", "path", "pattern", "query", "url", "description",
+    ]
+
     static func summarizeTool(tool: String, input: [String: Any], payload: [String: Any]) -> String {
-        let direct = string(input, "command")
-            ?? string(input, "CommandLine")
-            ?? string(input, "cmd")
-            ?? string(input, "file_path")
-            ?? string(input, "filePath")
-            ?? string(input, "TargetFile")
-            ?? string(input, "AbsolutePath")
-            ?? string(input, "path")
-            ?? string(input, "pattern")
-            ?? string(input, "query")
-            ?? string(input, "url")
-            ?? string(input, "description")
-            ?? string(payload, "message")
+        var direct: String?
+        for key in summaryKeys {
+            if let value = string(input, key) {
+                direct = value
+                break
+            }
+        }
+        if direct == nil {
+            direct = string(payload, "message")
+        }
         guard let direct, !direct.isEmpty else { return tool }
         let cleaned = cleanSingleLine(direct)
         if cleaned.hasPrefix("/") {

@@ -71,7 +71,7 @@ final class AgentSource: ActivitySource, ActionHandling {
         for effect in effects {
             switch effect {
             case .publish(let activity, let alert):
-                host?.publish(activity, alert: alert)
+                host?.upsert(activity, alert: alert)
             case .end(let id):
                 host?.end(id)
             case .replyApproval(let requestID, let decision, let wireFormat, let suggestionsJSON):

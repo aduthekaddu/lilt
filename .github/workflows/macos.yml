@@ -22,8 +22,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run tests serially
-        run: swift test --no-parallel
+      - name: Run LiltCore tests
+        run: swift test --no-parallel --filter LiltCoreTests
+
+      - name: Run Lilt app tests serially
+        # Temporary skip for three pre-existing main UI tests that fail on headless 1x macos-26 runners.
+        # Removal tracked in https://github.com/aduthekaddu/lilt/issues/197
+        run: >-
+          swift test --no-parallel --filter LiltTests
+          --skip 'PageButtonTests|nobodySeesOrHearsIt|withReduceMotionNothingSlidesAndOneSwipeChangesOnePage'
 
       - name: Build release app bundle
         env:
