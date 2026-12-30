@@ -57,10 +57,13 @@ struct OpenSizePageTests {
     /// once they have arrived.
     private func places(in island: OpenIsland) async -> [Place] {
         await island.pointer.settle(0.2)
-        var last: [MorphFrame]?
-        await until(looks: 100, every: .milliseconds(50)) {
-            defer { last = island.controller.state.morphFrames }
-            return last == island.controller.state.morphFrames
+        // On a busy Mac a few looks can fall between two frames, so one that finds nothing new is not enough.
+        var last: [MorphFrame]?, still = 0
+        await until(looks: 400) {
+            let frames = island.controller.state.morphFrames
+            still = frames == last ? still + 1 : 0
+            last = frames
+            return still == 10
         }
         let body = body(of: island), scale = island.controller.layout.openSize.factor
         func place(_ name: String, _ frame: CGRect) -> Place {
