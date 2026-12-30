@@ -131,6 +131,28 @@ struct HeldPeekTests {
         #expect(island.pending.isEmpty)
     }
 
+    /// The welcome waits as well, but nobody is stuck without it. An agent that asks is.
+    @Test func aMoreUrgentOneGoesFirstAndTheOtherComesBack() {
+        var island = Island()
+        var welcome = track("welcome")
+        welcome.holdsPeek = true
+        island.send(.upsert(welcome, alert: true), .upsert(question("deploy"), alert: true))
+        #expect(island.peeking == "deploy")
+        #expect(island.pending.isEmpty)
+        island.send(.end("deploy"))
+        #expect(island.peeking == "welcome")
+    }
+
+    @Test func aMoreUrgentOneWaitsForThePointerToLeave() {
+        var island = Island()
+        var welcome = track("welcome")
+        welcome.holdsPeek = true
+        island.send(.upsert(welcome, alert: true), .pointerEntered, .upsert(question("deploy"), alert: true))
+        #expect(island.peeking == "welcome")
+        island.send(.pointerExited)
+        #expect(island.peeking == "deploy")
+    }
+
     @Test func openingItsPageIsEnough() {
         var island = Island()
         island.send(.upsert(question("deploy"), alert: true), .clicked)

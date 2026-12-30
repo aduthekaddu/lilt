@@ -298,8 +298,8 @@ struct WelcomeSourceTests {
         try await expectNothingLeft()
     }
 
-    /// The model's rules: the first peek that waits stays, and the next one has its turn after it.
-    @Test func aQuestionWaitsBesideItAndAsksNext() throws {
+    /// Someone waits for the answer, and nobody for the welcome.
+    @Test func aQuestionGoesInFrontOfItAndItComesBack() throws {
         let questions = QuestionSource()
         var now: TimeInterval = 100
         var replies: [CommandReply.Outcome] = []
@@ -310,20 +310,17 @@ struct WelcomeSourceTests {
         welcome.show()
         let payload = try QuestionRequest(title: "Deploy?", buttons: ["Yes", "No"], process: getppid()).encoded()
         let id = QuestionRequest.activityID(for: "a")
-        guard case .asking = questions.handle(payload, request: "a") else { Issue.record("not asked"); return }
-        #expect(peeking == WelcomeStep.activityID)
-        #expect(presentation.bubble?.id == id)
-
         now += 10
-        pressSkip()
+        guard case .asking = questions.handle(payload, request: "a") else { Issue.record("not asked"); return }
         #expect(peeking == id)
-        // The second half of a double click on Skip lands on the question's first button.
+        // A press meant for Skip lands on the question's first button.
         now += 0.2
         questions.perform("0", on: id)
         #expect(replies.isEmpty)
         now += 0.5
         questions.perform("0", on: id)
         #expect(replies == [.pressed(0)])
+        #expect(peeking == WelcomeStep.activityID)
     }
 
     @Test func aTimerAndTheVolumeKeepWorkingDuringIt() throws {

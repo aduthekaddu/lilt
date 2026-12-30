@@ -257,7 +257,7 @@ public struct IslandModel: Equatable, Sendable {
     /// Activities that started or alerted while the island was closed and have not been opened since.
     private var newActivities: Set<ActivityID> = []
     /// Activities whose peek stays (`Activity.holdsPeek`) and that the user has neither dismissed
-    /// nor opened, oldest first. The first of them peeks whenever the island is closed and shown.
+    /// nor opened, oldest first. The most urgent of them peeks whenever the island is closed and shown.
     private var heldPeeks: [ActivityID] = []
     /// The action button the keyboard is on, on the open page.
     public private(set) var selectedAction: String?
@@ -470,7 +470,7 @@ public struct IslandModel: Equatable, Sendable {
                     includeInRing(stored, now: now)
                     headerID = stored.id
                     schedule(.header, after: behavior.peekDuration, &effects)
-                } else if !isExpanded, !peekIsHeld {
+                } else if !isExpanded, peekMakesWay(for: stored) {
                     includeInRing(stored, now: now)
                     peek = stored.id
                     if !holdsTransients, hud == nil { schedule(.peek, after: behavior.peekDuration, &effects) }
@@ -610,7 +610,9 @@ public struct IslandModel: Equatable, Sendable {
             self.headerID = nil
             cancel(.header, &effects)
         }
-        if peek == nil, !isExpanded, !isSuppressed { peek = heldPeeks.first }
+        if !isExpanded, !isSuppressed, let waiting = nextHeldPeek, let next = activities[waiting], peek == nil || (peekIsHeld && peekMakesWay(for: next)) {
+            peek = waiting
+        }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followPageSwipe(from: oldSwipe, now: now, &effects)
         if expansion.page != page {
@@ -706,8 +708,19 @@ public struct IslandModel: Equatable, Sendable {
     /// A peek or HUD stays on screen while the pointer is on the closed island.
     private var holdsTransients: Bool { isBreathing }
 
-    /// The peek on screen waits for the user, so no timer ends it and no other peek replaces it.
+    /// The peek on screen waits for the user, so no timer ends it.
     private var peekIsHeld: Bool { peek.map(heldPeeks.contains) ?? false }
+
+    /// The most urgent of the peeks that wait, and the oldest of those.
+    private var nextHeldPeek: ActivityID? { heldPeeks.max { priority(of: $0) < priority(of: $1) } }
+
+    private func priority(of id: ActivityID) -> ActivityPriority { activities[id]?.priority ?? .background }
+
+    /// A peek that waits for the user is replaced only by something more urgent, and never under the pointer.
+    private func peekMakesWay(for activity: Activity) -> Bool {
+        guard let peek, peekIsHeld else { return true }
+        return !holdsTransients && activity.priority > priority(of: peek)
+    }
 
     /// Keeps the peek and HUD dismiss timers in step with `holdsTransients`: cancelled while
     /// held, restarted in full once released. A peek is held behind a HUD as well.
