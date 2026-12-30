@@ -811,7 +811,7 @@ final class DriveSource: ActivitySource, ActionHandling {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var failure: String?
             do {
-                try NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                try DriveEject.eject(url)
             } catch {
                 failure = error.localizedDescription
             }
