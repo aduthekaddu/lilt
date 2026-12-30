@@ -24,6 +24,7 @@ private extension DisplayFacts {
 final class IslandWindow {
     let panel: IslandPanel
     let host: IslandHostView
+    var onPaste: (() -> Bool)?
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
@@ -32,8 +33,11 @@ final class IslandWindow {
         panel.contentView = host
         panel.keyContent = host.focusTarget
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
-        panel.onKey = { [weak controller] chord in
+        panel.onKey = { [weak controller, weak self] chord in
             guard let controller else { return false }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
+                return self?.onPaste?() ?? false
+            }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
                 controller.send(event)
                 return true

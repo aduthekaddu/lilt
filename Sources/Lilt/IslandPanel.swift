@@ -111,7 +111,7 @@ final class IslandPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, isKeyWindow, !passesKeys, onKey?(Self.chord(from: event)) == true { return }
+        if event.type == .keyDown, isKeyWindow, !passesKeys, isTyping?() != true, onKey?(Self.chord(from: event)) == true { return }
         // Claim before the click is delivered, so a button or a drag starts on a key window.
         // A click that closes the island yields inside `super`, and the second check sees that.
         if event.type == .leftMouseDown, clickClaimsKey?() == true { claimKey() }
@@ -130,6 +130,7 @@ final class IslandPanel: NSPanel {
             closeFromKeyboard()
             return true
         }
+        if onKey?(chord) == true { return true }
         if chord.forwardsToControls { return super.performKeyEquivalent(with: event) }
         return true
     }
@@ -172,6 +173,9 @@ final class IslandPanel: NSPanel {
             let chord = Self.chord(from: event)
             if chord.event == .escape {
                 self.closeFromKeyboard()
+                return nil
+            }
+            if self.onKey?(chord) == true {
                 return nil
             }
             return chord.forwardsToControls ? event : nil

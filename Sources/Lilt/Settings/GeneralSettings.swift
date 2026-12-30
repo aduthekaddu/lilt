@@ -85,6 +85,15 @@ struct GeneralSettings: View {
                 Text(shortcutNote).foregroundStyle(.secondary)
             }
             Section {
+                LiveFootprintRows(isOnScreen: state.isOnScreen)
+            } header: {
+                Text("Live footprint")
+            } footer: {
+                Text("Measured directly from the macOS kernel only while this window is visible. At rest, Lilt schedules zero polling timers.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
                 LabeledContent("Version", value: AppVersion.display(short: Self.info("CFBundleShortVersionString"),
                                                                     build: Self.info("CFBundleVersion")))
                 LabeledContent("License", value: AppVersion.license)
@@ -157,5 +166,39 @@ private struct ShortcutRecorder: View {
             }
         }
         .onDisappear { hotKey.stopRecording() }
+    }
+}
+
+/// Samples Lilt's own memory, CPU, and wakeup footprint only while the Settings window is visible.
+private struct LiveFootprintRows: View {
+    let isOnScreen: Bool
+    @LocalState private var previous: ProcessHealthSnapshot?
+    @LocalState private var rates: ProcessHealthRates?
+
+    var body: some View {
+        Group {
+            LabeledContent("Memory", value: rates.map { String(format: "%.1f MB", $0.memoryMB) } ?? "--")
+                .monospacedDigit()
+            LabeledContent("CPU", value: rates.map { String(format: "%.2f%%", $0.cpuPercent) } ?? "--")
+                .monospacedDigit()
+            LabeledContent("Idle wakeups", value: rates.map { String(format: "%.1f / s", $0.wakeupsPerSecond) } ?? "--")
+                .monospacedDigit()
+        }
+        .task(id: isOnScreen) {
+            guard isOnScreen else {
+                previous = nil
+                return
+            }
+            if let first = ProcessHealthSnapshot.capture() {
+                previous = first
+                rates = ProcessHealthRates.compute(from: nil, to: first)
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let current = ProcessHealthSnapshot.capture() else { continue }
+                rates = ProcessHealthRates.compute(from: previous, to: current)
+                previous = current
+            }
+        }
     }
 }

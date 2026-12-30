@@ -139,6 +139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
+    private func pasteToShelf() -> Bool {
+        let urls = ClipboardShelf.urlsFromPasteboard()
+        guard !urls.isEmpty, keep(urls) else { return false }
+        controller.send(.selectPage(.activity(IslandModel.shelfID)))
+        SoundEngine.shared.play(.drop)
+        return true
+    }
+
     /// Drags of files from other apps: a shake summons the tray, and coming near the notch
     /// opens the drop zone before the drag reaches the top edge, where macOS would open
     /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
@@ -224,6 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
+        window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
+        DispatchQueue.global(qos: .utility).async { ClipboardShelf.pruneExpired() }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }

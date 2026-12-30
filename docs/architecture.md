@@ -67,6 +67,10 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   PageSwipe                      two fingers sliding the open pages: held, settling or idle, and what leads from one to the next
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
+  SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
+  CompanionEngine                pure state machine for Pip (moods, poke escalation, gaze clamping)
+  AgentLedger / AgentHookProtocol pure multi-agent session reducer, live diff counter, approval queue
+  AgentHookInstaller             idempotent hook config merger for Claude, Gemini, Antigravity, Copilot, OpenCode
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
   QuestionRequest, QuestionWait  what `lilt ask` sends, and when its wait is over
   WelcomeStep                    the steps of the first launch, and what leads from one to the next
@@ -77,9 +81,11 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages
+  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, PipFaceView, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
-                                 Drives, AudioOutput, Calendar (opt-in), Question, Welcome
+                                 Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
+  SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
+  ClipboardShelf / ProcessHealth Command-V paste to shelf and on-demand kernel footprint reader
   Settings window, status item, debug interface
 
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
@@ -94,6 +100,9 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
             `lilt ask` posts a QuestionRequest as `dev.lilt.question` and hears twice under its id:
             `asking` with Lilt's process id, then `pressed` with the button's place or `dismissed`.
             `lilt run` posts its own process id and then becomes the command (`execvp`).
+            `lilt hook` streams newline-delimited coding-agent JSON over the `0600` Unix domain socket
+            at `~/Library/Application Support/Lilt/lilt.sock` and waits for blocking approval decisions,
+            failing safe when Lilt is closed. `lilt agent install|uninstall|status` manages hook configs.
 ```
 
 ### State lives in one place
