@@ -90,6 +90,7 @@ struct AgentSettings: View {
         switch state {
         case .outdated: "Connected by another version of Lilt"
         case .current where target == .codex: "Codex asks once whether to trust Lilt"
+        case .current where target == .opencode: "If OpenCode is open now, run “opencode reload” once"
         case .current, .absent: target.canAnswer ? "Shows its work, and takes your answers" : "Shows its work"
         }
     }

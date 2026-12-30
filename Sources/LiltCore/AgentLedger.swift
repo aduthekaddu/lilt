@@ -130,8 +130,11 @@ public struct AgentLedger: Equatable, Sendable {
 
         switch hook.kind {
         case .started:
-            if session.steps.isEmpty { session.state = .ready }
-            session.isQuiet = !session.phase.isBusy
+            // Agents also report this in the middle of a turn, when they shorten their memory or take the next step.
+            if !session.phase.isBusy {
+                session.state = .ready
+                session.isQuiet = true
+            }
 
         case .prompt(let words):
             release(&session, &effects)

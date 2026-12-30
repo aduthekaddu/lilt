@@ -111,13 +111,14 @@ public enum AgentHookProtocol {
             return .prompt(payload.string("prompt", "user_prompt").map { AgentText.prose($0) })
         case "preinvocation":
             // Antigravity reports every call of its model. Only the first one of a turn is new work.
-            return payload.number("invocationNum") ?? 0 == 0 ? .prompt(nil) : nil
+            return payload.number("invocationNum") ?? 0 == 0 ? .prompt(payload.string("lastUserInput").map { AgentText.prose($0) }) : nil
 
         case "pretooluse", "beforetool", "toolstart": return .toolStarted(call)
         case "posttooluse", "aftertool", "toolend":
             let failed = payload.flag("is_error", "failed") || payload.string("error") != nil
                 || payload.object("tool_response", "tool_result")?.string("error") != nil
                 || payload.object("tool_result")?.string("result_type") == "failure"
+                || call.work == .run && payload.string("result").map { report($0).failed } == true
             return .toolEnded(ended(call, payload, failed: failed), failed: failed)
         case "posttoolusefailure", "toolfailed", "toolerror":
             return payload.flag("is_interrupt") ? .interrupted : .toolEnded(ended(call, payload, failed: true), failed: true)
@@ -135,6 +136,12 @@ public enum AgentHookProtocol {
             default: break
             }
             if let error = payload.string("error") { return .failed(AgentText.prose(error)) }
+            switch payload.string("terminationReason") {
+            case "USER_CANCELED": return .interrupted
+            case "ERROR": return .failed("It ended with an error.")
+            case "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED": return .failed("It reached its limit for one turn.")
+            default: break
+            }
             return .finished(payload.string("last_assistant_message", "prompt_response", "message", "summary").map { AgentText.prose($0) })
         case "stopfailure", "error", "failed": return .failed(failure(payload))
         case "interrupt", "interrupted": return .interrupted
@@ -255,12 +262,22 @@ public enum AgentHookProtocol {
         return call
     }
 
-    private static func output(_ payload: AgentFields) -> [String] {
-        if let error = payload.string("error") {
-            // The first line only says that the command failed, which the island shows already.
-            let lines = AgentText.output(error)
-            return lines.first?.hasPrefix("Exit code") == true ? Array(lines.dropFirst()) : lines
+    /// What a command wrote, without the lines an agent adds to say how it ended. The island shows that already.
+    private static func report(_ text: String) -> (shown: String, failed: Bool) {
+        var lines = text.components(separatedBy: .newlines)[...]
+        var failed = false
+        func dropEmpty() { while let line = lines.first, line.allSatisfy(\.isWhitespace) { lines.removeFirst() } }
+        for mark in ["Exit code ", "Command exited with code ", "Command output:", "(no output"] {
+            dropEmpty()
+            guard let line = lines.first, line.hasPrefix(mark) else { continue }
+            if mark.hasSuffix("code ") { failed = Int(line.dropFirst(mark.count).prefix { $0.isNumber || $0 == "-" }) != 0 }
+            lines.removeFirst()
         }
+        return (lines.joined(separator: "\n"), failed)
+    }
+
+    private static func output(_ payload: AgentFields) -> [String] {
+        if let error = payload.string("error") { return AgentText.output(report(error).shown) }
         func text(_ value: Any?) -> String? {
             switch value {
             case let text as String:
@@ -273,7 +290,7 @@ public enum AgentHookProtocol {
             }
         }
         for key in ["tool_response", "tool_result", "tool_output", "result", "output"] {
-            if let shown = text(payload.raw[key]) { return AgentText.output(shown) }
+            if let shown = text(payload.raw[key]) { return AgentText.output(report(shown).shown) }
         }
         return []
     }

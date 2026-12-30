@@ -66,6 +66,15 @@ struct AgentLedgerTests {
         #expect(ledger.sessions[0].steps.map(\.outcome) == [.failed])
     }
 
+    @Test func aStartInTheMiddleOfATurnDoesNotEndIt() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .started)
+        #expect(ledger.sessions[0].phase == .ready && ledger.board?.showsWhenClosed == false)
+        send(&ledger, one, .prompt("Go"))
+        send(&ledger, one, .started)
+        #expect(ledger.sessions[0].phase == .thinking && ledger.board?.showsWhenClosed == true)
+    }
+
     @Test func requestsOfOneSessionWaitInLine() {
         var ledger = AgentLedger()
         send(&ledger, one, ask("ls"), request: "r1")

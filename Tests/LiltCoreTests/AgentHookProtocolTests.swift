@@ -102,8 +102,36 @@ struct AgentHookProtocolTests {
 
     /// Antigravity reports every call of its model, and only the first starts a turn.
     @Test func onlyTheFirstModelCallIsANewTurn() throws {
-        #expect(try event("agy", ["hookEventName": "PreInvocation", "conversationId": "c", "invocationNum": 0])?.kind == .prompt(nil))
-        #expect(try event("agy", ["hookEventName": "PreInvocation", "conversationId": "c", "invocationNum": 3]) == nil)
+        func model(_ number: Int) throws -> AgentHookEvent? {
+            try event("agy", ["hookEventName": "PreInvocation", "conversationId": "c", "invocationNum": number, "lastUserInput": "Fix the build"])
+        }
+        #expect(try model(0)?.kind == .prompt("Fix the build"))
+        #expect(try model(3) == nil)
+    }
+
+    /// Antigravity leaves `error` empty and writes the code of a command into its result.
+    @Test func antigravityTellsInTheResultHowACommandEnded() throws {
+        func ended(_ result: String) throws -> AgentHookEvent? {
+            try event("agy", ["hookEventName": "PostToolUse", "conversationId": "c", "error": "", "result": result,
+                              "toolCall": ["id": "1", "name": "run_command", "args": ["CommandLine": "ls /nope"]]])
+        }
+        #expect(try call(try ended("Command exited with code 1.\n\nCommand output:\nls: /nope: No such file or directory\r\n")).stage
+            == .command(AgentCommand("ls /nope", output: ["ls: /nope: No such file or directory"], outcome: .failed)))
+        #expect(try call(try ended("Command exited with code 0.\n\nCommand output:\ndone\r\n")).stage
+            == .command(AgentCommand("ls /nope", output: ["done"], outcome: .succeeded)))
+    }
+
+    @Test(arguments: [("NO_TOOL_CALL", AgentHookEvent.Kind.finished(nil)), ("USER_CANCELED", .interrupted),
+                      ("MAX_INVOCATIONS", .failed("It reached its limit for one turn."))])
+    func antigravityTellsWhyItStopped(reason: String, kind: AgentHookEvent.Kind) throws {
+        #expect(try event("agy", ["hookEventName": "Stop", "conversationId": "c", "error": "", "terminationReason": reason])?.kind == kind)
+    }
+
+    /// The island already shows how a command ended.
+    @Test func aNoteAboutNoOutputIsNotOutput() throws {
+        let ended = try call(try event("opencode", ["event": "PostToolUse", "session_id": "s", "tool_name": "bash", "tool_input": ["command": "touch a"],
+                                                    "tool_response": ["stdout": "(no output, exit code 0)"]]))
+        #expect(ended.stage == .command(AgentCommand("touch a", output: [], outcome: .succeeded)))
     }
 
     @Test func aHelpersToolCallIsMarked() throws {
