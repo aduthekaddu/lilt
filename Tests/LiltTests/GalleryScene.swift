@@ -32,7 +32,7 @@ struct GalleryScene {
         /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
         func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
             clock += seconds
-            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "payload": payload]),
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "payload": payload]),
                   let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
             send(.hook(event, requestID: UUID().uuidString, isInFront: false))
         }

@@ -137,8 +137,13 @@ public struct AgentBoard: Equatable, Sendable {
         sessions.flatMap { session in
             [ActivityAction(id: AgentAction.focus(session.key).id, title: "Show \(session.project)", symbol: nil, role: .normal),
              ActivityAction(id: AgentAction.dismiss(session.key).id, title: "Put \(session.project) away", symbol: "xmark", role: .normal)]
-        } + (front.request != nil && front.place != nil
-            ? [ActivityAction(id: AgentAction.jump(focus).id, title: "Answer in \(front.place!.name)", symbol: "arrow.up.forward", role: .normal)] : [])
+        } + (answerElsewhere.map { [$0] } ?? [])
+    }
+
+    /// Hands what the front session asks over to the agent's own window.
+    public var answerElsewhere: ActivityAction? {
+        guard front.request != nil, let place = front.place else { return nil }
+        return ActivityAction(id: AgentAction.jump(focus).id, title: "Answer in \(place.name)", symbol: "arrow.up.forward", role: .normal)
     }
 }
 

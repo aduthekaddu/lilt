@@ -87,6 +87,7 @@ private struct AgentHeader: View {
     let activity: Activity
     let board: AgentBoard
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandActions) private var actions
 
     var body: some View {
         let session = board.front
@@ -108,6 +109,15 @@ private struct AgentHeader: View {
             }
             Spacer(minLength: 0)
             AgentVitals(session: session, limits: board.frontLimits)
+            // Where the time stands while it works.
+            if let action = board.answerElsewhere {
+                Button { actions?.performAction(activity.id, action.id) } label: {
+                    Image(systemName: "arrow.up.forward").font(.system(size: openSize.scale(10.5), weight: .bold))
+                }
+                .buttonStyle(AgentButtonStyle(isMain: false, isDanger: false, height: openSize.scale(24), size: openSize.scale(11), fills: false, isRound: true))
+                .help(action.title)
+                .accessibilityLabel(Text(action.title))
+            }
         }
     }
 }
@@ -559,15 +569,16 @@ private struct AgentButtonStyle: ButtonStyle {
     let isMain: Bool, isDanger: Bool
     let height: CGFloat, size: CGFloat
     let fills: Bool
+    var isRound = false
     @LocalState private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: size, weight: .semibold, design: .rounded))
             .foregroundStyle(isMain ? Color.black : isDanger && isHovered ? LiltStyle.warning : LiltStyle.primary)
-            .padding(.horizontal, size)
+            .padding(.horizontal, isRound ? 0 : size)
             .frame(maxWidth: fills ? .infinity : nil)
-            .frame(height: height)
+            .frame(width: isRound ? height : nil, height: height)
             .background(Capsule().fill(fill(isPressed: configuration.isPressed)))
             .contentShape(Capsule())
             .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.95))

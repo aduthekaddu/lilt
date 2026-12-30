@@ -30,6 +30,25 @@ struct OpenPlayerTests {
         #expect(opened.count == 2)
     }
 
+    @Test func aRequestCanBeHandedToTheAgentsWindow() async throws {
+        let island = PointedIsland()
+        defer { island.close() }
+        var pressed: [String] = []
+        island.actions.performAction = { pressed.append($1) }
+        let key = AgentSessionKey(agent: .codex, id: "s")
+        var session = AgentSession(key: key, project: "lilt", startedAt: Date())
+        session.place = AgentPlace(bundleID: "com.apple.Terminal", name: "Terminal")
+        session.requests = [AgentRequest(id: "r", subject: .permission(AgentToolCall(name: "Bash", subject: "make", stage: .command(AgentCommand("make"))), warning: nil))]
+        island.controller.send(.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                                                content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: Date()), alert: false))
+        await island.open()
+        await island.pointer.settle(0.4)
+        let button = try #require(await island.pointer.spoken().first { $0.words.contains("Answer in Terminal") })
+        let area = island.pointer.area(of: button)
+        await island.pointer.click(CGPoint(x: area.midX, y: area.midY))
+        #expect(pressed == [AgentAction.jump(key).id])
+    }
+
     /// Trackpads without a secondary click use Control for the menu.
     @Test func aControlClickOnAShelfFileAsksForItsMenu() throws {
         final class Below: NSView {
