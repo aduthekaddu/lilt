@@ -15,10 +15,12 @@ struct AgentSourceTests {
         let host: ActivityHost
         let source: AgentSource
         var jumps: [AgentPlace] = []
+        var now: TimeInterval = 100
 
         init() {
             host = ActivityHost(controller: controller)
             source = AgentSource(socketPath: path)
+            host.uptime = { [unowned self] in now }
             source.frontApp = { nil }
             source.onJump = { [weak self] place, _ in self?.jumps.append(place) }
             source.start(host)
@@ -43,7 +45,10 @@ struct AgentSourceTests {
             return descriptor
         }
 
-        func act(_ action: AgentAction) { source.perform(action.id, on: AgentLedger.activityID) }
+        func act(_ action: AgentAction, after delay: TimeInterval = 5) {
+            now += delay
+            source.perform(action.id, on: AgentLedger.activityID)
+        }
     }
 
     /// What Lilt answers, or nil if it still keeps the connection open after two seconds.
@@ -67,6 +72,21 @@ struct AgentSourceTests {
         let reply = try #require(await answer(waiting))
         #expect(AgentHookProtocol.decode(reply) == .allow)
         #expect(rig.board?.front.request == nil)
+    }
+
+    /// The next request's Allow button is where the pressed one was.
+    @Test func theSecondHalfOfADoubleClickDoesNotAllowTheNextCommand() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let first = try rig.hook(Self.asks), second = try rig.hook(Self.asks.merging(["tool_input": ["command": "git push"]]) { $1 })
+        #expect(await until(looks: 200) { rig.board?.front.requests.count == 2 })
+        rig.act(.allow(try #require(rig.board?.front.request?.id)))
+        let next = try #require(rig.board?.front.request?.id)
+        rig.act(.allow(next), after: 0.2)
+        #expect(rig.board?.front.request?.id == next)
+        rig.act(.allow(next), after: 0.4)
+        #expect(rig.board?.front.request == nil)
+        for waiting in [first, second] { #expect(AgentHookProtocol.decode(try #require(await answer(waiting))) == .allow) }
     }
 
     @Test func anAgentThatStopsWaitingTakesItsRequestAway() async throws {

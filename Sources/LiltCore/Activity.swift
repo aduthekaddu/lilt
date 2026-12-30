@@ -82,6 +82,11 @@ public enum ActivityContent: Equatable, Sendable {
         }
     }
 
+    /// What the buttons answer, for content that asks one thing after another in the same place.
+    public var asks: String? {
+        if case .agents(let board) = self { board.front.request?.asks } else { nil }
+    }
+
     public enum Template: String, Sendable, CaseIterable {
         case nowPlaying, shelf, timer, battery, generic, agents
     }

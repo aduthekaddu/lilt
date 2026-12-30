@@ -161,7 +161,15 @@ public enum AgentAction: Equatable, Sendable {
         }
     }
 
-    init?(id: String, sessions: [AgentSession]) {
+    /// It decides something for the agent.
+    public var isAnswer: Bool {
+        switch self {
+        case .allow, .always, .deny, .pick, .send: true
+        case .jump, .focus, .dismiss: false
+        }
+    }
+
+    public init?(id: String, sessions: [AgentSession]) {
         guard let colon = id.firstIndex(of: ":") else { return nil }
         let verb = String(id[..<colon]), rest = String(id[id.index(after: colon)...])
         let key = sessions.first { $0.key.rawValue == rest }?.key

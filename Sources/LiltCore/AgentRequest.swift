@@ -44,6 +44,11 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
         self.allowsAlways = allowsAlways
     }
 
+    /// What the buttons on screen now answer: this request, or one of its questions.
+    public var asks: String {
+        if case .questions(_, _, let position) = subject { "\(id)#\(position)" } else { id }
+    }
+
     /// The question on screen now.
     public var question: AgentQuestion? {
         guard case .questions(let all, _, let position) = subject, all.indices.contains(position) else { return nil }

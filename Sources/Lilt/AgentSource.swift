@@ -36,7 +36,10 @@ final class AgentSource: ActivitySource, ActionHandling {
         host = nil
     }
 
-    func perform(_ actionID: String, on activityID: ActivityID) { send(.action(actionID)) }
+    func perform(_ actionID: String, on activityID: ActivityID) {
+        guard let action = AgentAction(id: actionID, sessions: ledger.sessions), let host, !(action.isAnswer && host.buttonsAreNew) else { return }
+        send(.action(actionID))
+    }
 
     /// Puts the session in front away, and leaves what it asked to its own window.
     func dismiss(_ activityID: ActivityID) {

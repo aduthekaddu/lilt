@@ -118,13 +118,13 @@ final class IslandController {
     /// can report the pointer) wait their turn, so each one sees a settled model.
     private var queued: [IslandEvent] = []
     private var isSending = false
-    /// The activity whose buttons can be pressed: drawn in its peek or on its page, or only offered
-    /// to VoiceOver by the wings.
-    private enum Offer: Equatable { case none, drawn(ActivityID), spoken(ActivityID) }
+    /// The activity whose buttons can be pressed, and what they answer: drawn in its peek or on its
+    /// page, or only offered to VoiceOver by the wings.
+    private enum Offer: Equatable { case none, drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id)
-        case .compact(let activity, _): .spoken(activity.id)
+        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id, asks: activity.content.asks)
+        case .compact(let activity, _): .spoken(activity.id, asks: activity.content.asks)
         case .hidden, .dormant, .hud, .expanded: .none
         }
     }
