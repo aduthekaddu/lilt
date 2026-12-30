@@ -10,14 +10,17 @@
 # `lilt-probe launch` announced. SIGTERM and up to 3 s, then SIGKILL and up to 2 s. A fixture that
 # needed SIGKILL or survives it makes the status start with "CLEANUP FAILED" and the exit status 1,
 # even when the drag passed.
-# usage: scripts/drive-shelf.sh <out-dir>
+# usage: scripts/drive-shelf.sh [Lilt.app] <out-dir>
 set -u
-[ $# -eq 1 ] || { echo "usage: scripts/drive-shelf.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/lilt-app.sh"
+case ${1-} in
+    *.app|*.app/) drive_app "$1"; shift ;;
+    *) drive_app "$root/build/Lilt.app" ;;
+esac
+[ $# -eq 1 ] || { echo "usage: scripts/drive-shelf.sh [Lilt.app] <out-dir>" >&2; exit 2; }
 # Apps opened through Launch Services start in /, so the output folder must be absolute.
 mkdir -p -- "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
-probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 launch_file="$out/launch-source.txt"
 handle="$out/drag-handle.json"
 rm -f "$out/cleanup.txt" "$out/.done" "$out/status.txt" "$launch_file" "$out/launch-source.err" "$handle"
@@ -94,9 +97,9 @@ trap 'interrupted 129' HUP
 "$probe" guard > "$out/guard-before.txt" || finish "not started: $(cat "$out/guard-before.txt")" 3
 
 # Exactly one Lilt must be running and answering, and the state's pid must be that process.
-lilt_pid=$(pgrep -x Lilt)
-lilt_count=$(pgrep -x Lilt | wc -l | tr -d ' ')
-if [ "$lilt_count" != 1 ] || ! "$lilt" state > "$out/state-before.json" 2> "$out/state-before.err" ||
+target_lilt || finish "not started: expected only the test copy of Lilt to be running" 3
+lilt_pid=$LILT_PID
+if ! "$lilt" state > "$out/state-before.json" 2> "$out/state-before.err" ||
     ! python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get('pid') == int(sys.argv[2]) else 1)" \
         "$out/state-before.json" "$lilt_pid" 2> /dev/null; then
     finish "not started: Lilt is not running or not answering" 3

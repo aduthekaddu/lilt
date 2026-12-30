@@ -3,6 +3,9 @@
 # usage: scripts/build-app.sh [debug|release]   (default: release)
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/lilt-app.sh"
+bundle_id=${LILT_BUNDLE_ID:-$installed_id}
+check_bundle_id "$bundle_id"
 config=${1:-release}
 version=${LILT_VERSION:-1.1.0}
 build_number=${LILT_BUILD:-1}
@@ -38,7 +41,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.lilt.Lilt</string>
+  <key>CFBundleIdentifier</key><string>$bundle_id</string>
   <key>CFBundleName</key><string>Lilt</string>
   <key>CFBundleDisplayName</key><string>Lilt</string>
   <key>CFBundleExecutable</key><string>Lilt</string>
@@ -89,5 +92,5 @@ cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 # Sign inside out: helpers first, then the app.
 codesign --force --sign - --identifier com.apple.lilt.media-bridge "$bridge" >/dev/null
 codesign --force --sign - --identifier dev.lilt.cli "$app/Contents/Helpers/lilt" >/dev/null
-codesign --force --sign - --identifier dev.lilt.Lilt "$app" >/dev/null
+codesign --force --sign - --identifier "$bundle_id" "$app" >/dev/null
 echo "$app"

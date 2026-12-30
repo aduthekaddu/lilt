@@ -31,15 +31,13 @@
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-tray.sh <Lilt.app> <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-[ -x "$1/Contents/MacOS/Lilt" ] || { echo "not a Lilt app: $1" >&2; exit 2; }
-app=$(CDPATH='' cd -- "$1" && pwd -P)
+. "$root/scripts/lilt-app.sh"
+drive_app "$1"
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
-probe="$root/tools/probe/.build/release/lilt-probe"
 # The drive's own CLI, which knows --pid, so a base build without it can still be driven.
 cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 fixture_app="$root/build/LiltDragSource.app"
-domain=dev.lilt.Lilt
 rm -f "$out/.done" "$out/status.txt" "$out/checks.txt" "$out/cleanup.txt" \
     "$out"/launch-lilt.txt "$out"/launch-lilt.err "$out"/launch-source-*.txt "$out"/launch-source-*.err
 

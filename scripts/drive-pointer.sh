@@ -21,11 +21,10 @@
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-pointer.sh <Lilt.app> <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-[ -x "$1/Contents/MacOS/Lilt" ] || { echo "not a Lilt app: $1" >&2; exit 2; }
-app=$(CDPATH='' cd -- "$1" && pwd -P)
+. "$root/scripts/lilt-app.sh"
+drive_app "$1"
 mkdir -p "$2"
 out=$(CDPATH='' cd -- "$2" && pwd)
-probe="$root/tools/probe/.build/release/lilt-probe"
 # The drive's own CLI, which knows --pid, so a base build without it can still be driven.
 cli="$root/build/Lilt.app/Contents/Helpers/lilt"
 player="$root/build/LiltTestPlayer.app"
