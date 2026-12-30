@@ -136,6 +136,40 @@ struct AgentSourceTests {
         #expect(await until(looks: 200) { rig.board == nil })
     }
 
+    /// Lilt can hang. The agent then goes on after two seconds.
+    @Test func aLiltThatDoesNotReadHoldsNoAgent() async throws {
+        let path = "/tmp/lilt-t-\(UUID().uuidString.prefix(8)).sock"
+        let listener = try #require(LocalSocket.listen(path))
+        defer { close(listener); unlink(path) }
+        let descriptor = try #require(LocalSocket.connect(path))
+        let start = ContinuousClock.now
+        let written = await withCheckedContinuation { continuation in
+            var isOver = false
+            let queue = DispatchQueue(label: "write")
+            DispatchQueue.global().async {
+                let result = LocalSocket.write(Data(count: 2_000_000), to: descriptor)
+                queue.async { if !isOver { isOver = true; continuation.resume(returning: result as Bool?) } }
+            }
+            queue.asyncAfter(deadline: .now() + 6) {
+                guard !isOver else { return }
+                isOver = true
+                shutdown(descriptor, SHUT_RDWR)
+                continuation.resume(returning: nil)
+            }
+        }
+        close(descriptor)
+        #expect(written == false)
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    @Test func theServerCanGoWhileItAnswers() {
+        for _ in 0..<200 {
+            let server = AgentHookServer(path: "/tmp/lilt-t-\(UUID().uuidString.prefix(8)).sock")
+            server.start()
+            server.reply("nobody", Data())
+        }
+    }
+
     @Test func openGoesToThePlaceTheSessionRunsIn() async throws {
         let rig = Rig()
         defer { rig.close() }

@@ -5,7 +5,7 @@ import Foundation
 public enum LocalSocket {
     /// Connects to a socket that another process of this user listens on.
     public static func connect(_ path: String) -> Int32? {
-        guard let descriptor = make(), var address = address(path) else { return nil }
+        guard var address = address(path), let descriptor = make() else { return nil }
         let result = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
@@ -19,7 +19,8 @@ public enum LocalSocket {
     /// Listens on `path`, which only this user can then reach.
     public static func listen(_ path: String) -> Int32? {
         guard var address = address(path), let descriptor = make() else { return nil }
-        try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
         unlink(path)
         let result = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
@@ -53,18 +54,25 @@ public enum LocalSocket {
         return getpeereid(descriptor, &user, &group) == 0 && user == geteuid()
     }
 
-    /// Returns false when the other end went away or takes nothing for two seconds.
+    /// Returns false when the other end went away or did not take it all in two seconds.
     @discardableResult
     public static func write(_ data: Data, to descriptor: Int32) -> Bool {
-        data.withUnsafeBytes { raw in
+        // A blocking socket would wait inside the kernel, where the limit below means nothing.
+        let flags = fcntl(descriptor, F_GETFL)
+        doNotBlock(descriptor)
+        defer { _ = fcntl(descriptor, F_SETFL, flags) }
+        let end = DispatchTime.now() + .seconds(2)
+        return data.withUnsafeBytes { raw in
             var sent = 0
             while sent < raw.count {
                 let count = Darwin.write(descriptor, raw.baseAddress! + sent, raw.count - sent)
                 if count > 0 { sent += count; continue }
                 if errno == EINTR { continue }
                 guard errno == EAGAIN else { return false }
+                let now = DispatchTime.now()
+                guard now < end else { return false }
                 var ready = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
-                if poll(&ready, 1, 2000) <= 0 { return false }
+                if poll(&ready, 1, Int32((end.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) + 1) < 0, errno != EINTR { return false }
             }
             return true
         }

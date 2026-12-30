@@ -84,6 +84,7 @@ public struct AgentLedger: Equatable, Sendable {
             tidy(now: now, &effects)
         case .releaseAll:
             for session in sessions { remove(session.key, &effects) }
+            watched = []
         }
         chooseFocus()
         guard self != before || alert else { return effects }
@@ -163,11 +164,11 @@ public struct AgentLedger: Equatable, Sendable {
 
         case .toolEnded(let call, let failed):
             resume(&session, now: now)
-            // The user allowed it in the agent's own window.
-            session.requests.removeAll { request in
-                guard case .permission(let asked, _) = request.subject, asked.name == call.name, asked.subject == call.subject else { return false }
-                effects.append(.reply(requestID: request.id, .elsewhere))
-                return true
+            if let answered = session.allowed.firstIndex(where: { $0.isSame(as: call) }) {
+                session.allowed.remove(at: answered)
+            } else if let index = session.requests.firstIndex(where: { $0.isAbout(call) }) {
+                // The user allowed it in the agent's own window.
+                effects.append(.reply(requestID: session.requests.remove(at: index).id, .elsewhere))
             }
             session.finish(call, failed: failed)
             if !hook.isHelper {
@@ -287,7 +288,16 @@ public struct AgentLedger: Equatable, Sendable {
             if let id = request(asking: asked) { nextQuestion(id, now: now, &effects) }
 
         case .jump(let key):
-            guard let session = sessions.first(where: { $0.key == key }), let place = session.place else { return }
+            guard let index = index(of: key), let place = sessions[index].place else { return }
+            var session = sessions[index]
+            if let request = session.request {
+                // Some agents ask in their own window only once nobody else is asking.
+                release(&session, &effects)
+                session.state = .calling
+                session.headline = "Waits for your answer"
+                if case .permission(let call, _) = request.subject { session.stage = call.stage }
+                sessions[index] = session
+            }
             effects.append(.jump(place, folder: session.folder))
 
         case .focus(let key):
@@ -328,6 +338,7 @@ public struct AgentLedger: Equatable, Sendable {
                 } else {
                     session.state = .working
                     session.headline = call.sentence
+                    session.allowed.append(call)
                 }
             }
         }
@@ -399,6 +410,7 @@ public struct AgentLedger: Equatable, Sendable {
     private func release(_ session: inout AgentSession, _ effects: inout [AgentLedgerEffect]) {
         for request in session.requests { effects.append(.reply(requestID: request.id, .elsewhere)) }
         session.requests = []
+        session.allowed = []
     }
 
     private func index(of key: AgentSessionKey) -> Int? { sessions.firstIndex { $0.key == key } }

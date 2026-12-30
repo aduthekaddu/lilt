@@ -49,6 +49,14 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
         if case .questions(_, _, let position) = subject { "\(id)#\(position)" } else { id }
     }
 
+    func isAbout(_ call: AgentToolCall) -> Bool {
+        switch subject {
+        case .permission(let asked, _): asked.isSame(as: call)
+        case .questions: call.isQuestion
+        case .plan: call.isPlan
+        }
+    }
+
     /// The question on screen now.
     public var question: AgentQuestion? {
         guard case .questions(let all, _, let position) = subject, all.indices.contains(position) else { return nil }

@@ -107,6 +107,48 @@ struct AgentLedgerTests {
         #expect(replies(done) == ["r2": .elsewhere])
     }
 
+    /// Codex asks in its own window only once its hook has ended.
+    @Test func answeringInTheAgentsWindowLetsTheAgentAskThere() {
+        var ledger = AgentLedger()
+        send(&ledger, one, ask("make"), request: "r")
+        let effects = ledger.reduce(.action(AgentAction.jump(one).id), now: t0 + 1)
+        #expect(replies(effects) == ["r": .elsewhere])
+        #expect(effects.contains { if case .jump = $0 { true } else { false } })
+        #expect(ledger.sessions[0].phase == .calling)
+        #expect(ledger.sessions[0].stage == .command(AgentCommand("make")))
+        send(&ledger, one, .toolEnded(AgentToolCall(name: "Bash", subject: "make", stage: .command(AgentCommand("make"))), failed: false), after: 9)
+        #expect(ledger.sessions[0].phase == .thinking)
+    }
+
+    /// Two helpers of one session may ask for the same command.
+    @Test func theEndOfOneCommandLeavesTheSameQuestionOfAnother() {
+        var ledger = AgentLedger()
+        let ended = AgentHookEvent.Kind.toolEnded(AgentToolCall(name: "Bash", subject: "make", stage: .command(AgentCommand("make"))), failed: false)
+        send(&ledger, one, ask("make"), request: "r1")
+        send(&ledger, one, ask("make"), request: "r2")
+        _ = ledger.reduce(.action(AgentAction.allow("r1").id), now: t0 + 1)
+        #expect(replies(send(&ledger, one, ended, after: 2)).isEmpty)
+        #expect(ledger.sessions[0].requests.map(\.id) == ["r2"])
+        #expect(replies(send(&ledger, one, ended, after: 3)) == ["r2": .elsewhere])
+    }
+
+    @Test func aPlanOrQuestionAnsweredInTheTerminalGoesAway() {
+        var ledger = AgentLedger()
+        send(&ledger, one, .asked(.plan("First this."), allowsAlways: false), request: "p")
+        #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "Read", subject: "a", stage: .idle), failed: false), after: 1)).isEmpty)
+        #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "ExitPlanMode", subject: "", stage: .idle), failed: false), after: 2)) == ["p": .elsewhere])
+        let question = AgentQuestion(text: "Which?", header: "", options: [.init("A", detail: ""), .init("B", detail: "")], allowsSeveral: false)
+        send(&ledger, one, .asked(.questions([question], picks: [[]], position: 0), allowsAlways: false), request: "q", after: 3)
+        #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "AskUserQuestion", subject: "", stage: .idle), failed: false), after: 4)) == ["q": .elsewhere])
+    }
+
+    @Test func aProcessIsWatchedAgainAfterEverythingWasLetGo() {
+        var ledger = AgentLedger()
+        #expect(send(&ledger, one, .prompt("Go")).contains(.watch(100)))
+        _ = ledger.reduce(.releaseAll, now: t0 + 1)
+        #expect(send(&ledger, one, .prompt("Go"), after: 2).contains(.watch(100)))
+    }
+
     @Test func questionsAreAnsweredOneAfterTheOther() {
         var ledger = AgentLedger()
         let questions = [AgentQuestion(text: "Which?", options: [.init("A"), .init("B")]),

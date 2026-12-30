@@ -103,6 +103,8 @@ private final class MenuRig {
     let panel: IslandPanel
     let host: IslandHostView
     let choice = MenuChoice()
+    /// The other tests' islands listen to the usual one.
+    private let menus = NotificationCenter()
     private var closed = false
 
     init() throws {
@@ -111,7 +113,7 @@ private final class MenuRig {
             notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
             behavior: IslandBehavior(haptics: false),
             motion: MotionSystem())
-        let host = IslandHostView(controller: controller, actions: IslandActions(), artwork: ArtworkProvider())
+        let host = IslandHostView(controller: controller, actions: IslandActions(), artwork: ArtworkProvider(), menus: menus)
         let size = controller.canvasSize
         let panel = IslandPanel(frame: NSRect(x: -30000, y: -30000, width: size.width, height: size.height))
         panel.isReleasedWhenClosed = false
@@ -138,7 +140,7 @@ private final class MenuRig {
     }
 
     func track(_ menu: NSMenu, open: Bool) {
-        NotificationCenter.default.post(name: open ? NSMenu.didBeginTrackingNotification : NSMenu.didEndTrackingNotification, object: menu)
+        menus.post(name: open ? NSMenu.didBeginTrackingNotification : NSMenu.didEndTrackingNotification, object: menu)
     }
 
     func rightClick() throws {

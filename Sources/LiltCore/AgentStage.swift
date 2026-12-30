@@ -130,11 +130,18 @@ public struct AgentToolCall: Equatable, Sendable {
 
     /// "Editing IslandModel.swift"
     public var sentence: String {
-        if ["AskUserQuestion", "question"].contains(name) { return "Waiting for your answer" }
+        if isQuestion || name == "question" { return "Waiting for your answer" }
         return subject.isEmpty ? (work == .other ? "Using \(name)" : "\(work.verb)…") : "\(work.verb) \(subject)"
     }
 
     var diff: AgentDiff? { if case .diff(let diff) = stage { diff } else { nil } }
+
+    /// Claude's own tools for asking the user something, and for showing a plan before it starts.
+    var isQuestion: Bool { name == "AskUserQuestion" }
+    var isPlan: Bool { name == "ExitPlanMode" }
+
+    /// The agents do not name the call a request is for, so this goes by what it does.
+    func isSame(as other: AgentToolCall) -> Bool { name == other.name && subject == other.subject }
 }
 
 /// One tool call in the score: one bar.

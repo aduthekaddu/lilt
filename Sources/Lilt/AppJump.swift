@@ -13,14 +13,14 @@ enum AppJump {
             if let tmux = place.tmux { tty = Self.select(tmux) ?? tty }
             if let tty, let script = AgentPlace.script(bundleID: place.bundleID, tty: tty),
                Self.run("/usr/bin/osascript", ["-e", script])?.trimmingCharacters(in: .whitespacesAndNewlines) == "true" { return }
-            await activate(place.bundleID, folder: folder)
+            if let folder, let app = NSRunningApplication.runningApplications(withBundleIdentifier: place.bundleID).first {
+                raiseWindow(of: app.processIdentifier, naming: folder)
+            }
+            await activate(place.bundleID)
         }
     }
 
-    static func activate(_ bundleID: String, folder: String? = nil) {
-        if let folder, let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-            raiseWindow(of: running, naming: folder)
-        }
+    static func activate(_ bundleID: String) {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
         // Lilt is never the active app, and macOS ignores `NSRunningApplication.activate` from an app that is not.
         let configuration = NSWorkspace.OpenConfiguration()
@@ -30,15 +30,17 @@ enum AppJump {
 
     /// An editor has one window per project, with the project's name in its title. Without the
     /// Accessibility permission the app still comes in front, with the window it used last.
-    private static func raiseWindow(of app: NSRunningApplication, naming folder: String) {
+    private nonisolated static func raiseWindow(of process: pid_t, naming folder: String) {
         guard AXIsProcessTrusted() else { return }
         let name = (folder as NSString).lastPathComponent
-        let element = AXUIElementCreateApplication(app.processIdentifier)
+        let element = AXUIElementCreateApplication(process)
         AXUIElementSetMessagingTimeout(element, 0.3)
         var value: CFTypeRef?
         guard !name.isEmpty, AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement], windows.count > 1 else { return }
         let match = windows.first { window in
+            // A window does not take over the limit of its app, and the usual one is six seconds.
+            AXUIElementSetMessagingTimeout(window, 0.3)
             var title: CFTypeRef?
             return AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success
                 && (title as? String)?.localizedCaseInsensitiveContains(name) == true

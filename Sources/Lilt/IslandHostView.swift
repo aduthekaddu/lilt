@@ -59,16 +59,16 @@ final class IslandHostView: NSView {
         reconcilePointer()
     }
 
-    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil,
+         menus: NotificationCenter = .default) {
         self.controller = controller
         target = controller.state.geometry
         hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork, companion: companion) { [weak controller] event in
             controller?.send(event)
         })
         super.init(frame: .zero)
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(viewMenuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
-        center.addObserver(self, selector: #selector(viewMenuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
+        menus.addObserver(self, selector: #selector(viewMenuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
+        menus.addObserver(self, selector: #selector(viewMenuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         // Layer-back the whole content view so updates travel as Core Animation commits
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true

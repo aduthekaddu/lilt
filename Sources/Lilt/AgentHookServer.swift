@@ -32,7 +32,8 @@ final class AgentHookServer: @unchecked Sendable {
 
     init(path: String = AgentHookInstaller.socketPath()) { self.path = path }
 
-    deinit { stop() }
+    // Nothing else can use the server any more, and the last one to let go may be `queue` itself.
+    deinit { shutDown() }
 
     func start() {
         queue.sync {
@@ -48,15 +49,15 @@ final class AgentHookServer: @unchecked Sendable {
         }
     }
 
-    func stop() {
-        queue.sync {
-            guard let listener else { return }
-            listener.cancel()
-            self.listener = nil
-            for connection in connections.values { connection.source.cancel() }
-            connections = [:]
-            if let file, Self.inode(path) == file { unlink(path) }
-        }
+    func stop() { queue.sync { shutDown() } }
+
+    private func shutDown() {
+        guard let listener else { return }
+        listener.cancel()
+        self.listener = nil
+        for connection in connections.values { connection.source.cancel() }
+        connections = [:]
+        if let file, Self.inode(path) == file { unlink(path) }
     }
 
     /// Hands the answer to the agent that waits for it. Nothing in `data` means that Lilt gives none.
@@ -98,8 +99,8 @@ final class AgentHookServer: @unchecked Sendable {
                 }
                 return
             }
-            // It has said all it had to say, and only its end matters now.
-            if connection.request != nil { continue }
+            // It has said all it had to say, and only its end matters now. Others get their turn first.
+            if connection.request != nil { return }
             connection.received.append(contentsOf: chunk[0..<count])
             if chunk[0..<count].contains(0x0A) || connection.received.count > AgentHookProtocol.maximumBytes { return take(connection) }
         }

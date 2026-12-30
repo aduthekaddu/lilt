@@ -137,7 +137,7 @@ public enum AgentHookInstaller {
     private static func userTemporaryFolder() -> String {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 else { return NSTemporaryDirectory() }
-        return String(cString: buffer)
+        return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 
     // MARK: - What goes into the settings
@@ -304,11 +304,17 @@ public enum AgentHookInstaller {
     private static func write(_ data: Data, to file: URL) throws {
         let files = FileManager.default
         do {
-            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // These files can hold tokens, so a file only its user may read stays that way.
-            let permissions = (try? files.attributesOfItem(atPath: file.path))?[.posixPermissions]
-            try data.write(to: file, options: .atomic)
-            if let permissions { try files.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
+            let folder = file.deletingLastPathComponent()
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            // These files can hold tokens, so a file only its user may read is never open to others, not even while it is written.
+            let mode = (try? files.attributesOfItem(atPath: file.path))?[.posixPermissions] as? Int ?? 0o600
+            let new = folder.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString)")
+            defer { try? files.removeItem(at: new) }
+            let descriptor = open(new.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            guard descriptor >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            guard fchmod(descriptor, mode_t(mode)) == 0, rename(new.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
         } catch {
             throw InstallError.writeFailed("Could not write \(file.path): \(error.localizedDescription)")
         }
@@ -321,6 +327,7 @@ public enum AgentHookInstaller {
         let path = String(decoding: (try? JSONSerialization.data(withJSONObject: [socketPath(home: home, environment: [:])], options: .withoutEscapingSlashes)) ?? Data(), as: UTF8.self)
         return """
         // Written by Lilt. Turn OpenCode off in Lilt's settings to remove it.
+        import { statSync } from "node:fs";
         import { createConnection } from "node:net";
 
         const socket = process.env.LILT_SOCKET || \(path)[0];
@@ -331,6 +338,8 @@ public enum AgentHookInstaller {
           const message = { agent: "opencode", cwd: folder, pid: process.pid, payload };
           let answer = "";
           link.on("error", () => {});
+          // Only a Lilt of the same user may listen and answer.
+          if (statSync(socket, { throwIfNoEntry: false })?.uid !== process.getuid()) link.destroy();
           link.on("connect", () => {
             const line = JSON.stringify(message) + "\\n";
             if (onAnswer) link.write(line);

@@ -46,6 +46,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     var state: AgentPhase = .ready
     var process: Int32?
     var nextStep = 0
+    /// Calls the user allowed on the island that have not ended yet.
+    var allowed: [AgentToolCall] = []
 
     public var id: AgentSessionKey { key }
     public var request: AgentRequest? { requests.first }

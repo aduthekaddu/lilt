@@ -258,6 +258,22 @@ struct AgentHookProtocolTests {
         #expect(AgentHookProtocol.parse(data: Data(text.utf8)) == nil)
     }
 
+    /// A tool may have an input of that name. It is still a tool that wants to run.
+    @Test(arguments: [("claude", "mcp__forms__submit"), ("codex", "AskUserQuestion"), ("opencode", "question")])
+    func onlyClaudesOwnQuestionIsAQuestion(agent: String, tool: String) throws {
+        let asked = try #require(try event(agent, [
+            "hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": tool,
+            "tool_input": ["questions": [["question": "Send it?", "options": [["label": "Yes"], ["label": "No"]]]]],
+        ]))
+        guard case .asked(.permission, _) = asked.kind else { Issue.record("\(asked.kind)"); return }
+    }
+
+    @Test(arguments: [("claude-20261001", "claude-20261001"), ("claude-20261001[1m]", "claude-20261001[1m]"), ("claude-opus-5-6-20261001[1m]", "Opus 5.6"),
+                      ("claude", "claude"), ("claude-", "claude-"), ("gpt-6.3-astra", "gpt-6.3-astra")])
+    func anyModelNameCanBeShown(raw: String, shown: String) throws {
+        #expect(try event("claude", ["hook_event_name": "SessionStart", "session_id": "s", "model": raw])?.model == shown)
+    }
+
     // MARK: - Where it runs
 
     @Test func aPlaceKnowsItsTab() throws {

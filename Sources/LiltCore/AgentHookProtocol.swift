@@ -126,7 +126,7 @@ public enum AgentHookProtocol {
         case "subagentstart": return .helpers(1)
         case "subagentstop": return .helpers(-1)
 
-        case "permissionrequest", "approvalrequest", "approval": return asked(payload, call: call)
+        case "permissionrequest", "approvalrequest", "approval": return asked(payload, call: call, agent: agent)
         case "notification": return notification(payload, agent: agent)
 
         case "stop", "afteragent", "agentstop", "done", "finished", "complete":
@@ -154,14 +154,16 @@ public enum AgentHookProtocol {
         }
     }
 
-    private static func asked(_ payload: AgentFields, call: AgentToolCall) -> AgentHookEvent.Kind {
-        let input = payload.object("tool_input")
-        if let input, input.list("questions") != nil {
-            guard let questions = questions(input) else { return .calling("Has a question") }
-            return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
-        }
-        if call.name == "ExitPlanMode", let plan = input?.string("plan") {
-            return .asked(.plan(AgentText.prose(plan, limit: 1600)), allowsAlways: false)
+    private static func asked(_ payload: AgentFields, call: AgentToolCall, agent: AgentKind) -> AgentHookEvent.Kind {
+        // Only Claude's own two tools take an answer. A press on any other tool lets it run, so the island shows what runs.
+        if agent == .claude, let input = payload.object("tool_input") {
+            if call.isQuestion {
+                guard let questions = questions(input) else { return .calling("Has a question") }
+                return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
+            }
+            if call.isPlan, let plan = input.string("plan") {
+                return .asked(.plan(AgentText.prose(plan, limit: 1600)), allowsAlways: false)
+            }
         }
         let warning: String? = if case .command(let command) = call.stage { AgentCommandWarning.text(for: command.text) } else { nil }
         let suggestions = payload.raw["permission_suggestions"] as? [Any] ?? []
@@ -210,10 +212,11 @@ public enum AgentHookProtocol {
         guard let name = payload.object("model")?.string("display_name", "id") ?? payload.string("model", "modelName") else { return nil }
         // "claude-opus-5-6-20261001[1m]" is shown as "Opus 5.6".
         var parts = name.replacingOccurrences(of: "\\[.*\\]", with: "", options: .regularExpression).split(separator: "-").map(String.init)
-        guard parts.first == "claude", parts.count > 1 else { return name }
+        guard parts.first == "claude" else { return name }
         parts.removeFirst()
         if let last = parts.last, last.count == 8, Int(last) != nil { parts.removeLast() }
-        return ([parts[0].capitalized] + [parts.dropFirst().joined(separator: ".")]).filter { !$0.isEmpty }.joined(separator: " ")
+        guard let family = parts.first else { return name }
+        return [family.capitalized, parts.dropFirst().joined(separator: ".")].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     // MARK: - Tools
