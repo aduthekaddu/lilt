@@ -68,9 +68,12 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
-  CompanionEngine                pure state machine for Pip (moods, poke escalation, gaze clamping)
-  AgentLedger / AgentHookProtocol pure multi-agent session reducer, live diff counter, approval queue
-  AgentHookInstaller             idempotent hook config merger for Claude, Gemini, Antigravity, Copilot, OpenCode
+  CompanionEngine                Pip's moods: what each event does to it, and when a mood is over
+  AgentHookProtocol              what each agent's hook says -> one AgentHookEvent, and the answer in the agent's own form
+  AgentLedger                    every agent session: events in, effects out; which one is in front and what it waits for
+  AgentBoard, AgentStage, AgentStep  what the island shows of them: the sessions, the last thing done, one bar per tool call
+  AgentHookInstaller             adds Lilt's hooks to an agent's settings file and takes them out again
+  LocalSocket                    the Unix socket between `lilt hook` and the app
   ExternalActivityRequest        the CLI and IPC schema, validated at the boundary
   QuestionRequest, QuestionWait  what `lilt ask` sends, and when its wait is over
   WelcomeStep                    the steps of the first launch, and what leads from one to the next
@@ -81,11 +84,13 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, PipFaceView, AgentExpanded
+  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
-  ClipboardShelf / ProcessHealth Command-V paste to shelf and on-demand kernel footprint reader
+  AppJump                        brings an app, a terminal's tab or a tmux pane in front
+  ClipboardShelf                 Command-V to shelf files
+  ProcessHealth                  what Settings > General shows of Lilt's own memory and CPU, read while it is open
   Settings window, status item, debug interface
 
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
@@ -100,9 +105,8 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
             `lilt ask` posts a QuestionRequest as `dev.lilt.question` and hears twice under its id:
             `asking` with Lilt's process id, then `pressed` with the button's place or `dismissed`.
             `lilt run` posts its own process id and then becomes the command (`execvp`).
-            `lilt hook` streams newline-delimited coding-agent JSON over the `0600` Unix domain socket
-            at `~/Library/Application Support/Lilt/lilt.sock` and waits for blocking approval decisions,
-            failing safe when Lilt is closed. `lilt agent install|uninstall|status` manages hook configs.
+            `lilt hook` sends one line of JSON over a Unix socket and waits only for a request
+            that the person has to answer (see "Coding agents").
 ```
 
 ### State lives in one place
@@ -122,7 +126,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the behaviour settings (hover delays, haptics and the like);
 - the live timer tokens.
 
-Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, play a haptic, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
+Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, give feedback, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
 
 The presentation follows a fixed order. A suppressed island is hidden. Otherwise the user's expansion wins, then a HUD, then a peek, then the top activity in compact form, and finally the dormant shape.
 
@@ -133,6 +137,18 @@ A question (`Activity.holdsPeek`) must not leave before it is answered, so its p
 - It shows whenever the island is closed and not hidden. One that arrives while the island is open, hidden or under a file drag peeks afterwards. Several peek one after the other, the most urgent first and then the oldest. A more urgent one that arrives takes the place at once, or when the pointer leaves the island, and the other comes back after it. A HUD covers it for as long as the HUD lasts.
 - Putting the peek away (its close button or a swipe up) or opening the activity's page ends the peek for good, but not the activity, which stays on the island with its actions on its page. Opening another page, such as that of the activity in the bubble, only interrupts the peek.
 - It shows all of its actions, in a row below its text (`IslandLayout.peekActionFrames`), and is taller by `peekAnswerRowHeight`.
+
+### Coding agents
+
+All sessions of all agents are one activity, `agents`, so they take one place in the wings and one page. Its content is an `AgentBoard`: the sessions in the order they started, the one in front, and the plan limits.
+
+- **Way in.** An agent runs `lilt hook --agent <name>` for each event. The command adds the terminal it runs in (`AgentPlace`) and the agent's process ID, and sends one line over the socket. The socket is in a folder only the user can open, and each side checks the other's user ID (`getpeereid`). `AgentHookProtocol.parse` turns the different forms into one `AgentHookEvent`. A message it cannot read closes the connection.
+- **Rules.** `AgentLedger.reduce(event, now:)` holds every rule and returns effects, in the style of `TimerLedger`. `AgentSource` performs them. The ledger asks for at most one wake-up at a time. A session leaves with its process, which the kernel reports (`ProcessWatch`), so nothing polls.
+- **Answers.** Only a request that the person has to answer keeps its connection open. Each answer names its request (`AgentAction`), so a press meant for one request cannot answer another. A press less than half a second after new buttons came does nothing (`ActivityHost.buttonsAreNew`, the same rule as for `lilt ask`). When the connection closes, the agent stopped waiting and its request leaves the island. When Lilt quits, crashes or does not understand, the connection closes too, and the agent asks in its own window.
+- **Which hook asks.** Lilt answers only `PermissionRequest`. `PreToolUse` runs before the agent's own rules, so it cannot tell a call the person has to see from one the rules allow already.
+- **The score.** Every tool call is one `AgentStep`: its colour is the kind of work, its height grows with what it did, and red means that it failed. Bars come in on the shape's spring. Only the last one breathes while a turn runs, drawn ten times a second (`Breath`). Reduce Motion and still bars stop it.
+- **The stage.** The page shows the last thing that happened (`AgentStage`): a change, a command with the end of its output, or the agent's words. Reading and searching do not replace a change or a command, so there is something to read while the agent looks around.
+- **Settings files.** `AgentHookInstaller` parses the file, removes every entry of Lilt's, adds the current ones and writes the result in one step with the file's own permissions. It refuses a file it cannot parse. A symbolic link stays a link. Claude's status line is wrapped and not replaced: Lilt reads the numbers and then runs the old command.
 
 ### Two activities
 
@@ -268,6 +284,7 @@ Two fingers that go sideways over the open island take the page with them, as in
 - **One wrong click loses nothing.** Clear, removing a file and stopping a timer are offered back for six seconds. `UndoOffer` (LiltCore) is the one rule for it: one offer at a time, taken back once or not at all, with a number, so an old deadline cannot end a newer offer. The ledger holds what was removed and asks for one wake-up when the time is up (a length of time, so `asyncAfter`), and nothing else runs. What was removed is saved as removed at once, and the offer is in memory only, so quitting ends it. Files removed one after another while an offer is open come back together, each in its old place among the files there now, with its bookmark and whether it was found. A stopped timer comes back with the end it had, or the time a paused one had left; if that end has passed meanwhile, it finishes there and then. Stopping a second timer, or starting one in the last of the 8 places, ends the offer for the first. A shelf with nothing on it but an offer, and a stopped timer, keep their page and leave the closed island (`Activity.showsWhenClosed`), a peek included. The button that was pressed keeps its place, dimmed, and takes a second press without effect, because a press that no control takes closes the island.
 - **Picking up files.** `IslandModel` holds the open shelf's `ShelfSelection` by path, including the anchor for a range and the tile with keyboard focus. A page change clears it. `IslandKeyChord` maps shelf keys while the panel has the keyboard. `ShelfPickup` starts one AppKit drag with a file URL per available file, so Finder keeps the names. A web link also offers its web URL on the same pasteboard item.
 - **Clipboard captures.** `ClipboardShelf` saves images, notes, RTF and web links in its cache. Finder files stay in place. `ShelfLedger.retainedPaths` includes pending restores and files that Undo can bring back. At launch, cleanup waits for bookmarks to find renamed files. After that, only a capture whose path leaves the ledger can be deleted.
+- **Feedback is one effect.** The model says `.feedback(kind)` whatever the settings are. The controller plays the sound and, if haptics are on, taps the trackpad. An activity whose source has its own sound (`hasOwnSound`: agents and timers) alerts without a second one.
 - **The settings window exists only while it is open.** It is a `NavigationSplitView` in a window of one width, so no page is measured and no page resizes it. Closing it drops the window and its views, so no preview, timer or observer of Settings outlives it; opening it again builds it in about a tenth of a second, at the place and on the page it was closed.
 - **Test input is guarded.** The probe presses a mouse button only when, at that moment, the accessibility hit test puts the press in the app under test and Mission Control is closed. The hit test follows the window server's routing, so a transparent part of a window reports the window underneath. Scenarios with malformed drag paths, or that would leave the button held, are refused before any input. This came after a drive ran with Mission Control left open by an earlier shelf test and dragged another app's window thumbnail into the Spaces bar.
 - **Replacing the system HUD is opt-in.** By default Lilt observes volume and brightness changes and its HUD appears beside the system's. The setting "Replace the system volume and brightness HUD" (off by default, on the Activities page with the Volume and Brightness switches) runs an active `CGEventTap` at the session level, inserted at the head, for system-defined events only, so the window server wakes Lilt for those and nothing else, and nothing runs while idle. When the user turns the setting on, Lilt asks macOS to show its Accessibility prompt (`AXIsProcessTrustedWithOptions`). It never asks at launch, and it never changes the permission itself. Until it is granted the setting reads "Needs Accessibility" with a button to the Accessibility pane, and Lilt re-checks when it becomes active and when settings open. The rule throughout: a key the user presses does what macOS would have done, by Lilt or by macOS, in the order pressed, and a burst of ordinary keys never loses a step.

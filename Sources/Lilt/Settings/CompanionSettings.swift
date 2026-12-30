@@ -15,10 +15,10 @@ struct CompanionSettings: View {
         Form {
             Section {
                 Toggle("Show Pip in the island", isOn: $preferences.showCompanion)
-                Toggle("Follow pointer with eyes", isOn: $preferences.companionTracksPointer)
+                Toggle("Follow the pointer with its eyes", isOn: $preferences.companionTracksPointer)
                     .disabled(!preferences.showCompanion)
             } footer: {
-                Text("Pip lives inside the open island and reacts to your music, files, and AI coding agents. Eye tracking runs only while the pointer is on the island, so idle energy stays unchanged.")
+                Text("Pip reacts to your music, your files and your coding agents. Its eyes move only while the pointer is on the island, so it costs nothing at rest.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -74,7 +74,7 @@ struct CompanionSettings: View {
             } header: {
                 Text("Playground")
             } footer: {
-                Text("Move the pointer across the preview to watch Pip look around, or click Pip repeatedly to poke him.")
+                Text("Move the pointer across the preview to watch Pip look around, or click Pip to poke it.")
                     .foregroundStyle(.secondary)
             }
         }
