@@ -318,7 +318,7 @@ public struct AgentLedger: Equatable, Sendable {
         if position + 1 < questions.count {
             edit(requestID: id) { $0.requests[$1].subject = .questions(questions, picks: picks, position: position + 1) }
         } else {
-            answer(id, .answers(zip(questions, picks).map { question, picked in picked.map { question.options[$0].label } }), now: now, &effects)
+            answer(id, .answers(zip(questions, picks).map { question, picked in picked.map { question.options[$0].answer } }), now: now, &effects)
         }
     }
 

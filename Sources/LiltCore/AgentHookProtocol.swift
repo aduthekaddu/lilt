@@ -290,11 +290,11 @@ public enum AgentHookProtocol {
         guard let asked = input.list("questions"), !asked.isEmpty else { return nil }
         let questions = asked.compactMap { question -> AgentQuestion? in
             let options = (question.list("options") ?? []).compactMap { option in
-                option.string("label").map { AgentQuestion.Option(AgentText.visible($0), detail: option.string("description").map { AgentText.line(AgentText.visible($0)) } ?? "") }
+                option.string("label").map { AgentQuestion.Option(AgentText.visible($0), detail: option.string("description").map { AgentText.line(AgentText.visible($0)) } ?? "", answer: $0) }
             }
             guard let text = question.string("question"), (1...maximumOptions).contains(options.count), options.count == question.list("options")?.count else { return nil }
             let whole = AgentQuestion(text: AgentText.visible(text), header: question.string("header") ?? "", options: options, allowsSeveral: question.flag("multiSelect"))
-            return whole.rows <= AgentPeek.mostQuestionRows && options.allSatisfy { $0.label.count <= 60 } ? whole : nil
+            return whole.rows <= AgentPeek.mostQuestionRows && options.allSatisfy { AgentPeek.holdsOption($0.label) } ? whole : nil
         }
         return questions.count == asked.count ? questions : nil
     }

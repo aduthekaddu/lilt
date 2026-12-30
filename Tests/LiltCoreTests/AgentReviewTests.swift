@@ -222,6 +222,33 @@ struct AgentReviewTests {
         }
     }
 
+    /// Letters no wider than an emoji are counted as such, whatever language they write.
+    @Test(arguments: ["Շարունակե՞լ հիմա։", "გავაგრძელო ახლა?", "Tiếp tục xử lý tệp này chứ?", "አሁን ልቀጥል?", "ယခု ဆက်လုပ်မလား။", "តើបន្តឥឡូវនេះទេ?", "続けますか？", "Συνεχίζω τώρα;"])
+    func aShortQuestionInAnyLanguageIsAsked(text: String) throws {
+        let kind = try asked("AskUserQuestion", ["questions": [["question": text, "options": [["label": "1"], ["label": "2"]]]]])
+        #expect(try popUp(kind).questionLines <= 2)
+    }
+
+    /// An option has two short lines. The agent's window takes any.
+    @Test(arguments: [("Yes\nand delete the rest", false), (String(repeating: "数", count: 60), false), (String(repeating: "数", count: 20), true), ("🍎 Keep it", true), ("Keep the island open until the call has ended", true)])
+    func anOptionIsShownWholeOrAskedInTheAgentsWindow(label: String, isAsked: Bool) throws {
+        let kind = try asked("AskUserQuestion", ["questions": [["question": "Which?", "options": [["label": label], ["label": "No"]]]]])
+        if case .asked = kind { #expect(isAsked) } else { #expect(!isAsked) }
+    }
+
+    /// The agent looks its own option up by these words, so they go back as they came.
+    @Test func thePickedOptionGoesBackInTheAgentsOwnWords() throws {
+        let label = "Tabs\there\u{200B}", key = AgentSessionKey(agent: .claude, id: "s"), now = Date(timeIntervalSince1970: 0)
+        let kind = try asked("AskUserQuestion", ["questions": [["question": "Which?", "options": [["label": label], ["label": "No"]]]]])
+        guard case .asked(.questions(let questions, _, _), _) = kind else { throw CancellationError() }
+        #expect(questions[0].options[0].label == "Tabs    here\\u{200B}")
+        var ledger = AgentLedger()
+        _ = ledger.reduce(.hook(AgentHookEvent(key: key, folder: "/work/site", kind: kind), requestID: "r", isInFront: false), now: now)
+        let pick = try #require(ledger.sessions[0].requests.first.map { AgentAction.answers(to: $0) }?.first)
+        let effects = ledger.reduce(.action(pick.id), now: now + 1)
+        #expect(effects.contains(.reply(requestID: "r", .answers([[label]]))))
+    }
+
     @Test func theWindowHasRoomForTheTallestQuestionAndItsShadow() throws {
         let options = ["A", "B", "C", "D"].map { ["label": $0, "description": "what it means"] }
         let question: [String: Any] = ["question": String(repeating: "Should it? ", count: 23), "options": options, "multiSelect": true]
@@ -269,6 +296,22 @@ struct AgentReviewTests {
         let input: [String: Any] = ["hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": "Bash", "tool_input": ["command": "ls " + String(repeating: "a", count: 3_000_000)]]
         let sent = try #require(AgentHookProtocol.message(agent: .claude, payload: try JSONSerialization.data(withJSONObject: input), folder: "/p", place: [:], process: nil))
         #expect(isLeft(try #require(AgentHookProtocol.parse(data: sent)).kind))
+    }
+
+    /// The page has six rows for a change, and the new text is what the work is about.
+    @Test(arguments: [8, 100, 600])
+    func anAnsweredReplacementShowsWhatIsNew(count: Int) throws {
+        func text(_ word: String) -> String { (0..<count).map { "\(word) \($0)" }.joined(separator: "\n") }
+        let key = AgentSessionKey(agent: .claude, id: "s"), now = Date(timeIntervalSince1970: 0)
+        var ledger = AgentLedger()
+        let kind = try asked("Edit", ["file_path": "/work/site/a.js", "old_string": text("old"), "new_string": text("new")])
+        _ = ledger.reduce(.hook(AgentHookEvent(key: key, folder: "/work/site", kind: kind), requestID: "r", isInFront: false), now: now)
+        guard case .asked(.permission(let call, _), _) = kind, case .diff(let whole) = call.stage else { throw CancellationError() }
+        #expect(whole.lines.count == 2 * count, "a request keeps every line")
+        _ = ledger.reduce(.action(AgentAction.allow("r").id), now: now + 1)
+        guard case .diff(let diff) = ledger.sessions[0].stage else { throw CancellationError() }
+        #expect(diff.lines.prefix(6).map(\.text) == ["old 0", "old 1", "old 2", "new 0", "new 1", "new 2"])
+        #expect((diff.added, diff.removed) == (count, count))
     }
 
     /// Once it is answered, the page shows no more than it has room for.

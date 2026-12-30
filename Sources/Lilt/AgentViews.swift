@@ -622,10 +622,10 @@ struct AgentOption: View {
             HStack(spacing: scale(8)) {
                 if let symbol = action.symbol { Image(systemName: symbol).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(isPicked ? AgentWork.edit.color : LiltStyle.secondary) }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(action.title).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary).minimumScaleFactor(0.75)
-                    if !detail.isEmpty { Text(detail).font(.system(size: scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.secondary) }
+                    Text(action.title).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                        .lineLimit(2).minimumScaleFactor(AgentPeek.smallestOption).layoutPriority(1)
+                    if !detail.isEmpty { Text(detail).font(.system(size: scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.secondary).lineLimit(1) }
                 }
-                .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, scale(10))

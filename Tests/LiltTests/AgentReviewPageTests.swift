@@ -30,7 +30,10 @@ struct AgentReviewPageTests {
         return ["ls", words, words + "\n\n" + words, path + path + path, String(repeating: "W", count: 200), String(repeating: "数字 ", count: 60),
                 String(repeating: "👩‍💻", count: 70), "a" + String(repeating: " ", count: 150) + "b", "echo ok" + String(repeating: " ", count: 700) + "; ls", "\n\n\nx", String(repeating: "ab-", count: 90)]
             + (0x21...0x7E).map { String(repeating: Character(UnicodeScalar($0)!), count: 130) }
-            + ["देवनागरी में लिखा हुआ ", "نص عربي طويل ", "ภาษาไทย ", "한국어 문장 ", "ⅷ ℀ ⟶ ▓ "].map { String(repeating: $0, count: 30) }
+            + ["देवनागरी में लिखा हुआ ", "نص عربي طويل ", "ภาษาไทย ", "한국어 문장 ", "ⅷ ℀ ⟶ ▓ ", "հայերեն գրված ", "ქართული ტექსტი ", "tiếng Việt được viết ", "አማርኛ ጽሑፍ ", "မြန်မာစာ ", "អក្សរខ្មែរ "]
+                .map { String(repeating: $0, count: 30) }
+            // The widest letters of each of these languages.
+            + ["ՠ", "Խ", "Ⴧ", "ლ", "Ẁ", "Ỻ", "ጬ", "ᎀ", "ဤ", "ဏ", "ဿ", "ឈ", "ណ", "࠷", "ܞ", "䷀", "㈝", "￥"].map { String(repeating: $0, count: 130) }
             + random
     }()
 
@@ -74,6 +77,18 @@ struct AgentReviewPageTests {
         }
         #expect(height(13, 185 + 2 * AgentPeek.wing - 2 * AgentPeek.inset, .medium) <= Double(question.rows) * 17 + 1)
         #expect(height(question.onPage.letters, 380, .semibold) <= question.onPage.height + 1)
+    }
+
+    /// An option of the narrowest page, with several sessions beside it and a mark before it, and one of the pop-up.
+    @Test(arguments: texts)
+    func anOptionThatIsAskedFits(text: String) {
+        for label in [String(text.prefix(12)), String(text.prefix(30)), String(text.prefix(58))] where AgentPeek.holdsOption(label) {
+            func height(_ lines: Int, _ width: Double) -> Double {
+                NSHostingView(rootView: Text(label).font(.system(size: 12 * AgentPeek.smallestOption, weight: .semibold)).lineLimit(lines).fixedSize(horizontal: false, vertical: true).frame(width: width)).fittingSize.height
+            }
+            #expect(height(2, 170) == height(9, 170), "\(label)")
+            #expect(height(1, 400) == height(9, 400), "\(label)")
+        }
     }
 
     /// Every row of a request has words in it, whatever kinds of rows it has.

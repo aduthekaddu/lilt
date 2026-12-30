@@ -34,6 +34,8 @@ public struct AgentPeek: Equatable, Sendable {
     /// ordinary width; words that are wider than that are drawn down to `smallestQuestion` of their size.
     public static let mostQuestionRows = 4, smallestQuestion = 0.8
     static let questionLetters = 70
+    static let optionLetters = 29
+    public static let smallestOption = 0.75
 
     /// Lines of the card with the command, the change or the agent's words. 0 without a card.
     public let lines: Int
@@ -127,11 +129,17 @@ public struct AgentPeek: Equatable, Sendable {
 
     /// Writing whose letters are at most as wide as an emoji. Others can be as wide as a word, so each counts as a row.
     private static let commonLetters: [ClosedRange<UInt32>] = [
-        0x20...0x52F, 0x590...0x6FF, 0x900...0xBEF, 0xC00...0xEFF, 0x2010...0x205E, 0x20A0...0x20BF, 0x2100...0x27BF,
-        0x3000...0x30FF, 0x4E00...0x9FFF, 0xAC00...0xD7A3, 0xFF01...0xFF5E, 0x1F300...0x1FAFF,
+        0x20...0xBEF, 0xC00...0xEFF, 0x1000...0x137F, 0x1780...0x17D7, 0x1C90...0x1CBF, 0x1E00...0x1EFF, 0x2010...0x205E, 0x20A0...0x20BF,
+        0x2100...0x27BF, 0x3000...0x9FFF, 0xAC00...0xD7A3, 0xFF01...0xFFEE, 0x1F300...0x1FAFF,
     ]
 
-    static func rows(_ text: String, letters: Int, isCode: Bool = true, most: Int = .max) -> Int {
+    /// Whether an option's label is seen whole: on one row of the pop-up, and on two of the page, where options are half as wide.
+    static func holdsOption(_ label: String) -> Bool {
+        !label.contains("\n") && rows(label, letters: optionLetters, isCode: false, most: 2, countsHeight: false) <= 2
+    }
+
+    /// - Parameter countsHeight: Whether writing that stands on taller rows counts as more of them.
+    static func rows(_ text: String, letters: Int, isCode: Bool = true, most: Int = .max, countsHeight: Bool = true) -> Int {
         guard letters > 3 else { return most == .max ? most : most + 1 }
         // A letter that does not fit leaves up to its own width empty at a row's end.
         let room = Double(letters - 1)
@@ -175,7 +183,7 @@ public struct AgentPeek: Equatable, Sendable {
                 if line.split(separator: " ").contains(where: { $0.reduce(0) { $0 + width($1) } > room }) { rows += 1 }
             }
             // Other writing and emoji stand on taller rows.
-            if line.unicodeScalars.contains(where: { (0x0590...0x1FFF).contains($0.value) || $0.value >= 0x2600 }) { rows += (rows + 1) / 2 }
+            if countsHeight, line.unicodeScalars.contains(where: { (0x0590...0x1FFF).contains($0.value) || $0.value >= 0x2600 }) { rows += (rows + 1) / 2 }
             total += rows
             guard total <= most else { return most + 1 }
         }

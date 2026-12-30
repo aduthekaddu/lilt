@@ -5,10 +5,13 @@ public struct AgentQuestion: Equatable, Sendable {
     public struct Option: Equatable, Sendable {
         public var label: String
         public var detail: String
+        /// The label as the agent wrote it, which it wants back. `label` also shows signs that are hard to see.
+        var answer: String
 
-        public init(_ label: String, detail: String = "") {
+        public init(_ label: String, detail: String = "", answer: String? = nil) {
             self.label = label
             self.detail = detail
+            self.answer = answer ?? label
         }
     }
 
@@ -96,7 +99,7 @@ public enum AgentAnswer: Equatable, Sendable {
     case allow
     case always
     case deny
-    /// The option labels chosen for each question.
+    /// The options chosen for each question, in the agent's own words.
     case answers([[String]])
     /// Lilt gives no answer, so the agent asks in its own window.
     case elsewhere

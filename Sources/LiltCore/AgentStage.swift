@@ -32,7 +32,16 @@ public struct AgentDiff: Equatable, Sendable {
         self.lines = lines
     }
 
-    var shortened: AgentDiff { AgentDiff(path: path, added: added, removed: removed, lines: Array(lines.prefix(Self.maximumLines))) }
+    /// The new lines are what the work is about, so the old ones above them take at most half of the page's six rows.
+    var shortened: AgentDiff {
+        var short: [AgentDiffLine] = [], rest = lines[...]
+        while short.count < Self.maximumLines, let kind = rest.first?.kind {
+            let run = rest.prefix { $0.kind == kind }
+            rest = rest.dropFirst(run.count)
+            short += kind == .removed && rest.first?.kind == .added ? run.prefix(3) : run
+        }
+        return AgentDiff(path: path, added: added, removed: removed, lines: Array(short.prefix(Self.maximumLines)))
+    }
 
     public var file: String { AgentText.fileName(path) }
     /// Whether a request has the path in a line of its own. A short name in the project's own folder is in the title already.
