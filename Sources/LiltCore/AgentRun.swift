@@ -40,10 +40,10 @@ public struct AgentRun: Equatable, Sendable {
     }
 
     /// - Parameter start: When the turn started, for its first call.
-    public mutating func record(_ step: AgentStep, isHelper: Bool, start: Date, end: Date) {
+    public mutating func record(_ step: AgentStep, start: Date, end: Date) {
         let time = max(0, end.timeIntervalSince(lastEnd ?? start))
         lastEnd = max(lastEnd ?? end, end)
-        record(Beat(step.work, weight: step.weight, isFailed: step.outcome == .failed, isHelper: isHelper, time: time))
+        record(Beat(step.work, weight: step.weight, isFailed: step.outcome == .failed, isHelper: step.isHelper, time: time))
     }
 
     /// A long turn keeps every second, fourth or eighth call, so its mix of work and failures stays what it was.

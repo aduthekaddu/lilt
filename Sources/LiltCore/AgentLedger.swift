@@ -167,7 +167,7 @@ public struct AgentLedger: Equatable, Sendable {
         case .toolStarted(let call):
             resume(&session, now: now)
             session.state = .working
-            session.begin(call)
+            session.begin(call, isHelper: hook.isHelper)
             // What its helpers do shows in the score, and the session keeps saying what it does itself.
             if !hook.isHelper {
                 session.headline = call.sentence
@@ -396,7 +396,7 @@ public struct AgentLedger: Equatable, Sendable {
             (focus, isPicked) = (asking.key, false)
             return
         }
-        if let front, isPicked || front.phase.isBusy || front.phase == .calling { return }
+        if let front, isPicked || isListening || front.phase.isBusy || front.phase == .calling { return }
         let next = sessions.max { ($0.phase.needsUser ? 2 : $0.phase.isBusy ? 1 : 0, $0.lastEventAt) < ($1.phase.needsUser ? 2 : $1.phase.isBusy ? 1 : 0, $1.lastEventAt) }
         if let next, front == nil || next.phase.isBusy || next.phase.needsUser || !next.isQuiet { focus = next.key }
     }

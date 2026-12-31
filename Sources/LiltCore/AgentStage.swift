@@ -171,13 +171,16 @@ public struct AgentStep: Equatable, Sendable, Identifiable {
     /// 0...1: how much it did. The bar's height.
     public var weight: Double
     var callID: String?
+    /// An agent working for the session does it.
+    var isHelper: Bool
 
-    public init(id: Int, work: AgentWork, outcome: Outcome, weight: Double, callID: String? = nil) {
+    public init(id: Int, work: AgentWork, outcome: Outcome, weight: Double, callID: String? = nil, isHelper: Bool = false) {
         self.id = id
         self.work = work
         self.outcome = outcome
         self.weight = min(1, max(0, weight))
         self.callID = callID
+        self.isHelper = isHelper
     }
 
     static func weight(of call: AgentToolCall) -> Double {

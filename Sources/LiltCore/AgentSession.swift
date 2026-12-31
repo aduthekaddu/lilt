@@ -76,9 +76,9 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         stage = new.shortened
     }
 
-    mutating func begin(_ call: AgentToolCall) {
+    mutating func begin(_ call: AgentToolCall, isHelper: Bool = false) {
         if let id = call.id, steps.contains(where: { $0.callID == id }) { return }
-        steps.append(AgentStep(id: nextStep, work: call.work, outcome: .running, weight: AgentStep.weight(of: call), callID: call.id))
+        steps.append(AgentStep(id: nextStep, work: call.work, outcome: .running, weight: AgentStep.weight(of: call), callID: call.id, isHelper: isHelper))
         nextStep += 1
         if steps.count > Self.maximumSteps { steps.removeFirst() }
     }
@@ -90,21 +90,21 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         guard let match else {
             // Its start was never reported.
             if let id = call.id, steps.contains(where: { $0.callID == id }) { return }
-            begin(call)
+            begin(call, isHelper: isHelper)
             steps[steps.count - 1].outcome = failed ? .failed : .done
-            run.record(steps[steps.count - 1], isHelper: isHelper, start: turnStartedAt, end: date)
+            run.record(steps[steps.count - 1], start: turnStartedAt, end: date)
             return
         }
         steps[match].outcome = failed ? .failed : .done
         steps[match].weight = max(steps[match].weight, AgentStep.weight(of: call))
-        run.record(steps[match], isHelper: isHelper, start: turnStartedAt, end: date)
+        run.record(steps[match], start: turnStartedAt, end: date)
     }
 
     /// The turn is over, so nothing runs any more.
     mutating func settle(at date: Date) {
         for index in steps.indices where steps[index].outcome == .running {
             steps[index].outcome = .done
-            run.record(steps[index], isHelper: false, start: turnStartedAt, end: date)
+            run.record(steps[index], start: turnStartedAt, end: date)
         }
     }
 

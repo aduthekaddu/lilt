@@ -274,6 +274,31 @@ struct AgentPlaybackTests {
         #expect(!effects.contains(.hush) && !effects.contains(.sound(.agentDone)) && ledger.playback?.agent == one)
     }
 
+    /// Listening is no choice of a session: the island follows the work again once the tune is over.
+    @Test func afterwardsTheIslandFollowsTheWorkAgain() {
+        for isStopped in [false, true] {
+            var ledger = finished()
+            _ = press(&ledger, .play(one))
+            send(&ledger, two, .prompt("Go"), after: 41)
+            #expect(ledger.board?.focus == one && ledger.playback != nil)
+            _ = isStopped ? press(&ledger, .hush(one), after: 42) : ledger.reduce(.tuneEnded(ledger.playback?.id ?? 0), now: t0 + 50)
+            #expect(ledger.board?.focus == two && ledger.playback == nil)
+        }
+        var ledger = finished()
+        _ = press(&ledger, .play(one))
+        send(&ledger, two, .calling("Sign in"), after: 41)
+        #expect(ledger.board?.focus == two)
+        // One that the user chose stays, tune or not.
+        ledger = finished()
+        send(&ledger, two, .started, after: 31)
+        _ = press(&ledger, .focus(two))
+        _ = press(&ledger, .focus(one))
+        _ = press(&ledger, .play(one))
+        _ = press(&ledger, .hush(one), after: 41)
+        send(&ledger, two, .prompt("Go"), after: 42)
+        #expect(ledger.board?.focus == one)
+    }
+
     @Test func aQuietSessionShowsOnTheClosedIslandWhileItPlays() {
         var ledger = finished()
         _ = ledger.reduce(.sweep, now: t0 + 30 + AgentLedger.newsLifetime)
@@ -332,5 +357,15 @@ struct AgentPlaybackTests {
         send(&ledger, one, .finished("Done"), after: 30)
         let tune = try #require(played(press(&ledger, .play(one)))).tune
         #expect(tune.bars.map(\.isHelper) == [false, false, false, false, false, true] && tune.notes.contains { $0.voice == .second })
+    }
+
+    @Test func aHelpersCallThatTheUserCutOffIsStillTheHelpers() throws {
+        var ledger = AgentLedger()
+        work(&ledger, one)
+        var event = AgentHookEvent(key: one, kind: .toolStarted(AgentToolCall(id: "h", name: "Bash")))
+        event.isHelper = true
+        _ = ledger.reduce(.hook(event, requestID: nil, isInFront: false), now: t0 + 20)
+        send(&ledger, one, .interrupted, after: 30)
+        #expect(try #require(played(press(&ledger, .play(one)))).tune.bars.last?.isHelper == true)
     }
 }
