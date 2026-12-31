@@ -554,6 +554,22 @@ struct FileWorkSourceTests {
         #expect(bench.exists(clip) && bench.shelf.isEmpty)
     }
 
+    @Test func aCopyStaysWhileSomethingIsMadeOfIt() async throws {
+        let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
+        let id = try #require(bench.source.begin(.makeSmaller, [clip])).activityID
+        let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
+        try await bench.end(.made([first], summary: ""))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        bench.source.resize(id, to: 600_000)
+        let gif = try #require(bench.source.begin(.makeGIF, [first]))
+        try await bench.end(.made([second], summary: ""))
+        try await bench.until { bench.runs == 3 }
+        #expect(bench.shown(id)?.made == [second.path] && bench.shown(gif.activityID)?.isWaiting == false)
+        try await bench.end(.nothing([.failed]))
+        try await bench.until { bench.shown(gif.activityID)?.isWorking == false }
+        #expect(bench.exists(first) && bench.exists(clip))
+    }
+
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {
         let bench = try Bench()
         let work = try #require(bench.source.begin(.copyText, [try bench.file("poster.png")]))

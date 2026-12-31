@@ -245,8 +245,9 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             outcome = left.isEmpty ? .nothing([.failed]) : .made(left, summary: words)
             if let picture, !left.isEmpty { FilePictures.shared.store(after: picture, for: work.activityID) }
             send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left.map(\.path), summary: words), saving: lost.isEmpty ? saving : nil, sizes: sizes))
-            // The copy in the size it had before goes, or is the one there still is.
-            if left.isEmpty { jobs[number]?.made = job.made } else if !job.made.isEmpty { Task { _ = await takeAway(job.made) } }
+            // The copy in the size it had before goes, unless something else is to be made of it, or is the one there still is.
+            let old = job.made.filter { file in !ledger.running.contains { $0.files.contains(file.url.path) } }
+            if left.isEmpty { jobs[number]?.made = job.made } else if !old.isEmpty { Task { _ = await takeAway(old) } }
             if ledger.work(number) == nil, missed.isEmpty { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }
