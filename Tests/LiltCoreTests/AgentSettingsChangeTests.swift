@@ -304,7 +304,7 @@ struct AgentSettingsChangeTests {
         try home.write(#"{"list": ["sk-three", "sk-two", "sk-one"]}"#)
         let back = try home.change(.restore(try #require(home.copies.first)))
         #expect(back.preview.counts == (2, 2) && back.text.contains(#""…""#) && !back.text.contains("sk-"), "\(back.text)")
-        #expect(back.preview.note == "One value to a line here. A value that only moved is “…”.")
+        #expect(back.preview.note == "One value to a line here. A value that stays is “…”.")
     }
 
     /// The preview takes both files apart, and then they look the same.
