@@ -7,6 +7,7 @@ public struct MediaFacts: Equatable, Sendable {
     /// As it is looked at, upright. Zero for a sound.
     public var width: Int
     public var height: Int
+    /// Where it is at its quickest. A recorded screen has frames only while something moves.
     public var frameRate: Double
     /// Bits per second.
     public var videoRate: Double
@@ -48,12 +49,16 @@ public struct MediaPlan: Equatable, Sendable {
         self.channels = channels
     }
 
-    /// What H.264 needs for a picture without blocks: bits for each pixel of each frame. Screen recordings need less,
-    /// a hand-held film a little more.
+    /// What H.264 needs for a picture without blocks: bits for each pixel of each frame.
     private static let goodPicture = 0.075
-    /// Below this it is a smear, and a smaller picture looks better.
+    /// Below this a film is a smear, and a smaller picture looks better.
     private static let leastPicture = 0.045
-    private static let longestSide = 1920
+    /// The same for a screen on which hardly anything moves.
+    private static let leastStill = 0.008
+    /// How much of its rate is left to a video that was written well before.
+    private static let mostRate = 0.55
+    /// Smaller than this is only for one that has to fit.
+    private static let leastSide = 848
     private static let sides = [1920, 1600, 1280, 960, 848, 640, 480, 320]
     private static let mostFrames = 30.0
     /// What the file itself takes, besides picture and sound: a share, and its tables.
@@ -70,14 +75,23 @@ public struct MediaPlan: Equatable, Sendable {
             guard rate <= facts.audioRate * (1 - leastSaving) else { return nil }
             return MediaPlan(width: 0, height: 0, frameRate: 0, videoRate: 0, audioRate: rate, channels: min(2, facts.channels))
         }
-        let size = size(of: facts, side: longestSide), frames = min(mostFrames, max(1, facts.frameRate))
-        let wanted = Double(size.width * size.height) * frames * goodPicture
-        // One that was written well before is written again at half its rate at most: any less would show.
-        let rate = min(wanted, facts.videoRate > 0 ? facts.videoRate * 0.6 : wanted)
-        let sound = facts.hasSound ? min(128_000, max(64_000, facts.audioRate)) : 0
-        guard rate >= Double(size.width * size.height) * frames * leastPicture,
-              (rate + sound) * facts.duration / 8 <= Double(facts.bytes) * (1 - leastSaving) else { return nil }
-        return MediaPlan(width: size.width, height: size.height, frameRate: frames, videoRate: rate, audioRate: sound, channels: min(2, facts.channels))
+        let frames = min(mostFrames, max(1, facts.frameRate)), sound = facts.hasSound ? min(128_000, max(64_000, facts.audioRate)) : 0
+        for side in sides where side >= leastSide {
+            let size = size(of: facts, side: side)
+            let rate = min(Double(size.width * size.height) * frames * goodPicture, facts.videoRate > 0 ? facts.videoRate * mostRate : .infinity)
+            guard rate >= least(facts, size, frames) else { continue }
+            guard (rate + sound) * facts.duration / 8 <= Double(facts.bytes) * (1 - leastSaving) else { return nil }
+            return MediaPlan(width: size.width, height: size.height, frameRate: frames, videoRate: rate, audioRate: sound, channels: min(2, facts.channels))
+        }
+        return nil
+    }
+
+    /// The bits each second below which a picture of this size falls apart. Where the video itself gets by with few, as
+    /// a recorded screen does, so does its copy, though a smaller picture needs a little more for each of its pixels.
+    private static func least(_ facts: MediaFacts, _ size: (width: Int, height: Int), _ frames: Double) -> Double {
+        let pixels = Double(size.width * size.height) * frames, own = Double(facts.width * facts.height) * max(1, facts.frameRate)
+        guard facts.videoRate > 0 else { return pixels * leastPicture }
+        return pixels * min(leastPicture, max(leastStill, facts.videoRate / own * pow(min(1, pixels / own), -0.2)))
     }
 
     /// The best that fits in `bytes`. Nil when so long a video would be nothing to look at.
@@ -89,10 +103,9 @@ public struct MediaPlan: Equatable, Sendable {
         for side in sides {
             for frames in [mostFrames, 24, 15] where frames == mostFrames || side <= 640 {
                 let size = size(of: facts, side: side), frames = min(frames, max(1, facts.frameRate))
-                let pixels = Double(size.width * size.height) * frames
-                guard rest >= pixels * leastPicture else { continue }
+                guard rest >= least(facts, size, frames) else { continue }
                 // Room that is left over makes nothing better.
-                let rate = min(rest, pixels * goodPicture * 1.6)
+                let rate = min(rest, Double(size.width * size.height) * frames * goodPicture * 1.6)
                 return MediaPlan(width: size.width, height: size.height, frameRate: frames, videoRate: rate, audioRate: sound, channels: min(sound < 64_000 ? 1 : 2, facts.channels))
             }
         }
@@ -102,7 +115,7 @@ public struct MediaPlan: Equatable, Sendable {
     /// The longest video of this shape that fits in `bytes`, in seconds.
     public static func longest(_ facts: MediaFacts, in bytes: Int64) -> TimeInterval {
         let size = size(of: facts, side: sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
-        let bits = Double(size.width * size.height) * frames * leastPicture + (facts.hasSound ? 40_000 : 0)
+        let bits = least(facts, size, frames) + (facts.hasSound ? 40_000 : 0)
         return Double(bytes) * 8 * (1 - wrapping) / bits
     }
 

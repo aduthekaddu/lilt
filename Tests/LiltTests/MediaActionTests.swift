@@ -48,8 +48,13 @@ struct MediaActionTests {
         let rep = NSBitmapImageRep(cgImage: poster)
         let band = try #require(rep.colorAt(x: poster.width - 20, y: poster.height / 2)?.usingColorSpace(.sRGB))
         #expect(band.redComponent > 0.8 && band.blueComponent < 0.4)
-        // Once more, and there is nothing left to gain.
-        #expect(await FileTransformer.run(.makeSmaller, on: [small]) == .nothing([.small]))
+    }
+
+    @Test func aVideoThatIsSmallAlreadyIsNotMadeAgain() async throws {
+        let folder = try Folder()
+        let clip = try Film(width: 640, height: 360, seconds: 3, rate: 400_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        #expect(await FileTransformer.run(.makeSmaller, on: [clip]) == .nothing([.small]))
+        #expect(folder.names == ["clip.mov"])
     }
 
     @Test func aVideoFitsInWhatWasAskedFor() async throws {

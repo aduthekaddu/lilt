@@ -16,11 +16,13 @@ enum MediaShrinker {
                   let videos = try? await asset.loadTracks(withMediaType: .video), let sounds = try? await asset.loadTracks(withMediaType: .audio) else { return nil }
             var facts = MediaFacts(bytes: Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), duration: duration.seconds)
             guard facts.duration.isFinite, facts.duration > 0, !videos.isEmpty || !sounds.isEmpty else { return nil }
-            if let video = videos.first, let (size, turn, frames, rate) = try? await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .estimatedDataRate) {
+            if let video = videos.first, let (size, turn, frames, beat, rate) = try? await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .minFrameDuration, .estimatedDataRate) {
                 let upright = CGRect(origin: .zero, size: size).applying(turn)
                 facts.width = Int(abs(upright.width).rounded())
                 facts.height = Int(abs(upright.height).rounded())
-                facts.frameRate = Double(frames)
+                // `frames` is what there is each second on the whole, which says little of a recorded screen.
+                let quickest = beat.isNumeric && beat.seconds > 0 ? 1 / beat.seconds : 0
+                facts.frameRate = quickest > Double(frames) * 1.1 ? min(60, quickest) : Double(frames)
                 facts.videoRate = Double(rate)
             }
             for sound in sounds {
