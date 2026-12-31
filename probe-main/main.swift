@@ -88,8 +88,11 @@ for url in films {
     }
     if let plan = GIFPlan(facts) {
         let file = out.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).gif"), t = Date()
-        let ok = MediaShrinker.writeGIF(asset, plan, to: file, control: FileWorkControl()) { _ in }
-        print("  gif", ok, plan, size(file), String(format: "%.1fs", Date().timeIntervalSince(t)))
+        var drawn = 0.0, u = rusage(); getrusage(RUSAGE_SELF, &u); let before = u.ru_maxrss
+        let ok = MediaShrinker.writeGIF(asset, plan, to: file, control: FileWorkControl()) { _ in drawn = Date().timeIntervalSince(t) }
+        getrusage(RUSAGE_SELF, &u)
+        let count = CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) ?? 0
+        print("  gif", ok, plan, count, size(file), String(format: "drawn %.1fs whole %.1fs", drawn, Date().timeIntervalSince(t)), "most memory MB", before >> 20, u.ru_maxrss >> 20)
         if url.lastPathComponent != "upright.mov" { try? FileManager.default.removeItem(at: file) }
     }
 }
