@@ -19,7 +19,8 @@ public struct NowPlayingPresence: Equatable, Sendable {
     /// just passed and its tick has not run yet.
     public mutating func received(playing: Bool, at now: Date) {
         isShown = true
-        deadline = playing ? nil : now.addingTimeInterval(pausedLinger)
+        // Never sooner than after nothing at all: players pause for a moment between tracks.
+        deadline = playing ? nil : now.addingTimeInterval(max(emptyGrace, pausedLinger))
     }
 
     /// The player reported no item. Repeats never push an existing deadline later.

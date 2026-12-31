@@ -26,6 +26,21 @@ final class NowPlayingSource: ActivitySource {
     }
     /// A new track peeks with its cover (a setting). Off, the wings still update.
     var peeksOnTrackChange = true
+    /// Which apps to leave out, and how long a paused track stays (settings).
+    var rules: NowPlayingRules {
+        get { session.rules }
+        set {
+            guard newValue != session.rules else { return }
+            let shown = session.current
+            perform(session.handle(.rules(newValue), at: Date()))
+            // The track of an app that was taken back. Its cover came while nobody wanted it.
+            if shown == nil, let current = session.current { artwork.want(current.artworkID, holdPrevious: false) }
+        }
+    }
+    /// The app whose track is on the island.
+    var player: (bundleID: String, name: String)? {
+        session.current?.sourceBundleID.flatMap { id in appName(id).map { (id, $0) } }
+    }
     /// The process id of the helper whose report is on screen. The debug interface shows it, so
     /// a drive can tell a restarted helper's report from the one its dead predecessor left.
     private(set) var reportingHelper: pid_t?
@@ -228,7 +243,7 @@ final class NowPlayingSource: ActivitySource {
             elapsedAnchor: Date(timeIntervalSince1970: number("timestamp", in: (now - 7 * 86_400)...(now + 60)) ?? now),
             rate: number("rate", in: 0...16) ?? (playing ? 1 : 0),
             artworkID: message["artworkId"] as? String)
-        artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content))
+        if !rules.ignores(content) { artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content)) }
         return content
     }
 }

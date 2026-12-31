@@ -1,5 +1,6 @@
 import LiltCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MediaSettings: View {
     @Bindable var preferences: Preferences
@@ -17,7 +18,73 @@ struct MediaSettings: View {
                 Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Keep a paused track", selection: $preferences.pausedLinger) {
+                    ForEach(NowPlayingRules.pausedLingers, id: \.self) { Text(Self.name(ofLinger: $0)).tag($0) }
+                }
+            }
+            Section {
+                ForEach(preferences.ignoredPlayers, id: \.self) { bundleID in
+                    IgnoredPlayer(bundleID: bundleID) { preferences.ignoredPlayers.removeAll { $0 == bundleID } }
+                }
+                Button("Choose an App…", action: chooseApp)
+            } header: {
+                Text("Apps that never show")
+            } footer: {
+                Text("What these apps play stays off the island. To add the one that is playing now, right-click the island.")
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private static func name(ofLinger seconds: TimeInterval) -> String {
+        switch seconds {
+        case 0: "Not at all"
+        case ..<60: "\(Int(seconds)) seconds"
+        case 60: "1 minute"
+        default: "\(Int(seconds / 60)) minutes"
+        }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "Never Show"
+        guard panel.runModal() == .OK else { return }
+        panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.forEach(preferences.ignorePlayer)
+    }
+}
+
+/// One app that never shows, with the button that takes it back. An app that is no longer on this Mac shows
+/// its identifier, and can still be taken off the list.
+private struct IgnoredPlayer: View {
+    let bundleID: String
+    let remove: () -> Void
+
+    var body: some View {
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        let name = app.map(Self.name(of:)) ?? bundleID
+        LabeledContent {
+            Button("Remove", action: remove).accessibilityLabel("Show \(name) again")
+        } label: {
+            Label {
+                Text(name)
+            } icon: {
+                if let app {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: "app.dashed").frame(width: 20, height: 20)
+                }
+            }
+        }
+    }
+
+    /// The app's name without the ending, which Finder adds for a user who chose to see all of them.
+    private static func name(of app: URL) -> String {
+        let shown = FileManager.default.displayName(atPath: app.path)
+        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
     }
 }
 
