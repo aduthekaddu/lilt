@@ -444,7 +444,10 @@ private struct LineField: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            if currentEditor() != nil { editor.scrollRangeToVisible(editor.selectedRange()) }
+            guard currentEditor() != nil else { return }
+            // AppKit cuts the editor to the new width, so what is past it could not come into view before the next key.
+            editor.sizeToFit()
+            editor.scrollRangeToVisible(editor.selectedRange())
         }
 
         override func becomeFirstResponder() -> Bool {

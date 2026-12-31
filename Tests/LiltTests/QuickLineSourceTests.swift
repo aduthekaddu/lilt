@@ -501,15 +501,17 @@ extension PointerTests {
             defer { island.close() }
             try await open(island)
             let editor = try #require(island.pointer.panel.firstResponder as? NSTextView)
-            for part in ["1234567.89 ", "+ 98765432.10 ", "* 12.5% ", "- 250000 ", "/ 4 ", "+ 2^20"] {
-                await island.pointer.type(part)
-                await island.pointer.settle(0.1)
+            let line = "1234567.89 + 98765432.10 * 12.5% - 250000 / 4 + 2^20"
+            for (index, letter) in line.enumerated() {
+                await island.pointer.type(String(letter))
+                // The answer gets its new width after the key.
+                await island.pointer.settle(0.03)
+                // Blanks have no rectangle of their own.
+                guard letter != " " else { continue }
                 let field = try #require(editor.delegate as? NSView)
                 let place = field.convert(field.bounds, to: nil)
-                // The last mark, since blanks have no rectangle of their own.
-                let end = (editor.string.trimmingCharacters(in: .whitespaces) as NSString).length
-                let last = island.pointer.panel.convertFromScreen(editor.firstRect(forCharacterRange: NSRange(location: end - 1, length: 1), actualRange: nil))
-                #expect(last.width > 1 && last.minX >= place.minX && last.maxX <= place.maxX + 1, "after \(part): \(last) in \(place)")
+                let last = island.pointer.panel.convertFromScreen(editor.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil))
+                #expect(last.width > 1 && last.minX >= place.minX && last.maxX <= place.maxX + 1, "after \(line.prefix(index + 1)): \(last) in \(place)")
             }
         }
 
