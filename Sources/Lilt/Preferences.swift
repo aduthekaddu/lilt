@@ -12,9 +12,9 @@ final class Preferences {
         case dualBubbles, autoDuo
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case nowPlayingPeeks, ignoredPlayers, pausedLinger, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
-        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
+        case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -22,6 +22,23 @@ final class Preferences {
     private let defaults: UserDefaults
     /// Called after any setting changes, so the app can apply it at once.
     @ObservationIgnored var onChange: (() -> Void)?
+
+    /// Which parts of Lilt are on, and how their pages and Home are arranged.
+    var toolbox: Toolbox {
+        didSet {
+            let keys = toolbox.keysChanged(from: oldValue)
+            guard !keys.isEmpty else { return }
+            let stored = toolbox.stored
+            for key in keys { defaults.set(stored[key], forKey: key) }
+            onChange?()
+        }
+    }
+
+    /// Whether a part is on.
+    subscript(part: LiltPart) -> Bool {
+        get { toolbox.isOn(part) }
+        set { toolbox.set(part, on: newValue) }
+    }
 
     var expandOnHover: Bool { didSet { save(.expandOnHover, expandOnHover) } }
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
@@ -54,13 +71,6 @@ final class Preferences {
     var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
     /// One of `NowPlayingRules.pausedLingers`.
     var pausedLinger: Double { didSet { save(.pausedLinger, pausedLinger) } }
-    var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
-    var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
-    var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
-    var drives: Bool { didSet { save(.drives, drives) } }
-    var audioOutputChanges: Bool { didSet { save(.audioOutputChanges, audioOutputChanges) } }
-    /// Off by default; turning it on asks for calendar access.
-    var upcomingEvents: Bool { didSet { save(.upcomingEvents, upcomingEvents) } }
     var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
     /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
     var calendarNote: String?
@@ -80,8 +90,6 @@ final class Preferences {
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
-    var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
-    var clipboardHistory: Bool { didSet { save(.clipboardHistory, clipboardHistory) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -121,12 +129,6 @@ final class Preferences {
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
-            Key.batteryMoments.rawValue: true,
-            Key.volumeHUD.rawValue: true,
-            Key.brightnessHUD.rawValue: true,
-            Key.drives.rawValue: true,
-            Key.audioOutputChanges.rawValue: true,
-            Key.upcomingEvents.rawValue: false,
             Key.timerSound.rawValue: true,
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
@@ -137,10 +139,11 @@ final class Preferences {
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
-            Key.agentHooksEnabled.rawValue: true,
-            Key.clipboardHistory.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
+        defaults.register(defaults: Dictionary(uniqueKeysWithValues: LiltPart.allCases.map { ($0.key, $0.isOnAtFirst) }))
+        toolbox = Toolbox(isOn: { defaults.bool(forKey: $0.key) }, order: defaults.stringArray(forKey: Toolbox.orderKey) ?? [],
+                          hidden: defaults.stringArray(forKey: Toolbox.hiddenKey) ?? [], tools: defaults.stringArray(forKey: Toolbox.toolsKey))
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
         // Earlier versions allowed shorter delays; bring a saved value into today's range.
         let delayRange = IslandBehavior.hoverDelayRange
@@ -168,12 +171,6 @@ final class Preferences {
         ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
-        batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
-        volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
-        brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)
-        drives = defaults.bool(forKey: Key.drives.rawValue)
-        audioOutputChanges = defaults.bool(forKey: Key.audioOutputChanges.rawValue)
-        upcomingEvents = defaults.bool(forKey: Key.upcomingEvents.rawValue)
         timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
         surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
@@ -185,8 +182,6 @@ final class Preferences {
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
-        agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
-        clipboardHistory = defaults.bool(forKey: Key.clipboardHistory.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -213,12 +208,13 @@ final class Preferences {
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
                               swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
-                              dualBubbles: dualBubbles, autoDuo: autoDuo)
+                              dualBubbles: dualBubbles, autoDuo: autoDuo, toolbox: toolbox)
     }
 
+    /// Without the shelf there is nowhere to keep a file, so no drag is followed.
     var dragOptions: DragWatcher.Options {
-        DragWatcher.Options(shake: shakeForTray, sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
-                            approach: openShelfOnApproach)
+        DragWatcher.Options(shake: shakeForTray && self[.shelf], sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                            approach: openShelfOnApproach && self[.shelf])
     }
 
     /// Lilt's own toggle, or the Mac's Reduce Motion setting.

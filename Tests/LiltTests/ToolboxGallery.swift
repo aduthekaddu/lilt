@@ -1,0 +1,82 @@
+import AppKit
+import LiltCore
+import SwiftUI
+@testable import Lilt
+
+/// Home with other tools than it comes with, and the settings page that chooses them.
+extension GalleryScene {
+    private static func home(_ name: String, _ tools: [HomeTool], feed: @escaping (Rig) -> Void = { _ in }) -> GalleryScene {
+        GalleryScene(name: "home-tools-" + name, look: .open(nil)) { rig in
+            var toolbox = Toolbox(chosenTools: tools)
+            toolbox.move(.home, to: 0)
+            feed(rig)
+            rig.controller.send(.setBehavior(IslandBehavior(haptics: false, toolbox: toolbox)))
+        }
+    }
+
+    /// An activity for every page there is, as on a very busy day.
+    private static func everyPage(_ rig: Rig) {
+        for part in LiltPart.allCases where part.hasPage {
+            rig.host.upsert(Activity(id: ActivityID(part.rawValue), source: part.sources[0], priority: .active,
+                                     content: .generic(GenericContent(title: part.title, subtitle: part.detail, symbol: part.symbol)), startedAt: rig.clock))
+        }
+    }
+
+    static let homeTools: [GalleryScene] = [
+        home("first", HomeTool.atFirst),
+        home("awake", HomeTool.atFirst) { $0.controller.state.isKeepAwakeActive = true },
+        home("four", [.focus, .stayAwake, .timers, .clipboard]),
+        home("all", HomeTool.allCases, feed: everyPage),
+        home("timers-first", [.timers, .notes, .clipboard]),
+        home("timers-between", [.focus, .timers, .notes]),
+        home("no-timers", [.clipboard, .notes, .focus, .settings]),
+        home("one", [.stayAwake]),
+        home("none", []),
+        home("none-busy", [], feed: everyPage),
+    ]
+
+    /// The whole settings window's content, light and dark.
+    static func drawSettings(to folder: URL) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (name, arrange) in arrangements {
+                for isDark in [false, true] {
+                    let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
+                    arrange(preferences)
+                    let page = ToolboxSettings(preferences: preferences, isOnScreen: false)
+                        .formStyle(.grouped)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                        .environment(\.colorScheme, isDark ? .dark : .light)
+                    let file = folder.appendingPathComponent("settings-\(name)-\(isDark ? "dark" : "light").png")
+                    group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), isDark: isDark, to: file) }
+                }
+            }
+            let state = SettingsState()
+            state.page = .toolbox
+            let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
+                                      hotKey: GlobalHotKey(), state: state, loginItems: .live(debugInterface: false))
+            group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-window.png")) }
+            try await group.waitForAll()
+        }
+    }
+
+    private static let arrangements: [(String, @MainActor (Preferences) -> Void)] = [
+        ("first", { _ in }),
+        ("arranged", { preferences in
+            preferences.toolbox.move(.home, to: 0)
+            preferences.toolbox.move(.part(.clipboard), to: 1)
+            preferences.toolbox.setHidden(.part(.shelf), true)
+            preferences[.agents] = false
+            preferences[.timers] = false
+            preferences[.drives] = false
+            preferences.toolbox.set(.notes, onHome: true)
+            preferences.toolbox.set(.stayAwake, onHome: false)
+        }),
+        ("home-hidden", { preferences in
+            preferences.toolbox.setHidden(.home, true)
+            preferences[.calendar] = true
+            preferences.calendarNote = "Lilt can't read your calendars. Allow it in System Settings › Privacy & Security › Calendars."
+            preferences.surfaceStyle = SurfaceStyle.glass.rawValue
+            HomeTool.allCases.forEach { preferences.toolbox.set($0, onHome: true) }
+        }),
+    ]
+}

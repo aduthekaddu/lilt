@@ -76,7 +76,7 @@ struct ExpandedView: View {
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
             } else {
-                HomeExpanded(send: send)
+                HomeExpanded(width: width, send: send)
             }
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
@@ -400,14 +400,17 @@ struct IslandButtonStyle: ButtonStyle {
 
 struct PillButtonStyle: ButtonStyle {
     var tint: Color? = nil
+    /// As wide as it is tall, for a symbol alone.
+    var isRound = false
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledPillButton(configuration: configuration, tint: tint)
+        StyledPillButton(configuration: configuration, tint: tint, isRound: isRound)
     }
 
     private struct StyledPillButton: View {
         let configuration: ButtonStyleConfiguration
         let tint: Color?
+        let isRound: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
         @Environment(\.islandMotion) private var motion
@@ -418,8 +421,8 @@ struct PillButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
                 .foregroundStyle(tint ?? LiltStyle.primary)
-                .padding(.horizontal, openSize.scale(11))
-                .frame(height: openSize.scale(26))
+                .padding(.horizontal, isRound ? 0 : openSize.scale(11))
+                .frame(width: isRound ? openSize.scale(26) : nil, height: openSize.scale(26))
                 .background(Capsule().fill(base.opacity(fillOpacity)))
                 .overlay(Capsule().strokeBorder(base.opacity(hovering || tint != nil ? 0.22 : 0), lineWidth: 0.75))
                 .contentShape(Capsule())
@@ -431,20 +434,21 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 struct HomeExpanded: View {
+    let width: Double
     let send: (IslandEvent) -> Void
     @Environment(\.agenda) private var agenda
-    @Environment(\.islandActions) private var actions
+    @Environment(\.homeTools) private var tools
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.companion) private var companion
-    @Environment(\.islandKeepAwake) private var isKeepAwake
-    @LocalState private var isTypingCustomTimer = false
 
     var body: some View {
+        // Without tools the greeting has the page to itself, as tall as with them.
+        let pip = openSize.scale(tools.isEmpty ? 64 : 50)
         VStack(alignment: .leading, spacing: openSize.scale(10)) {
             HStack(alignment: .center, spacing: 0) {
                 if let companion {
                     Button { companion.poke() } label: {
-                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: pip, blinks: true)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -477,71 +481,9 @@ struct HomeExpanded: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(height: openSize.scale(50))
+            .frame(height: openSize.scale(tools.isEmpty ? 86 : 50))
 
-            HStack(spacing: openSize.scale(6)) {
-                Button { actions?.startFocus(FocusSession()) } label: {
-                    HStack(spacing: openSize.scale(4)) {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
-                            .accessibilityHidden(true)
-                        Text("Focus")
-                    }
-                }
-                .buttonStyle(PillButtonStyle())
-                .fixedSize()
-                .help("Focus for 25 minutes, then a break of 5. The fourth break is longer.")
-                .accessibilityLabel("Start focus session")
-
-                Button { actions?.toggleKeepAwake() } label: {
-                    HStack(spacing: openSize.scale(4)) {
-                        Image(systemName: isKeepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
-                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
-                            .accessibilityHidden(true)
-                        Text(isKeepAwake ? "Awake" : "Stay Awake")
-                    }
-                }
-                .buttonStyle(PillButtonStyle(tint: isKeepAwake ? LiltStyle.timer : nil))
-                .fixedSize()
-                .help(isKeepAwake ? "Turn off Stay Awake (right-click for durations)" : "Keep display awake for 1 hour (right-click for durations)")
-                .accessibilityLabel(isKeepAwake ? "Turn off stay awake" : "Stay awake")
-                .contextMenu {
-                    ForEach(KeepAwakePreset.allCases, id: \.self) { preset in
-                        Button(preset.title) { actions?.startKeepAwake(preset.duration) }
-                    }
-                    if isKeepAwake {
-                        Divider()
-                        Button("Turn Off") { actions?.toggleKeepAwake() }
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                if isTypingCustomTimer {
-                    CustomTimerInputField(start: { actions?.startTimer($0, $1) }) {
-                        isTypingCustomTimer = false
-                        send(.editing(false))
-                    }
-                } else {
-                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                        .accessibilityHidden(true)
-                    ForEach([5, 10, 25], id: \.self) { minutes in
-                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                            .buttonStyle(PillButtonStyle())
-                            .fixedSize()
-                            .help("Start a timer for \(minutes) minutes")
-                            .accessibilityLabel("\(minutes) minute timer")
-                    }
-                    Button {
-                        isTypingCustomTimer = true
-                        send(.editing(true))
-                    } label: { Image(systemName: "plus") }
-                        .buttonStyle(IslandButtonStyle(size: 26))
-                        .help("Type a timer: 45m, 1h30m or 15m tea")
-                        .accessibilityLabel("Another timer")
-                }
-            }
-            .frame(height: openSize.scale(26))
+            if !tools.isEmpty { HomeToolRow(tools: tools, width: width, send: send) }
         }
         .onContinuousHover { phase in
             guard let companion else { return }
@@ -556,7 +498,10 @@ struct HomeExpanded: View {
 }
 
 /// The capsule a custom timer is typed into. What is no length stays there to be corrected, and says so.
-private struct CustomTimerInputField: View {
+struct CustomTimerInputField: View {
+    /// At Standard.
+    static let width: CGFloat = 172
+
     let start: (TimeInterval, String) -> Void
     let close: () -> Void
     @LocalState private var refusals = 0
@@ -567,9 +512,9 @@ private struct CustomTimerInputField: View {
     var body: some View {
         let tint = isRefused ? LiltStyle.warning : .white
         CustomTimerField(submit: submit, typed: { isRefused = false }, close: close)
-            .frame(width: openSize.scale(150), height: openSize.scale(16))
+            .frame(height: openSize.scale(16))
             .padding(.horizontal, openSize.scale(11))
-            .frame(height: openSize.scale(26))
+            .frame(width: openSize.scale(Self.width), height: openSize.scale(26))
             .background(Capsule().fill(tint.opacity(isRefused ? 0.18 : 0.14)))
             .overlay(Capsule().strokeBorder(tint.opacity(isRefused ? 0.8 : 0.22), lineWidth: 0.75))
             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)

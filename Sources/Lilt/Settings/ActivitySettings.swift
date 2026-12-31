@@ -8,12 +8,18 @@ struct MediaSettings: View {
     var body: some View {
         Form {
             Section {
+                Toggle("Show what is playing", isOn: $preferences[.nowPlaying])
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                    .disabled(!preferences[.nowPlaying])
+            }
+            Section {
                 Picker("Visualizer", selection: $preferences.visualizer) {
                     Text("Automatic").tag("auto")
                     Text("Smooth").tag("smooth")
                     Text("Efficient").tag("ticked")
                     Text("Still").tag("still")
                 }
+                .disabled(!preferences[.nowPlaying])
             } footer: {
                 Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
@@ -22,6 +28,7 @@ struct MediaSettings: View {
                 Picker("Keep a paused track", selection: $preferences.pausedLinger) {
                     ForEach(NowPlayingRules.pausedLingers, id: \.self) { Text(Self.name(ofLinger: $0)).tag($0) }
                 }
+                .disabled(!preferences[.nowPlaying])
             }
             Section {
                 ForEach(preferences.ignoredPlayers, id: \.self) { bundleID in
@@ -94,29 +101,24 @@ struct ActivitySettings: View {
 
     var body: some View {
         Form {
-            Section("Moments") {
-                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
-                Toggle("Battery and charging changes", isOn: $preferences.batteryMoments)
-                Toggle("Drives you connect, with an Eject button", isOn: $preferences.drives)
-                Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
+            Section("Timers") {
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+                    .disabled(!preferences[.timers] && !preferences[.stayAwake])
             }
             Section {
-                Toggle("Volume", isOn: $preferences.volumeHUD)
-                Toggle("Brightness", isOn: $preferences.brightnessHUD)
                 Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
                 if preferences.replaceSystemHUD {
                     HUDReplacementStatus(replacement: hudReplacement)
                 }
             } header: {
-                Text("HUDs")
+                Text("Volume and brightness")
             } footer: {
-                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn a HUD off here, macOS keeps its keys.")
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Toggle("Upcoming events", isOn: $preferences.upcomingEvents)
+                Toggle("Upcoming events", isOn: $preferences[.calendar])
                 if let note = preferences.calendarNote {
                     Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -127,7 +129,7 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Clipboard history and quick scratchpad", isOn: $preferences.clipboardHistory)
+                Toggle("Clipboard history and quick scratchpad", isOn: $preferences[.clipboard])
             } header: {
                 Text("Clipboard")
             } footer: {

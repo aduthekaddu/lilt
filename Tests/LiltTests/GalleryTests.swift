@@ -16,10 +16,11 @@ struct GalleryTests {
         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         // Each picture waits for its animations to end, and they do not depend on each other.
         try await withThrowingTaskGroup(of: Void.self) { group in
-            for scene in GalleryScene.all { group.addTask { try await scene.draw(to: Self.folder) } }
+            for scene in GalleryScene.all + GalleryScene.homeTools { group.addTask { try await scene.draw(to: Self.folder) } }
             for size in OpenSize.allCases where size != .standard {
-                for scene in GalleryScene.all where scene.name.hasPrefix("agent-open") { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
+                for scene in GalleryScene.all + GalleryScene.homeTools where scene.name.hasPrefix("agent-open") || scene.name.hasPrefix("home-tools") { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
             }
+            group.addTask { try await GalleryScene.drawSettings(to: Self.folder) }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
             try await group.waitForAll()
         }

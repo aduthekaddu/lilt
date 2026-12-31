@@ -71,6 +71,8 @@ final class IslandActions {
     var toggleClipboardStack: (UUID) -> Void = { _ in }
     var popClipboardStack: () -> Void = {}
     var setClipboardMode: (ClipboardViewMode) -> Void = { _ in }
+    /// Goes to the clipboard's page, on what was copied or on the notes.
+    var showClipboard: (ClipboardViewMode) -> Void = { _ in }
     var updateScratchpad: (String) -> Void = { _ in }
     var clearScratchpad: () -> Void = {}
     var undoScratchpad: () -> Void = {}
@@ -102,6 +104,10 @@ private struct AgendaKey: EnvironmentKey {
     static let defaultValue: [CalendarEventFacts] = []
 }
 
+private struct HomeToolsKey: EnvironmentKey {
+    static let defaultValue = HomeTool.atFirst
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -114,6 +120,12 @@ extension EnvironmentValues {
     var agenda: [CalendarEventFacts] {
         get { self[AgendaKey.self] }
         set { self[AgendaKey.self] = newValue }
+    }
+
+    /// The buttons in Home's row.
+    var homeTools: [HomeTool] {
+        get { self[HomeToolsKey.self] }
+        set { self[HomeToolsKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {

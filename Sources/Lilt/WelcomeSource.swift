@@ -16,6 +16,8 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     /// What the settings say now: whether resting the pointer opens the island, and the shortcut's keys.
     var opensOnHover: () -> Bool = { true }
     var shortcut: () -> String? = { nil }
+    /// Whether a file can be dropped on the island. Without that there is no such step.
+    var takesFiles: () -> Bool = { true }
     /// Whether Lilt should be moved to Applications and has not said so yet. Asked just before saying it.
     var asksToMove: () -> Bool = { false }
     /// The note was answered with OK, or its time is over. One that the welcome replaced, or that Lilt
@@ -52,7 +54,8 @@ final class WelcomeSource: ActivitySource, ActionHandling {
 
     func send(_ event: WelcomeStep.Event) {
         guard let step else { return }
-        let next = step.next(after: event, shortcut: shortcut())
+        var next = step.next(after: event, shortcut: shortcut())
+        if next == .dropFile, !takesFiles() { next = next?.next(after: .fileLanded, shortcut: shortcut()) }
         guard next != step else { return }
         if step == .moveToApplications { saidToMove() }
         // Nobody is all set with a Lilt that has to be moved.
@@ -62,6 +65,8 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     /// The words follow the settings.
     func settingsChanged() {
         send(.shortcutChanged)
+        // The shelf was turned off while its step showed: there is nowhere to drop a file.
+        if step == .dropFile, !takesFiles() { send(.fileLanded) }
         if let step { publish(step, alert: false) }
     }
 

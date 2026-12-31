@@ -49,6 +49,8 @@ final class IslandViewState {
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
     var agenda: [CalendarEventFacts] = []
+    /// The tools on the open Home page.
+    var homeTools = HomeTool.atFirst
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
@@ -126,6 +128,7 @@ final class IslandController {
         state = IslandViewState(notch: notch)
         state.motion = motion
         state.openSize = openSize
+        state.homeTools = behavior.toolbox.homeTools
     }
 
     /// Events sent while another is being handled (rendering moves the tracking area, which
@@ -361,6 +364,7 @@ final class IslandController {
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
+        arrange(pages, model.behavior.toolbox.homeTools)
         guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
@@ -420,6 +424,16 @@ final class IslandController {
         }
         if state.pages != pages { state.pages = pages }
         shapeSettles(after: state.motion.spring(token).settlingTime())
+    }
+
+    /// The user moved a page or a tool while the island is open: the buttons glide to their new places.
+    private func arrange(_ pages: [PageLabel], _ tools: [HomeTool]) {
+        let isMoved = state.pages != pages && Set(state.pages.map(\.page)) == Set(pages.map(\.page)) && state.pages.map(\.page) != pages.map(\.page)
+        guard isMoved || state.homeTools != tools else { return }
+        withAnimation(state.animation(.shift)) {
+            if isMoved { state.pages = pages }
+            if state.homeTools != tools { state.homeTools = tools }
+        }
     }
 
     /// Makes the content frame hold both the shape on screen and the one it is going to.
