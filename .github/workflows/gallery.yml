@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p "$RUNNER_TEMP/out" && scripts/gallery.sh "$RUNNER_TEMP/out"
+      - run: mkdir -p "$RUNNER_TEMP/out" && scripts/gallery.sh "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/out/log.txt"; test "${PIPESTATUS[0]}" = 0
       - name: Put the pictures on a branch of their own
         if: always()
         run: |

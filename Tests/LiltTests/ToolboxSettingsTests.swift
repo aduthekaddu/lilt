@@ -99,9 +99,22 @@ extension PointerTests {
             #expect(areas.first!.minX >= inset - 1)
             #expect(areas.last!.maxX <= canvas - inset + 1, "The row is \(areas.last!.maxX - (canvas - inset)) too long.")
             for (one, next) in zip(areas, areas.dropFirst()) { #expect(next.minX - one.maxX > size.scale(6) - 1) }
-            // The first tools have their words, and the last a round button.
-            #expect(areas[0].width > size.scale(50))
-            #expect(abs(areas.last!.width - size.scale(26)) < 1)
+            // There is no room for their words, so they are round.
+            for index in [0, 1, 6, 7, 8] { #expect(abs(areas[index].width - size.scale(26)) < 1) }
+        }
+
+        @Test(arguments: OpenSize.allCases)
+        func theFirstToolsHaveTheirWords(_ size: OpenSize) async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            island.controller.updateOpenSize(size)
+            await island.open()
+            island.controller.send(.selectPage(.home))
+            await island.pointer.settle(0.5)
+            let spoken = await island.pointer.spoken()
+            let focus = island.pointer.area(of: try #require(spoken.first { $0.words == "Start focus session" }))
+            let awake = island.pointer.area(of: try #require(spoken.first { $0.words == "Stay awake" }))
+            #expect(focus.width > size.scale(60) && awake.width > size.scale(90))
         }
 
         @Test func aNewToolComesToTheOpenIslandAtOnce() async throws {
