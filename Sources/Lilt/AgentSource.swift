@@ -37,7 +37,9 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     func perform(_ actionID: String, on activityID: ActivityID) {
-        guard let action = AgentAction(id: actionID, sessions: ledger.sessions), let host, !(action.isAnswer && host.buttonsAreNew) else { return }
+        guard let host, let board = ledger.board else { return }
+        let answersRequest = board.front.request != nil && board.actions.contains { $0.id == actionID }
+        guard !(answersRequest && host.buttonsAreNew) else { return }
         send(.action(actionID))
     }
 

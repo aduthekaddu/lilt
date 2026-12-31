@@ -18,10 +18,10 @@ struct AgentReviewTests {
     }
 
     private func popUp(_ kind: AgentHookEvent.Kind) throws -> AgentPeek {
-        guard case .asked(let subject, let allowsAlways) = kind else { throw CancellationError() }
+        guard case .asked(let subject, let allow) = kind else { throw CancellationError() }
         let key = AgentSessionKey(agent: .claude, id: "s")
         var session = AgentSession(key: key, project: "site", startedAt: Date(timeIntervalSince1970: 0))
-        session.requests = [AgentRequest(id: "r", subject: subject, allowsAlways: allowsAlways)]
+        session.requests = [AgentRequest(id: "r", subject: subject, allow: allow)]
         return AgentPeek(AgentBoard(sessions: [session], focus: key), width: 485)
     }
 
