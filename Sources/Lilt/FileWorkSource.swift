@@ -222,7 +222,8 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             // Off the main thread, as the disk may take its time, and on a thread that may wait (`MediaShrinker.facts`).
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: Self.look(at: result, of: work, originals, isWanted: isWanted)) }
         }
-        if work.kind.hasPage, let first = made.first { await FilePictures.shared.load(first.url, for: work) }
+        var picture: NSImage?
+        if work.kind.hasPage, let first = made.first { picture = await FilePictures.shared.read(first.url, for: work) }
         guard let job = jobs[number], job.control === control else {
             // Stopped in just this moment.
             if isWanted { made.forEach { try? FileManager.default.removeItem(at: $0.url) } }
@@ -242,6 +243,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             let left = urls.filter { !lost.contains($0) }
             let words = lost.isEmpty ? summary : FileTransformPlan.summary(summary, leaving: lost.map { _ in .failed })
             outcome = left.isEmpty ? .nothing([.failed]) : .made(left, summary: words)
+            if let picture, !left.isEmpty { FilePictures.shared.store(after: picture, for: work.activityID) }
             send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left.map(\.path), summary: words), saving: lost.isEmpty ? saving : nil, sizes: sizes))
             // The copy in the size it had before goes, or is the one there still is.
             if left.isEmpty { jobs[number]?.made = job.made } else if !job.made.isEmpty { Task { _ = await takeAway(job.made) } }

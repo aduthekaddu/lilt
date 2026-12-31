@@ -153,6 +153,8 @@ struct FileWorkLedgerTests {
         #expect(shown(again)?.work.title == "Fitting it in 10 MB")
         guard case .run(let work) = again.last else { return #expect(Bool(false), "it does not run") }
         #expect(work.limit == 10_000_000 && work.activityID == FileWork.activityID(1))
+        // Whoever asks for Make Smaller now does not mean this one.
+        #expect(ledger.running(.makeSmaller, ["/a.mov"]) == nil)
         // It takes its turn like any other.
         #expect(ledger.reduce(.start(.makeGIF, files: ["/b.mov"]), now: now).count == 1)
 
@@ -182,6 +184,7 @@ struct FileWorkLedgerTests {
     @Test func pagesStayInOrderByName() {
         #expect(FileTransformPlan.fittedName(of: "Clip.MOV", in: 3_400_000) == "Clip-3.4MB.mp4")
         #expect(FileTransformPlan.fittedName(of: "Clip.MOV", in: 850_000) == "Clip-850kB.mp4")
+        #expect(FileTransformPlan.fittedName(of: String(repeating: "é", count: 125) + ".mov", in: 3_400_000).utf8.count <= 255)
         #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 7, of: 124) == "Report 007.pdf")
         #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 2, of: 3) == "Report 2.pdf")
         #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")

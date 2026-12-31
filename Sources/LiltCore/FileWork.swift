@@ -211,7 +211,8 @@ public struct FileWorkLedger: Sendable {
 
     /// The one that already does this.
     public func running(_ kind: FileTransformKind, _ files: [String]) -> FileWork? {
-        running.first { $0.kind == kind && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
+        // One that is made again in a size chosen by hand is not what a menu asks for.
+        running.first { $0.kind == kind && $0.limit == nil && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
     }
 
     public mutating func reduce(_ event: FileWorkEvent, now: Date) -> [FileWorkEffect] {

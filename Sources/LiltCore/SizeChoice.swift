@@ -42,11 +42,11 @@ public struct SizeChoice: Equatable, Sendable {
 
     public func isLandmark(_ bytes: Int64) -> Bool { Self.landmarks.contains(bytes) }
 
-    /// "1280 × 720", and how many frames when those are few.
+    /// "Up to 1280 × 720", and how many frames when those are few. Where so much moves that it does not fit, it gets less.
     public func words(for bytes: Int64) -> String {
         guard let plan = MediaPlan.fitting(facts, in: bytes) else { return "" }
         let frames = Int(plan.frameRate.rounded())
-        return "\(plan.width) × \(plan.height)" + (plan.frameRate < min(24, facts.frameRate) ? ", \(frames) frames a second" : "")
+        return "Up to \(plan.width) × \(plan.height)" + (plan.frameRate < min(24, facts.frameRate) ? ", \(frames) frames a second" : "")
     }
 
     /// To two digits, as nobody asks for 7.283 MB.
