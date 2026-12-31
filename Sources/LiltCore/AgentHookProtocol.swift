@@ -174,6 +174,7 @@ public enum AgentHookProtocol {
                 return .asked(.plan(self.plan(plan, input)), allowsAlways: false)
             }
         }
+        if agent == .claude, onlyItsWindowCanAllow(payload) { return .calling(AgentText.line("Asks in its own window to use " + AgentText.visible(call.name))) }
         var warning: String?
         if case .command(let command) = call.stage {
             warning = AgentCommandWarning.text(for: command.text)
@@ -185,6 +186,13 @@ public enum AgentHookProtocol {
         // Beside a warning there is no Always.
         if !suggestions.isEmpty, warning == nil { call.details += lines(of: suggestions.map(rule).joined(separator: ", "), after: "Always covers: ") }
         return .asked(.permission(call, warning: warning), allowsAlways: !suggestions.isEmpty)
+    }
+
+    /// An MCP server can mark a tool with `anthropic/requiresUserInteraction`. Claude then ignores a hook that allows the call and keeps its own prompt.
+    /// The payload does not carry the mark. It shows in the rules Claude suggests to save: the list is there and empty.
+    /// An unmarked MCP tool has a rule in the list, or no list (an ask rule, a hook that asks, plan mode), and a hook can allow the call.
+    private static func onlyItsWindowCanAllow(_ payload: AgentFields) -> Bool {
+        payload.object("mcp_server") != nil && (payload.raw["permission_suggestions"] as? [Any])?.isEmpty == true
     }
 
     /// The agent's plan, and what else a press on Start lets it do.

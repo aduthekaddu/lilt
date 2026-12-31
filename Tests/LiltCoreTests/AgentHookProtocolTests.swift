@@ -152,6 +152,31 @@ struct AgentHookProtocolTests {
         guard case .asked(_, allowsAlways: false) = try asked([]) else { Issue.record("offers always"); return }
     }
 
+    /// Payloads as Claude Code 2.1.358 writes them. A server can mark a tool so that a hook that allows it is ignored. Its list of rules is there and empty.
+    private static func request(_ tool: String, server: String? = nil, _ suggestions: [[String: String]]?) -> [String: Any] {
+        var payload: [String: Any] = ["hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": tool, "tool_input": ["reason": "to test", "command": "rmdir old"]]
+        if let server { payload["mcp_server"] = ["name": server, "source": "sdk"] }
+        if let suggestions { payload["permission_suggestions"] = suggestions }
+        return payload
+    }
+
+    @Test func aToolThatOnlyClaudesOwnWindowCanAllowIsNotAskedHere() throws {
+        let asked = try #require(try event("claude", Self.request("mcp__computer-use__request_access", server: "computer-use", [])))
+        #expect(asked.kind == .calling("Asks in its own window to use computer-use request access"))
+        #expect(!asked.isBlocking)
+    }
+
+    /// An ask rule, a hook that asks and plan mode leave the list out, and a command that is hard to take back has an empty one. Allow works for all of them.
+    @Test func everyOtherToolIsAskedHere() throws {
+        let others = [("claude", Self.request("mcp__computer-use__list_apps", server: "computer-use", [["type": "addRules"]])),
+                      ("claude", Self.request("mcp__computer-use__list_apps", server: "computer-use", nil)),
+                      ("claude", Self.request("Bash", [])),
+                      ("codex", Self.request("mcp__computer-use__list_apps", server: "computer-use", []))]
+        for (agent, payload) in others {
+            guard case .asked(.permission, _) = try event(agent, payload)?.kind else { Issue.record("not asked: \(agent) \(payload)"); continue }
+        }
+    }
+
     /// It is a notice about a prompt that a permission request already carries. Nothing waits on it.
     @Test func thePermissionNoticeWaitsForNothing() throws {
         let notice = try #require(try event("claude", ["hook_event_name": "Notification", "session_id": "s", "notification_type": "permission_prompt",

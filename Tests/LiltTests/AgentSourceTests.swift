@@ -98,6 +98,21 @@ struct AgentSourceTests {
         #expect(await until(looks: 200) { rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == false })
     }
 
+    /// Claude ignores a hook that allows such a tool, so the island offers the way to Claude's window and nothing else.
+    @Test func aToolThatOnlyClaudesOwnWindowCanAllowGetsNoAnswerHere() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let waiting = try rig.hook(["session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "mcp__computer-use__request_access", "tool_input": ["apps": ["Notes"]],
+                                    "mcp_server": ["name": "computer-use", "source": "sdk"], "permission_suggestions": [Any]()], place: ["bundle_id": "com.anthropic.claudefordesktop"])
+        #expect(await answer(waiting) == Data())
+        let board = try #require(rig.board)
+        #expect(board.front.phase == .calling)
+        #expect(board.front.request == nil)
+        #expect(board.actions.map(\.id) == [AgentAction.jump(board.focus).id])
+        rig.act(.jump(board.focus))
+        #expect(rig.jumps.map(\.bundleID) == ["com.anthropic.claudefordesktop"])
+    }
+
     /// The agent runs on: only a request makes it wait.
     @Test func aReportIsLetGoAtOnce() async throws {
         let rig = Rig()
