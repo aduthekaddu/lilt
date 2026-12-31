@@ -102,6 +102,14 @@ struct FileReadingTests {
         #expect(both.detail == "Wi-Fi: Harbor Guest, https://example.com" && both.copied == "https://example.com")
     }
 
+    @Test func whatCouldNotBeReadIsSaid() {
+        #expect(FileReading(text: "Hello there", areas: [], codes: [], leftOut: 1).title == "Copied 2 words, 1 file left out")
+        let link = code("https://example.com"), wifi = code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")
+        #expect(FileReading(text: "Hello there", areas: [], codes: [link], leftOut: 2).note == "Copied 2 words, 2 files left out")
+        #expect(FileReading(text: "", areas: [], codes: [link], leftOut: 1).note == "Copied, 1 file left out")
+        #expect(FileReading(text: "", areas: [], codes: [wifi], leftOut: 1).note == "1 file left out")
+    }
+
     @Test func severalCodesAreCopiedTogether() {
         let reading = FileReading(text: "", areas: [], codes: [code("4006381333931", isQR: false), code("https://example.com")])
         #expect(reading.title == "2 codes" && reading.copied == "4006381333931\nhttps://example.com" && reading.note == "Copied")

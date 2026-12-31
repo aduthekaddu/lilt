@@ -26,7 +26,7 @@ enum TextReader {
             case .failure(let refusal): refusals.append(refusal)
             }
         }
-        let reading = FileReading(text: texts.filter { !$0.isEmpty }.joined(separator: "\n\n"), areas: areas, codes: codes)
+        let reading = FileReading(text: texts.filter { !$0.isEmpty }.joined(separator: "\n\n"), areas: areas, codes: codes, leftOut: refusals.count)
         return reading.isEmpty ? .nothing(refusals) : .read(reading)
     }
 

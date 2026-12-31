@@ -324,7 +324,10 @@ struct PictureActionTests {
 
     @Test func aPictureWithoutWordsSaysSo() async throws {
         let folder = try Folder()
-        #expect(await FileTransformer.run(.copyText, on: [try folder.write(try picture(FilePicture.plant), "plant.png")]) == .nothing([.noText]))
+        let plant = try folder.write(try picture(FilePicture.plant), "plant.png")
+        #expect(await FileTransformer.run(.copyText, on: [plant]) == .nothing([.noText]))
+        // Beside one with words it is left out, and that is said.
+        #expect(try await text([plant, try folder.write(try picture(FilePicture.letter), "letter.png")]).leftOut == 1)
     }
 }
 

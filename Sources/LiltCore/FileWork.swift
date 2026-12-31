@@ -173,7 +173,9 @@ public struct FileWorkLedger: Sendable {
         var work: FileWork
         var startedAt: Date
         var isShown: Bool
-        var isViewed = false
+        /// How many views show it: on the way from half the island to all of it, both do.
+        var viewers = 0
+        var isViewed: Bool { viewers > 0 }
         var deadline = 0
     }
 
@@ -189,8 +191,7 @@ public struct FileWorkLedger: Sendable {
 
     /// The one that already does this.
     public func running(_ kind: FileTransformKind, _ files: [String]) -> FileWork? {
-        let wanted = Set(files)
-        return running.first { $0.kind == kind && Set($0.files) == wanted }
+        running.first { $0.kind == kind && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
     }
 
     public mutating func reduce(_ event: FileWorkEvent, now: Date) -> [FileWorkEffect] {
@@ -250,8 +251,8 @@ public struct FileWorkLedger: Sendable {
             return publish(number, alert: false) + startDeadline(number)
 
         case .viewed(let number, let isViewed):
-            guard entries[number] != nil else { return [] }
-            entries[number]?.isViewed = isViewed
+            guard let entry = entries[number] else { return [] }
+            entries[number]?.viewers = max(0, entry.viewers + (isViewed ? 1 : -1))
             return startDeadline(number)
 
         case .expired(let number, let deadline):
