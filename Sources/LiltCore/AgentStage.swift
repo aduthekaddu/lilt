@@ -49,35 +49,45 @@ public struct AgentDiff: Equatable, Sendable {
 
     /// The change from one text to another, with up to `context` equal lines around it.
     public init(path: String, old: String, new: String, firstLine: Int? = nil, context: Int = 2) {
-        let before = Self.split(old), after = Self.split(new)
-        // Comparing long texts line by line takes time that grows with their product.
-        guard before.count * after.count <= 250_000 else {
-            self.init(path: path, added: after.count, removed: before.count, lines: before.map { AgentDiffLine(.removed, $0) } + after.map { AgentDiffLine(.added, $0) })
-            return
-        }
+        let all = Self.lines(from: Self.split(old), to: Self.split(new), firstLine: firstLine)
+        self.init(path: path, added: all.count { $0.kind == .added }, removed: all.count { $0.kind == .removed }, lines: Self.near(all, context: context))
+    }
+
+    /// Every line of both texts in order. `isSame` says which two lines count as one that stays.
+    static func lines(from before: [String], to after: [String], firstLine: Int?, isSame: (String, String) -> Bool = { $0 == $1 }) -> [AgentDiffLine] {
+        // The lines before and after all changes need no comparing.
+        let head = zip(before, after).prefix { isSame($0, $1) }.count
+        let tail = zip(before.dropFirst(head).reversed(), after.dropFirst(head).reversed()).prefix { isSame($0, $1) }.count
+        let old = Array(before[head..<(before.count - tail)]), new = Array(after[head..<(after.count - tail)])
         var gone = Set<Int>(), came = Set<Int>()
-        for change in after.difference(from: before) {
-            switch change {
-            case .remove(let offset, _, _): gone.insert(offset)
-            case .insert(let offset, _, _): came.insert(offset)
+        // Comparing long texts line by line takes time that grows with their product.
+        if old.count * new.count > 250_000 {
+            (gone, came) = (Set(old.indices), Set(new.indices))
+        } else {
+            for change in new.difference(from: old, by: isSame) {
+                switch change {
+                case .remove(let offset, _, _): gone.insert(offset)
+                case .insert(let offset, _, _): came.insert(offset)
+                }
             }
         }
-        var all: [AgentDiffLine] = []
+        func line(_ kind: AgentDiffLine.Kind, _ texts: [String], _ index: Int) -> AgentDiffLine { AgentDiffLine(kind, texts[index], number: firstLine.map { $0 + index }) }
+        var all = (0..<head).map { line(.context, after, $0) }
         var (left, right) = (0, 0)
-        while left < before.count || right < after.count {
-            if left < before.count, gone.contains(left) {
-                all.append(AgentDiffLine(.removed, before[left], number: firstLine.map { $0 + left }))
+        while left < old.count || right < new.count {
+            if left < old.count, gone.contains(left) {
+                all.append(line(.removed, before, head + left))
                 left += 1
-            } else if right < after.count, came.contains(right) {
-                all.append(AgentDiffLine(.added, after[right], number: firstLine.map { $0 + right }))
+            } else if right < new.count, came.contains(right) {
+                all.append(line(.added, after, head + right))
                 right += 1
             } else {
-                all.append(AgentDiffLine(.context, after[min(right, after.count - 1)], number: firstLine.map { $0 + right }))
+                all.append(line(.context, after, head + right))
                 left += 1
                 right += 1
             }
         }
-        self.init(path: path, added: came.count, removed: gone.count, lines: Self.near(all, context: context))
+        return all + (after.count - tail..<after.count).map { line(.context, after, $0) }
     }
 
     /// The changed lines with a few around them.
@@ -87,7 +97,7 @@ public struct AgentDiff: Equatable, Sendable {
         return Array(lines[max(0, first - context)...min(lines.count - 1, last + context)])
     }
 
-    private static func split(_ text: String) -> [String] {
+    static func split(_ text: String) -> [String] {
         guard !text.isEmpty else { return [] }
         var lines = text.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }
@@ -122,6 +132,20 @@ public enum AgentStage: Equatable, Sendable {
     /// The agent's own words.
     case message(String)
     case failure(String)
+
+    /// Tells work that goes on from what takes its place. A command that gets its output and a change that gets its line
+    /// numbers stay where they are. Other words, or a tool that turns to something else, are new.
+    public var identity: String {
+        switch self {
+        case .idle: "idle"
+        case .prompt(let text): "prompt \(text)"
+        case .tool(_, let name, let subject): "tool \(name) \(subject)"
+        case .diff(let diff): "diff \(diff.path) \(diff.lines.first?.text ?? "")"
+        case .command(let command): "command \(command.text)"
+        case .message(let text): "message \(text)"
+        case .failure(let text): "failure \(text)"
+        }
+    }
 
     /// As much as the page shows once nothing is asked.
     var shortened: AgentStage { if case .diff(let diff) = self { .diff(diff.shortened) } else { self } }
@@ -289,7 +313,7 @@ enum AgentText {
     }
 
     /// The path without links, also for a file that is not there yet.
-    private static func real(_ path: String) -> String {
+    static func real(_ path: String) -> String {
         var head = path, tail: [String] = [], links = 0
         while head != "/", !head.isEmpty {
             if let found = realpath(head, nil) {

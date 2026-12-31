@@ -35,7 +35,7 @@ final class IslandViewState {
     var shelfSelection = ShelfSelection()
     var isPinned = false
     var isKeepAwakeActive = false
-    var visualizerMode: VisualizerMode = .smooth
+    var visualizerMode: VisualizerMode = .ticked
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var surface = SurfaceStyle.black

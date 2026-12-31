@@ -20,19 +20,23 @@ struct AgentHookInstallerTests {
         return file
     }
 
+    private func apply(_ edit: AgentSettingsEdit, to target: AgentHookTarget, _ home: URL) throws {
+        try AgentHookInstaller.apply(AgentHookInstaller.change(target, edit, home: home), home: home)
+    }
+
     private func root(_ file: URL) throws -> NSDictionary { try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary) }
 
     /// The path has a space, so it is quoted in the settings. Lilt must still know its own entry.
     @Test(arguments: AgentHookTarget.allCases) func anAgentIsConnectedOnceAndLeftClean(target: AgentHookTarget) throws {
         try withHome { home in
             #expect(AgentHookInstaller.status(target, cliPath: cli, home: home) == .absent)
-            try AgentHookInstaller.install(target, cliPath: cli, home: home)
+            try apply(.connect(cliPath: cli), to: target, home)
             let file = home.appendingPathComponent(target.configPath), first = try Data(contentsOf: file)
             #expect(AgentHookInstaller.status(target, cliPath: cli, home: home) == .current)
-            try AgentHookInstaller.install(target, cliPath: cli, home: home)
+            try apply(.connect(cliPath: cli), to: target, home)
             #expect(try Data(contentsOf: file) == first)
             if target != .opencode { #expect(AgentHookInstaller.status(target, cliPath: "/elsewhere/lilt", home: home) == .outdated) }
-            try AgentHookInstaller.uninstall(target, home: home)
+            try apply(.disconnect, to: target, home)
             #expect(AgentHookInstaller.status(target, cliPath: cli, home: home) == .absent)
         }
     }
@@ -44,9 +48,9 @@ struct AgentHookInstallerTests {
             : #"{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say lilt hook done"}]}],"Empty":[]}}"#
         try withHome { home in
             let file = try write(own, target, home), before = try root(file)
-            try AgentHookInstaller.install(target, cliPath: cli, home: home)
+            try apply(.connect(cliPath: cli), to: target, home)
             #expect(try root(file) != before)
-            try AgentHookInstaller.uninstall(target, home: home)
+            try apply(.disconnect, to: target, home)
             let after = try root(file).mutableCopy() as! NSMutableDictionary
             if target == .cursor || target == .copilot { after.removeObject(forKey: "version") }
             #expect(after == before)
@@ -69,7 +73,7 @@ struct AgentHookInstallerTests {
             let old = #"{"Stop":[{"type":"command","command":"/x/lilt hook --agent agy","timeout":10}],"PreToolUse":[{"type":"command","command":"/x/lilt hook --agent agy"},{"type":"command","command":"mine"}]}"#
             let file = try write(old, .antigravity, home)
             #expect(AgentHookInstaller.status(.antigravity, cliPath: cli, home: home) == .outdated)
-            try AgentHookInstaller.install(.antigravity, cliPath: cli, home: home)
+            try apply(.connect(cliPath: cli), to: .antigravity, home)
             let new = try root(file)
             #expect(new["Stop"] == nil)
             #expect((new["PreToolUse"] as? [[String: Any]])?.count == 1)
@@ -80,7 +84,7 @@ struct AgentHookInstallerTests {
     @Test func aFileThatIsNoJSONIsLeftAlone() throws {
         try withHome { home in
             let file = try write("{ // a comment\n}", .claude, home), before = try Data(contentsOf: file)
-            #expect(throws: AgentHookInstaller.InstallError.invalidJSON(file.path)) { try AgentHookInstaller.install(.claude, cliPath: cli, home: home) }
+            #expect(throws: AgentHookInstaller.InstallError.invalidJSON(file.path)) { try apply(.connect(cliPath: cli), to: .claude, home) }
             #expect(try Data(contentsOf: file) == before)
         }
     }
@@ -92,7 +96,7 @@ struct AgentHookInstallerTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: real.path)
             try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-            try AgentHookInstaller.install(.claude, cliPath: cli, home: home)
+            try apply(.connect(cliPath: cli), to: .claude, home)
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == real.path)
             #expect(try FileManager.default.attributesOfItem(atPath: real.path)[.posixPermissions] as? Int == 0o600)
             #expect(try root(real)["hooks"] != nil)
@@ -117,12 +121,12 @@ struct AgentHookInstallerTests {
     func theUsersStatusLineGoesOnBehindLilts(own: String) throws {
         try withHome { home in
             let file = try write(own, .claude, home), before = try root(file)
-            try AgentHookInstaller.setReadsLimits(true, cliPath: cli, home: home)
+            try apply(.readLimits(true, cliPath: cli), to: .claude, home)
             let once = try root(file)
             #expect(AgentHookInstaller.readsLimits(home: home) && once != before)
-            try AgentHookInstaller.setReadsLimits(true, cliPath: cli, home: home)
+            try apply(.readLimits(true, cliPath: cli), to: .claude, home)
             #expect(try root(file) == once)
-            try AgentHookInstaller.setReadsLimits(false, cliPath: cli, home: home)
+            try apply(.readLimits(false, cliPath: cli), to: .claude, home)
             #expect(try root(file) == before && !AgentHookInstaller.readsLimits(home: home))
         }
     }

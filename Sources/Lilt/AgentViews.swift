@@ -123,7 +123,7 @@ private struct AgentCard: View {
             if let request = session.request, let question = request.question {
                 AgentQuestionCard(activity: activity, board: board, question: question)
             } else {
-                AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                AgentStageCard(stage: session.stage, request: session.request, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
                     .frame(maxHeight: .infinity)
                 AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
             }
@@ -373,7 +373,7 @@ private struct AgentRailStyle: ButtonStyle {
 struct AgentStageCard: View {
     let stage: AgentStage
     /// Comes before what the agent did last.
-    var request: AgentRequest.Subject?
+    var request: AgentRequest?
     /// The page shows all of a request, however long. The pop-up shows all of it or its beginning.
     var scrolls = false
     let scale: (Double) -> Double
@@ -385,19 +385,24 @@ struct AgentStageCard: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: scale(11), style: .continuous).fill(Color.white.opacity(0.055))
                 .overlay { RoundedRectangle(cornerRadius: scale(11), style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1) }
-            Group {
-                if let request {
-                    if scrolls { AgentReview(request: request, scale: scale) } else {
+            if let request {
+                Group {
+                    if scrolls { AgentReview(request: request.subject, scale: scale) } else {
                         // A pop-up that shows only the beginning does not lay out the rest.
-                        Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
+                        Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request.subject, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
                     }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) { content }.padding(insets)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Each request is a view of its own, however fast they come, so none is scrolled to where the one before was left.
+                .id(request.id)
+                .transition(.textReplace(motion ?? MotionSystem()))
+            } else {
+                InPlaceSwap(key: stage.identity) {
+                    VStack(alignment: .leading, spacing: 0) { content }.padding(insets)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
-            .id(identity)
-            .transition(.textReplace(motion ?? MotionSystem()))
         }
         .clipShape(RoundedRectangle(cornerRadius: scale(11), style: .continuous))
     }
@@ -406,7 +411,7 @@ struct AgentStageCard: View {
         EdgeInsets(top: scale(AgentPeek.cardPadding), leading: scale(AgentPeek.cardPadding + 1), bottom: scale(AgentPeek.cardPadding), trailing: scale(AgentPeek.cardPadding + 1))
     }
 
-    private var isSmall: Bool { if case .tool = stage, request == nil { true } else { false } }
+    private var isSmall: Bool { if case .tool = stage { true } else { false } }
 
     @ViewBuilder private var content: some View {
         switch stage {
@@ -435,24 +440,6 @@ struct AgentStageCard: View {
         Text(text).font(.system(size: scale(12.5), weight: .medium)).lineSpacing(scale(1)).foregroundStyle(color)
             .lineLimit(wordLines)
             .textSelection(.disabled)
-    }
-
-    /// The same work going on keeps its place, and other work replaces it.
-    private var identity: String {
-        switch request {
-        case .permission(let call, _): return "asks \(call.name) \(call.subject)"
-        case .plan: return "plan"
-        case .questions, nil: break
-        }
-        return switch stage {
-        case .idle: "idle"
-        case .prompt: "prompt"
-        case .tool(_, let name, _): "tool \(name)"
-        case .diff(let diff): "diff \(diff.path) \(diff.lines.first?.text ?? "")"
-        case .command(let command): "command \(command.text)"
-        case .message: "message"
-        case .failure: "failure"
-        }
     }
 }
 
@@ -843,7 +830,7 @@ struct AgentPeekDetail: View {
             .frame(height: AgentPeek.titleHeight)
             .padding(.top, AgentPeek.titleTop)
             if peek.lines > 0 {
-                AgentStageCard(stage: session.stage, request: request?.subject, scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
+                AgentStageCard(stage: session.stage, request: request, scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
                     .frame(height: peek.cardHeight)
                     .mask { if peek.continuesOnPage { LinearGradient(stops: [.init(color: .black, location: 0.45), .init(color: .black.opacity(0.25), location: 1)], startPoint: .top, endPoint: .bottom) } else { Color.black } }
                     .padding(.top, AgentPeek.gap)

@@ -62,7 +62,8 @@ public enum AgentHookTarget: String, CaseIterable, Sendable, Identifiable {
     public func isPresent(home: URL) -> Bool { FileManager.default.fileExists(atPath: home.appendingPathComponent(homePath).path) }
 }
 
-/// Connects agents to Lilt by adding `lilt hook` to their own settings. Everything else in those files stays.
+/// Connects agents to Lilt by adding `lilt hook` to their own settings. Everything else in those files stays as it is
+/// written. A change is worked out first (`change`), and `apply` keeps a copy of the file before it carries it out.
 public enum AgentHookInstaller {
     public enum Status: Equatable, Sendable {
         case absent
@@ -74,46 +75,110 @@ public enum AgentHookInstaller {
     public enum InstallError: Error, LocalizedError, Equatable {
         case unreadable(String)
         case invalidJSON(String)
+        /// Lilt cannot be sure that the rest of the file would stay the same.
+        case uncertain(String)
+        case readOnly(String)
+        /// A link to a folder that is not there now, such as one on a disk that is not connected.
+        case lostLink(String)
+        case changedMeanwhile(String)
+        case noCopy(String, reason: String)
         case writeFailed(String)
 
         public var errorDescription: String? {
             switch self {
-            case .unreadable(let path): "Could not read \(path)."
-            case .invalidJSON(let path): "\(path) is not valid JSON, so Lilt left it alone."
+            case .unreadable(let path): "Could not read \(short(path))."
+            case .invalidJSON(let path): "\(short(path)) is not plain JSON, so Lilt left it alone. Comments and commas after a last item are not JSON either."
+            case .uncertain(let path): "Something in \(short(path)) is not where Lilt expects it, or is there twice, so Lilt left it alone."
+            case .readOnly(let path): "\(short(path)) is read-only, so Lilt left it alone."
+            case .lostLink(let path): "\(short(path)) is a link to a place that is not there now, so Lilt left it alone."
+            case .changedMeanwhile(let path): "\(short(path)) has changed since you looked, so Lilt left it alone. Look at the change again."
+            case .noCopy(let path, let reason): "Lilt could not keep a copy of \(short(path)), so it changed nothing: \(reason)"
             case .writeFailed(let reason): reason
             }
         }
+
+        private func short(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
     }
 
-    // MARK: - Install, remove, look
+    // MARK: - Work out a change, and carry it out
 
-    public static func install(_ target: AgentHookTarget, cliPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
-        let file = url(target, home: home)
-        if target == .opencode { return try write(Data(openCodePlugin(home: home).utf8), to: file) }
-        let old = try read(file)
-        try write(json(installed(target, in: old, command: command(target, cliPath: cliPath))), to: file)
-    }
-
-    public static func uninstall(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
-        let file = url(target, home: home)
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        if target != .opencode {
-            var root = removed(target, from: try read(file))
-            if target == .claude { root = withoutStatusLine(root) }
-            // Copilot's file is Lilt's own, unless someone added to it.
-            if target != .copilot || !root.isEmpty { return try write(json(root), to: file) }
+    /// What `edit` would do to the agent's settings file now. Nothing is written.
+    public static func change(_ target: AgentHookTarget, _ edit: AgentSettingsEdit, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> AgentSettingsChange {
+        let file = try place(target, home: home), before = try look(at: file)
+        let after = switch edit {
+        case .restore(let copy): try restored(copy, over: before)
+        case .connect where target == .opencode: AgentSettingsFile.present(Data(openCodePlugin(home: home).utf8), mode: before.mode)
+        case .disconnect where target == .opencode: AgentSettingsFile.missing
+        case .connect(let path): try rewritten(before, file) { old in
+            let new = installed(target, in: old, command: command(target, cliPath: path))
+            var back = removed(target, from: new)
+            if old["version"] == nil { back["version"] = nil }
+            // Taking Lilt out again must give what was there. It does not when something else is where Lilt's entries go.
+            guard JSONText.isSame(back, removed(target, from: old)) else { throw InstallError.uncertain(file.path) }
+            return new
         }
-        do { try FileManager.default.removeItem(at: file) }
-        catch { throw InstallError.writeFailed("Could not remove \(file.path): \(error.localizedDescription)") }
+        case .readLimits(let reads, let path): try rewritten(before, file) { old in
+            let new = withStatusLine(reads, in: old, cliPath: path)
+            guard JSONText.isSame(withoutStatusLine(new), withoutStatusLine(old)) else { throw InstallError.uncertain(file.path) }
+            return new
+        }
+        case .disconnect: try before == .missing ? before : rewritten(before, file) { root in
+            let rest = removed(target, from: root)
+            return target == .claude ? withoutStatusLine(rest) : rest
+        }
+        }
+        // Copilot's file is Lilt's own, unless someone added to it.
+        let isEmpty = target == .copilot && edit == .disconnect && after.data.flatMap(JSONText.value)?.isEmpty == true
+        let change = AgentSettingsChange(target: target, edit: edit, file: file, before: before, after: isEmpty ? .missing : after)
+        if change.changesSomething, before != .missing, access(file.path, W_OK) != 0 { throw InstallError.readOnly(file.path) }
+        return change
+    }
+
+    /// Keeps a copy of the file, and then makes it exactly what `change` says. Either all of it happens or nothing does.
+    public static func apply(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws {
+        guard change.changesSomething else { return }
+        let copies = AgentSettingsCopies(change.target, home: home), copy: AgentSettingsCopy
+        do { copy = try copies.save(change, at: now) }
+        catch { throw InstallError.noCopy(change.file.path, reason: error.localizedDescription) }
+        do { try write(change, at: now) }
+        catch {
+            // The file is as it was, so this copy would only take the place of another one.
+            copies.remove(copy)
+            throw error
+        }
+        copies.prune(at: now)
+    }
+
+    /// The copies of the agent's settings, the newest first.
+    public static func copies(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [AgentSettingsCopy] {
+        AgentSettingsCopies(target, home: home).all
+    }
+
+    /// The copy that undoes the last change Lilt made for another reason than to put a copy back. Asking twice gives the same one.
+    public static func lastCopy(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> AgentSettingsCopy? {
+        copies(target, home: home).first { $0.reason != .restore }
+    }
+
+    /// Whether the file is still what Lilt last wrote. If not, putting a copy back also undoes what someone else changed since.
+    public static func isUntouched(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        guard let last = copies(target, home: home).first, let file = try? place(target, home: home), let now = try? look(at: file) else { return false }
+        return last.about.wrote == now.mark
     }
 
     public static func status(_ target: AgentHookTarget, cliPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Status {
-        let file = url(target, home: home)
-        guard let data = try? Data(contentsOf: file) else { return .absent }
+        guard let file = try? place(target, home: home), let data = try? look(at: file).data else { return .absent }
         if target == .opencode { return data == Data(openCodePlugin(home: home).utf8) ? .current : .outdated }
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .absent }
-        if NSDictionary(dictionary: root).isEqual(to: removed(target, from: root)) { return .absent }
-        return NSDictionary(dictionary: root).isEqual(to: installed(target, in: root, command: command(target, cliPath: cliPath))) ? .current : .outdated
+        guard let root = JSONText.value(of: data), !JSONText.isSame(root, removed(target, from: root)) else { return .absent }
+        return JSONText.isSame(root, installed(target, in: root, command: command(target, cliPath: cliPath))) ? .current : .outdated
+    }
+
+    /// The events in this file that run Lilt.
+    static func hooks(_ target: AgentHookTarget, in data: Data) -> [String] {
+        guard let root = JSONText.value(of: data) else { return [] }
+        let lists = (target == .antigravity ? root["lilt"] : root["hooks"]) as? [String: Any] ?? [:]
+        return lists.filter { _, value in
+            (value as? [[String: Any]])?.contains { isLilt($0) || ($0["hooks"] as? [[String: Any]])?.contains(where: isLilt) == true } == true
+        }.keys.sorted()
     }
 
     /// The `lilt` a hook should run: the one inside this app, or else an installed one.
@@ -247,20 +312,19 @@ public enum AgentHookInstaller {
 
     /// Whether Claude tells Lilt its plan's limits. It tells them only to a status line.
     public static func readsLimits(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        guard let root = try? read(url(.claude, home: home)) else { return false }
+        guard let file = try? place(.claude, home: home), let root = try? look(at: file).data.flatMap(JSONText.value) else { return false }
         return ((root["statusLine"] as? [String: Any])?["command"] as? String).map(isStatusLine) ?? false
     }
 
     /// Puts Lilt in front of the status line the user has, which goes on as before, or takes Lilt out again.
-    public static func setReadsLimits(_ reads: Bool, cliPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
-        let file = url(.claude, home: home)
-        var root = withoutStatusLine(try read(file))
+    static func withStatusLine(_ reads: Bool, in old: [String: Any], cliPath: String) -> [String: Any] {
+        var root = withoutStatusLine(old)
         if reads {
             var line = root["statusLine"] as? [String: Any] ?? ["type": "command"]
             line["command"] = "\(quoted(cliPath)) statusline" + ((line["command"] as? String).map { " --then \(quoted($0))" } ?? "")
             root["statusLine"] = line
         }
-        try write(json(root), to: file)
+        return root
     }
 
     private static func isStatusLine(_ command: String) -> Bool {
@@ -283,41 +347,59 @@ public enum AgentHookInstaller {
 
     // MARK: - Files
 
-    private static func url(_ target: AgentHookTarget, home: URL) -> URL {
-        // Settings are often links into a dotfiles folder. Writing to the link itself would replace it with a file.
-        home.appendingPathComponent(target.configPath).resolvingSymlinksInPath()
-    }
-
-    private static func read(_ file: URL) throws -> [String: Any] {
-        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        guard let data = try? Data(contentsOf: file) else { throw InstallError.unreadable(file.path) }
-        if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw InstallError.invalidJSON(file.path) }
-        return root
-    }
-
-    private static func json(_ root: [String: Any]) throws -> Data {
-        do { return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8) }
-        catch { throw InstallError.writeFailed(error.localizedDescription) }
-    }
-
-    private static func write(_ data: Data, to file: URL) throws {
-        let files = FileManager.default
-        do {
-            let folder = file.deletingLastPathComponent()
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            // These files can hold tokens, so a file only its user may read is never open to others, not even while it is written.
-            let mode = (try? files.attributesOfItem(atPath: file.path))?[.posixPermissions] as? Int ?? 0o600
-            let new = folder.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString)")
-            defer { try? files.removeItem(at: new) }
-            let descriptor = open(new.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-            guard descriptor >= 0 else { throw CocoaError(.fileWriteNoPermission) }
-            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            try handle.write(contentsOf: data)
-            guard fchmod(descriptor, mode_t(mode)) == 0, rename(new.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        } catch {
-            throw InstallError.writeFailed("Could not write \(file.path): \(error.localizedDescription)")
+    /// Settings are often links into a folder of dotfiles. The file a link leads to is the one to change, or the link would become a file.
+    private static func place(_ target: AgentHookTarget, home: URL) throws -> URL {
+        let file = home.appendingPathComponent(target.configPath), files = FileManager.default
+        guard (try? files.destinationOfSymbolicLink(atPath: file.path)) != nil else { return file }
+        let real = URL(fileURLWithPath: AgentText.real(file.path))
+        guard files.fileExists(atPath: real.deletingLastPathComponent().path), (try? files.destinationOfSymbolicLink(atPath: real.path)) == nil else {
+            throw InstallError.lostLink(file.path)
         }
+        return real
+    }
+
+    private static func look(at file: URL) throws -> AgentSettingsFile {
+        guard FileManager.default.fileExists(atPath: file.path) else { return .missing }
+        guard let data = try? Data(contentsOf: file), let mode = try? FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int else {
+            throw InstallError.unreadable(file.path)
+        }
+        return .present(data, mode: mode)
+    }
+
+    private static func rewritten(_ before: AgentSettingsFile, _ file: URL, _ change: ([String: Any]) throws -> [String: Any]) throws -> AgentSettingsFile {
+        let data = before.data ?? Data()
+        do { return .present(try JSONText.rewritten(data, to: change(JSONText.value(of: data) ?? [:])), mode: before.mode) }
+        catch JSONText.Problem.notJSON { throw InstallError.invalidJSON(file.path) }
+        catch { throw InstallError.uncertain(file.path) }
+    }
+
+    private static func restored(_ copy: AgentSettingsCopy, over now: AgentSettingsFile) throws -> AgentSettingsFile {
+        guard let old = try? copy.read() else { throw InstallError.unreadable(copy.folder.path) }
+        // A file that was closed to others since then does not open again.
+        if case .present(let data, _) = old, case .present(_, let mode) = now { return .present(data, mode: mode) }
+        return old
+    }
+
+    private static func write(_ change: AgentSettingsChange, at now: Date) throws {
+        let files = FileManager.default, file = change.file, folder = file.deletingLastPathComponent()
+        let prefix = ".\(file.lastPathComponent).lilt-"
+        let new = folder.appendingPathComponent(prefix + UUID().uuidString)
+        defer { try? files.removeItem(at: new) }
+        do {
+            if case .present(let data, let mode) = change.after {
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                try PrivateFile.create(data, at: new, mode: mode)
+            }
+            // As late as can be: the agent writes to this file too.
+            guard try look(at: file) == change.before else { throw InstallError.changedMeanwhile(file.path) }
+            let isDone = change.after == .missing ? unlink(file.path) == 0 : rename(new.path, file.path) == 0
+            guard isDone else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch let error as InstallError {
+            throw error
+        } catch {
+            throw InstallError.writeFailed("Could not write \((file.path as NSString).abbreviatingWithTildeInPath): \(error.localizedDescription)")
+        }
+        PrivateFile.sweep(folder, prefix: prefix, at: now)
     }
 
     // MARK: - OpenCode

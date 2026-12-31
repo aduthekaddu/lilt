@@ -1,0 +1,321 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+/// These files belong to the user and to the agent. Whatever goes wrong, they must not be worse off than before.
+@Suite("Changing an agent's settings, and back")
+struct AgentSettingsChangeTests {
+    private static let cli = "/Applications/Lilt.app/Contents/Helpers/lilt"
+    private static let connect = AgentSettingsEdit.connect(cliPath: cli)
+
+    /// Written by a person: keys in their own order, spacing of their own, a secret, and hooks that are not Lilt's.
+    private static let own = """
+        {
+          "model": "opus",
+          "env": { "API_KEY": "sk-secret",  "ZED": "1" },
+
+          "permissions": {
+            "allow": ["Bash(make:*)"]
+          },
+          "hooks": {
+            "Stop": [
+              {
+                "hooks": [{ "type": "command", "command": "say done" }]
+              }
+            ]
+          },
+          "alwaysThinkingEnabled": true
+        }
+
+        """
+
+    /// A home folder of its own for each test.
+    private final class Home {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-copies-\(UUID().uuidString)")
+        let file: URL
+
+        init(_ text: String? = AgentSettingsChangeTests.own, mode: Int = 0o644) throws {
+            file = url.appendingPathComponent(AgentHookTarget.claude.configPath)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let text { try write(text, mode: mode) }
+        }
+
+        deinit {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.deletingLastPathComponent().path)
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        var text: String? { (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } }
+        var copies: [AgentSettingsCopy] { AgentHookInstaller.copies(.claude, home: url) }
+        var backups: URL { url.appendingPathComponent("Library/Application Support/Lilt/Backups/claude") }
+
+        func write(_ text: String, mode: Int = 0o644) throws {
+            try Data(text.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        }
+        func change(_ edit: AgentSettingsEdit) throws -> AgentSettingsChange { try AgentHookInstaller.change(.claude, edit, home: url) }
+        func apply(_ edit: AgentSettingsEdit, at now: Date = Date()) throws { try AgentHookInstaller.apply(change(edit), home: url, now: now) }
+        func mode(_ place: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: place.path)[.posixPermissions] as? Int }
+        /// What is in the settings folder besides the file.
+        func leftovers() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path).filter { $0 != file.lastPathComponent }
+        }
+    }
+
+    // MARK: - Only what has to change
+
+    @Test func connectingAddsLinesAndTouchesNoOther() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        let new = try #require(home.text)
+        #expect(new.contains("lilt hook --agent claude"))
+        // Without Lilt's lines, and the comma before them, every line is where it was.
+        let rest = new.components(separatedBy: "\n").filter { !$0.contains("lilt hook") }
+        #expect(rest.map { $0.trimmingCharacters(in: [","]) } == Self.own.components(separatedBy: "\n").map { $0.trimmingCharacters(in: [","]) })
+        try home.apply(.readLimits(true, cliPath: Self.cli))
+        try home.apply(.disconnect)
+        #expect(home.text == Self.own)
+    }
+
+    @Test func thePreviewShowsWhatComesAndNothingElse() throws {
+        let change = try Home().change(Self.connect)
+        #expect(!change.text.contains("sk-secret") && !change.text.contains("opus"))
+        #expect(change.text.contains("+ ") && !change.text.contains("\n- "))
+        #expect(change.counts.added == AgentHookInstaller.events(.claude).count && change.counts.removed == 0)
+        #expect(change.summary.contains("\(AgentHookInstaller.events(.claude).count) events"))
+        // The hook that joins one of the user's shows whose list it is in.
+        let row = try #require(change.rows.firstIndex(of: .around("    \"Stop\": [")))
+        guard case .changed(let line) = change.rows[(row + 1)...].first(where: { if case .changed = $0 { true } else { false } }) else { Issue.record("no change in it"); return }
+        #expect(line.kind == .added && line.text.contains("lilt hook"))
+        // All lines of the file are counted.
+        let total = change.rows.reduce(0) { sum, row in switch row { case .same(let count): sum + count; case .around: sum + 1; case .changed: sum } }
+        #expect(total == AgentDiff.split(Self.own).count)
+    }
+
+    @Test func lookingAtAChangeWritesNothing() throws {
+        let home = try Home()
+        for edit in [Self.connect, .disconnect, .readLimits(true, cliPath: Self.cli)] { _ = try home.change(edit).text }
+        #expect(home.text == Self.own && home.copies.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: home.url.appendingPathComponent("Library").path))
+    }
+
+    // MARK: - Copies
+
+    @Test func everyChangeKeepsACopyThatOnlyTheUserCanRead() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        let copy = try #require(home.copies.first)
+        #expect(copy.reason == .connect)
+        let kept = copy.folder.appendingPathComponent("settings.json")
+        #expect(try Data(contentsOf: kept) == Data(Self.own.utf8))
+        #expect(try home.mode(kept) == 0o600)
+        #expect(try home.mode(copy.folder.appendingPathComponent("about.json")) == 0o600)
+        #expect(try home.mode(copy.folder) == 0o700)
+        #expect(try home.mode(home.backups) == 0o700)
+        // The file itself stays as open as it was, and nothing is left beside it.
+        #expect(try home.mode(home.file) == 0o644)
+        #expect(try home.leftovers() == [])
+        // Nothing to do makes no copy.
+        try home.apply(Self.connect)
+        #expect(home.copies.count == 1)
+    }
+
+    @Test func theFirstCopyAndTheNewestStay() throws {
+        let home = try Home(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        for turn in 0..<9 { try home.apply(turn % 2 == 0 ? Self.connect : .disconnect, at: start + Double(turn) * 60) }
+        let copies = home.copies
+        #expect(copies.map { Int($0.savedAt.timeIntervalSince(start) / 60) } == [8, 7, 6, 5, 0])
+        #expect(try copies.last?.read().data == Data(Self.own.utf8))
+    }
+
+    @Test func aClockThatWasSetBackLosesNoCopy() throws {
+        let home = try Home(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        try home.apply(Self.connect, at: now)
+        for turn in 1...6 { try home.apply(turn % 2 == 0 ? Self.connect : .disconnect, at: now - 86_400) }
+        #expect(home.copies.first?.reason == .connect && home.copies.count == AgentSettingsCopies.most)
+        #expect(try home.copies.last?.read().data == Data(Self.own.utf8))
+    }
+
+    // MARK: - Back
+
+    @Test func puttingTheCopyBackGivesTheVeryFile() throws {
+        let home = try Home(mode: 0o640)
+        try home.apply(Self.connect)
+        #expect(AgentHookInstaller.isUntouched(.claude, home: home.url))
+        for _ in 0..<2 {
+            // Asked twice, as a script may, it does not go forth again.
+            try home.apply(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+            #expect(home.text == Self.own)
+            #expect(try home.mode(home.file) == 0o640)
+        }
+        // What was there is a copy too, so this can be undone as well.
+        #expect(home.copies.first?.reason == .restore)
+        try home.apply(.restore(#require(home.copies.first)))
+        #expect(AgentHookInstaller.status(.claude, cliPath: Self.cli, home: home.url) == .current)
+    }
+
+    @Test func aFileThatWasNotThereGoesAgain() throws {
+        let home = try Home(nil)
+        try home.apply(Self.connect)
+        #expect(try home.mode(home.file) == 0o600)
+        try home.apply(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+        #expect(home.text == nil)
+        try home.apply(.restore(#require(home.copies.first)))
+        #expect(home.text?.contains("lilt hook") == true)
+    }
+
+    @Test func aFileSomeoneBrokeCanBePutBack() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        try home.write("{ oh no", mode: 0o600)
+        #expect(!AgentHookInstaller.isUntouched(.claude, home: home.url))
+        #expect(throws: AgentHookInstaller.InstallError.invalidJSON(home.file.path)) { try home.change(.disconnect) }
+        try home.apply(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+        #expect(home.text == Self.own)
+        // Someone closed the file to others since the copy, and it stays closed.
+        #expect(try home.mode(home.file) == 0o600)
+        #expect(try home.copies.first?.read().data == Data("{ oh no".utf8))
+    }
+
+    /// Putting a copy back would also take what the user wrote since. The preview has it, so it is no surprise.
+    @Test func whatWasWrittenSinceShowsInThePreview() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        try home.write(#require(home.text).replacingOccurrences(of: "\"opus\"", with: "\"haiku\""))
+        #expect(!AgentHookInstaller.isUntouched(.claude, home: home.url))
+        let change = try home.change(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+        #expect(change.text.contains("- " + "  \"model\": \"haiku\","))
+        #expect(change.text.contains("+ " + "  \"model\": \"opus\","))
+        try home.apply(.disconnect)
+        #expect(home.text == Self.own.replacingOccurrences(of: "\"opus\"", with: "\"haiku\""))
+    }
+
+    // MARK: - When something is in the way
+
+    /// Something else where Lilt's entries go would be lost.
+    @Test(arguments: [#"{"hooks": "mine"}"#, #"{"hooks": ["mine"]}"#, #"{"hooks": {"Stop": "mine"}}"#, #"{"hooks": {"Stop": {"a": 1}}}"#, #"{"a": 1, "a": 2}"#])
+    func aFileOfAnotherShapeIsLeftAlone(text: String) throws {
+        let home = try Home(text)
+        #expect(throws: AgentHookInstaller.InstallError.uncertain(home.file.path)) { try home.change(Self.connect) }
+    }
+
+    @Test(arguments: [#"{"statusLine": "mine"}"#, #"{"statusLine": {"command": 7}}"#]) func aStatusLineOfAnotherShapeIsLeftAlone(text: String) throws {
+        let home = try Home(text)
+        #expect(throws: AgentHookInstaller.InstallError.uncertain(home.file.path)) { try home.change(.readLimits(true, cliPath: Self.cli)) }
+    }
+
+    @Test func aFileThatChangedAfterTheLookIsLeftAlone() throws {
+        let home = try Home(), change = try home.change(Self.connect)
+        try home.write("{\"model\": \"haiku\"}")
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) { try AgentHookInstaller.apply(change, home: home.url) }
+        #expect(home.text == "{\"model\": \"haiku\"}")
+        try FileManager.default.removeItem(at: home.file)
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) { try AgentHookInstaller.apply(change, home: home.url) }
+        #expect(home.text == nil)
+        // The copy would be one of a file that is no more, and nothing was changed.
+        #expect(home.copies.isEmpty)
+        #expect(try home.leftovers() == [])
+    }
+
+    @Test func withoutACopyNothingIsChanged() throws {
+        let home = try Home()
+        try FileManager.default.createDirectory(at: home.backups.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A file where the folder should be stands for a full disk: no copy can be made.
+        try Data().write(to: home.backups)
+        #expect { try home.apply(Self.connect) } throws: { error in
+            guard case AgentHookInstaller.InstallError.noCopy(home.file.path, _) = error else { return false }
+            return error.localizedDescription.contains("changed nothing")
+        }
+        #expect(home.text == Self.own)
+        #expect(try home.leftovers() == [])
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "the administrator may write everywhere")) func aFolderThatCannotBeWrittenLeavesEverythingAsItWas() throws {
+        let home = try Home()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: home.file.deletingLastPathComponent().path)
+        #expect(throws: AgentHookInstaller.InstallError.self) { try home.apply(Self.connect) }
+        #expect(home.text == Self.own && home.copies.isEmpty)
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "the administrator may write everywhere")) func aReadOnlyFileIsLeftAlone() throws {
+        let home = try Home(mode: 0o444)
+        #expect(throws: AgentHookInstaller.InstallError.readOnly(home.file.path)) { try home.change(Self.connect) }
+        #expect(home.text == Self.own && home.copies.isEmpty)
+    }
+
+    /// A crash can come at any moment. What is left of it is no copy, and goes with the next change an hour later.
+    @Test func whatACrashLeavesBehindGoes() throws {
+        let home = try Home(), files = FileManager.default
+        let half = home.backups.appendingPathComponent(".unfinished-1"), new = home.backups.appendingPathComponent(".unfinished-2")
+        let beside = home.file.deletingLastPathComponent().appendingPathComponent(".settings.json.lilt-1")
+        for folder in [half, new] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("{".utf8).write(to: folder.appendingPathComponent("settings.json"))
+        }
+        try Data("{".utf8).write(to: beside)
+        for old in [half, beside] { try files.setAttributes([.modificationDate: Date() - 7200], ofItemAtPath: old.path) }
+        #expect(home.copies.isEmpty)
+        try home.apply(Self.connect)
+        #expect(!files.fileExists(atPath: half.path) && files.fileExists(atPath: new.path))
+        #expect(try home.leftovers() == [])
+        #expect(home.copies.count == 1)
+    }
+
+    @Test func aFolderThatIsNoCopyIsNotTouched() throws {
+        let home = try Home(), own = home.backups.appendingPathComponent("my notes")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        try Data("not JSON".utf8).write(to: own.appendingPathComponent("about.json"))
+        for turn in 0..<8 { try home.apply(turn % 2 == 0 ? Self.connect : .disconnect) }
+        #expect(home.copies.count == AgentSettingsCopies.most)
+        #expect(FileManager.default.fileExists(atPath: own.appendingPathComponent("about.json").path))
+    }
+
+    // MARK: - Links
+
+    @Test func aLinkStaysALinkAlsoOnTheWayBack() throws {
+        let home = try Home(nil), files = FileManager.default
+        let dotfiles = home.url.appendingPathComponent("dotfiles"), real = dotfiles.appendingPathComponent("claude.json")
+        try files.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        try Data(Self.own.utf8).write(to: real)
+        // A link to a link, and written from where it is.
+        try files.createSymbolicLink(atPath: dotfiles.appendingPathComponent("current").path, withDestinationPath: "claude.json")
+        try files.createSymbolicLink(atPath: home.file.path, withDestinationPath: "../dotfiles/current")
+        #expect(try home.change(Self.connect).path.contains("a link to"))
+        try home.apply(Self.connect)
+        #expect(try String(contentsOf: real, encoding: .utf8).contains("lilt hook"))
+        try home.apply(.restore(#require(home.copies.first)))
+        #expect(try String(contentsOf: real, encoding: .utf8) == Self.own)
+        #expect(try files.destinationOfSymbolicLink(atPath: home.file.path) == "../dotfiles/current")
+        #expect(try files.destinationOfSymbolicLink(atPath: dotfiles.appendingPathComponent("current").path) == "claude.json")
+    }
+
+    @Test func aLinkToADiskThatIsNotThereIsLeftAlone() throws {
+        let home = try Home(nil), files = FileManager.default
+        try files.createSymbolicLink(atPath: home.file.path, withDestinationPath: home.url.appendingPathComponent("disk/claude.json").path)
+        #expect(throws: AgentHookInstaller.InstallError.lostLink(home.file.path)) { try home.change(Self.connect) }
+        #expect(AgentHookInstaller.status(.claude, cliPath: Self.cli, home: home.url) == .absent)
+        // The folder is there and only the file is not: it is made where the link leads.
+        try files.createDirectory(at: home.url.appendingPathComponent("disk"), withIntermediateDirectories: true)
+        try home.apply(Self.connect)
+        #expect(files.fileExists(atPath: home.url.appendingPathComponent("disk/claude.json").path))
+        #expect(try files.destinationOfSymbolicLink(atPath: home.file.path).hasSuffix("disk/claude.json"))
+    }
+
+    @Test func aLinkToItselfIsLeftAlone() throws {
+        let home = try Home(nil)
+        try FileManager.default.createSymbolicLink(atPath: home.file.path, withDestinationPath: "settings.json")
+        #expect(throws: AgentHookInstaller.InstallError.lostLink(home.file.path)) { try home.change(Self.connect) }
+    }
+
+    // MARK: - Every agent
+
+    @Test(arguments: AgentHookTarget.allCases) func everyAgentCanBePreviewedAndUndone(target: AgentHookTarget) throws {
+        let home = try Home(nil).url
+        let change = try AgentHookInstaller.change(target, Self.connect, home: home)
+        #expect(change.changesSomething && change.counts.added > 0 && change.counts.removed == 0)
+        #expect(!change.title.isEmpty && !change.summary.isEmpty && change.path.hasPrefix("~/"))
+        try AgentHookInstaller.apply(change, home: home)
+        try AgentHookInstaller.apply(AgentHookInstaller.change(target, .restore(#require(AgentHookInstaller.lastCopy(target, home: home))), home: home), home: home)
+        #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(target.configPath).path))
+    }
+}

@@ -24,7 +24,10 @@ usage:
                                          runs the command as it is and shows it, then its result
   lilt agent install <name>... | all      connects coding agents to Lilt: claude, codex, opencode,
                                          copilot, gemini, agy, cursor; all is every one on this Mac
-  lilt agent uninstall <name>... | all
+  lilt agent uninstall <name>... | all    takes Lilt out of their settings again
+           [--dry-run]                   shows what would change in the file, and changes nothing
+  lilt agent restore <name>... | all      puts back the file from before the last install or uninstall
+           [--dry-run] [--force]         --force also when something else has changed it since
   lilt agent status                       which agents are connected
   lilt hook --agent <name>                what a connected agent runs: takes its report from the
                                          standard input and prints the person's answer, if any
@@ -62,14 +65,16 @@ Examples:
   lilt run -- make test
 """
 
-func fail(_ message: String, status: Int32 = 2) -> Never {
+func complain(_ message: String) {
     FileHandle.standardError.write(Data("lilt: \(message)\n".utf8))
+}
+
+func fail(_ message: String, status: Int32 = 2) -> Never {
+    complain(message)
     exit(status)
 }
 
-func warn(_ message: String) {
-    FileHandle.standardError.write(Data("lilt: warning: \(message)\n".utf8))
-}
+func warn(_ message: String) { complain("warning: \(message)") }
 
 /// Posts the request under a new one-time id and gives `heard` what is answered under that id,
 /// until the returned observer is removed.

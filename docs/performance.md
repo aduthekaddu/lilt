@@ -30,7 +30,7 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 
 | | App process | WindowServer (A/B) | Island repaint |
 | --- | --- | --- | --- |
-| **Lilt**, bars at ~15 fps (default) | 0.31 % CPU, 0.37 mW | +2.1 to +2.5 points (mean +2.3) | ~17 frames/s |
+| **Lilt**, bars moved by the app, at 15 fps then (default) | 0.31 % CPU, 0.37 mW | +2.1 to +2.5 points (mean +2.3) | ~17 frames/s |
 | Lilt, bars in the render server ("Smooth") | 0.000 % | +4.6 to +8.5 points (mean ~6) | 60 frames/s |
 | Lilt, bars still | 0 | 0 | none |
 | Alcove | 0.34 % CPU, 0.29 mW | +0.6 to +2.3 points (mean +1.5) | 60 frames/s |
@@ -38,7 +38,7 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 
 - Render-server animation costs Lilt's process nothing but costs WindowServer the most.
 - Removing the content mask, the blur, or the shadow; making the backing opaque; layer-backing the host view; or shrinking the window did not change this (each ±1 point).
-- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. In Low Power Mode the bars stand still.
+- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. Since 1.2 that link asks for 24 fps (`VisualizerBars`, 15 to 30). Its cost at 24 fps has not been measured, so expect it to be above the row in the table. In Low Power Mode the bars stand still.
 - Alcove's WindowServer cost is still lower per update, and why is an open question.
 
 ## Motion on screen

@@ -5,9 +5,10 @@ import SwiftUI
 
 /// How the Now Playing bars move.
 ///
-/// Measured on a 60 Hz panel (docs/research/comparison.md): render-server animation (`smooth`)
-/// costs the app nothing but adds ~6 points of WindowServer CPU; app-committed updates at
-/// ~15 fps (`ticked`) cost the app ~0.4 mW and WindowServer ~2.3 points; `still` costs nothing.
+/// Measured on a 60 Hz panel (docs/performance.md): render-server animation (`smooth`) costs the
+/// app nothing but adds ~6 points of WindowServer CPU; updates the app commits itself (`ticked`)
+/// cost the app ~0.4 mW and WindowServer ~2.3 points at 15 fps, the rate they had then. They run
+/// at 24 fps now, which has not been measured. `still` costs nothing.
 enum VisualizerMode: String, CaseIterable, Sendable {
     case smooth, ticked, still
 }
