@@ -44,9 +44,15 @@ final class NowPlayingSource: ActivitySource {
     /// The process id of the helper whose report is on screen. The debug interface shows it, so
     /// a drive can tell a restarted helper's report from the one its dead predecessor left.
     private(set) var reportingHelper: pid_t?
+    /// How the helper is, for Settings.
+    let status = MediaBridgeStatus()
+    /// Called once the helper has answered, or it is clear that it will not.
+    private var answered: [() -> Void] = []
 
     init(artwork: ArtworkProvider) {
         self.artwork = artwork
+        status.restart = { [weak self] in self.map { $0.perform($0.session.handle(.restart, at: Date())) } }
+        status.check = { [weak self] in self?.check {} }
     }
 
     func start(_ host: ActivityHost) {
@@ -62,7 +68,13 @@ final class NowPlayingSource: ActivitySource {
     }
 
     /// Asks the helper to read the player again. News during a sleep can have been lost.
-    func refresh() { write(["cmd": "refresh"]) }
+    func refresh() { ask(["cmd": "refresh"]) }
+
+    /// Finds out whether the helper still answers. One that does not is replaced.
+    func check(_ done: @escaping () -> Void) {
+        answered.append(done)
+        ask(nil)
+    }
 
     func send(_ command: MediaCommand) {
         let object: [String: Any]
@@ -72,7 +84,15 @@ final class NowPlayingSource: ActivitySource {
         case .previous: object = ["cmd": "previous"]
         case .seek(let position): object = ["cmd": "seek", "position": position]
         }
-        write(object)
+        ask(object)
+    }
+
+    /// Sends `object`, and has the helper say that it took it. Nothing is asked while nobody needs it, so an
+    /// idle helper sleeps.
+    private func ask(_ object: [String: Any]?) {
+        object.map(write)
+        write(["cmd": "ping"])
+        perform(session.handle(.asked, at: Date()))
     }
 
     private func write(_ object: [String: Any]) {
@@ -88,6 +108,14 @@ final class NowPlayingSource: ActivitySource {
     // MARK: - Session actions
 
     private func perform(_ actions: [NowPlayingSession.Action]) {
+        defer {
+            if status.health != session.health { status.health = session.health }
+            if session.deadlines[.answer] == nil, !answered.isEmpty {
+                let waiting = answered
+                answered = []
+                waiting.forEach { $0() }
+            }
+        }
         for action in actions {
             switch action {
             case .show(let content, let peek):
@@ -103,6 +131,8 @@ final class NowPlayingSource: ActivitySource {
                 timers.removeValue(forKey: deadline)?.work.cancel()
             case .launchHelper:
                 launch()
+            case .stopHelper:
+                endHelper()
             case .endArtworkHold:
                 artwork.endHold()
             }
@@ -139,8 +169,11 @@ final class NowPlayingSource: ActivitySource {
     }
 
     private func launch() {
-        guard session.isRunning, FileManager.default.isExecutableFile(atPath: bridgeURL.path) else { return }
-        retireHelper()
+        guard session.isRunning else { return }
+        endHelper()
+        guard FileManager.default.isExecutableFile(atPath: bridgeURL.path) else {
+            return perform(session.handle(.helperMissing, at: Date()))
+        }
         let generation = self.generation
         let process = Process()
         process.executableURL = bridgeURL
@@ -167,10 +200,18 @@ final class NowPlayingSource: ActivitySource {
             input = stdin.fileHandleForWriting
             output = stdout.fileHandleForReading
             perform(session.handle(.launched, at: Date()))
+            // One that starts and then says nothing would otherwise never be noticed.
+            ask(nil)
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             perform(session.handle(.launchFailed, at: Date()))
         }
+    }
+
+    /// Ends the current helper, whatever it is doing. It keeps nothing that could be lost.
+    private func endHelper() {
+        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        retireHelper()
     }
 
     /// Forgets the current helper, so anything it already queued is dropped.
@@ -204,6 +245,12 @@ final class NowPlayingSource: ActivitySource {
     func receive(_ line: Data, at now: Date) {
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = message["type"] as? String else { return }
+        let word: NowPlayingSession.Input = switch type {
+        case "error": .helperRefused
+        case "pong": .helperAnswered
+        default: .helperSpoke
+        }
+        perform(session.handle(word, at: now))
         switch type {
         case "empty":
             perform(session.handle(.empty, at: now))
@@ -253,4 +300,15 @@ final class NowPlayingSource: ActivitySource {
         if !rules.ignores(content) { artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content)) }
         return content
     }
+}
+
+/// The helper's health as Settings shows it.
+@MainActor @Observable
+final class MediaBridgeStatus {
+    fileprivate(set) var health = MediaBridgeHealth.starting
+    @ObservationIgnored fileprivate(set) var restart: () -> Void = {}
+    /// Asks the helper whether it is still there.
+    @ObservationIgnored fileprivate(set) var check: () -> Void = {}
+
+    init(health: MediaBridgeHealth = .starting) { self.health = health }
 }

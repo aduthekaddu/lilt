@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
-                                                             hotKey: hotKey)
+                                                             mediaBridge: nowPlaying.status, hotKey: hotKey)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -111,6 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if self.preferences.clipboardHistory {
                 self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             }
+        }
+        commands?.checkHealth = { [weak self] answer in
+            // The media helper is the one part that can hang without anybody noticing, so it is asked first.
+            self?.nowPlaying.check { if let self { answer(self.health) } }
         }
         commands?.keepAwake = { [weak self] arg in
             guard let self else { return .accepted() }
@@ -580,6 +584,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         default: mode = power.isLowPowerMode ? .still : .ticked
         }
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
+    }
+
+    /// What `lilt doctor` prints.
+    private var health: HealthReport {
+        let screen = placement.flatMap { place in NSScreen.screens.first { DisplayFacts($0).id == place.screenID } }
+        let targets = AgentHookTarget.allCases.map { ($0, AgentHookInstaller.status($0, cliPath: AgentHookInstaller.cliPath(bundle: Bundle.main.bundleURL))) }
+        func info(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
+        return HealthReport(version: AppVersion.display(short: info("CFBundleShortVersionString"), build: info("CFBundleVersion")), process: ProcessInfo.processInfo.processIdentifier, checks: [
+            .island(on: screen?.localizedName, hasNotch: placement?.notch.hasNotch == true, hidden: Array(controller.model.suppressions)),
+            .nowPlaying(nowPlaying.status.health),
+            .accessibility(isWanted: preferences.replaceSystemHUD, isGranted: hudReplacement.status != .needsAccessibility),
+            .calendar(isOn: preferences.upcomingEvents, isGranted: CalendarSource.access == .granted),
+            .agents(isOn: preferences.agentHooksEnabled, isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
+                    connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
+        ])
     }
 
     /// Nobody can see the island. Hidden, it draws nothing, so its clocks and frames stop with it.

@@ -31,6 +31,8 @@ final class CommandReceiver: NSObject {
     var openSettings: () -> Void = {}
     var openClipboard: () -> Void = {}
     var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
+    /// Looks at each part of Lilt and calls back with the report, within `NowPlayingSession.answerWithin`.
+    var checkHealth: (_ answer: @escaping (HealthReport) -> Void) -> Void = { _ in }
 
     init(controller: IslandController, timers: TimerSource) {
         self.controller = controller
@@ -43,6 +45,10 @@ final class CommandReceiver: NSObject {
 
     @objc private func received(_ notification: Notification) {
         guard notification.isForThisProcess, let command = notification.object as? String else { return }
+        if command == "doctor" {
+            let request = CommandReply.requestID(in: notification.userInfo)
+            return checkHealth { report in request.map { CommandReply.post(.health(report), to: $0) } }
+        }
         notification.answer(handle(command))
     }
 

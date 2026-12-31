@@ -9,7 +9,7 @@ extension IslandPlacement {
     }
 }
 
-private extension DisplayFacts {
+extension DisplayFacts {
     @MainActor
     init(_ screen: NSScreen) {
         self.init(id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0,
