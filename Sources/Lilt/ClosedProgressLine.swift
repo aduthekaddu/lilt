@@ -9,6 +9,7 @@ struct ClosedProgressLine: View {
     let tint: Color
     @Environment(\.islandMotion) private var motion
     @Environment(\.displayScale) private var displayScale
+    @LocalState private var isLit = false
 
     private static let style = StrokeStyle(lineWidth: 1.5, lineCap: .round)
 
@@ -20,6 +21,9 @@ struct ClosedProgressLine: View {
         }
         // A tick moves it by a pixel, at once. Only news, such as a seek or a pause, slides it.
         .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: line)
+        // It lights up once the island is closed. On the way there it would lie across the page that goes.
+        .opacity(isLit ? 1 : 0)
+        .onAppear { withAnimation(.easeOut(duration: 0.25).delay(0.2)) { isLit = true } }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

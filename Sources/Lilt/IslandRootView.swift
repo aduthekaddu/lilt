@@ -54,7 +54,7 @@ struct IslandRootView: View {
                           highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
             if state.showsProgressLine, case .compact(let activity, _) = state.presentation, let line = activity.content.progressLine {
                 ClosedProgressLine(line: line, geometry: geometry, tint: tint(of: activity))
-                    .transition(.islandFade(state.motion))
+                    .transition(.asymmetric(insertion: .identity, removal: .islandFade(state.motion)))
             }
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
