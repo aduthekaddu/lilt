@@ -1,0 +1,39 @@
+os Version 26.7.3 (Build 25G342)
+writes webp: ["com.compuserve.gif", "public.heic", "public.heics", "public.avif"]
+encoder Apple Depth (HEVC)-Apple HEVC (SW) hw: no
+encoder Apple Depth (HEVC)-paravirtualized:Apple Video Encoder - HEVC family hw: 1
+encoder Apple Disparity (HEVC)-Apple HEVC (SW) hw: no
+encoder Apple Disparity (HEVC)-paravirtualized:Apple Video Encoder - HEVC family hw: 1
+encoder Apple H.264 (SW) hw: no
+encoder Apple HEVC (SW) hw: no
+encoder paravirtualized:Apple Video Encoder - HEVC family hw: 1
+encoder Apple Muxed Alpha-Apple HEVC (SW) hw: no
+encoder Apple Muxed Alpha-paravirtualized:Apple Video Encoder - HEVC family hw: 1
+devices [__C.VNComputeStage(_rawValue: VNComputeStageMain): [<MLGPUComputeDevice: 0x9c4d78140> Apple Paravirtual device]]
+astronaut  512 x 512 instances 1 raw mask 512 scaled 512 1278226534 masked fmt 1111970369 0.80s
+devices [__C.VNComputeStage(_rawValue: VNComputeStageMain): [<MLGPUComputeDevice: 0x9c4d78140> Apple Paravirtual device]]
+astronaut cpu 512 x 512 instances 1 raw mask 512 scaled 512 1278226534 masked fmt 1111970369 0.30s
+bottle0  1920 x 2880 instances 1 raw mask 512 scaled 1920 1278226534 masked fmt 1111970369 0.46s
+bottle1  1920 x 1280 instances 1 raw mask 512 scaled 1920 1278226534 masked fmt 1111970369 0.34s
+bottle2  1920 x 1280 instances 1 raw mask 512 scaled 1920 1278226534 masked fmt 1111970369 0.31s
+chelsea  451 x 300 instances 1 raw mask 512 scaled 451 1278226534 masked fmt 1111970369 0.35s
+coffee  600 x 400 instances 1 raw mask 512 scaled 600 1278226534 masked fmt 1111970369 0.33s
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+curly0  1500 x 1821 instances 1 raw mask 512 scaled 1500 1278226534 masked fmt 1111970369 0.40s
+curly1  951 x 1275 instances 1 raw mask 512 scaled 951 1278226534 masked fmt 1111970369 0.37s
+curly2  946 x 1275 instances 1 raw mask 512 scaled 946 1278226534 masked fmt 1111970369 0.29s
+motorcycle_left  741 x 500 instances 1 raw mask 512 scaled 741 1278226534 masked fmt 1111970369 0.31s
+rocket  640 x 427 instances 1 raw mask 512 scaled 640 1278226534 masked fmt 1111970369 0.34s
+text-page  no subject 0.30114996433258057
+text-photo  no subject 0.24788999557495117
+== text text-page.png 384 191 0.98s
+   Region-based segmentation 1.0 (0.010416662434895882, 0.8125000015625, 0.7552083333333333, 0.12499999999999989)
+   Let us first determine markers of the coins and the 1.0 (0.010416673871527523, 0.6562500010946379, 0.9739583333333333, 0.08333333084980654)
+   background. These markers are pixels that we can label 1.0 (0.010416669704861029, 0.5520833315972222, 0.9739583333333333, 0.10416666666666674)
+   unambiguously as either object or background. Here, 1.0 (0.010416650434028321, 0.468749999826389, 0.9739583333333334, 0.09374999999999989)
+   the markers are found at the two extreme parts of the 1.0 (0.010416654427083616, 0.375, 0.9791666666666667, 0.10416666666666663)
+   histogram of grey values: 1.0 (0.013645365527687322, 0.26095871461211273, 0.435838500658671, 0.12742741405963898)
+   »> makers - np.zeros like(coins) 0.5 (0.04012747846911487, -0.00838793022734774, 0.5965129931767781, 0.12695341805617022)
+== text text-photo.png 448 172 0.42s
+languages ["en-US", "fr-FR", "it-IT", "de-DE", "es-ES", "pt-BR", "zh-Hans", "zh-Hant", "yue-Hans", "yue-Hant", "ko-KR", "ja-JP", "ru-RU", "uk-UA", "th-TH", "vi-VT", "ar-SA", "ars-SA", "tr-TR", "id-ID", "cs-CZ", "da-DK", "nl-NL", "no-NO", "nn-NO", "nb-NO", "ms-MY", "pl-PL", "ro-RO", "sv-SE"]
+E5RT encountered an STL exception. msg = On-device compilation within a VM only supports CPU currently..E5RT encountered an STL exception. msg = Espresso exception: "Invalid state": No available backends on platform [universal] for compute units gpu.codes [("VNBarcodeSymbologyQR", "https://example.com/menu?table=4")] 24
