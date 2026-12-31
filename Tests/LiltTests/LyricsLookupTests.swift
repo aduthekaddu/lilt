@@ -92,6 +92,9 @@ struct LyricsLookupTests {
             guard case .synced(let lyrics) = first else { Issue.record("no words"); return }
             #expect(lyrics.lines[0].cues.count == (hasWordSync ? 3 : 0))
             #expect(try String(contentsOf: kept, encoding: .utf8).contains("lyricsfile") == hasWordSync)
+        }
+    }
+
     /// Twenty records of a song with many words are more than a megabyte, since each has them three times over.
     @Test func aLongAnswerIsRead() async throws {
         let other = #"{"trackName":"Another","artistName":"Somebody","duration":200,"plainLyrics":"\#(String(repeating: "la ", count: 40_000))"}"#
