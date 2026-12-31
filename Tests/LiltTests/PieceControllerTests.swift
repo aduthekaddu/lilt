@@ -47,7 +47,7 @@ struct PieceControllerTests {
             }
             pieces.after = { [unowned self] _, work in waiting.append(work) }
             island.onModelChange = { [unowned self] in pieces.sync($0) }
-            island.onPieceAlert = { [unowned self] in pieces.alert($0) }
+            island.onPieceAlert = { [unowned self] in pieces.alert($0, $1) }
             island.onSound = { [unowned self] in sounds.append($0) }
         }
 
@@ -336,6 +336,20 @@ struct PieceControllerTests {
         rig.pieces.dockAll()
         rig.settle()
         #expect(rig.pieces.pieces.isEmpty && rig.island.model.activities.loose.isEmpty)
+    }
+
+    @Test func aHiddenPieceIsQuiet() {
+        let rig = Rig()
+        defer { rig.close() }
+        let build = Activity(id: "build", source: "external", priority: .urgent, content: .generic(GenericContent(title: "Build failed", symbol: "hammer")), startedAt: Date())
+        rig.host.upsert(build)
+        floating(rig, "build")
+        rig.host.upsert(build, alert: true)
+        #expect(rig.sounds.last == .approval)
+        rig.island.send(.suppress(.userHidden, true))
+        rig.sounds = []
+        rig.host.upsert(build, alert: true)
+        #expect(rig.sounds.isEmpty)
     }
 
     @Test func hiddenWhileANeckHoldsItLeavesNoNeck() throws {

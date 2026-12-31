@@ -123,7 +123,7 @@ struct LooseActivityTests {
         var model = model(music())
         _ = model.reduce(.float("nowplaying"), now: start)
         let effects = model.reduce(.upsert(music(), alert: true), now: start)
-        #expect(effects.contains(.alertPiece("nowplaying")))
+        #expect(effects.contains(.alertPiece("nowplaying", nil)))
         #expect(model.peek == nil && model.presentation == .dormant)
     }
 

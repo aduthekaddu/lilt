@@ -40,7 +40,7 @@ struct PieceScreenProbe {
             return { draws[id] = nil }
         }
         island.onModelChange = { pieces.sync($0) }
-        island.onPieceAlert = { pieces.alert($0) }
+        island.onPieceAlert = { pieces.alert($0, $1) }
         let cover = NSImage(size: NSSize(width: 480, height: 480), flipped: false) { rect in
             NSGradient(colors: [NSColor(hue: 0.03, saturation: 0.75, brightness: 0.45, alpha: 1), NSColor(hue: 0.12, saturation: 0.55, brightness: 0.98, alpha: 1)])?.draw(in: rect, angle: 270)
             NSColor.white.setFill(); NSBezierPath(ovalIn: NSRect(x: 260, y: 200, width: 140, height: 140)).fill()

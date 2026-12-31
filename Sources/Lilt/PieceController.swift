@@ -93,8 +93,9 @@ final class PieceController {
         pressEnded()
         guard controller.model.activities[id]?.canFloat == true else { return }
         press = Press(id: id, start: mouse(), click: click)
-        pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            if event.type == .leftMouseUp { self?.pressEnded() } else { self?.pressMoved() }
+        // Another press ends it too: the mouse-up is lost when the island gives the keyboard back at that moment.
+        pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
+            if event.type == .leftMouseDragged { self?.pressMoved() } else { self?.pressEnded() }
             return event
         }
     }
@@ -199,8 +200,9 @@ final class PieceController {
     }
 
     /// An activity that floats has news.
-    func alert(_ id: ActivityID) {
+    func alert(_ id: ActivityID, _ kind: HapticKind?) {
         guard let piece = pieces.first(where: { $0.id == id }), let activity = controller.model.activities[id] else { return }
+        if let kind, !piece.isHidden { controller.feedback(kind) }
         // An agent asks: there is room for all of it at once, as in the island.
         if activity.content.asks != nil { piece.isAsked = true }
         look(at: piece, for: controller.model.behavior.peekDuration)
@@ -888,8 +890,12 @@ final class PieceHostView: NSView {
         if piece.isMoving { return controller.grab(piece, at: controller.mouse()) }
         pressedAt = controller.mouse()
         endPress()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            if event.type == .leftMouseUp { self?.lifted(clicks: event.clickCount) } else { self?.dragged() }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
+            switch event.type {
+            case .leftMouseDragged: self?.dragged()
+            case .leftMouseUp: self?.lifted(clicks: event.clickCount)
+            default: self?.endPress()
+            }
             return event
         }
     }

@@ -270,8 +270,9 @@ public enum IslandEffect: Equatable, Sendable {
     case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
-    /// An activity that floats has news, which its piece shows instead of a peek.
-    case alertPiece(ActivityID)
+    /// An activity that floats has news, which its piece shows instead of a peek, and what is felt and heard of it if
+    /// the piece is not hidden.
+    case alertPiece(ActivityID, HapticKind?)
     /// A horizontal swipe on the closed Now Playing wings requested next or previous track.
     case mediaSkip(next: Bool)
 }
@@ -597,8 +598,7 @@ public struct IslandModel: Equatable, Sendable {
             let isSeen = seenAsks[stored.id].map { $0.asks == stored.content.asks && $0.waiting >= stored.content.waiting } ?? false
             if alert, stored.holdsPeek, !isLoose, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
             if alert, isLoose {
-                effects.append(.alertPiece(stored.id))
-                if stored.priority == .urgent { effects.append(.feedback(stored.content.hasOwnSound ? .voicedAlert : .alert)) }
+                effects.append(.alertPiece(stored.id, stored.priority == .urgent ? stored.content.hasOwnSound ? .voicedAlert : .alert : nil))
             } else if alert, !isSuppressed, !isDragging {
                 if isExpanded, page?.contains(stored.id) != true {
                     includeInRing(stored, now: now)
