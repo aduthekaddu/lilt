@@ -28,7 +28,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.loginItems = .live(debugInterface: preferences.debugInterface)
     }
 
-    func show() {
+    /// Opens on the page last shown, or on `page`.
+    func show(_ page: SettingsPage? = nil) {
+        if let page { state.page = page }
         // A permission granted since the window last opened takes effect now.
         hudReplacement.refresh()
         // A login item changed in System Settings since the window last opened.

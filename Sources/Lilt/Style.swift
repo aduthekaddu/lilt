@@ -55,6 +55,10 @@ final class IslandActions {
     var undoShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// Puts a page right behind another one, or first. The last value is the header's order until then.
+    var movePage: (PageKind, PageKind?, [PageKind]) -> Void = { _, _, _ in }
+    /// A light tick of the trackpad, for a user who wants any.
+    var tick: () -> Void = {}
     /// Pops up a menu of these pages at the pointer, marking the current one.
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
     /// A press on one of an activity's actions; the source that owns the activity handles it.
@@ -71,6 +75,8 @@ final class IslandActions {
     var toggleClipboardStack: (UUID) -> Void = { _ in }
     var popClipboardStack: () -> Void = {}
     var setClipboardMode: (ClipboardViewMode) -> Void = { _ in }
+    /// Goes to the clipboard's page, on what was copied or on the notes.
+    var showClipboard: (ClipboardViewMode) -> Void = { _ in }
     var updateScratchpad: (String) -> Void = { _ in }
     var clearScratchpad: () -> Void = {}
     var undoScratchpad: () -> Void = {}
@@ -102,6 +108,10 @@ private struct AgendaKey: EnvironmentKey {
     static let defaultValue: [CalendarEventFacts] = []
 }
 
+private struct HomeToolsKey: EnvironmentKey {
+    static let defaultValue = HomeTool.atFirst
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -114,6 +124,12 @@ extension EnvironmentValues {
     var agenda: [CalendarEventFacts] {
         get { self[AgendaKey.self] }
         set { self[AgendaKey.self] = newValue }
+    }
+
+    /// The buttons in Home's row.
+    var homeTools: [HomeTool] {
+        get { self[HomeToolsKey.self] }
+        set { self[HomeToolsKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {

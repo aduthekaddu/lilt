@@ -30,9 +30,11 @@ struct IslandSettings: View {
             } header: {
                 Text("Dragging files")
             } footer: {
-                Text("Lilt follows only drags of files, and only while the mouse button is held.")
+                Text(preferences[.shelf] ? "Lilt follows only drags of files, and only while the mouse button is held."
+                    : "The shelf is off in Toolbox, so Lilt takes no files and follows no drags.")
                     .foregroundStyle(.secondary)
             }
+            .disabled(!preferences[.shelf])
             Section {
                 Toggle("Tactile sounds", isOn: $preferences.soundsEnabled)
                 Toggle("Interface clicks and opens", isOn: $preferences.uiSoundsEnabled)

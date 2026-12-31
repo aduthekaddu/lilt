@@ -76,7 +76,7 @@ struct ExpandedView: View {
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
             } else {
-                HomeExpanded(send: send)
+                HomeExpanded(width: width, send: send)
             }
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
@@ -232,7 +232,11 @@ struct PageButtons: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
+    @LocalState private var held: (page: ExpandedPage, drag: RowDrag)?
+    /// Goes back to false also when the system takes the pointer away in the middle.
+    @GestureState private var isHolding = false
 
+    private static let space = "pageButtons"
     private var width: CGFloat { openSize.scale(IslandLayout.pageButtonWidth) }
     private var height: CGFloat { openSize.scale(18) }
 
@@ -256,27 +260,85 @@ struct PageButtons: View {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: CGFloat(slot) * width)
+                        .offset(x: place(of: current, at: slot))
+                        .transaction { if held?.page == current { $0.animation = nil } }
                 }
-                HStack(spacing: 0) {
-                    ForEach(direct, id: \.page) { label in
-                        Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: width, height: height, selected: label.page == current)))
-                            .help(label.title)
-                            .accessibilityLabel(Text(label.title))
-                            .accessibilityAddTraits(label.page == current ? .isSelected : [])
-                    }
-                    if split.overflow {
-                        Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
-                            .buttonStyle(PageButtonStyle(width: width, height: height, selected: restSelected))
-                            .help("More pages")
-                            .accessibilityLabel(Text("More pages"))
-                    }
+                ForEach(Array(direct.enumerated()), id: \.element.page) { index, label in button(label, at: index, among: direct) }
+                if split.overflow {
+                    Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
+                        .buttonStyle(PageButtonStyle(width: width, height: height, selected: restSelected))
+                        .help("More pages")
+                        .accessibilityLabel(Text("More pages"))
+                        .offset(x: Double(split.direct) * width)
                 }
             }
+            .frame(width: Double(split.direct + (split.overflow ? 1 : 0)) * width, alignment: .leading)
+            .coordinateSpace(.named(Self.space))
             .jumpsWithReduceMotion()
-            .animation(slide == nil ? slideAnimation : nil, value: slot)
+            .animation(slide == nil && held == nil ? slideAnimation : nil, value: slot)
+            .onChange(of: isHolding) { if !isHolding { letGo() } }
         }
+    }
+
+    // MARK: - Moving a page
+
+    /// A button that is held for a moment comes loose and goes where the pointer takes it. The others make room.
+    private func button(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some View {
+        let isHeld = held?.page == label.page
+        return Button { select(label.page) } label: { Image(systemName: label.symbol) }
+            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: width, height: height, selected: label.page == current), isLoose: isHeld))
+            .help(label.title)
+            .accessibilityLabel(Text(label.title))
+            .accessibilityAddTraits(label.page == current ? .isSelected : [])
+            .accessibilityActions {
+                if label.kind != nil {
+                    if index > 0 { Button("Move Left") { move(label, from: index, to: index - 1, among: direct) } }
+                    if index < direct.count - 1 { Button("Move Right") { move(label, from: index, to: index + 1, among: direct) } }
+                }
+            }
+            .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
+            .offset(x: place(of: label.page, at: Double(index)))
+            .transaction { if isHeld { $0.animation = nil } }
+            .zIndex(isHeld ? 1 : 0)
+    }
+
+    private func place(of page: ExpandedPage, at slot: Double) -> Double {
+        if let held, held.page == page { held.drag.offset } else { slot * width }
+    }
+
+    private func holding(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.25, maximumDistance: 5)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space)))
+            .updating($isHolding) { value, isHolding, _ in if case .second(true, _) = value { isHolding = true } }
+            .onChanged { value in
+                guard case .second(true, let pointer) = value else { return }
+                var drag = held?.page == label.page ? held!.drag : RowDrag(row: index, of: direct.count, rowHeight: width)
+                if held == nil { actions?.tick() }
+                let slot = drag.slot
+                drag.move(by: Double(pointer?.translation.width ?? 0))
+                var change = Transaction()
+                change.tracksVelocity = true
+                withTransaction(change) { held = (label.page, drag) }
+                if drag.slot != slot, let from = direct.firstIndex(where: { $0.page == label.page }) {
+                    actions?.tick()
+                    move(label, from: from, to: drag.slot, among: direct)
+                }
+            }
+            .onEnded { _ in letGo() }
+    }
+
+    private func letGo() {
+        guard held != nil else { return }
+        withAnimation(slideAnimation) { held = nil }
+    }
+
+    /// Pages of one part, such as several timers, move together.
+    private func move(_ label: PageLabel, from index: Int, to target: Int, among direct: [PageLabel]) {
+        guard let kind = label.kind else { return }
+        var moved = direct
+        moved.insert(moved.remove(at: index), at: target)
+        let other = moved.prefix(target).last { $0.kind != nil && $0.kind != kind }?.kind
+        actions?.movePage(kind, other, pages.compactMap(\.kind))
     }
 
     private var slideAnimation: Animation {
@@ -344,19 +406,26 @@ private struct PageButtonStyle: ButtonStyle {
 /// it is held and wherever it comes up.
 private struct PagePressStyle: PrimitiveButtonStyle {
     let look: PageButtonStyle
+    /// Held long enough to be moved.
+    let isLoose: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Pressed(configuration: configuration, look: look)
+        Pressed(configuration: configuration, look: look, isLoose: isLoose)
     }
 
     private struct Pressed: View {
         let configuration: PrimitiveButtonStyleConfiguration
         let look: PageButtonStyle
+        let isLoose: Bool
         @LocalState private var isPressed = false
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
+            let micro = (motion ?? MotionSystem()).spring(.micro)
             // Only the press's start and end matter, so it never becomes a long one.
-            look.look(configuration.label, isPressed: isPressed)
+            look.look(configuration.label, isPressed: isPressed && !isLoose)
+                .scaleEffect(isLoose && motion?.reduceMotion != true ? 1.3 : 1)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isLoose)
                 .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
                     isPressed = pressing
                     if pressing { configuration.trigger() }
@@ -400,14 +469,17 @@ struct IslandButtonStyle: ButtonStyle {
 
 struct PillButtonStyle: ButtonStyle {
     var tint: Color? = nil
+    /// As wide as it is tall, for a symbol alone.
+    var isRound = false
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledPillButton(configuration: configuration, tint: tint)
+        StyledPillButton(configuration: configuration, tint: tint, isRound: isRound)
     }
 
     private struct StyledPillButton: View {
         let configuration: ButtonStyleConfiguration
         let tint: Color?
+        let isRound: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
         @Environment(\.islandMotion) private var motion
@@ -418,8 +490,8 @@ struct PillButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
                 .foregroundStyle(tint ?? LiltStyle.primary)
-                .padding(.horizontal, openSize.scale(11))
-                .frame(height: openSize.scale(26))
+                .padding(.horizontal, isRound ? 0 : openSize.scale(11))
+                .frame(width: isRound ? openSize.scale(26) : nil, height: openSize.scale(26))
                 .background(Capsule().fill(base.opacity(fillOpacity)))
                 .overlay(Capsule().strokeBorder(base.opacity(hovering || tint != nil ? 0.22 : 0), lineWidth: 0.75))
                 .contentShape(Capsule())
@@ -431,20 +503,21 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 struct HomeExpanded: View {
+    let width: Double
     let send: (IslandEvent) -> Void
     @Environment(\.agenda) private var agenda
-    @Environment(\.islandActions) private var actions
+    @Environment(\.homeTools) private var tools
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.companion) private var companion
-    @Environment(\.islandKeepAwake) private var isKeepAwake
-    @LocalState private var isTypingCustomTimer = false
 
     var body: some View {
+        // Without tools the greeting has the page to itself, as tall as with them.
+        let pip = openSize.scale(tools.isEmpty ? 64 : 50)
         VStack(alignment: .leading, spacing: openSize.scale(10)) {
             HStack(alignment: .center, spacing: 0) {
                 if let companion {
                     Button { companion.poke() } label: {
-                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: pip, blinks: true)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -477,71 +550,9 @@ struct HomeExpanded: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(height: openSize.scale(50))
+            .frame(height: openSize.scale(tools.isEmpty ? 86 : 50))
 
-            HStack(spacing: openSize.scale(6)) {
-                Button { actions?.startFocus(FocusSession()) } label: {
-                    HStack(spacing: openSize.scale(4)) {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
-                            .accessibilityHidden(true)
-                        Text("Focus")
-                    }
-                }
-                .buttonStyle(PillButtonStyle())
-                .fixedSize()
-                .help("Focus for 25 minutes, then a break of 5. The fourth break is longer.")
-                .accessibilityLabel("Start focus session")
-
-                Button { actions?.toggleKeepAwake() } label: {
-                    HStack(spacing: openSize.scale(4)) {
-                        Image(systemName: isKeepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
-                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
-                            .accessibilityHidden(true)
-                        Text(isKeepAwake ? "Awake" : "Stay Awake")
-                    }
-                }
-                .buttonStyle(PillButtonStyle(tint: isKeepAwake ? LiltStyle.timer : nil))
-                .fixedSize()
-                .help(isKeepAwake ? "Turn off Stay Awake (right-click for durations)" : "Keep display awake for 1 hour (right-click for durations)")
-                .accessibilityLabel(isKeepAwake ? "Turn off stay awake" : "Stay awake")
-                .contextMenu {
-                    ForEach(KeepAwakePreset.allCases, id: \.self) { preset in
-                        Button(preset.title) { actions?.startKeepAwake(preset.duration) }
-                    }
-                    if isKeepAwake {
-                        Divider()
-                        Button("Turn Off") { actions?.toggleKeepAwake() }
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                if isTypingCustomTimer {
-                    CustomTimerInputField(start: { actions?.startTimer($0, $1) }) {
-                        isTypingCustomTimer = false
-                        send(.editing(false))
-                    }
-                } else {
-                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                        .accessibilityHidden(true)
-                    ForEach([5, 10, 25], id: \.self) { minutes in
-                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                            .buttonStyle(PillButtonStyle())
-                            .fixedSize()
-                            .help("Start a timer for \(minutes) minutes")
-                            .accessibilityLabel("\(minutes) minute timer")
-                    }
-                    Button {
-                        isTypingCustomTimer = true
-                        send(.editing(true))
-                    } label: { Image(systemName: "plus") }
-                        .buttonStyle(IslandButtonStyle(size: 26))
-                        .help("Type a timer: 45m, 1h30m or 15m tea")
-                        .accessibilityLabel("Another timer")
-                }
-            }
-            .frame(height: openSize.scale(26))
+            if !tools.isEmpty { HomeToolRow(tools: tools, width: width, send: send) }
         }
         .onContinuousHover { phase in
             guard let companion else { return }
@@ -556,7 +567,10 @@ struct HomeExpanded: View {
 }
 
 /// The capsule a custom timer is typed into. What is no length stays there to be corrected, and says so.
-private struct CustomTimerInputField: View {
+struct CustomTimerInputField: View {
+    /// At Standard.
+    static let width: CGFloat = 172
+
     let start: (TimeInterval, String) -> Void
     let close: () -> Void
     @LocalState private var refusals = 0
@@ -567,9 +581,9 @@ private struct CustomTimerInputField: View {
     var body: some View {
         let tint = isRefused ? LiltStyle.warning : .white
         CustomTimerField(submit: submit, typed: { isRefused = false }, close: close)
-            .frame(width: openSize.scale(150), height: openSize.scale(16))
+            .frame(height: openSize.scale(16))
             .padding(.horizontal, openSize.scale(11))
-            .frame(height: openSize.scale(26))
+            .frame(width: openSize.scale(Self.width), height: openSize.scale(26))
             .background(Capsule().fill(tint.opacity(isRefused ? 0.18 : 0.14)))
             .overlay(Capsule().strokeBorder(tint.opacity(isRefused ? 0.8 : 0.22), lineWidth: 0.75))
             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)

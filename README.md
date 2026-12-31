@@ -38,6 +38,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), Optimize, To PDF, Zip / Unzip, AirDrop or Mail.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
+- **Your own arrangement.** Settings > Toolbox lists every part of Lilt. Turn off what you don't use: nothing of it runs until you turn it on again. Drag the pages into your order, hide the ones that need no button in the header, and choose the tools on Home. A preview of the open island follows along. On the island itself, hold a page's button for a moment and drag it to its new place.
 - **Settings that take effect at once.** Five kinds of motion (Gentle, Balanced, Snappy, Lively, Playful) with a preview you can click. Settings > General shows how much memory and CPU Lilt uses while the window is open.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, optional activity-tinted ambient rim glow, an optional line along the closed island that shows how far a song or a timer has come, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
 
@@ -112,7 +113,7 @@ Lilt answers each request, so the exit status can be trusted. `lilt ask` and `li
 | 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
 | 2 | The command is wrong. Nothing was sent. |
 
-If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. A command for a part that is off in Settings > Toolbox, such as `lilt timer` without the timers, is refused; with Scripts off Lilt does not listen to scripts at all, so `lilt activity` does nothing and `lilt ask` fails. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
 
 #### `lilt ask`: a question with buttons
 

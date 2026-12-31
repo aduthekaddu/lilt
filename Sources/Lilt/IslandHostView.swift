@@ -509,10 +509,10 @@ final class IslandHostView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         controller.send(.dragEntered)
-        return .copy
+        return draggingUpdated(sender)
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { controller.model.takesFiles ? .copy : [] }
 
     /// True while the drag watcher follows the current drag; it then decides when the drag has left.
     var dragExitIsWatched: () -> Bool = { false }
@@ -715,6 +715,7 @@ struct IslandEnvironment: View {
             .environment(\.artwork, artwork)
             .environment(\.companion, state.showsCompanion ? companion : nil)
             .environment(\.agenda, state.agenda)
+            .environment(\.homeTools, state.homeTools)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedAction, state.selectedAction)
             .environment(\.shelfSelection, state.shelfSelection)

@@ -17,7 +17,7 @@ struct AgentSettings: View {
         let present = AgentHookTarget.allCases.filter { $0.isPresent(home: home) || status[$0] == .current || status[$0] == .outdated }
         Form {
             Section {
-                Toggle("Show coding agents", isOn: $preferences.agentHooksEnabled)
+                Toggle("Show coding agents", isOn: $preferences[.agents])
             } footer: {
                 note("Each session gets its own Pip. You see what it changes and runs as it happens, and you answer its questions from the island.")
             }
@@ -31,7 +31,7 @@ struct AgentSettings: View {
             } footer: {
                 note("Connecting adds Lilt to the agent's own settings and changes nothing else in them. A session that is already open connects when you start it again.")
             }
-            .disabled(!preferences.agentHooksEnabled)
+            .disabled(!preferences[.agents])
 
             if status[.claude] == .current {
                 Section {
