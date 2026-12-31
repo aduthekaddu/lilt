@@ -14,6 +14,7 @@ struct PieceControllerTests {
         let island: IslandController
         let pieces: PieceController
         let host: ActivityHost
+        let actions = IslandActions()
         let defaults: MemoryDefaults
         var hand = NSPoint.zero
         var isPressed = false
@@ -27,7 +28,7 @@ struct PieceControllerTests {
             island = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true), behavior: IslandBehavior(haptics: false), motion: motion)
             island.watchClicks = { _ in nil }
             host = ActivityHost(controller: island)
-            pieces = PieceController(controller: island, actions: IslandActions(), artwork: ArtworkProvider(), defaults: defaults)
+            pieces = PieceController(controller: island, actions: actions, artwork: ArtworkProvider(), defaults: defaults)
             pieces.islandFrame = { [island] in
                 let size = island.canvasSize
                 return NSRect(x: Self.left + 720 - size.width / 2, y: Self.top - size.height, width: size.width, height: size.height)
@@ -378,5 +379,75 @@ struct PieceControllerTests {
         rig.press("tea")
         rig.letGo()
         #expect(rig.pieces.pieces.isEmpty && rig.isIdle && rig.waiting.isEmpty)
+    }
+}
+
+extension PointerTests {
+    /// Real mouse events: which of them move a piece, which press its buttons, and which pull it out.
+    @MainActor
+    @Suite("A press on a piece and on the island")
+    struct PiecePresses {
+        private func event(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow, clicks: Int = 1) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+
+        @Test func theButtonsPressAndTheRestIsAHandle() async throws {
+            let rig = PieceControllerTests.Rig()
+            defer { rig.close() }
+            var commands: [MediaCommand] = []
+            rig.actions.media = { commands.append($0) }
+            rig.music()
+            rig.pieces.float("nowplaying")
+            rig.settle()
+            let piece = try #require(rig.pieces.pieces.first)
+            await until { piece.state.isShown }
+            try await Task.sleep(for: .milliseconds(700))
+            piece.host.layoutSubtreeIfNeeded()
+            let size = piece.panel.frame.size, shape = piece.state.shape
+            /// From the card's upper left corner.
+            func place(_ x: Double, _ y: Double) -> NSPoint {
+                NSPoint(x: size.width / 2 + piece.state.offset.width - shape.width / 2 + x, y: size.height / 2 - piece.state.offset.height + shape.height / 2 - y)
+            }
+            let play = place(132, 60)
+            rig.hand = piece.panel.convertPoint(toScreen: play)
+            piece.panel.sendEvent(try event(.leftMouseDown, play, in: piece.panel))
+            try await Task.sleep(for: .milliseconds(30))
+            piece.panel.sendEvent(try event(.leftMouseUp, play, in: piece.panel))
+            await until { !commands.isEmpty }
+            #expect(commands == [.togglePlayPause])
+            #expect(!piece.motion.isInHand && piece.form == .card)
+
+            for spot in [place(40, 42), place(200, 20), place(250, 70)] {
+                rig.hand = piece.panel.convertPoint(toScreen: spot)
+                rig.isPressed = true
+                piece.panel.sendEvent(try event(.leftMouseDown, spot, in: piece.panel))
+                rig.hand.x -= 8
+                piece.host.dragged()
+                #expect(piece.motion.isInHand, "\(spot)")
+                rig.isPressed = false
+                rig.settle()
+            }
+            // Outside the round corner is nothing of Lilt's.
+            #expect(piece.host.hitTest(place(1, 1)) == nil && piece.host.hitTest(place(-20, 40)) == nil)
+        }
+
+        @Test func thePressOnTheIslandSaysWhatWouldComeOut() throws {
+            let rig = PieceControllerTests.Rig()
+            defer { rig.close() }
+            rig.music()
+            let host = IslandHostView(controller: rig.island, actions: IslandActions(), artwork: ArtworkProvider())
+            let pointer = OffscreenPointer(host, hosting: host, size: rig.island.canvasSize)
+            defer { pointer.close() }
+            var pressed: [(ActivityID, IslandEvent?)] = []
+            host.onPress = { pressed.append(($0, $1)) }
+            let wing = NSPoint(x: host.bounds.midX - 100, y: host.bounds.maxY - 12)
+            host.mouseLocation = { [panel = pointer.panel] in panel.convertPoint(toScreen: wing) }
+            host.mouseDown(with: try event(.leftMouseDown, wing, in: pointer.panel))
+            #expect(pressed.map(\.0) == ["nowplaying"] && pressed.first?.1 == .clicked)
+            #expect(rig.island.model.isExpanded, "The click is as fast as it was")
+            host.mouseDown(with: try event(.leftMouseDown, NSPoint(x: host.bounds.midX, y: host.bounds.maxY - 40), in: pointer.panel))
+            #expect(pressed.count == 2 && pressed.last?.1 == nil)
+        }
     }
 }

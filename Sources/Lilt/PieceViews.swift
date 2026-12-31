@@ -289,7 +289,7 @@ private struct MusicPiece: View {
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 9) {
                 VStack(alignment: .leading, spacing: 1) {
-                    words(song.title, size: 16, weight: .semibold, color: LiltStyle.primary)
+                    words(song.title, size: 16, weight: .semibold, color: LiltStyle.primary, lines: 2)
                     if !byline.isEmpty { words(byline, size: 12.5, weight: .medium, color: Color.white.opacity(0.78)) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,9 +308,9 @@ private struct MusicPiece: View {
         .animation(.easeOut(duration: motion?.reduceMotion == true ? 0.1 : 0.2), value: shows)
     }
 
-    private func words(_ text: String, size: CGFloat, weight: Font.Weight, color: Color) -> some View {
+    private func words(_ text: String, size: CGFloat, weight: Font.Weight, color: Color, lines: Int = 1) -> some View {
         InPlaceSwap(key: text) {
-            Text(text).font(.system(size: size, weight: weight)).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
+            Text(text).font(.system(size: size, weight: weight)).foregroundStyle(color).lineLimit(lines).truncationMode(.tail)
         }
     }
 

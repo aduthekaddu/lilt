@@ -105,8 +105,30 @@ struct PieceScreenProbe {
         down = false; frames(1)
         try await shot("music-let-go", wait: 300)
         frames(200)
-        for piece in pieces.pieces { pieces.setForm(piece, .full) }
-        frames(300)
+        hand = at(150, 300); down = true
+        for piece in pieces.pieces { piece.host.mouseDown(with: .init()); hand.x += 5; piece.host.dragged(); pieces.setForm(piece, .full) }
+        drag(to: 90, 330, over: 10); drag(to: 300, 520, over: 5)
+        down = false; frames(400)
+        host.upsert(Activity(id: "rice", source: "timer", priority: .active, content: .timer(TimerContent(label: "Rice", duration: 720, endsAt: Date() + 431)), startedAt: Date()))
+        var ledger = AgentLedger()
+        func hook(_ payload: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": "claude", "cwd": "/Users/me/code/lilt", "payload": payload]), let event = AgentHookProtocol.parse(data: data, now: Date()) else { return }
+            for effect in ledger.reduce(.hook(event, requestID: "one", isInFront: false), now: Date()) { if case .publish(let activity, let alert) = effect { host.upsert(activity, alert: alert) } }
+        }
+        hook(["hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "Tidy up the build folder"])
+        hook(["hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": ["command": "swift build"]])
+        func put(_ id: ActivityID, _ form: PieceForm, _ x: Double, _ y: Double) {
+            pieces.float(id); frames(300)
+            guard let piece = pieces.pieces.last else { return }
+            pieces.setForm(piece, form)
+            hand = NSPoint(x: piece.motion.center.x, y: screen.frame.maxY - piece.motion.center.y); down = true
+            piece.host.mouseDown(with: .init()); hand.x -= 5; piece.host.dragged()
+            drag(to: x, y, over: 30); frames(60); down = false; frames(300)
+        }
+        put("tea", .full, -400, 200)
+        put("rice", .drop, 480, 80)
+        put(AgentLedger.activityID, .card, -200, 640)
+        try await shot("all", wait: 700)
         print("PIECES", pieces.pieces.map { "\($0.id) \($0.motion.center) \($0.panel.frame) \($0.panel.level.rawValue) \($0.panel.isVisible)" })
         try await Task.sleep(for: .milliseconds(700))
         let task = Process()
