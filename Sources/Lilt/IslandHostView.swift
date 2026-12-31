@@ -424,9 +424,10 @@ final class IslandHostView: NSView {
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
     /// A rest on one of a peek's buttons is withdrawn: the user is about to press the button, and
-    /// opening the island would take it away. So is one while two fingers pull. Moving on can lead to another rest.
+    /// opening the island would take it away. So is one while two fingers pull, and one with the key held that makes
+    /// the island step aside. Moving on can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if event == .pointerRested, isPointerOnPeekButton || controller.model.pull != 0 {
+        if event == .pointerRested, isPointerOnPeekButton || controller.model.pull != 0 || stepsAside() {
             tracker.withdrawRest()
         } else if let event {
             controller.send(event)
@@ -627,15 +628,19 @@ final class IslandHostView: NSView {
     // overlap the page, so coming to or leaving one of them does not tell where the pointer is.
     override func mouseEntered(with event: NSEvent) {
         guard !pointerReportsHeld, let id = areaID(of: event) else { return }
-        let entered = areaPart(of: event)
-        // A corner of the bubble's square is not the bubble. And after the areas are replaced, AppKit can report the
-        // pointer on one of them when it is not: it took the pointer's place in the window underneath for one in this.
-        guard target.foothold == nil, pointerLocation.map(part(at:)) == entered else { return reconcilePointer() }
-        guard !stepsAside() else { return }
-        readHoverRules()
-        let point = convert(event.locationInWindow, from: nil)
-        deliver(tracker.entered(area: id, on: entered, x: point.x, y: point.y, at: event.timestamp))
-        watchKey()
+        guard target.foothold == nil, let part = pointerLocation.map(part(at:)) else { return reconcilePointer() }
+        if part != .outside, stepsAside() { return }
+        if part == areaPart(of: event) {
+            readHoverRules()
+            let point = convert(event.locationInWindow, from: nil)
+            deliver(tracker.entered(area: id, on: part, x: point.x, y: point.y, at: event.timestamp))
+        } else {
+            // A corner of the bubble's square is not the bubble, and a fast pointer has gone on to another part. And
+            // after the areas are replaced, AppKit can report the pointer on one of them when it is not: it took the
+            // pointer's place in the window underneath for one in this.
+            reconcilePointer(moved: true)
+        }
+        if part != .outside { watchKey() }
     }
 
     override func mouseExited(with event: NSEvent) {
