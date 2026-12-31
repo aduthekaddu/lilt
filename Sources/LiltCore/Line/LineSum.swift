@@ -74,7 +74,7 @@ private struct SumReader {
         var number: Decimal
         var unit: LineUnit?
         var text: String
-        /// Only "15%" itself: after + and − it counts from what stands before.
+        /// "15%" itself, or several added up: after + and − it counts from what stands before.
         var isPercent = false
         /// A percentage called a discount, which "on" takes away too.
         var isDiscount = false
@@ -120,6 +120,7 @@ private struct SumReader {
         let part = try sum()
         guard isAtEnd else { throw Stop.notASum }
         if let unit = part.unit, !Self.isKnown(unit) { throw Stop.notASum }
+        if part.isPercent, !part.isBare { return LineSum.Answer(number: part.number * 100, unit: nil, reading: part.text, isShare: true) }
         return LineSum.Answer(number: part.number, unit: part.unit, reading: part.text, isBare: part.isBare && part.unit == nil)
     }
 
@@ -139,7 +140,7 @@ private struct SumReader {
             LineSum.Answer(number: share * 100, unit: nil, reading: reading, isShare: true)
         }
         func divide(_ part: Part, by whole: Part) throws -> Decimal {
-            try Self.checkCurrencies(part, whole)
+            try Self.checkScales(part, whole)
             guard part.unit?.measures == whole.unit?.measures else { throw Stop.notASum }
             guard whole.number != 0 else { throw LineFault.dividesByZero }
             return (part.number * (part.unit?.factor ?? 1)) / (whole.number * (whole.unit?.factor ?? 1))
@@ -149,7 +150,7 @@ private struct SumReader {
             let rest = tokens.dropFirst(words.count > 2 && words[2] == "from" ? 3 : 2)
             guard let to = rest.firstIndex(where: { $0.word == "to" }) else { throw rest.isEmpty ? Stop.notASum : Stop.endsEarly }
             let old = try inner(rest[..<to]), new = try inner(rest[(to + 1)...])
-            try Self.checkCurrencies(old, new)
+            try Self.checkScales(old, new)
             let gain = Part(number: new.number * (new.unit?.factor ?? 1) - old.number * (old.unit?.factor ?? 1),
                             unit: old.unit.map { LineUnit(symbol: $0.symbol, measures: $0.measures, factor: 1) }, text: "")
             guard new.unit?.measures == old.unit?.measures else { throw Stop.notASum }
@@ -192,7 +193,11 @@ private struct SumReader {
             at += 1
             let right = try product()
             let text = "\(left.text) \(sign == "+" ? "+" : "−") \(right.text)"
-            if right.isPercent {
+            if left.isPercent, right.isPercent {
+                // 5% + 3% is 8%.
+                left = try checked(sign == "+" ? left.number + right.number : left.number - right.number, nil, text)
+                left.isPercent = true
+            } else if right.isPercent {
                 let share = left.number * right.number
                 left = try checked(sign == "+" ? left.number + share : left.number - share, left.unit, text)
             } else {
@@ -203,10 +208,11 @@ private struct SumReader {
         return left
     }
 
-    /// Two currencies are not one to one, and the rate is not on this Mac.
-    private static func checkCurrencies(_ one: Part, _ other: Part) throws {
-        guard let first = one.unit?.currency, let second = other.unit?.currency else { return }
-        if first != second { throw LineFault.needsRate }
+    /// Two currencies are not one to one, and the rate is not on this Mac. Two scales of temperature begin at different zeros.
+    private static func checkScales(_ one: Part, _ other: Part) throws {
+        guard let first = one.unit, let second = other.unit, first != second else { return }
+        if let currency = first.currency, let another = second.currency, currency != another { throw LineFault.needsRate }
+        if first.measures == .temperature, second.measures == .temperature { throw Stop.notASum }
     }
 
     /// `part` in the unit of `other`, so that the two can be added.
@@ -220,8 +226,7 @@ private struct SumReader {
         case (let old?, let new?):
             guard old.measures == new.measures else { throw LineFault.mixes(old.symbol, new.symbol) }
             if old == new { return (part.number, old) }
-            try Self.checkCurrencies(part, other)
-            guard old.measures != .temperature else { throw Stop.notASum }
+            try Self.checkScales(part, other)
             return (part.number * new.factor / old.factor, old)
         }
     }
@@ -474,7 +479,7 @@ private struct SumReader {
         case (let unit, nil): return try checked(left.number / right.number, unit, text)
         case (nil, _?): throw Stop.notASum
         case (let first?, let second?):
-            try Self.checkCurrencies(left, right)
+            try Self.checkScales(left, right)
             return try combined(left.number / right.number, first, second, sign: -1, text)
         }
     }
@@ -539,7 +544,9 @@ private struct SumReader {
         let first = values[0]
         let text = "\(name)(\(values.map(\.text).joined(separator: numbers.decimal == "," ? "; " : ", ")))"
         if function.takesList {
-            let amounts = try values.map { try converted($0, to: first).number }
+            // The unit can stand at any of them: sum(10, $5) is $15.
+            let measure = values.first { $0.unit != nil } ?? first
+            let amounts = try values.map { try converted($0, to: measure).number }
             let total = amounts.reduce(0, +)
             let result: Decimal = switch function {
             case .min: amounts.min()!
@@ -547,7 +554,7 @@ private struct SumReader {
             case .sum: total
             default: total / Decimal(amounts.count)
             }
-            return try checked(result, first.unit, text)
+            return try checked(result, measure.unit, text)
         }
         switch function {
         case .abs: return try checked(abs(first.number), first.unit, text)

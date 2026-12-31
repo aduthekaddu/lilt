@@ -44,9 +44,9 @@ import Testing
         #expect(first(line)?.state == .ready)
     }
 
-    @Test("A percentage counts from what stands before it after + and −, and from nothing else", arguments: [
+    @Test("A percentage counts from what stands before it after + and −, and adds up with another", arguments: [
         ("18% of 240", "43.2"), ("200 + 10%", "220"), ("200 - 10%", "180"), ("200 + 10% + 10%", "242"), ("200 * 10%", "20"), ("200 / 10%", "2,000"),
-        ("20% off 50", "40"), ("20% on 50", "60"), ("15% of 640 + 20", "116"), ("100 + 5% * 2", "100.1"), ("50% + 50%", "0.75"),
+        ("20% off 50", "40"), ("20% on 50", "60"), ("15% of 640 + 20", "116"), ("100 + 5% * 2", "100.1"), ("50% + 50%", "100%"), ("100% - 15% - 5%", "80%"), ("(5% + 3%) of 200", "16"), ("5% + 3% in decimal", "0.08"), ("5% + 3% as %", "8%"),
         ("18 percent of 240", "43.2"), ("50 is what % of 200", "25%"), ("what % of 200 is 50", "25%"), ("50 as % of 200", "25%"), ("50 as a % of 200", "25%"),
         ("30 is 20% of what", "150"), ("% change from 50 to 65", "30%"), ("percent change 80 to 60", "−25%"), ("0.25 as %", "25%"), ("1/8 in percent", "12.5%"),
         ("(10%) + 5", "5.1"), ("-10% of 50", "−5"),
@@ -59,7 +59,7 @@ import Testing
     @Test("Money keeps its sign and two places", arguments: [
         ("20% off $50", "$40"), ("$19.99 * 3", "$59.97"), ("$10 / 3", "$3.33"), ("$20 + 5", "$25"), ("€1,299 - 15%", "€1,104.15"), ("$100 / $20", "5"),
         ("₹500 + 18%", "₹590"), ("50 usd + 5 usd", "$55"), ("$5k * 12", "$60,000"), ("$50/h * 8 h", "$400"), ("$50 per hour * 90 min", "$75"),
-        ("€30/h * 2h", "€60"), ("$5 - $8", "−$3"), ("$2.5 + 0", "$2.50"),
+        ("€30/h * 2h", "€60"), ("sum(10, $5)", "$15"), ("max(2, $5, 3)", "$5"), ("$5 - $8", "−$3"), ("$2.5 + 0", "$2.50"),
         ("$3 / 1000", "$0.003"), ("$0.0125 * 1", "$0.0125"), ("$1 / 30", "$0.0333"), ("50 € + 20%", "€60"), ("100€ - 15%", "€85"), ("50 €/h * 8 h", "€400"),
     ])
     func money(line: String, answer: String) {
@@ -71,7 +71,7 @@ import Testing
         ("sqrt(-1)", "There is no such number"), ("ln(0)", "There is no such number"), ("(-8)^0.5", "There is no such number"), ("tan(90°)", "There is no such number"),
         ("(-3)!", "There is no such number"), ("9^9^9", "Too large to work out"), ("500!", "Too large to work out"), ("10^100 * 10^100", "Too large to work out"),
         ("5 km + 2 kg", "km and kg don't add up"), ("5 km in kg", "km can't become kg"), ("$5 + €3", "Rates need the internet"), ("$5 is what % of €10", "Rates need the internet"),
-        ("what % of €200 is $50", "Rates need the internet"), ("% change from €50 to $100", "Rates need the internet"), ("€30/h + $5/h", "Rates need the internet"),
+        ("what % of €200 is $50", "Rates need the internet"), ("% change from €50 to $100", "Rates need the internet"), ("€30/h + $5/h", "Rates need the internet"), ("sum(0, $5, €10)", "Rates need the internet"),
         ("$100 / (€50/h)", "Rates need the internet"), ("20 usd in eur", "Rates need the internet"),
         ("50 is what % of 0", "Can't divide by zero"), ("2.5 in hex", "Only whole numbers have one"), ("-5 in binary", "Only whole numbers have one"),
     ])
@@ -95,7 +95,7 @@ import Testing
     @Test("What is not a sum is not read as one", arguments: [
         "", " ", "42", "-5", "15%", "3.14", "iphone 15", "1.2.3", "192.168.1.1 is up", "call 98765", "a", "e", "x", "sqrt sqrt", "+", "()", "((", "$", "%", "of 5", "5 of",
         "5 apples", "3 5", "1,2,3", "v2", "2nd", "hello world", "#1", "5 5 5", "🍏 + 1", "1 + a", "sqrt", "min()", "km", "in", "5 km 3 kg", "to miles", "15% tip", "tip on 80",
-        "https://a.b/1-2", "a-1", "..", "1..2", "5,,5", "=", "??", "1 + 2 and more", "$50", "50 €", "round(1,2,3)", "sqrt(2,5)",
+        "https://a.b/1-2", "a-1", "..", "1..2", "5,,5", "=", "??", "1 + 2 and more", "$50", "50 €", "round(1,2,3)", "sqrt(2,5)", "50F is what % of 100C", "% change from 20C to 50F",
     ])
     func notSums(line: String) {
         let reading = first(line)

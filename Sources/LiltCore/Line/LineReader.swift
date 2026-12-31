@@ -568,6 +568,10 @@ private struct LineWords {
         let name = name.lowercased(), isShare = ["%", "percent", "a percentage", "percentage"].contains(name)
         guard isShare || bases[name] != nil, case .answer(var answer) = LineSum.read(left, numbers: numbers, last: context.lastAnswer),
               answer.unit == nil, !answer.isPartial else { return nil }
+        if answer.isShare {
+            answer.number /= 100
+            answer.isShare = false
+        }
         if isShare {
             answer.number *= 100
             answer.isShare = true
