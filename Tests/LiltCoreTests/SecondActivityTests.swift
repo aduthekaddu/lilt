@@ -32,7 +32,7 @@ extension IslandModel {
 
     fileprivate var inTheWings: ActivityID? {
         switch presentation {
-        case .compact(let activity, _), .peek(let activity, _): activity.id
+        case .compact(let activity, _, _), .peek(let activity, _, _): activity.id
         default: nil
         }
     }

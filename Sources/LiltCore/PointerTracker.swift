@@ -53,6 +53,7 @@ public struct PointerTracker: Equatable, Sendable {
         case .outside: .pointerExited
         case .inside: .pointerEntered
         case .onBubble: .pointerEnteredBubble
+        case .onLeftBubble: .pointerEnteredLeftBubble
         case .onFoothold(let foothold): .pointerOnFoothold(foothold)
         }
     }

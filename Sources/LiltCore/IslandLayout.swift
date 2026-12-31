@@ -31,10 +31,16 @@ public struct BubbleGeometry: Equatable, Sendable {
     /// A little smaller than the menu bar, so it is a circle of its own and not cut by the screen's edge.
     public static func diameter(notch: NotchMetrics) -> Double { notch.height - 4 }
 
-    /// Beside an island of this width.
+    /// Beside an island of this width, on its right side.
     init(besideWidth width: Double, notch: NotchMetrics) {
         let diameter = Self.diameter(notch: notch)
         self.init(x: width / 2 + Self.gap + diameter / 2, y: notch.height / 2, diameter: diameter)
+    }
+
+    /// Beside an island of this width, on its left side.
+    init(besideLeftOfWidth width: Double, notch: NotchMetrics) {
+        let diameter = Self.diameter(notch: notch)
+        self.init(x: -(width / 2 + Self.gap + diameter / 2), y: notch.height / 2, diameter: diameter)
     }
 
     init(x: Double, y: Double, diameter: Double) {
@@ -43,11 +49,17 @@ public struct BubbleGeometry: Equatable, Sendable {
         self.diameter = diameter
     }
 
-    /// Where the bubble is while no activity needs it: out of sight behind the right wing. It comes
-    /// out from there and goes back, so it leaves and joins the island in one movement.
+    /// Where the right bubble is while no activity needs it: out of sight behind the right wing.
     public static func tucked(behind island: IslandGeometry, notch: NotchMetrics) -> BubbleGeometry {
         let diameter = min(Self.diameter(notch: notch), island.height)
         return BubbleGeometry(x: min(notch.width, island.width - 2 * diameter) / 2 + diameter / 2,
+                              y: min(notch.height, island.height) / 2, diameter: diameter)
+    }
+
+    /// Where the left bubble is while no activity needs it: out of sight behind the left wing.
+    public static func tuckedLeft(behind island: IslandGeometry, notch: NotchMetrics) -> BubbleGeometry {
+        let diameter = min(Self.diameter(notch: notch), island.height)
+        return BubbleGeometry(x: -(min(notch.width, island.width - 2 * diameter) / 2 + diameter / 2),
                               y: min(notch.height, island.height) / 2, diameter: diameter)
     }
 }
@@ -86,13 +98,15 @@ public struct IslandGeometry: Equatable, Sendable {
     /// 0 for none, 1 for the full expanded shadow.
     public var shadow: Double
     public var opacity: Double
-    /// The second activity's bubble, or nil when the island shows at most one.
+    /// The second activity's bubble on the right, or nil when the island shows at most one.
     public var bubble: BubbleGeometry?
+    /// The third activity's bubble on the left, or nil when fewer than three run or dual bubbles are off.
+    public var leftBubble: BubbleGeometry?
     /// The pointer's foothold beside the open page (`IslandLayout.restingGeometry`).
     public var foothold: Foothold?
 
     public init(width: Double, height: Double, topRadius: Double, bottomRadius: Double, shadow: Double = 0, opacity: Double = 1,
-                bubble: BubbleGeometry? = nil) {
+                bubble: BubbleGeometry? = nil, leftBubble: BubbleGeometry? = nil) {
         self.width = width
         self.height = height
         self.topRadius = topRadius
@@ -100,6 +114,7 @@ public struct IslandGeometry: Equatable, Sendable {
         self.shadow = shadow
         self.opacity = opacity
         self.bubble = bubble
+        self.leftBubble = leftBubble
     }
 }
 
@@ -128,13 +143,18 @@ public struct IslandLayout: Equatable, Sendable {
     public static let hudWing: Double = 104
     public static let peekWing: Double = 112
     public static let breathingGrow = (width: 12.0, height: 3.0)
+    /// Duo split view dimensions at the Standard open size.
+    public static let duoPage = (width: 540.0, body: 142.0)
 
     /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
     /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.
     public var canvasSize: (width: Double, height: Double) {
         // Only generic pages have rows of their own below what every page of their kind shows.
         let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
-            + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight)]
+            + [
+                Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight),
+                Self.expandedSize(for: .duo("a", "b"), activity: nil, notch: notch, openSize: .large),
+            ]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
         let tallest = largest.map(\.height).max() ?? 0
         // An agent's longest question is taller than the pages. Below it the room is for the shadow alone.
@@ -147,13 +167,19 @@ public struct IslandLayout: Equatable, Sendable {
     /// The open island's size for a page. The shell and the content laid out inside it both use this.
     public static func expandedSize(for page: ExpandedPage, activity: Activity?, notch: NotchMetrics,
                                     openSize: OpenSize = .standard) -> (width: Double, height: Double) {
-        expandedSize(for: template(of: page, activity), notch: notch, openSize: openSize, rows: rows(of: activity))
+        if case .duo = page {
+            let width = openSize.scale(duoPage.width).rounded()
+            let height = notch.height + openSize.scale(pageTop + duoPage.body + pageBottom).rounded()
+            return (max(width, minimumExpandedWidth(notch: notch, openSize: openSize)), height)
+        }
+        return expandedSize(for: template(of: page, activity), notch: notch, openSize: openSize, rows: rows(of: activity))
     }
 
     /// How tall the body of a page is laid out at the Standard size. It ends where its content does, so
     /// `pageBottom` is all the space below it.
     public static func bodyHeight(for page: ExpandedPage, activity: Activity?) -> Double {
-        openPage(for: template(of: page, activity)).body + rows(of: activity)
+        if case .duo = page { return duoPage.body }
+        return openPage(for: template(of: page, activity)).body + rows(of: activity)
     }
 
     private static func template(of page: ExpandedPage, _ activity: Activity?) -> ActivityContent.Template? {
@@ -220,8 +246,8 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     /// `hover` is the part of the closed island under the pointer, which grows a little. The
-    /// island pushes its bubble along as it grows; the bubble grows where it is, so it never moves
-    /// away from the pointer that is on it.
+    /// island pushes its bubbles along as it grows; a hovered bubble grows where it is, so it never
+    /// moves away from the pointer that is on it.
     public func geometry(for presentation: Presentation, hover: Pointer = .outside) -> IslandGeometry {
         let h = notch.height
         var geometry: IslandGeometry
@@ -232,15 +258,15 @@ public struct IslandLayout: Equatable, Sendable {
             return geometry
         case .dormant:
             geometry = dormant
-        case .compact(let primary, _):
+        case .compact(let primary, _, _):
             let wing = Self.wing(for: primary.content.template)
             geometry = IslandGeometry(width: notch.width + 2 * wing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
-        case .peek(let activity, _):
+        case .peek(let activity, _, _):
             let below = agentPeek(activity)?.height ?? 48 + (activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight)
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing(for: activity), height: h + below, topRadius: 8, bottomRadius: 24, shadow: 0.6)
-        case .expanded(let page, let activity):
+        case .expanded(let page, let activity, _):
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
         }
@@ -253,6 +279,10 @@ public struct IslandLayout: Equatable, Sendable {
             geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)
             if hover == .onBubble { geometry.bubble?.diameter += Self.breathingGrow.height }
         }
+        if presentation.leftBubble != nil {
+            geometry.leftBubble = BubbleGeometry(besideLeftOfWidth: geometry.width, notch: notch)
+            if hover == .onLeftBubble { geometry.leftBubble?.diameter += Self.breathingGrow.height }
+        }
         return geometry
     }
 
@@ -262,6 +292,53 @@ public struct IslandLayout: Equatable, Sendable {
         var geometry = geometry(for: model.presentation, hover: model.hover)
         if case .onFoothold(let foothold) = model.pointer { geometry.foothold = foothold }
         return geometry
+    }
+
+    /// Vertical finger travel in points corresponding to full open/close pull progress (`0...1`).
+    public func verticalPullDistance(from closed: IslandGeometry, to open: IslandGeometry) -> Double {
+        max(72, open.height - closed.height)
+    }
+
+    /// Continuous island shape while fingers pull the island open or push it closed.
+    public func geometry(pulling pull: VerticalPullView, closed: IslandGeometry, open: IslandGeometry) -> IslandGeometry {
+        let p = pull.progress
+        var result: IslandGeometry
+        if p < 0 {
+            let under = -p
+            let minHeight = notch.hasNotch ? notch.height : 6
+            result = IslandGeometry(
+                width: max(notch.width, closed.width - (closed.width - notch.width) * under * 0.35),
+                height: max(minHeight, closed.height - under * 8),
+                topRadius: closed.topRadius,
+                bottomRadius: max(6, closed.bottomRadius - under * 6),
+                shadow: closed.shadow,
+                opacity: closed.opacity
+            )
+        } else if p > 1 {
+            let over = p - 1
+            result = IslandGeometry(
+                width: open.width + (open.width - closed.width) * over * 0.22,
+                height: open.height + max(24, open.height - closed.height) * over * 0.65,
+                topRadius: open.topRadius,
+                bottomRadius: open.bottomRadius + over * 10,
+                shadow: open.shadow,
+                opacity: open.opacity
+            )
+        } else {
+            result = IslandGeometry(
+                width: closed.width + (open.width - closed.width) * p,
+                height: closed.height + (open.height - closed.height) * p,
+                topRadius: closed.topRadius + (open.topRadius - closed.topRadius) * p,
+                bottomRadius: closed.bottomRadius + (open.bottomRadius - closed.bottomRadius) * p,
+                shadow: closed.shadow + (open.shadow - closed.shadow) * p,
+                opacity: 1
+            )
+        }
+        if p <= 0.08 {
+            if closed.bubble != nil { result.bubble = BubbleGeometry(besideWidth: result.width, notch: notch) }
+            if closed.leftBubble != nil { result.leftBubble = BubbleGeometry(besideLeftOfWidth: result.width, notch: notch) }
+        }
+        return result
     }
 
     /// How far apart the open pages are while they slide, from middle to middle: the widest page's

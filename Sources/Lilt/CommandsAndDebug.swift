@@ -114,6 +114,7 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerEnteredBubble: name = "pointerEnteredBubble"
+        case .pointerEnteredLeftBubble: name = "pointerEnteredLeftBubble"
         case .pointerOnFoothold: name = "pointerOnFoothold"
         case .pointerExited: name = "pointerExited"
         case .pointerRested: name = "pointerRested"
@@ -121,6 +122,7 @@ final class DebugInterface: NSObject {
         case .editing(let editing): name = editing ? "editingStarted" : "editingEnded"
         case .clicked: name = "clicked"
         case .clickedBubble: name = "clickedBubble"
+        case .clickedLeftBubble: name = "clickedLeftBubble"
         case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -132,6 +134,11 @@ final class DebugInterface: NSObject {
         case .agentSwipe(.moved): name = "agentSwipe.moved"
         case .agentSwipe(.lifted): name = "agentSwipe.lifted"
         case .agentSwipe(.cancelled): name = "agentSwipe.cancelled"
+        case .verticalPull(.began): name = "verticalPull.began"
+        case .verticalPull(.moved): name = "verticalPull.moved"
+        case .verticalPull(.lifted): name = "verticalPull.lifted"
+        case .verticalPull(.cancelled): name = "verticalPull.cancelled"
+        case .toggleDuo: name = "toggleDuo"
         case .showAgent: name = "showAgent"
         case .escape: name = "escape"
         case .upsert: name = "upsert"
@@ -165,10 +172,13 @@ final class DebugInterface: NSObject {
             switch parts.dropFirst().first {
             case "enter": controller.send(.pointerEntered)
             case "enterBubble": controller.send(.pointerEnteredBubble)
+            case "enterLeftBubble": controller.send(.pointerEnteredLeftBubble)
             case "exit": controller.send(.pointerExited)
             case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
             case "clickBubble": controller.send(.clickedBubble)
+            case "clickLeftBubble": controller.send(.clickedLeftBubble)
+            case "toggleDuo": controller.send(.toggleDuo)
             case "dismissPeek": controller.send(.dismissPeek)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
@@ -229,11 +239,15 @@ final class DebugInterface: NSObject {
             "pageSwipe": ["held": model.pageSwipe.isHeld, "offset": state.slide?.offset ?? 0],
             // The agent on the open page, and how far below its place its card is drawn, in cards.
             "agentSwipe": ["agent": state.presentation.agentInView?.rawValue ?? "", "held": model.agentSwipe.isHeld, "offset": state.agentSlide?.offset ?? 0],
+            "verticalPull": ["held": model.verticalPull.isHeld, "progress": state.verticalPull?.progress ?? (model.isExpanded ? 1 : 0)],
             "geometry": ["width": g.width, "height": g.height, "topRadius": g.topRadius, "bottomRadius": g.bottomRadius, "shadow": g.shadow, "opacity": g.opacity],
             // The second activity and where its bubble is heading, its centre in the panel's points
             // with a top-left origin, like `morph`.
             "bubble": state.presentation.bubble.flatMap { activity in
                 g.bubble.map { ["activity": activity.id.rawValue, "x": controller.canvasSize.width / 2 + $0.x, "y": $0.y, "diameter": $0.diameter] as [String: Any] }
+            } ?? NSNull(),
+            "leftBubble": state.presentation.leftBubble.flatMap { activity in
+                g.leftBubble.map { ["activity": activity.id.rawValue, "x": controller.canvasSize.width / 2 + $0.x, "y": $0.y, "diameter": $0.diameter] as [String: Any] }
             } ?? NSNull(),
             // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
             "glassMounted": state.glassMounted,
@@ -281,6 +295,7 @@ private extension Pointer {
         case .outside: "outside"
         case .inside: "inside"
         case .onBubble: "onBubble"
+        case .onLeftBubble: "onLeftBubble"
         case .onFoothold: "onFoothold"
         }
     }

@@ -59,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         syncCompanion()
         controller.onSound = { SoundEngine.shared.play($0) }
         companion.onSound = { SoundEngine.shared.play($0) }
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent,
+                                    ambientGlow: preferences.ambientGlow, ambientProgress: preferences.ambientProgress)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
@@ -366,7 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
         if !preferences.shakeForTray { tray.hide() }
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent,
+                                    ambientGlow: preferences.ambientGlow, ambientProgress: preferences.ambientProgress)
         controller.updateOpenSize(preferences.openSize)
         hotKey.set(preferences.shortcut)
         welcome.settingsChanged()
@@ -443,6 +445,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
     private func updateVisualizerMode() {
+        if controller.state.isLowPowerMode != power.isLowPowerMode {
+            controller.state.isLowPowerMode = power.isLowPowerMode
+        }
         let mode: VisualizerMode
         switch preferences.visualizer {
         case _ where preferences.motion.reduceMotion: mode = .still

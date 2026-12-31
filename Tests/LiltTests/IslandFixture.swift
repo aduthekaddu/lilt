@@ -41,9 +41,9 @@ struct PageShown: Equatable, CustomStringConvertible {
     init(_ presentation: Presentation) {
         kind = presentation.kind
         let activity: Activity? = switch presentation {
-        case .expanded(_, let activity): activity
-        case .peek(let activity, _): activity
-        case .compact(let primary, _): primary
+        case .expanded(_, let activity, _): activity
+        case .peek(let activity, _, _): activity
+        case .compact(let primary, _, _): primary
         case .hidden, .dormant, .hud: nil
         }
         if let activity, case .nowPlaying(let content) = activity.content { track = content } else { track = nil }

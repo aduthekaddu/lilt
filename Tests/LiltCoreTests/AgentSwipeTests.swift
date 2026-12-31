@@ -29,7 +29,7 @@ private struct Agents {
     }
 
     var board: AgentBoard {
-        guard case .expanded(_, let activity?) = model.presentation, case .agents(let board) = activity.content else { fatalError("the agents' page is not open") }
+        guard case .expanded(_, let activity?, _) = model.presentation, case .agents(let board) = activity.content else { fatalError("the agents' page is not open") }
         return board
     }
     var agent: AgentSessionKey { board.focus }

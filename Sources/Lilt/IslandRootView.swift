@@ -12,8 +12,8 @@ struct IslandRootView: View {
     private var ambientTint: Color? {
         guard state.ambientGlow else { return nil }
         let activity: Activity? = switch state.presentation {
-        case .expanded(_, let activity): activity
-        case .peek(let activity, _): activity
+        case .expanded(_, let activity, _): activity
+        case .peek(let activity, _, _): activity
         default: nil
         }
         if let fixed = state.accent { return LiltStyle.accent(fixed) }
@@ -38,12 +38,23 @@ struct IslandRootView: View {
         let geometry = state.geometry
         let shape = IslandShape(geometry)
         let kind = state.presentation.kind
+        let pullingOpen = (state.verticalPull?.progress ?? 0) > 0.25
         ZStack(alignment: .top) {
-            // Under the island, so a bubble on its way out or in is hidden by the wing it comes from.
+            // Under the island, so bubbles on their way out or in are hidden by the wing they come from.
             BubbleLayer(state: state, send: send)
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
-                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant,
-                          highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
+                          glassMounted: state.glassMounted, open: kind == .expanded || pullingOpen, dormant: kind == .dormant && state.verticalPull == nil,
+                          highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek && state.verticalPull == nil)
+            if state.ambientProgress, state.verticalPull == nil, let progress = AmbientProgress.from(state.presentation) {
+                AmbientProgressView(
+                    progress: progress,
+                    geometry: geometry,
+                    lowPowerMode: state.isLowPowerMode,
+                    accent: state.accent.map { LiltStyle.accent($0) },
+                    artworkTint: artwork.flatMap { $0.tint(of: $0.face) }
+                )
+                .mask(shape)
+            }
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)
@@ -71,12 +82,9 @@ struct IslandRootView: View {
     }
 }
 
-/// The second activity's bubble. It is always there, waiting behind the wing while no activity
-/// needs it, so it comes out and goes back on the silhouette's spring. With Reduce Motion nothing
-/// travels: it is there only while needed, and fades in place.
-///
-/// A view of its own, so it renders in the spring's transaction only. The root view also renders
-/// for `contentSize`, which changes without animation and would take the bubble's content with it.
+/// The second and third activities' bubbles (right and left wings). They wait tucked behind
+/// their respective wings when unused so they emerge and retract on the silhouette's spring.
+/// With Reduce Motion nothing travels: each appears only while needed and fades in place.
 private struct BubbleLayer: View {
     let state: IslandViewState
     let send: (IslandEvent) -> Void
@@ -84,7 +92,14 @@ private struct BubbleLayer: View {
     var body: some View {
         let geometry = state.geometry
         let bubble = geometry.bubble
+        let leftBubble = geometry.leftBubble
         ZStack(alignment: .top) {
+            if !state.motion.reduceMotion || leftBubble != nil {
+                ActivityBubble(activity: state.presentation.leftBubble, notch: state.notch,
+                               geometry: leftBubble ?? .tuckedLeft(behind: geometry, notch: state.notch),
+                               highContrast: state.highContrast) { send(.clickedLeftBubble) }
+                    .transition(.opacity)
+            }
             if !state.motion.reduceMotion || bubble != nil {
                 ActivityBubble(activity: state.presentation.bubble, notch: state.notch,
                                geometry: bubble ?? .tucked(behind: geometry, notch: state.notch),
@@ -107,39 +122,73 @@ struct IslandContentView: View {
         let notch = state.notch
         let motion = state.motion
         let presentation = state.presentation
+        let pull = state.verticalPull
+        let activePresentation: Presentation = if let pull {
+            pull.expandedOpacity > 0.001
+                ? .expanded(page: pull.targetPage, activity: pull.targetActivity, secondary: pull.targetSecondary)
+                : state.closedPresentation
+        } else {
+            presentation
+        }
         // This body runs for exactly the presentations SwiftUI renders, in their transactions, and
         // lays out their anchors in the same update, so the source table never names an anchor
         // that did not mount (see `MorphSources`).
         let slide = state.slide
         let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity) } ?? []
-        let sources = state.renderMorphSources(presentation, beside: beside)
-        let swapsPage = state.renderSwapsPage(presentation)
+        let sources = state.renderMorphSources(activePresentation, beside: beside)
+        let swapsPage = state.renderSwapsPage(activePresentation)
         ZStack(alignment: .top) {
-            if let wings = presentation.wings {
-                // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
-                ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking, hovered: state.hover == .inside) {
-                    send(.dismissPeek)
+            if let pull {
+                if pull.closedOpacity > 0.001 {
+                    if let wings = state.closedPresentation.wings {
+                        ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking, hovered: state.hover == .inside) {
+                            send(.dismissPeek)
+                        }
+                        .id("activity.\(wings.activity.id)" + (motion.reduceMotion && wings.peeking ? ".peek" : ""))
+                        .opacity(pull.closedOpacity)
+                    } else if case .hud(let hud) = state.closedPresentation {
+                        HUDView(hud: hud, notch: notch)
+                            .id("hud.\(hud.kind)")
+                            .opacity(pull.closedOpacity)
+                    }
                 }
-                    .id("activity.\(wings.activity.id)" + (motion.reduceMotion && wings.peeking ? ".peek" : ""))
-                    .transition(.islandFade(motion))
-            }
-            if case .hud(let hud) = presentation {
-                HUDView(hud: hud, notch: notch)
-                    .id("hud.\(hud.kind)")
-                    .transition(.islandFade(motion))
-            }
-            if case .expanded(let page, let activity) = presentation {
-                // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
-                    .id("expanded")
-                    .transition(.islandFade(motion))
+                if pull.expandedOpacity > 0.001 {
+                    ExpandedView(page: pull.targetPage, activity: pull.targetActivity, secondary: pull.targetSecondary,
+                                 canShowDuo: state.canShowDuo, slide: nil, hud: state.openHUD, alert: state.headerAlert,
+                                 notch: notch, send: send)
+                        .id("expanded")
+                        .opacity(pull.expandedOpacity)
+                        .allowsHitTesting(pull.progress >= 0.7)
+                }
+            } else {
+                if let wings = presentation.wings {
+                    // With Reduce Motion nothing travels, so the peek is its own view and cross-fades.
+                    ActivityWings(activity: wings.activity, notch: notch, peeking: wings.peeking, hovered: state.hover == .inside) {
+                        send(.dismissPeek)
+                    }
+                        .id("activity.\(wings.activity.id)" + (motion.reduceMotion && wings.peeking ? ".peek" : ""))
+                        .transition(.islandFade(motion))
+                }
+                if case .hud(let hud) = presentation {
+                    HUDView(hud: hud, notch: notch)
+                        .id("hud.\(hud.kind)")
+                        .transition(.islandFade(motion))
+                }
+                if case .expanded(let page, let activity, let secondary) = presentation {
+                    // One identity for the whole time it is open; ExpandedView fades page bodies itself.
+                    ExpandedView(page: page, activity: activity, secondary: secondary, canShowDuo: state.canShowDuo,
+                                 slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
+                        .id("expanded")
+                        .transition(.islandFade(motion))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.morphSources, sources)
         .environment(\.agentSlide, state.agentSlide)
         .overlayPreferenceValue(MorphAnchorsKey.self) { anchors in
-            MorphLayer(presentation: presentation, beside: beside, anchors: anchors, motion: motion, swapsPage: swapsPage, agentsSlide: state.agentSlide != nil)
+            MorphLayer(presentation: activePresentation, beside: beside, anchors: anchors, motion: motion, swapsPage: swapsPage, agentsSlide: state.agentSlide != nil)
+                .opacity(pull.map { $0.expandedOpacity > 0.001 ? $0.expandedOpacity : $0.closedOpacity } ?? 1)
                 .allowsHitTesting(false)
         }
     }

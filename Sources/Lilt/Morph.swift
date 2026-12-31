@@ -98,8 +98,8 @@ extension Presentation {
     /// out of the wings instead of replacing them.
     var wings: (activity: Activity, peeking: Bool)? {
         switch self {
-        case .compact(let primary, _): (primary, false)
-        case .peek(let activity, _): (activity, true)
+        case .compact(let primary, _, _): (primary, false)
+        case .peek(let activity, _, _): (activity, true)
         default: nil
         }
     }

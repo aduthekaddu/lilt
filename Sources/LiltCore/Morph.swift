@@ -102,9 +102,9 @@ extension Presentation {
     /// The activity whose shared elements are on screen, and in which stage.
     public var morphSubject: (activity: Activity, stage: MorphStage)? {
         switch self {
-        case .compact(let primary, _): (primary, .compact)
-        case .peek(let activity, _): (activity, .compact)
-        case .expanded(page: .activity, activity: let activity?): (activity, .expanded)
+        case .compact(let primary, _, _): (primary, .compact)
+        case .peek(let activity, _, _): (activity, .compact)
+        case .expanded(page: .activity, activity: let activity?, _): (activity, .expanded)
         default: nil
         }
     }

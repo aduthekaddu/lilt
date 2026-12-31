@@ -59,13 +59,16 @@ For contributors adding a built-in source (a simplified battery source; the real
 ```
 LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Activity, ActivityContent      what wants to be shown, as data
-  ActivityStore                  ordered by priority, then recency; picks the main and the second one
+  ActivityStore                  ordered by priority, then recency; picks the primary, right-bubble, left-bubble, and Duo pair
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
-  Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
-  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble, foothold)
+  Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded (single or Duo)
+  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, right/left bubbles, foothold, pull)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
+  VerticalPull                   two fingers pulling the island open or pushing it closed continuously with rubber-band overscroll
+                                 and catchable velocity-preserving SwipeGlide settling
+  AmbientProgress                derives closed-notch bottom hairline progress (0 Hz when paused, static, or dormant)
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
@@ -83,9 +86,9 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
 
 Lilt (app)
-  IslandController               owns the model, runs effects, feeds events in
-  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, Pip, AgentScore, AgentExpanded
+  IslandController               owns the model, runs effects, feeds events in, drives 120 Hz CADisplayLink glides
+  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, both bubbles and the pointer's foothold
+  Views                          SwiftUI: IslandShape + IslandBottomEdge, AmbientProgressView, compact wings, dual bubbles, peek, HUD, expanded pages, DuoExpandedView, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
@@ -117,14 +120,14 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the active HUD;
 - the active peek, and the activities whose peek waits for the user;
 - the action button the keyboard is on;
-- the pointer (`outside`, `inside`, `onBubble` or `onFoothold`; hover intent and clicks arrive as events, not pointer states);
-- the user's expansion (`collapsed` or `expanded(page:origin:)`), the page last viewed and when a hover opened it;
+- the pointer (`outside`, `inside`, `onBubble`, `onLeftBubble` or `onFoothold`; hover intent and clicks arrive as events, not pointer states);
+- the user's expansion (`collapsed` or `expanded(page:origin:)`, including `.duo(first, second)`), the page last viewed and when a hover opened it;
 - which activities are new since the island last closed;
 - whether a file drag is over the island and whether a menu opened from it is open;
 - the page the user is typing on, if any;
-- the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
+- the two-finger gestures on the island: sideways between pages (`PageSwipe`), upright between agents (`AgentSwipe`), and vertical pull to open or close (`VerticalPull`), plus the agent the user went to;
 - suppressions (fullscreen, user-hidden, no display);
-- the behaviour settings (hover delays, haptics and the like) and whether VoiceOver is on;
+- the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo and the like) and whether VoiceOver is on;
 - the live timer tokens.
 
 Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, give feedback, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
@@ -153,11 +156,11 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 - **The stage.** The page shows the last thing that happened (`AgentStage`): a change, a command with the end of its output, or the agent's words. Reading and searching do not replace a change or a command, so there is something to read while the agent looks around. The ledger keeps at most 24 lines of a change; a waiting request keeps all of its lines.
 - **Settings files.** `AgentHookInstaller` parses the file, removes every entry of Lilt's, adds the current ones and writes the result in one step with the file's own permissions. It refuses a file it cannot parse. A symbolic link stays a link. Claude's status line is wrapped and not replaced: Lilt reads the numbers and then runs the old command.
 
-### Two activities
+### Multiple activities, dual bubbles, and Duo view
 
-The closed island shows at most two activities. The first has the notch and the wings. The second, the highest-ranked of the others, has a round bubble 8 pt beside the right wing with its cover, its ring or its symbol. A third waits until one of them ends. The compact and peek presentations carry the second activity (`Presentation.bubble`), so a view cannot show a bubble in any other state:
+The closed island shows up to three live activities. The first has the notch and wings. The second sits in a round bubble 8 pt beside the right wing (`Presentation.bubble`), and the third sits in a mirror bubble 8 pt beside the left wing (`Presentation.leftBubble`, optional via `IslandBehavior.dualBubbles`). When two or more live activities run, the open island also offers Duo split view (`ExpandedPage.duo`, toggled via the header split button or `Command-D`, or entered on open when `IslandBehavior.autoDuo` is enabled):
 
-- A timer or a script that takes the wings from the music sends the music to the bubble, and the other way round. The store's ranking decides which is which.
+- A timer or a script that takes the wings from the music sends the music to the right bubble, and a third activity appears in the left bubble. The store's ranking decides which goes where.
 - A peek keeps the bubble. When the second activity peeks, the two change places until the peek ends.
 - A HUD and the open island have no bubble. It goes behind the wing and comes back after them.
 - The bubble has no bars. Nothing in it moves by itself but a running timer's ring, once a second.

@@ -84,6 +84,11 @@ public struct IslandKeyChord: Equatable, Sendable {
     public var isPaste: Bool {
         code == 9 && command && !shift && !control && !option
     }
+
+    /// Command-D toggles Duo split view when two live activities are running.
+    public var isToggleDuo: Bool {
+        code == 2 && command && !shift && !control && !option
+    }
 }
 
 public enum ShelfCommand: Equatable, Sendable {

@@ -18,13 +18,17 @@ public struct IslandBehavior: Equatable, Sendable {
     public var swipeBetweenPages: Bool
     /// VoiceOver is on (`ExpansionOrigin.takesKeyboardFocus`).
     public var voiceOver: Bool
+    /// Show a third live activity in a bubble beside the left wing.
+    public var dualBubbles: Bool
+    /// Open directly into Duo split view when two live activities are running and no page was remembered.
+    public var autoDuo: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
                 hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
-                voiceOver: Bool = false) {
+                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -35,6 +39,8 @@ public struct IslandBehavior: Equatable, Sendable {
         self.swipeGestures = swipeGestures
         self.swipeBetweenPages = swipeBetweenPages
         self.voiceOver = voiceOver
+        self.dualBubbles = dualBubbles
+        self.autoDuo = autoDuo
     }
 }
 
@@ -42,9 +48,9 @@ public enum Suppression: String, Sendable, CaseIterable, Codable {
     case fullscreen, userHidden, noDisplay
 }
 
-/// Where the pointer is: off the island, on it, or on the bubble beside its right wing.
+/// Where the pointer is: off the island, on it, or on a bubble beside its right or left wing.
 public enum Pointer: Equatable, Sendable {
-    case outside, inside, onBubble
+    case outside, inside, onBubble, onLeftBubble
     /// On the patch that a swipe left it where the open page does not reach. As good as on the page.
     case onFoothold(Foothold)
 }
@@ -52,8 +58,18 @@ public enum Pointer: Equatable, Sendable {
 public enum ExpandedPage: Hashable, Sendable {
     case home
     case activity(ActivityID)
+    /// Two live activities shown side by side.
+    case duo(ActivityID, ActivityID)
     /// Shown while files are dragged over the island.
     case dropZone
+
+    public func contains(_ id: ActivityID) -> Bool {
+        switch self {
+        case .activity(let pageID): pageID == id
+        case .duo(let first, let second): first == id || second == id
+        case .home, .dropZone: false
+        }
+    }
 }
 
 public enum ExpansionOrigin: String, Sendable {
@@ -125,7 +141,7 @@ public enum TimerSlot: Hashable, Sendable {
     case header
     case peek
     /// Two fingers holding the open page have been silent for long, or the page has settled.
-    case pageSwipe, agentSwipe
+    case pageSwipe, agentSwipe, verticalPull
     case expiry(ActivityID)
 }
 
@@ -156,6 +172,8 @@ public enum IslandEvent: Equatable, Sendable {
     case pointerEntered
     /// The pointer came onto the bubble beside the right wing.
     case pointerEnteredBubble
+    /// The pointer came onto the bubble beside the left wing.
+    case pointerEnteredLeftBubble
     /// The pointer lay still on the page as a swipe let go of it. The page now in front does not reach the
     /// pointer, or its outline is not back there yet.
     case pointerOnFoothold(Foothold)
@@ -174,8 +192,10 @@ public enum IslandEvent: Equatable, Sendable {
     /// A primary click on the island's own surface (not on a control inside it). Opens the closed
     /// island and closes the open one, except just after a hover opened it (`hoverConfirmDuration`).
     case clicked
-    /// A primary click or an accessibility press on the bubble. Opens the page of the activity in it.
+    /// A primary click or an accessibility press on the right bubble. Opens the page of the activity in it.
     case clickedBubble
+    /// A primary click or an accessibility press on the left bubble. Opens the page of the activity in it.
+    case clickedLeftBubble
     case clickedOutside
     /// The peek's close button. The activity stays, and its next alert peeks again.
     case dismissPeek
@@ -183,6 +203,10 @@ public enum IslandEvent: Equatable, Sendable {
     /// Two fingers on the open island, moving in any direction.
     case pageSwipe(PageSwipe.Touch)
     case agentSwipe(AgentSwipe.Touch)
+    /// Two fingers vertically pulling the island open or pushing it closed.
+    case verticalPull(VerticalPullTouch)
+    /// Toggle Duo split view for the top two live activities.
+    case toggleDuo
     /// The user chose an agent on the agents' page, whose card is drawn `drawn` places below its own.
     case showAgent(AgentSessionKey, drawn: Double)
     case escape
@@ -287,6 +311,8 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var pageSwipe = PageSwipe.idle
     /// The upright gesture on the agents' page, and the agents it slides.
     public private(set) var agentSwipe = AgentSwipe.idle
+    /// The vertical gesture pulling the island open or pushing it closed.
+    public private(set) var verticalPull = VerticalPull.idle
     /// The agent the user went to while the island is open. The closed island shows the one `AgentLedger` puts in front.
     private var viewedAgent: AgentSessionKey?
     /// The page the user is typing on.
@@ -313,6 +339,48 @@ public struct IslandModel: Equatable, Sendable {
     public var isExpanded: Bool {
         if case .expanded = expansion { return true }
         return false
+    }
+
+    public var canShowDuo: Bool { activities.duoPair != nil }
+
+    public var isDuo: Bool {
+        if case .duo? = expansion.page { return true }
+        return false
+    }
+
+    /// Whether a two-finger vertical pull can begin or continue.
+    public var verticalPullCanStart: Bool {
+        behavior.swipeGestures && !isSuppressed && !isDragging && !isMenuOpen && !isEditing
+            && !pageSwipe.isSliding && !agentSwipe.isSliding
+    }
+
+    /// The page a vertical pull-down will reveal, or the currently open page on push-up.
+    public func verticalPullTargetPage(now: Date) -> ExpandedPage {
+        if case .expanded(let page, _) = expansion { return page }
+        return pointedPage ?? openingPage(now: now) ?? .home
+    }
+
+    /// Active vertical pull view state at `elapsed` seconds into settling, or nil at rest.
+    public func verticalPullView(at elapsed: TimeInterval = 0) -> VerticalPullView? {
+        guard let state = verticalPull.view(at: elapsed) else { return nil }
+        let activity: Activity?
+        let secondary: Activity?
+        switch state.targetPage {
+        case .activity(let id):
+            activity = shown(id)
+            secondary = nil
+        case .duo(let first, let second):
+            activity = shown(first)
+            secondary = shown(second)
+        case .dropZone:
+            activity = activities[Self.shelfID]
+            secondary = nil
+        case .home:
+            activity = nil
+            secondary = nil
+        }
+        return VerticalPullView(progress: state.progress, targetPage: state.targetPage,
+                                targetActivity: activity, targetSecondary: secondary)
     }
 
     /// Whether the user is typing on the open page.
@@ -370,7 +438,7 @@ public struct IslandModel: Equatable, Sendable {
         let wasExpanded = isExpanded
         let page = expansion.page
         let hadKeyboardFocus = takesKeyboardFocus
-        let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldAgent = openAgents?.focus
+        let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldPull = verticalPull, oldAgent = openAgents?.focus
 
         switch event {
         case .pointerEntered:
@@ -382,6 +450,10 @@ public struct IslandModel: Equatable, Sendable {
         case .pointerEnteredBubble:
             guard pointer != .onBubble else { return [] }
             pointerArrived(on: .onBubble, &effects)
+
+        case .pointerEnteredLeftBubble:
+            guard pointer != .onLeftBubble else { return [] }
+            pointerArrived(on: .onLeftBubble, &effects)
 
         case .pointerOnFoothold(let foothold):
             guard pageSwipe != .idle else { return [] }
@@ -437,6 +509,9 @@ public struct IslandModel: Equatable, Sendable {
         case .clickedBubble:
             if !isExpanded, !isSuppressed { expand(origin: .click, now: now, showing: bubblePage, &effects) }
 
+        case .clickedLeftBubble:
+            if !isExpanded, !isSuppressed { expand(origin: .click, now: now, showing: leftBubblePage, &effects) }
+
         case .dismissPeek:
             dismissPeek(&effects)
 
@@ -451,7 +526,9 @@ public struct IslandModel: Equatable, Sendable {
 
         case .swipe(let direction):
             // Fingers that drift while they slide a page do not also close the island.
-            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
+            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding, !verticalPull.isSliding {
+                handleSwipe(direction, now: now, &effects)
+            }
 
         case .pageSwipe(let touch):
             if case .began = touch, !pagesCanSwipe { break }
@@ -466,6 +543,45 @@ public struct IslandModel: Equatable, Sendable {
             if let agent = agentSwipe.page, agent != board.focus { view(agent, &effects) }
             // The ledger may put another in front at any time, such as when this one is done.
             if agentSwipe.isSliding { viewedAgent = agentSwipe.page }
+
+        case .verticalPull(let touch):
+            if case .began = touch, !verticalPullCanStart { break }
+            guard !pageSwipe.isSliding, !agentSwipe.isSliding else {
+                verticalPull = .idle
+                break
+            }
+            let targetPage = verticalPullTargetPage(now: now)
+            let hasTransient = !isExpanded && (hud != nil || peek != nil)
+            if let outcome = verticalPull.take(touch, isExpanded: isExpanded, page: targetPage, hasTransient: hasTransient, now: now) {
+                switch outcome {
+                case .open(let revealed):
+                    if !isExpanded, !isSuppressed { expand(origin: .swipe, now: now, showing: revealed, &effects) }
+                case .close:
+                    if isExpanded { collapse(now: now, &effects) }
+                case .dismissTransient:
+                    if hud != nil {
+                        hud = nil
+                        cancel(.hud, &effects)
+                    } else {
+                        dismissPeek(&effects)
+                    }
+                }
+            }
+
+        case .toggleDuo:
+            guard !isDragging, !isSuppressed else { break }
+            if case .expanded(let current, let origin) = expansion {
+                if case .duo(let primary, _) = current {
+                    let target: ExpandedPage = activities[primary] != nil ? .activity(primary) : (topActivityPage ?? .home)
+                    view(target, origin: origin)
+                    effects.append(.feedback(.pageTurn))
+                } else if let pair = activities.duoPair {
+                    view(.duo(pair.primary.id, pair.secondary.id), origin: origin)
+                    effects.append(.feedback(.pageTurn))
+                }
+            } else if let pair = activities.duoPair {
+                expand(origin: .shortcut, now: now, showing: .duo(pair.primary.id, pair.secondary.id), &effects)
+            }
 
         case .showAgent(let agent, let drawn):
             guard let board = openAgents, board.focus != agent, board.sessions.contains(where: { $0.key == agent }) else { break }
@@ -489,7 +605,7 @@ public struct IslandModel: Equatable, Sendable {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
-            if expansion.page == .activity(stored.id) { see(stored.id) }
+            if expansion.page?.contains(stored.id) == true { see(stored.id) }
             if !stored.holdsPeek, heldPeeks.contains(stored.id) {
                 // It was answered, here or elsewhere, so it no longer waits on the island.
                 heldPeeks.removeAll { $0 == stored.id }
@@ -498,7 +614,7 @@ public struct IslandModel: Equatable, Sendable {
             let isSeen = seenAsks[stored.id].map { $0.asks == stored.content.asks && $0.waiting >= stored.content.waiting } ?? false
             if alert, stored.holdsPeek, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
             if alert, !isSuppressed, !isDragging {
-                if isExpanded, page != .activity(stored.id) {
+                if isExpanded, page?.contains(stored.id) != true {
                     includeInRing(stored, now: now)
                     headerID = stored.id
                     schedule(.header, after: behavior.peekDuration, &effects)
@@ -543,6 +659,8 @@ public struct IslandModel: Equatable, Sendable {
                 if let wait = pageSwipe.timeRanOut(now: now) { schedule(.pageSwipe, after: wait, &effects) }
             case .agentSwipe:
                 if let wait = agentSwipe.timeRanOut(now: now) { schedule(.agentSwipe, after: wait, &effects) }
+            case .verticalPull:
+                if let wait = verticalPull.timeRanOut(now: now) { schedule(.verticalPull, after: wait, &effects) }
             case .expiry(let id):
                 removeActivity(id, &effects)
             }
@@ -576,7 +694,7 @@ public struct IslandModel: Equatable, Sendable {
             if !isExpanded, !isSuppressed { expand(origin: .accessibility, now: now, &effects) }
 
         case .selectPage(let page):
-            if !isDragging, case .expanded(let current, let origin) = expansion, pages.contains(page) {
+            if !isDragging, case .expanded(let current, let origin) = expansion, pageExists(page) {
                 view(page, origin: origin)
                 if current != page { effects.append(.feedback(.pageTurn)) }
             }
@@ -584,7 +702,8 @@ public struct IslandModel: Equatable, Sendable {
         case .stepPage(let forward):
             guard !isDragging, case .expanded(let current, let origin) = expansion else { break }
             let all = pages
-            guard all.count > 1, let index = all.firstIndex(of: current) else { break }
+            let anchor: ExpandedPage = if case .duo(let primary, _) = current { .activity(primary) } else { current }
+            guard all.count > 1, let index = all.firstIndex(of: anchor) else { break }
             let target = all[(index + (forward ? 1 : -1) + all.count) % all.count]
             view(target, origin: origin)
             effects.append(.feedback(.pageTurn))
@@ -643,7 +762,7 @@ public struct IslandModel: Equatable, Sendable {
 
         if wasExpanded != isExpanded { openPages = isExpanded ? pages : nil }
         if !isExpanded { viewedAgent = nil }
-        if let headerID, !isExpanded || isDragging || expansion.page == .activity(headerID) || activities[headerID] == nil {
+        if let headerID, !isExpanded || isDragging || expansion.page?.contains(headerID) == true || activities[headerID] == nil {
             self.headerID = nil
             cancel(.header, &effects)
         }
@@ -657,6 +776,7 @@ public struct IslandModel: Equatable, Sendable {
         }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followSwipes(from: oldSwipe, oldAgentSwipe, now: now, &effects)
+        followVerticalPull(from: oldPull, event: event, wasExpanded: wasExpanded, oldPage: page, now: now, &effects)
         if expansion.page == page, openAgents?.focus != oldAgent { selectedAction = nil }
         if expansion.page != page {
             selectedAction = nil
@@ -808,16 +928,54 @@ public struct IslandModel: Equatable, Sendable {
         return 0
     }
 
+    private mutating func followVerticalPull(from oldPull: VerticalPull, event: IslandEvent, wasExpanded: Bool,
+                                             oldPage: ExpandedPage?, now: Date, _ effects: inout [IslandEffect]) {
+        let isVerticalEvent: Bool
+        switch event {
+        case .verticalPull, .timerFired(let token) where token.slot == .verticalPull:
+            isVerticalEvent = true
+        default:
+            isVerticalEvent = false
+        }
+        let targetRemoved: Bool
+        if case .end(let id) = event, let target = verticalPull.targetPage, target.contains(id) {
+            targetRemoved = true
+        } else {
+            targetRemoved = false
+        }
+        let disrupted = isSuppressed || isDragging || isMenuOpen || isEditing || !behavior.swipeGestures
+            || pageSwipe.isSliding || agentSwipe.isSliding || targetRemoved
+            || (!isVerticalEvent && (wasExpanded != isExpanded || expansion.page != oldPage))
+        if disrupted, verticalPull != .idle {
+            verticalPull = .idle
+        }
+        switch verticalPull {
+        case .idle:
+            cancel(.verticalPull, &effects)
+        case .held where !oldPull.isHeld:
+            schedule(.verticalPull, after: VerticalPull.patience, &effects)
+            cancel(.collapse, &effects)
+        case .settling(let settle) where verticalPull != oldPull:
+            let landed = settle.glide.duration + VerticalPull.landing
+            schedule(.verticalPull, after: landed, &effects)
+            if oldPull.isHeld, pointer == .outside, closesWithoutPointer {
+                schedule(.collapse, after: landed + behavior.collapseDelay, &effects)
+            }
+        case .held, .settling:
+            break
+        }
+    }
+
     /// Whether the open island closes once the pointer has been away for long enough. A drop zone
     /// stays open until the drag itself ends, and the island until its menu closes and the pointer has
     /// come back since, until the user has finished typing, or until the fingers let go of the page.
     private var closesWithoutPointer: Bool {
         isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing
-            && !pageSwipe.isHeld && !agentSwipe.isHeld
+            && !pageSwipe.isHeld && !agentSwipe.isHeld && !verticalPull.isHeld
     }
 
-    /// A peek or HUD stays on screen while the pointer is on the closed island.
-    private var holdsTransients: Bool { isBreathing }
+    /// A peek or HUD stays on screen while the pointer is on the closed island or fingers pull vertically.
+    private var holdsTransients: Bool { isBreathing || verticalPull.isHeld }
 
     /// The peek on screen waits for the user, so no timer ends it.
     private var peekIsHeld: Bool { peek.map(heldPeeks.contains) ?? false }
@@ -846,26 +1004,43 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
-    /// The page of the activity in the bubble.
+    /// The page of the activity in the right bubble.
     private var bubblePage: ExpandedPage? { presentation.bubble.map { .activity($0.id) } }
 
-    /// The page the pointer asks for by where it is: the bubble's while on the bubble. Elsewhere
-    /// on the island it asks for none in particular.
-    private var pointedPage: ExpandedPage? { pointer == .onBubble ? bubblePage : nil }
+    /// The page of the activity in the left bubble.
+    private var leftBubblePage: ExpandedPage? { presentation.leftBubble.map { .activity($0.id) } }
+
+    /// The page the pointer asks for by where it is: a bubble's page while on that bubble.
+    private var pointedPage: ExpandedPage? {
+        switch pointer {
+        case .onBubble: bubblePage
+        case .onLeftBubble: leftBubblePage
+        default: nil
+        }
+    }
+
+    private func pageExists(_ page: ExpandedPage) -> Bool {
+        if case .duo(let first, let second) = page {
+            return activities[first] != nil && activities[second] != nil
+        }
+        return pages.contains(page)
+    }
 
     /// What the closed island opens on (docs/architecture.md, "Opening the island"), or nil for
     /// Home when nothing is live.
     private func openingPage(now: Date) -> ExpandedPage? {
         if let peek, activities[peek] != nil { return .activity(peek) }
         if let new = activities.ranked.first(where: { newActivities.contains($0.id) }) { return .activity(new.id) }
-        return rememberedPage(now: now) ?? topActivityPage
+        if let remembered = rememberedPage(now: now) { return remembered }
+        if behavior.autoDuo, let pair = activities.duoPair { return .duo(pair.primary.id, pair.secondary.id) }
+        return topActivityPage
     }
 
     private func rememberedPage(now: Date) -> ExpandedPage? {
         guard let lastPage else { return nil }
         // A negative interval means the clock went backwards; the memory can't be trusted.
         let age = now.timeIntervalSince(lastPage.closedAt)
-        guard age >= 0, age < Self.pageMemoryDuration, pages.contains(lastPage.page) else { return nil }
+        guard age >= 0, age < Self.pageMemoryDuration, pageExists(lastPage.page) else { return nil }
         return lastPage.page
     }
 
@@ -907,6 +1082,10 @@ public struct IslandModel: Equatable, Sendable {
         viewedPage = page
         newActivities = []
         if case .activity(let id) = page { see(id) }
+        if case .duo(let first, let second) = page {
+            see(first)
+            see(second)
+        }
     }
 
     /// The user has seen what the activity asks, so its peek need not wait any longer.
@@ -956,6 +1135,10 @@ public struct IslandModel: Equatable, Sendable {
         if peek == id { clearPeek(&effects) }
         if case .expanded(.activity(id), let origin) = expansion {
             expansion = .expanded(page: topActivityPage ?? .home, origin: origin)
+        } else if case .expanded(.duo(let first, let second), let origin) = expansion, first == id || second == id {
+            let survivor = first == id ? second : first
+            let next: ExpandedPage = activities[survivor] != nil ? .activity(survivor) : (topActivityPage ?? .home)
+            expansion = .expanded(page: next, origin: origin)
         }
     }
 

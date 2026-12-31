@@ -21,7 +21,7 @@ struct IslandAlertTests {
                 if effects.contains(.feedback(.voicedAlert)) { haptics += 1 }
             }
         }
-        guard case .peek(let activity, _) = model.presentation else {
+        guard case .peek(let activity, _, _) = model.presentation else {
             Issue.record("No timer peek")
             return
         }

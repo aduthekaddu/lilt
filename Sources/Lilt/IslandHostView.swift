@@ -1,5 +1,6 @@
 import AppKit
 import LiltCore
+import QuartzCore
 import SwiftUI
 
 /// Hosting view that takes the first click. A click on the island acts even when the panel
@@ -20,7 +21,7 @@ final class IslandHostView: NSView {
     private let controller: IslandController
     private let hosting: FirstMouseHostingView<IslandEnvironment>
     private let footholdView = FootholdView()
-    /// One over the island, and one over its bubble or the pointer's foothold while there is one.
+    /// One over the island, and one over each bubble or the pointer's foothold while there is one.
     private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
     private var eventMonitor: Any?
@@ -28,7 +29,6 @@ final class IslandHostView: NSView {
     private var viewMenu: NSMenu?
     /// The window whose click or key opened a menu; nil when VoiceOver opened it. Tests replace it.
     var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
-    private var swipe = SwipeAccumulator()
     private var scrollsText = false
     /// The fingers of this gesture go from agent to agent.
     private var slidesAgents = false
@@ -44,6 +44,7 @@ final class IslandHostView: NSView {
     private var pointerHoldGeneration: UInt64 = 0
     private static let areaKey = "area"
     private static let bubbleKey = "bubble"
+    private static let leftBubbleKey = "leftBubble"
 
     /// The view that owns keyboard focus while the panel is key.
     var focusTarget: NSView { hosting }
@@ -104,16 +105,19 @@ final class IslandHostView: NSView {
         }
     }
 
-    /// Draws along with the screen the island is on, for as long as a page glides.
+    /// Draws along with the screen the island is on, requesting 120 Hz on ProMotion while gliding.
     private func everyFrame(_ draw: @escaping (TimeInterval) -> Void) -> () -> Void {
         let frames = FrameClock(draw)
         let link = displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        if !controller.state.motion.reduceMotion {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
         link.add(to: .main, forMode: .common)
         return { link.invalidate() }
     }
 
     /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages, go from agent to
-    /// agent, or open and close the island. Returns whether the views below must not hear of it.
+    /// agent, or pull the island open and push it closed. Returns whether the views below must not hear of it.
     @discardableResult
     func scrolled(_ event: NSEvent, at point: NSPoint? = nil) -> Bool {
         if startsSlide(event), controller.model.isExpanded { controller.pageSwipeBegan(at: event.timestamp) }
@@ -132,7 +136,12 @@ final class IslandHostView: NSView {
             return event.hasPreciseScrollingDeltas
         }
         guard !scrollsText else { return false }
-        if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+        if startsSlide(event), controller.model.verticalPullCanStart {
+            controller.verticalPullBegan(at: event.timestamp)
+        }
+        if controller.model.verticalPull.isHeld {
+            slideVerticalPull(event)
+        }
         return false
     }
 
@@ -176,6 +185,22 @@ final class IslandHostView: NSView {
         }
     }
 
+    /// Hands physical finger motion to `VerticalPull`, normalized regardless of natural scrolling.
+    private func slideVerticalPull(_ event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        let sign = event.isDirectionInvertedFromDevice ? 1.0 : -1.0
+        let dx = Double(event.scrollingDeltaX) * sign
+        let dy = Double(event.scrollingDeltaY) * sign
+        if dx != 0 || dy != 0 {
+            controller.send(.verticalPull(.moved(x: dx, y: dy, at: event.timestamp)))
+        }
+        if event.phase.contains(.ended) {
+            controller.send(.verticalPull(.lifted(at: event.timestamp)))
+        } else if event.phase.contains(.cancelled) {
+            controller.send(.verticalPull(.cancelled))
+        }
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -184,11 +209,11 @@ final class IslandHostView: NSView {
     }
 
     func setTarget(_ geometry: IslandGeometry) {
-        let oldRects = [islandRect, bubbleRect, footholdRect]
+        let oldRects = [islandRect, bubbleRect, leftBubbleRect, footholdRect]
         var geometry = geometry
         geometry.foothold = foothold(on: geometry)
         target = geometry
-        if [islandRect, bubbleRect, footholdRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
+        if [islandRect, bubbleRect, leftBubbleRect, footholdRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 
     /// The pointer's foothold with this page. A pointer on the page gets one as a swipe lets go: when the page it goes
@@ -222,7 +247,8 @@ final class IslandHostView: NSView {
     /// Mouse-moved samples matter while resting could open the island, and next to a bubble: its
     /// tracking area is a square, so only moves tell when the pointer crosses the circle's edge.
     private var wantsMoves: Bool {
-        (controller.model.behavior.expandOnHover || target.bubble != nil) && controller.state.presentation.kind != .expanded
+        (controller.model.behavior.expandOnHover || target.bubble != nil || target.leftBubble != nil)
+            && controller.state.presentation.kind != .expanded
     }
 
     /// The island's rectangle in this view's coordinates (origin bottom-left, island hanging from the top).
@@ -235,13 +261,24 @@ final class IslandHostView: NSView {
     /// edge and leaves out the top corner's flare, so the clear space between them is neither's.
     private var islandArea: NSRect {
         var area = islandRect
-        if target.bubble != nil { area.size.width -= target.topRadius }
+        if target.leftBubble != nil {
+            area.origin.x += target.topRadius
+            area.size.width -= target.topRadius
+        }
+        if target.bubble != nil {
+            area.size.width -= target.topRadius
+        }
         return area.insetBy(dx: -1, dy: -1)
     }
 
-    /// The square around the bubble, or nil without one.
+    /// The square around the right bubble, or nil without one.
     private var bubbleRect: NSRect? {
         target.bubble.map { square($0.diameter, x: $0.x, y: $0.y) }
+    }
+
+    /// The square around the left bubble, or nil without one.
+    private var leftBubbleRect: NSRect? {
+        target.leftBubble.map { square($0.diameter, x: $0.x, y: $0.y) }
     }
 
     /// The pointer's foothold, or nil without one.
@@ -257,13 +294,14 @@ final class IslandHostView: NSView {
     /// The other way round: where a point of this view is in an `IslandGeometry`.
     private func place(of point: NSPoint) -> (x: Double, y: Double) { (point.x - bounds.midX, bounds.maxY - point.y) }
 
-    /// The part of the island at a point: the bubble's circle, not its square, and nothing in the clear
-    /// space between it and the wing. A foothold can lie partly on the page, and the pointer keeps it there.
+    /// The part of the island at a point: each bubble's circle, not its square, and nothing in the clear
+    /// space between a bubble and its wing. A foothold can lie partly on the page, and the pointer keeps it there.
     private func part(at point: NSPoint) -> Pointer {
         let place = place(of: point)
         if let foothold = target.foothold, foothold.contains(x: place.x, y: place.y) { return .onFoothold(foothold) }
         if islandArea.contains(point) { return .inside }
         if let bubbleRect, hypot(point.x - bubbleRect.midX, point.y - bubbleRect.midY) <= bubbleRect.width / 2 + 1 { return .onBubble }
+        if let leftBubbleRect, hypot(point.x - leftBubbleRect.midX, point.y - leftBubbleRect.midY) <= leftBubbleRect.width / 2 + 1 { return .onLeftBubble }
         return .outside
     }
 
@@ -278,6 +316,10 @@ final class IslandHostView: NSView {
         if let bubbleRect {
             installedAreas.append(NSTrackingArea(rect: bubbleRect, options: options, owner: self,
                                                  userInfo: [Self.areaKey: id, Self.bubbleKey: true]))
+        }
+        if let leftBubbleRect {
+            installedAreas.append(NSTrackingArea(rect: leftBubbleRect, options: options, owner: self,
+                                                 userInfo: [Self.areaKey: id, Self.leftBubbleKey: true]))
         }
         if let footholdRect {
             installedAreas.append(NSTrackingArea(rect: footholdRect, options: options, owner: self, userInfo: [Self.areaKey: id]))
@@ -340,7 +382,9 @@ final class IslandHostView: NSView {
     }
 
     private func areaPart(of event: NSEvent) -> Pointer {
-        event.trackingArea?.userInfo?[Self.bubbleKey] == nil ? .inside : .onBubble
+        if event.trackingArea?.userInfo?[Self.bubbleKey] != nil { return .onBubble }
+        if event.trackingArea?.userInfo?[Self.leftBubbleKey] != nil { return .onLeftBubble }
+        return .inside
     }
 
     /// Whether a point is on the pointer's foothold and off the page as it is drawn now. A click there is
@@ -351,14 +395,15 @@ final class IslandHostView: NSView {
         return !IslandShape(controller.state.geometry).reaches(x: place.x, y: place.y)
     }
 
-    /// While the island is not open, a press anywhere on it or its bubble opens it immediately (on
+    /// While the island is not open, a press anywhere on it or its bubbles opens it immediately (on
     /// mouse down, not up), except on a peek's buttons. Once open, clicks go to the SwiftUI
     /// controls inside.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if controller.state.presentation.kind != .expanded {
             if peekButtonRects.contains(where: { $0.contains(local) }) { return super.hitTest(point) }
-            return islandRect.contains(local) || part(at: local) == .onBubble ? self : nil
+            let hit = part(at: local)
+            return islandRect.contains(local) || hit == .onBubble || hit == .onLeftBubble ? self : nil
         }
         return isBesidePage(local) ? self : super.hitTest(point)
     }
@@ -366,7 +411,7 @@ final class IslandHostView: NSView {
     /// The peek's close button and the action buttons it has, in this view's coordinates.
     /// Empty without a peek.
     private var peekButtonRects: [NSRect] {
-        guard case .peek(let activity, _) = controller.state.presentation else { return [] }
+        guard case .peek(let activity, _, _) = controller.state.presentation else { return [] }
         let layout = controller.layout
         let frames = [layout.peekDismissFrame(for: activity)] + layout.peekActionFrames(for: activity)
         return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
@@ -380,7 +425,11 @@ final class IslandHostView: NSView {
             window?.makeFirstResponder(hosting)
             return
         }
-        controller.send(part(at: point) == .onBubble ? .clickedBubble : .clicked)
+        switch part(at: point) {
+        case .onBubble: controller.send(.clickedBubble)
+        case .onLeftBubble: controller.send(.clickedLeftBubble)
+        default: controller.send(.clicked)
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {

@@ -9,6 +9,10 @@ import SwiftUI
 struct ExpandedView: View {
     let page: ExpandedPage
     let activity: Activity?
+    /// Secondary activity when `page` is `.duo`.
+    var secondary: Activity? = nil
+    /// Whether the header offers the Duo split toggle button.
+    var canShowDuo = false
     /// Nil while the page is at rest.
     var slide: PageSlide?
     /// A volume or brightness HUD shown while open, in the header in the title's place.
@@ -24,7 +28,7 @@ struct ExpandedView: View {
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
         let layout = IslandLayout(notch: notch, openSize: openSize)
-        let shape = slide.map { layout.geometry(for: .expanded(page: page, activity: activity), sliding: $0) }
+        let shape = slide.map { layout.geometry(for: .expanded(page: page, activity: activity, secondary: secondary), sliding: $0) }
         let front = PageSlide.Page(page: page, activity: activity, place: 0)
         VStack(spacing: 0) {
             // It belongs to the island rather than to a page, so it keeps to the outline.
@@ -49,21 +53,23 @@ struct ExpandedView: View {
     }
 
     private func pageBody(_ shown: PageSlide.Page) -> some View {
-        let page = shown.page, activity = shown.activity
-        let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
+        let shownPage = shown.page, shownActivity = shown.activity
+        let size = IslandLayout.expandedSize(for: shownPage, activity: shownActivity, notch: notch, openSize: openSize)
         let inset = openSize.scale(IslandLayout.pageInset)
         let width = size.width - 2 * inset
         return Group {
-            if page == .dropZone {
-                ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
+            if case .duo = shownPage, let primary = shownActivity, let second = secondary {
+                DuoExpandedView(primary: primary, secondary: second, send: send)
+            } else if shownPage == .dropZone {
+                ShelfExpanded(shelf: shownActivity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
                               dropping: true, width: width, send: send)
-            } else if let activity {
-                switch activity.content {
-                case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
-                case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
-                case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
-                case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .agents(let board): AgentExpanded(activity: activity, board: board, send: send)
+            } else if let shownActivity {
+                switch shownActivity.content {
+                case .nowPlaying(let content): NowPlayingExpanded(activity: shownActivity, content: content)
+                case .timer(let timer): TimerExpanded(activity: shownActivity, timer: timer, send: send)
+                case .battery(let battery): BatteryExpanded(activity: shownActivity, battery: battery)
+                case .generic(let generic): GenericExpanded(activity: shownActivity, content: generic)
+                case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 }
             } else {
@@ -72,7 +78,7 @@ struct ExpandedView: View {
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
         // difference goes to the top, and the space under every page is the same.
-        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: page, activity: activity)), alignment: .bottom)
+        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: shownPage, activity: shownActivity)), alignment: .bottom)
         .padding(.horizontal, inset)
         .padding(.top, openSize.scale(IslandLayout.pageTop))
         .frame(width: size.width, height: max(0, size.height - notch.height), alignment: .top)
@@ -88,9 +94,16 @@ struct ExpandedView: View {
         let label = PageLabel(page: page, activity: activity)
         // Pages stay put during a drag, so the drop zone shows no page buttons.
         let buttonCount = page == .dropZone ? 0 : pages.count
-        let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
-                                                       openSize: openSize, inset: inset)
         let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: buttonCount, notch: notch, openSize: openSize)
+        let isDuo: Bool = if case .duo = page { true } else { false }
+        let showDuoButton = page != .dropZone && canShowDuo
+        let duoButtonWidth = openSize.scale(IslandLayout.pageButtonWidth)
+        let duoButtonHeight = openSize.scale(18)
+        let trailingRoom = width - row.upperBound
+        let duoFitsTrailing = trailingRoom >= duoButtonWidth + openSize.scale(8)
+        let rawLabelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
+                                                          openSize: openSize, inset: inset)
+        let labelWidth = showDuoButton && !duoFitsTrailing ? max(0, rawLabelWidth - duoButtonWidth - openSize.scale(4)) : rawLabelWidth
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
@@ -143,6 +156,18 @@ struct ExpandedView: View {
                 }
             }
             .padding(.leading, row.lowerBound)
+            if showDuoButton {
+                let duoX = duoFitsTrailing
+                    ? width - openSize.scale(IslandLayout.pageButtonEdgeInset) - duoButtonWidth
+                    : inset + labelWidth + openSize.scale(4)
+                Button { send(.toggleDuo) } label: { Image(systemName: "rectangle.split.2x1") }
+                    .buttonStyle(PageButtonStyle(width: duoButtonWidth, height: duoButtonHeight, selected: isDuo))
+                    .background(Capsule().fill(Color.white.opacity(isDuo ? 0.17 : 0)))
+                    .help(isDuo ? "Exit Duo view (⌘D)" : "Duo split view (⌘D)")
+                    .accessibilityLabel(Text(isDuo ? "Exit Duo view" : "Duo split view"))
+                    .accessibilityAddTraits(isDuo ? .isSelected : [])
+                    .padding(.leading, duoX)
+            }
         }
         .frame(width: width, height: notch.height)
     }

@@ -9,10 +9,11 @@ import Observation
 final class Preferences {
     enum Key: String {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
+        case dualBubbles, autoDuo
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, ambientProgress, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
@@ -31,6 +32,8 @@ final class Preferences {
     var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
+    var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
+    var autoDuo: Bool { didSet { save(.autoDuo, autoDuo) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
@@ -65,6 +68,8 @@ final class Preferences {
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
+    /// Minimal progress hairline along the bottom rim of the closed island.
+    var ambientProgress: Bool { didSet { save(.ambientProgress, ambientProgress) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
@@ -94,6 +99,8 @@ final class Preferences {
             Key.soundVolume.rawValue: 0.25,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
+            Key.dualBubbles.rawValue: true,
+            Key.autoDuo.rawValue: false,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -116,6 +123,7 @@ final class Preferences {
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
+            Key.ambientProgress.rawValue: true,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
@@ -134,6 +142,8 @@ final class Preferences {
         soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
+        dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
+        autoDuo = defaults.bool(forKey: Key.autoDuo.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -156,6 +166,7 @@ final class Preferences {
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
+        ambientProgress = defaults.bool(forKey: Key.ambientProgress.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
@@ -187,7 +198,8 @@ final class Preferences {
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
-                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
+                              dualBubbles: dualBubbles, autoDuo: autoDuo)
     }
 
     var dragOptions: DragWatcher.Options {

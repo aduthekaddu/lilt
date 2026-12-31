@@ -77,3 +77,56 @@ struct IslandShape: Shape {
         return reaches(x: pointer.x - drift, y: pointer.y + drift) && reaches(x: pointer.x + drift, y: pointer.y + drift)
     }
 }
+
+/// Traces the continuous bottom contour of `IslandShape` from the left lower curve to the right lower curve,
+/// inset inward so an ambient progress hairline hugs the notch rim without bleeding past the clip.
+struct IslandBottomEdge: Shape {
+    var width: Double
+    var height: Double
+    var bottomRadius: Double
+    var inset: Double = 1.0
+
+    init(_ geometry: IslandGeometry, inset: Double = 1.0) {
+        width = geometry.width
+        height = geometry.height
+        bottomRadius = geometry.bottomRadius
+        self.inset = inset
+    }
+
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
+        get { AnimatablePair(AnimatablePair(width, height), bottomRadius) }
+        set {
+            width = newValue.first.first
+            height = newValue.first.second
+            bottomRadius = newValue.second
+        }
+    }
+
+    private static let corner = 0.62
+
+    func path(in rect: CGRect) -> Path {
+        let w = max(0, width - 2 * inset)
+        let h = max(0, height - inset)
+        guard w > 2, h > 1 else { return Path() }
+        let x0 = rect.midX - w / 2
+        let x1 = rect.midX + w / 2
+        let bottom = rect.minY + h
+        let br = min(max(0, bottomRadius - inset), w / 2, h)
+        let k = Self.corner
+
+        var p = Path()
+        p.move(to: CGPoint(x: x0, y: bottom - br))
+        if br > 0 {
+            p.addCurve(to: CGPoint(x: x0 + br, y: bottom),
+                       control1: CGPoint(x: x0, y: bottom - br + br * k),
+                       control2: CGPoint(x: x0 + br - br * k, y: bottom))
+        }
+        p.addLine(to: CGPoint(x: x1 - br, y: bottom))
+        if br > 0 {
+            p.addCurve(to: CGPoint(x: x1, y: bottom - br),
+                       control1: CGPoint(x: x1 - br + br * k, y: bottom),
+                       control2: CGPoint(x: x1, y: bottom - br + br * k))
+        }
+        return p
+    }
+}
