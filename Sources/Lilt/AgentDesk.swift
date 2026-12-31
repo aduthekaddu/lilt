@@ -27,12 +27,15 @@ final class AgentDesk {
         var words = ""
         /// The line of a change they are about.
         var line: AgentRemark.Line?
+        /// What the agent asked when the user began (`AgentRequest.asks`), so the words answer that and nothing that comes later, also
+        /// when the field was closed in between. Nil for a note.
+        var answering: String?
     }
 
     /// The agent whose card has the text field.
     private(set) var writingTo: AgentSessionKey?
-    /// What that agent asked when the user began (`AgentRequest.asks`), so the words answer that and nothing that comes later.
-    private(set) var answering: String?
+    /// What the words in the field answer.
+    var answering: String? { writingTo.flatMap { drafts[$0]?.answering } }
     /// Words that are not sent yet. They are still there when the island opens again.
     private var drafts: [AgentSessionKey: Draft] = [:]
     /// Goes up whenever the field should take the keyboard again.
@@ -43,8 +46,8 @@ final class AgentDesk {
     /// Opens the text field in the agent's card.
     /// - Parameter line: The line the user pressed, in place of one from before.
     func write(to session: AgentSession, about line: AgentRemark.Line? = nil) {
-        guard let reach = session.reach else { return }
-        answering = if case .answer(let asked) = reach { asked } else { nil }
+        guard session.reach != nil else { return }
+        change(draft(for: session.key).words, for: session)
         writingTo = session.key
         if let line { drafts[session.key, default: Draft()].line = line }
         closeList()
@@ -57,22 +60,29 @@ final class AgentDesk {
         if writingTo == session.key { drafts[session.key, default: Draft()].words += letters }
     }
 
-    func change(_ words: String, for agent: AgentSessionKey) { drafts[agent, default: Draft()].words = words }
+    func change(_ words: String, for session: AgentSession) {
+        var draft = draft(for: session.key)
+        draft.words = words
+        // With nothing written, the next words are for what is there now.
+        if AgentRemark(words).words.isEmpty { draft.answering = if case .answer(let asked) = session.reach { asked } else { nil } }
+        drafts[session.key] = draft
+    }
+
     func forgetLine(for agent: AgentSessionKey) { drafts[agent]?.line = nil }
 
     /// Closes the field. The words stay for the next time.
     func stopWriting() {
         if let writingTo, drafts[writingTo]?.words.isEmpty == true { drafts[writingTo] = nil }
-        (writingTo, answering) = (nil, nil)
+        writingTo = nil
     }
 
     /// What to send, or nil when there is nothing. The field closes.
     func take(for agent: AgentSessionKey) -> (remark: AgentRemark, answering: String?)? {
-        let draft = draft(for: agent), remark = AgentRemark(draft.words, line: draft.line), asked = answering
+        let draft = draft(for: agent), remark = AgentRemark(draft.words, line: draft.line)
         guard !remark.words.isEmpty else { return nil }
         drafts[agent] = nil
         stopWriting()
-        return (remark, asked)
+        return (remark, draft.answering)
     }
 }
 

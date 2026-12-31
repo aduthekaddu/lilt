@@ -9,6 +9,7 @@ import Testing
 @Suite("Writing to an agent on its page")
 struct AgentDeskTests {
     /// An open island with the agents' page, drawn in a panel that can have the keyboard.
+    @MainActor
     private final class Rig {
         let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
         let host: ActivityHost
@@ -69,7 +70,7 @@ struct AgentDeskTests {
         rig.desk.type("a", to: agent)
         #expect(await until(looks: 200) { rig.field?.string == "a" })
         for (words, rows) in [("a", 1), ("a\nb", 2), ("a\n", 2), (String(repeating: "Say what to do instead, please. ", count: 7), 3), ("a\nb\nc\nd\ne\nf", 3), ("a", 1)] {
-            rig.desk.change(words, for: agent.key)
+            rig.desk.change(words, for: agent)
             func shown() throws -> (rows: CGFloat, caret: Bool) {
                 let text = try #require(rig.field), clip = try #require(text.enclosingScrollView?.contentView), row = AgentReplyField.rowHeight(text.font?.pointSize ?? 1)
                 let caret = text.convert(try #require(text.window).convertFromScreen(text.firstRect(forCharacterRange: text.selectedRange(), actualRange: nil)), from: nil)
@@ -134,6 +135,28 @@ struct AgentDeskTests {
         #expect(await until(looks: 200) { rig.field?.string == "use pnpm" })
         try rig.press("\r", code: 36)
         #expect(rig.told.count == 2 && rig.told[1].2 == "ask")
+    }
+
+    /// Closing the field in between changes nothing. Only words written anew are for what the agent asks now.
+    @Test func aNoteThatWasKeptIsNoAnswerLater() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.open()
+        rig.desk.type("add a test", to: rig.session)
+        rig.desk.stopWriting()
+        rig.hook(Self.ask)
+        #expect(rig.session.request != nil)
+        rig.desk.write(to: rig.session)
+        #expect(rig.desk.answering == nil && rig.desk.draft(for: rig.session.key).words == "add a test")
+        let kept = try #require(rig.desk.take(for: rig.session.key))
+        #expect(kept.remark == AgentRemark("add a test") && kept.answering == nil)
+
+        rig.desk.type("a", to: rig.session)
+        #expect(rig.desk.answering == "ask")
+        rig.desk.stopWriting()
+        rig.desk.write(to: rig.session)
+        #expect(rig.desk.take(for: rig.session.key)?.answering == "ask")
     }
 
     @Test func nothingIsNotSent() async throws {

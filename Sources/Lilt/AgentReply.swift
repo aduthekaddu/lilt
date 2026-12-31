@@ -86,15 +86,16 @@ struct AgentReplyBar: View {
 
     var body: some View {
         let draft = desk?.draft(for: session.key) ?? AgentDesk.Draft(), isEmpty = AgentRemark(draft.words).words.isEmpty
+        let hint = AgentReplyWords.hint(session, answers: draft.answering != nil && draft.answering == session.request?.asks, hasLine: draft.line != nil)
         VStack(alignment: .leading, spacing: openSize.scale(5)) {
             if let line = draft.line { AgentLineChip(line: line) { desk?.forgetLine(for: session.key) } }
             HStack(alignment: .bottom, spacing: openSize.scale(7)) {
                 AgentReplyField(words: draft.words, fontSize: fontSize, fills: fills, calls: desk?.calls ?? 0, label: AgentReplyWords.title(session),
-                                changed: { desk?.change($0, for: session.key) }, send: send, close: { desk?.stopWriting() }, editing: editing)
+                                changed: { desk?.change($0, for: session) }, send: send, close: { desk?.stopWriting() }, editing: editing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .topLeading) {
                         if draft.words.isEmpty {
-                            Text(AgentReplyWords.hint(session, answers: desk?.answering != nil && desk?.answering == session.request?.asks, hasLine: draft.line != nil))
+                            Text(hint)
                                 .font(.system(size: fontSize, weight: .medium)).foregroundStyle(LiltStyle.tertiary).lineLimit(1)
                                 .frame(height: AgentReplyField.rowHeight(fontSize)).allowsHitTesting(false).accessibilityHidden(true)
                         }
@@ -111,7 +112,8 @@ struct AgentReplyBar: View {
                 .buttonStyle(.plain)
                 .disabled(isEmpty)
                 .padding(openSize.scale(3))
-                .help("Send")
+                // What is typed covers it, and may be from before the agent asked.
+                .help(hint)
                 .accessibilityLabel(Text("Send"))
             }
             .frame(minHeight: openSize.scale(28), maxHeight: fills ? .infinity : nil)
