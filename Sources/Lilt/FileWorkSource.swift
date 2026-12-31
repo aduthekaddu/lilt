@@ -120,9 +120,12 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     /// A secret is marked as password managers mark theirs, so that no clipboard history keeps it, Lilt's own included.
     private func put(_ text: String, isSecret: Bool = false) {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        // In one piece with the text, as another app may look at any moment.
+        if isSecret { item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        if isSecret { pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
+        pasteboard.writeObjects([item])
         onCopy()
     }
 
