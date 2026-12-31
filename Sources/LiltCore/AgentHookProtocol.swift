@@ -513,8 +513,10 @@ public enum AgentHookProtocol {
                 (old, new) = mark.contains("Add") ? (1, 1) : (0, 0)
             } else if line.hasPrefix("@@") {
                 close()
-                let numbers = line.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-                (old, new) = line.contains("@@ -") && numbers.count >= 2 ? (numbers[0], numbers.count > 2 ? numbers[2] : numbers[1]) : (0, 0)
+                // `@@ -10,2 +10,3 @@`. A range of one line has no count.
+                let ranges = line.split(separator: " ").dropFirst().prefix(2)
+                func start(_ mark: String) -> Int { ranges.first { $0.hasPrefix(mark) }.flatMap { Int($0.dropFirst().prefix(while: \.isNumber)) } ?? 0 }
+                (old, new) = (start("-"), start("+"))
             } else if line.hasPrefix("--- ") || line.hasPrefix("***") || line.hasPrefix("Index:") || line.hasPrefix("===") || line.hasPrefix("diff ") || line.hasPrefix("\\") {
                 continue
             } else if let mark = line.first, "+- ".contains(mark) {
