@@ -75,6 +75,18 @@ final class OffscreenPointer {
         await release(point)
     }
 
+    /// A click into text that is edited. On macOS 26 AppKit's text view waits inside the press until the button
+    /// comes up, so the release is in the queue before it. A release that nobody waited for is sent as usual.
+    func clickText(_ point: CGPoint) async {
+        await move(to: point)
+        guard let down = event(.leftMouseDown, at: point), let up = event(.leftMouseUp, at: point) else { return }
+        NSApp.postEvent(up, atStart: false)
+        panel.sendEvent(down)
+        await settle()
+        if let left = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) { panel.sendEvent(left) }
+        await settle()
+    }
+
     func press(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
         await move(to: point)
         if let down = event(.leftMouseDown, at: point, modifiers: modifiers) { panel.sendEvent(down) }

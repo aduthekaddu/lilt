@@ -23,7 +23,7 @@ extension PointerTests {
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
 
-            await island.pointer.click(island.body(fromRight: 200, fromTop: 80))
+            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
             await island.until { island.controller.model.isEditing && island.pointer.panel.firstResponder is NSText }
             try #require(island.controller.model.isEditing)
             await island.pointer.type("Buy milk")
@@ -60,7 +60,7 @@ extension PointerTests {
             island.controller.send(.pointerEntered)
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
-            await island.pointer.click(island.body(fromRight: 200, fromTop: 80))
+            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
             await island.until { island.pointer.panel.firstResponder is NSText }
             let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
             text.setSelectedRange(NSRange(location: 0, length: 0))
@@ -98,7 +98,7 @@ extension PointerTests {
             island.controller.send(.pointerEntered)
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
-            await island.pointer.click(island.body(fromRight: 200, fromTop: 80))
+            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
             await island.until { island.pointer.panel.firstResponder is NSText }
             let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
             text.setSelectedRange(NSRange(location: 4, length: 0))
