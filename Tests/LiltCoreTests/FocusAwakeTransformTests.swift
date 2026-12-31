@@ -182,6 +182,15 @@ struct FocusAwakeTransformTests {
 
     // MARK: - FileTransformPlan & CLI
 
+    /// Beside an open page only the title shows.
+    @Test func theTitleSaysThatAFileIsAnimated() {
+        func title(_ names: [String], _ animated: Int) -> String { FileTransformPlan.refusal(.optimizeImage, of: names, animatedSkipped: animated).title }
+        #expect(title(["ball.gif"], 1) == "ball.gif is animated")
+        #expect(title(["a.gif", "b.gif"], 2) == "2 files are animated")
+        #expect(title(["a.gif", "torn.png"], 1) == "1 file is animated")
+        #expect(title(["torn.png"], 0) == "Couldn't optimize torn.png")
+    }
+
     @Test func fileTransformPlanSelectsActionsNamingAndSavings() {
         #expect(FileTransformPlan.availableTransforms(for: ["photo.png"]) == [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress])
         // A GIF of one frame is a picture like any other.

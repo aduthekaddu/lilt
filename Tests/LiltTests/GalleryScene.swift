@@ -305,11 +305,17 @@ extension GalleryScene {
             rig.host.upsert(Activity(id: "battery", source: "battery", priority: .active, content: .battery(BatteryContent(
                 level: 0.68, isCharging: true, isPluggedIn: true, minutesRemaining: 47, event: .chargingStarted)), startedAt: rig.clock), alert: false)
         },
-        GalleryScene(name: "transform-refused", look: .open(IslandModel.shelfID)) { rig in
+        GalleryScene(name: "transform-refused", look: .peek) { rig in
             rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background, content: .shelf(ShelfContent(items: [
                 ShelfItem(path: pictureFile("wide.png", 0.35, size: NSSize(width: 900, height: 600)), name: "wide.png", isDirectory: false),
-                ShelfItem(path: pictureFile("tall.png", 0.9, size: NSSize(width: 600, height: 1200)), name: "tall.png", isDirectory: false),
+                ShelfItem(path: pictureFile("ball.gif", 0.9, size: NSSize(width: 600, height: 1200)), name: "ball.gif", isDirectory: false),
             ])), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            let words = FileTransformPlan.refusal(.optimizeImage, of: ["ball.gif"], animatedSkipped: 1)
+            rig.host.upsert(Activity(id: "transform", source: "transform", priority: .active,
+                                     content: .generic(GenericContent(title: words.title, subtitle: words.reason, symbol: "exclamationmark.triangle.fill")),
+                                     startedAt: rig.clock), alert: true)
         },
     ]
 

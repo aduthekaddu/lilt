@@ -126,6 +126,11 @@ public enum FileTransformPlan {
     /// What the island says when a transform made nothing.
     public static func refusal(_ kind: FileTransformKind, of names: [String], animatedSkipped: Int) -> (title: String, reason: String) {
         let what = names.count == 1 ? names[0] : "\(names.count) files"
+        // The reason comes first: beside an open page there is only room for the title.
+        if animatedSkipped > 0 {
+            let title = names.count == 1 ? "\(what) is animated" : animatedSkipped == 1 ? "1 file is animated" : "\(animatedSkipped) files are animated"
+            return (title, "Only the first frame would be left, so nothing was changed.")
+        }
         let title = switch kind {
         case .optimizeImage: "Couldn't optimize \(what)"
         case .convertToJPEG, .convertToPNG: "Couldn't convert \(what)"
@@ -134,7 +139,6 @@ public enum FileTransformPlan {
         case .compress: "Couldn't zip \(what)"
         case .extractArchive: "Couldn't unzip \(what)"
         }
-        if animatedSkipped > 0 { return (title, "It moves, and only its first frame would be left.") }
         return (title, kind == .extractArchive ? "The archive is damaged or needs a password." : "The file can't be read, or its folder can't be written to.")
     }
 
