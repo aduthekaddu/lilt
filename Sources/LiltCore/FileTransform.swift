@@ -122,6 +122,9 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
         }
     }
 
+    /// Whether the files in another order give another result.
+    var isOrdered: Bool { self == .mergePDF || self == .copyText }
+
     /// Whether its result is something to look at, so the island shows it from the start. The others put a file on the
     /// shelf, and the island shows them only when they take long or go wrong.
     public var hasPage: Bool {

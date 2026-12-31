@@ -90,7 +90,7 @@ public struct FileWork: Equatable, Sendable {
         switch phase {
         case .working: return [button(.stop, "Stop", "stop.fill")]
         case .made(let files, _):
-            let copy = kind == .removeBackground && files.count == 1 ? [button(.copy, "Copy", "doc.on.doc")] : []
+            let copy = kind.hasPage && files.count == 1 ? [button(.copy, "Copy", "doc.on.doc")] : []
             return copy + [button(.show, "Show", "folder"), button(.undo, "Undo", "arrow.uturn.backward")]
         case .read(let reading):
             switch reading.code?.content {
@@ -183,7 +183,9 @@ public struct FileWorkLedger: Sendable {
         var work: FileWork
         var startedAt: Date
         var isShown: Bool
-        var isViewed = false
+        /// How many views show it: on the way from half the island to all of it, both do.
+        var viewers = 0
+        var isViewed: Bool { viewers > 0 }
         var deadline = 0
         /// The result that is there while it is made in another size.
         var former: FileWork?
@@ -201,8 +203,7 @@ public struct FileWorkLedger: Sendable {
 
     /// The one that already does this.
     public func running(_ kind: FileTransformKind, _ files: [String]) -> FileWork? {
-        let wanted = Set(files)
-        return running.first { $0.kind == kind && Set($0.files) == wanted }
+        running.first { $0.kind == kind && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
     }
 
     public mutating func reduce(_ event: FileWorkEvent, now: Date) -> [FileWorkEffect] {
@@ -252,7 +253,7 @@ public struct FileWorkLedger: Sendable {
             guard let entry = entries[number], entry.work.isDone, let sizes = entry.work.sizes, bytes != entry.work.limit ?? entry.work.kind.limit else { return [] }
             var work = entry.work
             work.phase = .working(nil)
-            work.saving = nil
+            (work.saving, work.isCopied) = (nil, false)
             work.limit = min(sizes.largest, max(sizes.smallest, bytes))
             work.isWaiting = running.contains { $0.kind.isHeavy }
             entries[number]?.former = entry.work
@@ -280,8 +281,8 @@ public struct FileWorkLedger: Sendable {
             return publish(number, alert: false) + startDeadline(number)
 
         case .viewed(let number, let isViewed):
-            guard entries[number] != nil else { return [] }
-            entries[number]?.isViewed = isViewed
+            guard let entry = entries[number] else { return [] }
+            entries[number]?.viewers = max(0, entry.viewers + (isViewed ? 1 : -1))
             return startDeadline(number)
 
         case .expired(let number, let deadline):
