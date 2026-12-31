@@ -176,6 +176,9 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.refusal(.makeSmaller, of: ["a.mov", "b.mov"], because: [.small, .small]).title == "2 files are small already")
         #expect(FileTransformPlan.refusal(.fit8MB, of: ["film.mov"], because: [.tooLong]).reason == "Not much of a picture would be left in 8 MB.")
         #expect(FileTransformPlan.shortRefusal(.makeSmaller, because: [.small]) == "Small already")
+        #expect(FileTransformPlan.refusal(.copyText, of: ["sky.jpg", "bank.pdf"], because: [.noText, .notAllowed]).title == "1 file is protected")
+        #expect(FileTransformPlan.refusal(.copyText, of: ["a.pdf", "b.pdf"], because: [.needsPassword, .needsPassword]).title == "2 files need a password")
+        #expect(FileTransformPlan.shortRefusal(.copyText, because: [.noText, .needsPassword]) == "Needs a password")
         #expect(FileTransformPlan.summary("3 cutouts", leaving: [.animated, .noSubject, .failed]) == "3 cutouts, 1 animated skipped, 2 left out")
         #expect(FileTransformPlan.summary("3 cutouts", leaving: []) == "3 cutouts")
     }
