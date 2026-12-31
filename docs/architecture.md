@@ -75,6 +75,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   FileWork, FileWorkLedger       a transform from the ask to its result: when it shows, what its buttons do, when it is over
   MediaPlan, GIFPlan             how large a picture, how many frames and which rates give a video that is small enough, or fits in so many bytes
   FileReading                    what was read in a picture or PDF: rows of words, codes, and how a tall picture is cut to be read
+  PictureFile                    whether a picture file is all there, or ends too soon
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
   CompanionEngine                Pip's moods: what each event does to it, and when a mood is over
   AgentHookProtocol              what each agent's hook says -> one AgentHookEvent, and the answer in the agent's own form
