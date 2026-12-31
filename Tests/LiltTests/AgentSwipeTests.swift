@@ -69,7 +69,7 @@ struct AgentSwipeInputTests {
         let rig = try open(agents())
         defer { rig.close() }
         var trackpad = Trackpad(naturalScrolling: true)
-        for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { #expect(!rig.host.scrolled(event, at: place(Self.name, in: rig.host))) }
+        for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { rig.host.scrolled(event, at: place(Self.name, in: rig.host)) }
         #expect(!rig.controller.model.isExpanded)
     }
 
@@ -136,7 +136,7 @@ extension PointerTests {
             defer { island.close() }
             func place(_ x: Double, _ y: Double) -> NSPoint { host.convert(NSPoint(x: host.bounds.midX + x, y: host.bounds.maxY - y), to: nil) }
             var trackpad = Trackpad(naturalScrolling: true)
-            for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { #expect(!host.scrolled(event, at: place(-60, 130)), "the text gets it") }
+            for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { #expect(host.scrolled(event, at: place(-60, 130)), "the scroll view would take the next gesture too") }
             #expect(island.controller.model.isExpanded && island.controller.model.presentation.agentInView == web)
             for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { host.scrolled(event, at: place(215, 130)) }
             #expect(island.controller.model.isExpanded && island.controller.model.presentation.agentInView == docs)

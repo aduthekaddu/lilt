@@ -13,7 +13,7 @@ final class Preferences {
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
-        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
+        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -73,6 +73,7 @@ final class Preferences {
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
     var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
+    var clipboardHistory: Bool { didSet { save(.clipboardHistory, clipboardHistory) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -121,6 +122,7 @@ final class Preferences {
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
             Key.agentHooksEnabled.rawValue: true,
+            Key.clipboardHistory.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -162,6 +164,7 @@ final class Preferences {
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
         agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
+        clipboardHistory = defaults.bool(forKey: Key.clipboardHistory.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

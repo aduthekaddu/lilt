@@ -35,6 +35,10 @@ final class IslandWindow {
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller, weak self] chord in
             guard let controller else { return false }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isPinToggle {
+                controller.send(.togglePin)
+                return true
+            }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
                 return self?.onPaste?() ?? false
             }
@@ -54,6 +58,7 @@ final class IslandWindow {
         panel.suspendPointerReports = { [weak host] in host?.holdPointerReports() ?? 0 }
         panel.resumePointerReports = { [weak host] generation in host?.releasePointerReports(generation: generation) }
         controller.onGeometryTarget = { [weak host] geometry in host?.setTarget(geometry) }
+        controller.onEditingEnded = { [weak panel] in panel?.endTyping() }
         controller.onKeyboardFocus = { [weak panel] claim in
             if claim { panel?.claimKey() } else { panel?.yieldKey() }
         }

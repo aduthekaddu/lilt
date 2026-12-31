@@ -29,6 +29,8 @@ final class IslandViewState {
     /// The action button the keyboard is on.
     var selectedAction: String?
     var shelfSelection = ShelfSelection()
+    var isPinned = false
+    var isKeepAwakeActive = false
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -103,10 +105,14 @@ final class IslandController {
     var onFollow: ((IslandModel) -> Void)?
     /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
     var onKeyboardFocus: ((Bool) -> Void)?
+    /// The text field that had the keys has to give them back to the island.
+    var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
     var onSound: ((SoundCue) -> Void)?
+    /// Two-finger sideways swipe on closed Now Playing wings requested next or previous track.
+    var onMediaSkip: ((Bool) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -337,6 +343,7 @@ final class IslandController {
         if state.headerAlert != alert { state.headerAlert = alert }
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
+        if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
         guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
@@ -447,7 +454,7 @@ final class IslandController {
                 timers.removeValue(forKey: slot)?.work.cancel()
             case .feedback(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand, .pageTurn, .approve, .drop: .alignment
+                case .expand, .pageTurn, .approve, .drop, .pin: .alignment
                 case .collapse, .poke, .levelEdge: .levelChange
                 case .alert, .voicedAlert, .deny: .generic
                 }
@@ -463,6 +470,7 @@ final class IslandController {
                 case .poke: .poke
                 case .drop: .drop
                 case .levelEdge: .levelEdge
+                case .pin: .pin
                 }
                 if let cue { onSound?(cue) }
             case .watchOutsideClicks(let on):
@@ -471,8 +479,12 @@ final class IslandController {
                 onKeyboardFocus?(true)
             case .releaseKeyboardFocus:
                 onKeyboardFocus?(false)
+            case .endEditing:
+                onEditingEnded?()
             case .performAction(let id, let action):
                 onAction?(id, action)
+            case .mediaSkip(let next):
+                onMediaSkip?(next)
             }
         }
     }

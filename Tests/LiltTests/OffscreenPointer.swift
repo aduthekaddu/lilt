@@ -221,6 +221,7 @@ final class PointedIsland {
         pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
         pointer.panel.keyContent = host.focusTarget
         pointer.panel.isTyping = { [controller] in controller.model.isEditing }
+        controller.onEditingEnded = { [weak panel = pointer.panel] in panel?.endTyping() }
         let activities = ActivityHost(controller: controller)
         shelf.start(activities)
         timers.start(activities)

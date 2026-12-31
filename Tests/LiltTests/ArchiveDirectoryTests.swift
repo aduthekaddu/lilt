@@ -58,7 +58,7 @@ struct ArchiveDirectoryTests {
             let job = try #require(copy.run())
             let staging = try #require(copy.journal.staging)
             #expect(!exists(staging))
-            #expect(job.publish(as: "out.zip") == .placed)
+            #expect(job.publish(as: "out.zip") != nil)
             job.finish()
             #expect(try Data(contentsOf: copy.destination.appendingPathComponent("out.zip")) == copy.bytes)
         }

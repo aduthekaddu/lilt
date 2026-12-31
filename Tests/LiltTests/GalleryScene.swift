@@ -84,7 +84,7 @@ struct GalleryScene {
         window.contentView = hosting
         window.alphaValue = 0
         window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(2000))
         hosting.layoutSubtreeIfNeeded()
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * scale), pixelsHigh: Int(canvas.height * scale), bitsPerSample: 8,
@@ -197,7 +197,137 @@ extension GalleryScene {
         }
     }
 
-    static let all: [GalleryScene] = [
+    /// A picture to stand for a cover or a copied photo: a low sun over hills, or over water.
+    private static func picture(_ hue: CGFloat, size: NSSize = NSSize(width: 480, height: 480)) -> NSImage {
+        NSImage(size: size, flipped: false) { rect in
+            NSGradient(colors: [NSColor(hue: hue, saturation: 0.75, brightness: 0.45, alpha: 1), NSColor(hue: hue + 0.09, saturation: 0.55, brightness: 0.98, alpha: 1)])?
+                .draw(in: rect, angle: 270)
+            NSColor(hue: hue + 0.12, saturation: 0.25, brightness: 1, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.width * 0.55, y: rect.height * 0.42, width: rect.height * 0.3, height: rect.height * 0.3)).fill()
+            for (step, depth) in [0.45, 0.28].enumerated() {
+                let hill = NSBezierPath()
+                hill.move(to: .zero)
+                hill.line(to: NSPoint(x: 0, y: rect.height * depth))
+                hill.curve(to: NSPoint(x: rect.width, y: rect.height * (depth - 0.08)),
+                           controlPoint1: NSPoint(x: rect.width * 0.3, y: rect.height * (depth + 0.2)), controlPoint2: NSPoint(x: rect.width * 0.6, y: rect.height * (depth - 0.22)))
+                hill.line(to: NSPoint(x: rect.width, y: 0))
+                NSColor(hue: hue, saturation: 0.7, brightness: 0.34 - 0.14 * Double(step), alpha: 1).setFill()
+                hill.fill()
+            }
+            return true
+        }
+    }
+
+    private static func pictureFile(_ name: String, _ hue: CGFloat, size: NSSize) -> String {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LiltGallery", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        if let tiff = picture(hue, size: size).tiffRepresentation {
+            try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: file)
+        }
+        return file.path
+    }
+
+    private static func music(_ rig: Rig, isPlaying: Bool = true, title: String = "Golden Hour", hue: CGFloat = 0.03) {
+        rig.artwork.store(picture(hue), for: title)
+        rig.artwork.want(title, holdPrevious: false)
+        rig.host.upsert(Activity(id: "nowplaying", source: "nowplaying", priority: .ambient, content: .nowPlaying(NowPlayingContent(
+            title: title, artist: "The Paper Lanterns", album: "Low Sun", sourceBundleID: "com.apple.Music", isPlaying: isPlaying,
+            duration: 214, elapsed: 83, elapsedAnchor: rig.clock, artworkID: title)), startedAt: rig.clock), alert: false)
+    }
+
+    private static func timer(_ rig: Rig, _ timer: TimerContent) {
+        rig.host.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(timer), startedAt: rig.clock), alert: false)
+    }
+
+    private static func clipboard(_ rig: Rig, mode: ClipboardViewMode = .history, isEmpty: Bool = false, note: String = "", first: Int = 0, isUnsaved: Bool = false) {
+        let clips: [(ClipboardItemKind, String, String)] = isEmpty ? [] : [
+            (.link(host: "developer.apple.com"), "https://developer.apple.com/design/human-interface-guidelines", "Safari"),
+            (.color(hex: "#FF7A45", color: ActivityColor(red: 1, green: 0.48, blue: 0.27)), "#FF7A45", "Figma"),
+            (.image(pixelWidth: 1280, pixelHeight: 800), pictureFile("sunset.png", 0.55, size: NSSize(width: 1280, height: 800)), "Preview"),
+            (.code(languageHint: "Swift"), "func greet(_ name: String) -> String {\n    \"Hello, \\(name)\"\n}", "Xcode"),
+            (.text, "Dinner with Sam on Friday at eight, the place by the river. Bring the photos from the trip.", "Notes"),
+            (.file(name: "Quarterly report.pdf", isDirectory: false), "/tmp/gallery/Quarterly report.pdf", "Finder"),
+            (.image(pixelWidth: 600, pixelHeight: 1200), pictureFile("tall.png", 0.9, size: NSSize(width: 600, height: 1200)), "Photos"),
+        ]
+        let apps = ["Safari": "com.apple.Safari", "Preview": "com.apple.Preview", "Notes": "com.apple.Notes", "Finder": "com.apple.finder", "Photos": "com.apple.Photos", "Xcode": "com.apple.dt.Xcode"]
+        let items = clips.dropFirst(first).enumerated().map { index, clip in
+            ClipboardItem(kind: clip.0, text: clip.1, preview: ClipboardClassifier.makePreview(clip.1), sourceApp: clip.2, sourceBundleID: apps[clip.2], copiedAt: rig.clock - Double(index) * 340,
+                          isPinned: index == 0)
+        }
+        rig.host.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background, content: .clipboard(ClipboardContent(
+            items: items, copyStack: items.count > 1 ? [items[1].id] : [], scratchpad: note, mode: mode, isUnsaved: isUnsaved)), startedAt: rig.clock), alert: false)
+    }
+
+    private static let pages: [GalleryScene] = [
+        GalleryScene(name: "music", look: .open("nowplaying")) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); clipboard($0) },
+        GalleryScene(name: "music-paused", look: .open("nowplaying")) { music($0, isPlaying: false, title: "Everything We Said We Would Do Before the Summer Was Over", hue: 0.6) },
+        GalleryScene(name: "music-compact", look: .compact) { music($0) },
+        GalleryScene(name: "timer", look: .open("tea")) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "timer-compact", look: .compact) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "focus", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "focus-paused", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, phase: .paused(remaining: 862), focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "focus-done", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, phase: .finished, focus: FocusSession(completedFocusBlocks: 3)))
+        },
+        GalleryScene(name: "break", look: .open("tea")) {
+            timer($0, TimerContent(label: "Short Break", duration: 300, endsAt: $0.clock + 190, focus: FocusSession(kind: .shortBreak, completedFocusBlocks: 1)))
+        },
+        GalleryScene(name: "timer-long", look: .open("tea")) {
+            timer($0, TimerContent(label: "Bread in the oven, second loaf", duration: 7200, phase: .paused(remaining: 5025)))
+        },
+        GalleryScene(name: "timer-long-compact", look: .compact) { timer($0, TimerContent(label: "Bread", duration: 7200, endsAt: $0.clock + 5025)) },
+        GalleryScene(name: "focus-compact", look: .compact) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "clipboard", look: .open(IslandModel.clipboardID)) { clipboard($0) },
+        GalleryScene(name: "clipboard-more", look: .open(IslandModel.clipboardID)) { clipboard($0, first: 3) },
+        GalleryScene(name: "clipboard-pinned", look: .open(IslandModel.clipboardID)) { rig in
+            clipboard(rig, first: 2)
+            rig.controller.send(.setPinned(true))
+        },
+        GalleryScene(name: "clipboard-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, isEmpty: true) },
+        GalleryScene(name: "notes", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster\nPaint: warm white, two litres\nAsk Sam for the river photos") },
+        GalleryScene(name: "notes-long", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: (1...30).map { "Line \($0) of a long note" }.joined(separator: "\n")) },
+        GalleryScene(name: "notes-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster", isUnsaved: true) },
+        GalleryScene(name: "clipboard-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, isUnsaved: true) },
+        GalleryScene(name: "notes-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad) },
+        GalleryScene(name: "awake", look: .open(KeepAwakeLedger.activityID)) { rig in
+            var ledger = KeepAwakeLedger()
+            for effect in ledger.reduce(.start(duration: 3600), now: rig.clock) { if case .publish(let activity, _) = effect { rig.host.upsert(activity, alert: false) } }
+        },
+        GalleryScene(name: "awake-refused", look: .peek) { rig in
+            var ledger = KeepAwakeLedger()
+            _ = ledger.reduce(.start(duration: 3600), now: rig.clock)
+            for effect in ledger.reduce(.holdFailed, now: rig.clock) { if case .publish(let activity, let alert) = effect { rig.host.upsert(activity, alert: alert) } }
+        },
+        GalleryScene(name: "awake-compact", look: .compact) { rig in
+            var ledger = KeepAwakeLedger()
+            for effect in ledger.reduce(.start(duration: 3600), now: rig.clock) { if case .publish(let activity, _) = effect { rig.host.upsert(activity, alert: false) } }
+        },
+        GalleryScene(name: "battery", look: .open("battery")) { rig in
+            rig.host.upsert(Activity(id: "battery", source: "battery", priority: .active, content: .battery(BatteryContent(
+                level: 0.68, isCharging: true, isPluggedIn: true, minutesRemaining: 47, event: .chargingStarted)), startedAt: rig.clock), alert: false)
+        },
+        GalleryScene(name: "transform-refused", look: .peek) { rig in
+            rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background, content: .shelf(ShelfContent(items: [
+                ShelfItem(path: pictureFile("wide.png", 0.35, size: NSSize(width: 900, height: 600)), name: "wide.png", isDirectory: false),
+                ShelfItem(path: pictureFile("ball.gif", 0.9, size: NSSize(width: 600, height: 1200)), name: "ball.gif", isDirectory: false),
+            ])), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            let words = FileTransformPlan.refusal(.optimizeImage, of: ["ball.gif"], animatedSkipped: 1)
+            rig.host.upsert(Activity(id: "transform", source: "transform", priority: .active,
+                                     content: .generic(GenericContent(title: words.title, subtitle: words.reason, symbol: "exclamationmark.triangle.fill")),
+                                     startedAt: rig.clock), alert: true)
+        },
+    ]
+
+    static let all: [GalleryScene] = pages + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),

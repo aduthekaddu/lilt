@@ -142,12 +142,12 @@ public enum SwipeDirection: String, Sendable {
 }
 
 public enum IslandCommand: String, Sendable, Codable {
-    case expand, collapse, toggle
+    case expand, collapse, toggle, pin, unpin, togglePin
 }
 
 /// What the trackpad and the speaker answer with. Each can be off without the other.
 public enum HapticKind: String, Sendable {
-    case expand, collapse, pageTurn, alert, approve, deny, poke, drop, levelEdge
+    case expand, collapse, pageTurn, alert, approve, deny, poke, drop, levelEdge, pin
     /// An alert whose source plays a sound of its own.
     case voicedAlert
 }
@@ -207,6 +207,9 @@ public enum IslandEvent: Equatable, Sendable {
     case pressSelectedAction
     /// A number key pressed the open page's action button at this zero-based index.
     case pressAction(index: Int)
+    /// Pins or unpins the open island so pointer exit and outside clicks do not collapse it.
+    case togglePin
+    case setPinned(Bool)
     case setBehavior(IslandBehavior)
     /// Files are being dragged over the island.
     case dragEntered
@@ -229,8 +232,13 @@ public enum IslandEffect: Equatable, Sendable {
     case claimKeyboardFocus
     /// Give up key status. The app in front, which stayed active, has the keyboard again.
     case releaseKeyboardFocus
+    /// The page being typed on was left while the island stays open. Its field may still slide out of view,
+    /// so it gives the keys back to the island, and keeps what was typed.
+    case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
+    /// A horizontal swipe on the closed Now Playing wings requested next or previous track.
+    case mediaSkip(next: Bool)
 }
 
 /// The whole island state. `reduce` is the only way it changes, and `presentation`
@@ -283,6 +291,8 @@ public struct IslandModel: Equatable, Sendable {
     /// the menu chose, until the pointer comes back and leaves again, or a normal close (a click
     /// outside, Escape, a swipe, a command).
     public private(set) var isHeldAfterMenu = false
+    /// True while the user pinned the open island so pointer exit and clicks elsewhere keep it open.
+    public private(set) var isPinned = false
     /// The sideways gesture on the open island, and the pages it slides.
     public private(set) var pageSwipe = PageSwipe.idle
     /// The upright gesture on the agents' page, and the agents it slides.
@@ -367,7 +377,8 @@ public struct IslandModel: Equatable, Sendable {
 
     public mutating func reduce(_ event: IslandEvent, now: Date) -> [IslandEffect] {
         var effects: [IslandEffect] = []
-        let wasExpanded = isExpanded
+        let wasExpanded = isExpanded, wasEditing = isEditing
+        let wasWatchingOutsideClicks = isExpanded && !isPinned
         let page = expansion.page
         let hadKeyboardFocus = takesKeyboardFocus
         let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldAgent = openAgents?.focus
@@ -407,10 +418,9 @@ public struct IslandModel: Equatable, Sendable {
             if open || isHeldAfterMenu { cancel(.collapse, &effects) }
 
         case .editing(let editing):
-            let wasEditing = isEditing
             editedPage = editing && !isDragging ? expansion.page : nil
             // The pointer may have left long ago; show the result for a moment.
-            if wasEditing, !isEditing, pointer == .outside, !isMenuOpen, !isHeldAfterMenu {
+            if wasEditing, !isEditing, pointer == .outside, closesWithoutPointer {
                 schedule(.collapse, after: behavior.peekDuration, &effects)
             }
             if isEditing {
@@ -429,7 +439,7 @@ public struct IslandModel: Equatable, Sendable {
             if case .expanded(let page, _) = expansion, isJustHoverOpened(now: now) {
                 expansion = .expanded(page: page, origin: .click)
             } else if isExpanded {
-                collapse(now: now, &effects)
+                if !isPinned { collapse(now: now, &effects) }
             } else if !isSuppressed {
                 expand(origin: .click, now: now, &effects)
             }
@@ -446,7 +456,10 @@ public struct IslandModel: Equatable, Sendable {
         case .escape where !shelfSelection.paths.isEmpty:
             shelfSelection.apply(.clear, to: [])
 
-        case .clickedOutside, .escape:
+        case .clickedOutside:
+            if isExpanded, !isMenuOpen, !isPinned { collapse(now: now, &effects) }
+
+        case .escape:
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
 
         case .swipe(let direction):
@@ -562,6 +575,9 @@ public struct IslandModel: Equatable, Sendable {
             case .expand where !isExpanded && !isSuppressed: expand(origin: .command, now: now, &effects)
             case .collapse where isExpanded: collapse(now: now, &effects)
             case .toggle: isExpanded ? collapse(now: now, &effects) : (isSuppressed ? () : expand(origin: .command, now: now, &effects))
+            case .pin: setPinned(true, now: now, &effects)
+            case .unpin: setPinned(false, now: now, &effects)
+            case .togglePin: setPinned(!isPinned, now: now, &effects)
             default: break
             }
 
@@ -607,6 +623,12 @@ public struct IslandModel: Equatable, Sendable {
                 effects.append(.performAction(id, actions[index].id))
             }
 
+        case .togglePin:
+            setPinned(!isPinned, now: now, &effects)
+
+        case .setPinned(let pinned):
+            setPinned(pinned, now: now, &effects)
+
         case .dragEntered:
             guard !isSuppressed else { break }
             isDragging = true
@@ -624,7 +646,7 @@ public struct IslandModel: Equatable, Sendable {
             isDragging = false
             if case .expanded(.dropZone, let origin) = expansion {
                 expansion = .expanded(page: shelfPage, origin: origin)
-                if pointer == .outside, !isMenuOpen { schedule(.collapse, after: behavior.collapseDelay, &effects) }
+                if pointer == .outside, closesWithoutPointer { schedule(.collapse, after: behavior.collapseDelay, &effects) }
             }
 
         case .dropped:
@@ -669,16 +691,22 @@ public struct IslandModel: Equatable, Sendable {
             else { shelfSelection = ShelfSelection() }
         }
         holdOrReleaseTransients(&effects)
+        if wasEditing, isExpanded, expansion.page != page { effects.append(.endEditing) }
         if takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         // VoiceOver was turned off. A name being typed keeps the keyboard until the island closes.
         if isExpanded, hadKeyboardFocus, !takesKeyboardFocus, !isEditing { effects.append(.releaseKeyboardFocus) }
+        let isWatchingOutsideClicks = isExpanded && !isPinned
         if wasExpanded != isExpanded {
             if !isExpanded {
                 effects.append(.releaseKeyboardFocus)
                 effects.append(.feedback(.collapse))
             }
-            effects.append(.watchOutsideClicks(isExpanded))
+            if wasWatchingOutsideClicks != isWatchingOutsideClicks {
+                effects.append(.watchOutsideClicks(isWatchingOutsideClicks))
+            }
             if isExpanded { effects.append(.feedback(.expand)) }
+        } else if wasWatchingOutsideClicks != isWatchingOutsideClicks {
+            effects.append(.watchOutsideClicks(isWatchingOutsideClicks))
         }
         return effects
     }
@@ -689,6 +717,7 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     public static let shelfID: ActivityID = "shelf"
+    public static let clipboardID: ActivityID = "clipboard"
 
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {
@@ -739,10 +768,10 @@ public struct IslandModel: Equatable, Sendable {
         return origin.takesKeyboardFocus(voiceOver: behavior.voiceOver)
     }
 
-    /// Whether two fingers may take hold of the open page. Not while files are over the island, a
-    /// menu is open or a name is being typed: the page they belong to has to stay.
+    /// Whether two fingers may take hold of the open page. Not while files are over the island or a
+    /// menu is open: the page they belong to has to stay. What is being typed is kept, as by a page button.
     private var pagesCanSwipe: Bool {
-        behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen && !isEditing
+        behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen
     }
 
     /// Whether two fingers may go from agent to agent. With only one, a swipe up closes the island as on every page.
@@ -812,7 +841,7 @@ public struct IslandModel: Equatable, Sendable {
     /// stays open until the drag itself ends, and the island until its menu closes and the pointer has
     /// come back since, until the user has finished typing, or until the fingers let go of the page.
     private var closesWithoutPointer: Bool {
-        isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing
+        isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing && !isPinned
             && !pageSwipe.isHeld && !agentSwipe.isHeld
     }
 
@@ -915,6 +944,24 @@ public struct IslandModel: Equatable, Sendable {
         seenAsks[id] = activities[id].flatMap { shown in shown.content.asks.map { SeenAsk(asks: $0, waiting: shown.content.waiting) } }
     }
 
+    private mutating func setPinned(_ pinned: Bool, now: Date, _ effects: inout [IslandEffect]) {
+        if pinned {
+            guard !isSuppressed else { return }
+            if !isExpanded { expand(origin: .command, now: now, &effects) }
+            guard !isPinned else { return }
+            isPinned = true
+            cancel(.collapse, &effects)
+            effects.append(.feedback(.pin))
+        } else {
+            guard isPinned else { return }
+            isPinned = false
+            effects.append(.feedback(.pin))
+            if pointer == .outside, closesWithoutPointer {
+                schedule(.collapse, after: behavior.collapseDelay, &effects)
+            }
+        }
+    }
+
     private mutating func collapse(now: Date, _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
         if let viewedPage { lastPage = PageMemory(page: viewedPage, closedAt: now) }
@@ -922,6 +969,7 @@ public struct IslandModel: Equatable, Sendable {
         if pointer != .outside { restCanOpen = false }
         isDragging = false
         isHeldAfterMenu = false
+        isPinned = false
         hoverOpenedAt = nil
         editedPage = nil
         expansion = .collapsed
@@ -942,7 +990,15 @@ public struct IslandModel: Equatable, Sendable {
                 dismissPeek(&effects)
             }
         case .left, .right:
-            break
+            guard !isExpanded, !isSuppressed else { break }
+            let primary: Activity? = switch presentation {
+            case .compact(let activity, _), .peek(let activity, _): activity
+            default: nil
+            }
+            if case .nowPlaying? = primary?.content {
+                effects.append(.feedback(.pageTurn))
+                effects.append(.mediaSkip(next: direction == .left))
+            }
         }
     }
 

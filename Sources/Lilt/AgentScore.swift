@@ -57,7 +57,7 @@ struct AgentScore: View {
     private var spring: Animation? {
         guard let motion, !motion.reduceMotion else { return nil }
         let spec = motion.spring(.shift)
-        return .spring(response: spec.response, dampingFraction: 0.72)
+        return .spring(response: spec.response, dampingFraction: spec.dampingRatio)
     }
 
     private struct Bar: View {

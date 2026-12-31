@@ -24,14 +24,17 @@ struct PipView: View {
         var pose = PipPose(mood)
         if moves { pose.look(gaze) }
         if isBlinking { pose.blink() }
+        let micro = (motion ?? MotionSystem()).spring(.micro)
+        let hopSpec = (motion ?? MotionSystem()).spring(.open)
         return PipDrawing(pose: pose, tint: tint, detail: size > 30 && !isTiny)
             .frame(width: size, height: size)
-            .animation(moves ? .spring(response: isBlinking ? 0.12 : 0.34, dampingFraction: 0.62) : nil, value: pose)
+            .animation(moves ? .spring(response: isBlinking ? 0.12 : micro.response * 1.45,
+                                       dampingFraction: max(0.55, micro.dampingRatio - 0.10)) : nil, value: pose)
             .keyframeAnimator(initialValue: 0.0, trigger: moves ? beat : 0) { view, hop in
                 view.offset(y: -hop * size)
             } keyframes: { _ in
                 CubicKeyframe(0.09, duration: 0.09)
-                SpringKeyframe(0, duration: 0.4, spring: Spring(duration: 0.28, bounce: 0.5))
+                SpringKeyframe(0, duration: 0.4, spring: Spring(duration: hopSpec.response * 0.72, bounce: min(0.6, max(0.15, hopSpec.bounce + 0.2))))
             }
             .task(id: blinks && moves) {
                 guard blinks, moves else { return }

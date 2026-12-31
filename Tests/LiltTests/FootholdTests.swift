@@ -317,7 +317,8 @@ final class LowPointer {
         guard try await hasPixel else { return false }
         let events = try trackpad.gesture(x: x, y: y, steps: 12)
         for event in events.dropLast() { host.scrolled(event) }
-        for event in try trackpad.gesture(x: -x, y: -y, steps: back).dropFirst() { host.scrolled(event) }
+        // The same fingers, so they do not come down again.
+        for event in try trackpad.gesture(x: -x, y: -y, steps: back).dropFirst(2) { host.scrolled(event) }
         return true
     }
 

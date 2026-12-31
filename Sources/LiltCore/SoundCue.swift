@@ -16,11 +16,12 @@ public enum SoundCue: String, CaseIterable, Sendable, Codable {
     case drop
     case timerDone
     case levelEdge
+    case pin
 
     /// Whether this cue is subtle UI chrome feedback (versus an alert or completion chime).
     public var isChrome: Bool {
         switch self {
-        case .open, .close, .pageTurn, .poke, .dizzy, .drop, .levelEdge: true
+        case .open, .close, .pageTurn, .poke, .dizzy, .drop, .levelEdge, .pin: true
         case .approval, .approve, .deny, .agentDone, .agentError, .timerDone: false
         }
     }
@@ -136,6 +137,11 @@ public enum SoundSynthesizer {
             ]
         case .levelEdge:
             return [Note(start: 0, duration: 0.030, startFreq: 350, endFreq: 260, gain: 0.26, harmonic2: 0.10, harmonic3: 0.02)]
+        case .pin:
+            return [
+                Note(start: 0.00, duration: 0.038, startFreq: 680, endFreq: 860, gain: 0.24, harmonic2: 0.14, harmonic3: 0.03),
+                Note(start: 0.032, duration: 0.050, startFreq: 1020, endFreq: 1180, gain: 0.26, harmonic2: 0.12, harmonic3: 0.02),
+            ]
         }
     }
 
