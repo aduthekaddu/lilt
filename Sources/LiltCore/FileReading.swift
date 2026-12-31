@@ -102,7 +102,8 @@ public struct ReadCode: Equatable, Sendable {
     public enum Content: Equatable, Sendable {
         /// Only an address of the web, so that opening it never does anything but show a page.
         case link(URL, host: String)
-        case wifi(name: String, password: String?)
+        /// Without a name when the code does not give one.
+        case wifi(name: String?, password: String?)
         case words(String)
     }
 
@@ -119,7 +120,10 @@ public struct ReadCode: Equatable, Sendable {
     }
 
     /// What may stand on the screen of it: everything but the password of a network.
-    var shown: String { if case .wifi(let name, _) = content { "Wi-Fi: \(AgentText.visible(name))" } else { AgentText.visible(payload) } }
+    var shown: String {
+        guard case .wifi(let name, _) = content else { return AgentText.visible(payload) }
+        return name.map { "Wi-Fi: \(AgentText.visible($0))" } ?? "Wi-Fi code"
+    }
 
     private static func content(of payload: String) -> Content {
         let text = payload.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,8 +157,10 @@ public struct ReadCode: Equatable, Sendable {
                 value.append(character)
             }
         }
-        guard let name = fields["S"], !name.isEmpty else { return nil }
-        return .wifi(name: name, password: fields["P"].flatMap { $0.isEmpty ? nil : $0 })
+        // The last one can be without its `;`.
+        if let key, fields[key] == nil { fields[key] = value }
+        func field(_ key: String) -> String? { fields[key].flatMap { $0.isEmpty ? nil : $0 } }
+        return .wifi(name: field("S"), password: field("P"))
     }
 }
 

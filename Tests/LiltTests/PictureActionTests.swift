@@ -121,18 +121,23 @@ struct PictureActionTests {
     private final class Disk {
         let url: URL
         private let folder: Folder
+        private var device: String?
 
         init(megabytes: Int) throws {
             folder = try Folder()
             url = folder.url.appendingPathComponent("disk", isDirectory: true)
             let image = folder.url.appendingPathComponent("disk.dmg").path
-            try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
-            try Self.hdiutil("attach", "-nobrowse", "-mountpoint", url.path, image)
+            _ = try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
+            device = try Self.hdiutil("attach", "-nobrowse", "-mountpoint", url.path, image).split(whereSeparator: \.isWhitespace).first.map(String.init)
         }
 
         deinit { pull() }
 
-        func pull() { try? Self.hdiutil("detach", url.path, "-force") }
+        func pull() {
+            guard let device else { return }
+            self.device = nil
+            #expect(throws: Never.self) { try Self.hdiutil("detach", device, "-force") }
+        }
 
         /// Leaves no more room than `spare` bytes.
         func fill(leaving spare: Int) throws {
@@ -140,10 +145,19 @@ struct PictureActionTests {
             try Data(repeating: 1, count: max(0, free - spare)).write(to: url.appendingPathComponent("rest"))
         }
 
-        private static func hdiutil(_ arguments: String...) throws {
-            let process = try Process.run(URL(fileURLWithPath: "/usr/bin/hdiutil"), arguments: arguments + ["-quiet"])
+        private struct Failure: Error { let words: String }
+
+        @discardableResult
+        private static func hdiutil(_ arguments: String...) throws -> String {
+            let process = Process(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            (process.standardOutput, process.standardError) = (output, output)
+            try process.run()
+            let words = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
-            try #require(process.terminationStatus == 0, "hdiutil \(arguments[0]) failed")
+            if process.terminationStatus != 0 { throw Failure(words: "\(arguments[0]): \(words)") }
+            return words
         }
     }
 
@@ -153,10 +167,29 @@ struct PictureActionTests {
         let drawn = try folder.write(try picture(FilePicture.plant), "plant.png")
         let photo = disk.url.appendingPathComponent("plant.png")
         try FileManager.default.copyItem(at: drawn, to: photo)
-        try disk.fill(leaving: 20_000)
+        try disk.fill(leaving: 8_000)
         #expect(await FileTransformer.run(kind, on: [photo], fallback: folder.url.appendingPathComponent("shelf")) == .nothing([.noSpace]))
         #expect(try Data(contentsOf: photo) == Data(contentsOf: drawn))
         #expect(try FileManager.default.contentsOfDirectory(atPath: disk.url.path).filter { !$0.hasPrefix(".") }.sorted() == ["plant.png", "rest"])
+    }
+
+    /// Also what comes out of an archive, which is a folder more often than not.
+    @Test func aFolderFromALockedPlaceIsOnTheShelf() async throws {
+        let folder = try Folder(), shelf = try Folder()
+        let files = try (1...2).map { try folder.write(try picture(FilePicture.poster), "\($0).png") }
+        let archive = try #require(FileCompressor.zipReturningURL(files, control: FileWorkControl(), or: shelf.url))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.url.path) }
+        guard case .made(let made, let summary) = await FileTransformer.run(.extractArchive, on: [archive], fallback: shelf.url) else {
+            Issue.record("nothing came out")
+            return
+        }
+        #expect(made[0].deletingLastPathComponent().path == shelf.url.path && summary.hasSuffix("only on the shelf"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: made[0].path).sorted() == ["1.png", "2.png"])
+        #expect(folder.names == ["1.png", "2.png", "Archive.zip"])
+        // It goes with its place there.
+        ClipboardShelf.discard([made[0].path], in: shelf.url, keeping: [])
+        #expect(shelf.names.isEmpty)
     }
 
     /// A stick that is pulled out halfway takes its pictures with it, and nothing else.
