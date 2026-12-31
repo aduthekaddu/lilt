@@ -62,9 +62,6 @@ public struct HoverIntent: Equatable, Sendable {
 
     private func isAtTopEdge(_ y: Double) -> Bool { topEdge.map { y >= $0 - 2 } ?? false }
 
-    /// Where the pointer was last, as far as this intent knows.
-    var place: (x: Double, y: Double)? { last.map { ($0.x, $0.y) } }
-
     /// The pointer is on the island now, at this point: it `moved` there, or the island came to it.
     public mutating func enter(x: Double, y: Double, at time: TimeInterval, moved: Bool = false) {
         let sample = Sample(x: x, y: y, time: time)
@@ -136,10 +133,9 @@ public struct HoverIntent: Equatable, Sendable {
         return true
     }
 
-    /// Takes back a rest the host did not act on, so the next movement, however slow, starts
-    /// the clock again. Without this only a fast movement or a pause would.
+    /// Takes back a rest the host did not act on, or one that is still to come. The next movement, however slow,
+    /// starts the clock again. After a rest only a fast movement or a pause would do that without this.
     public mutating func withdrawRest() {
-        guard hasFired else { return }
         hasFired = false
         restingSince = nil
     }

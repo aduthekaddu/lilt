@@ -103,11 +103,12 @@ public struct LyricsQuery: Hashable, Sendable {
         duration = content.duration.flatMap { $0 >= 1 && $0 < 36_000 ? Int($0.rounded()) : nil }
     }
 
-    /// The title without what players add to it: "(Official Video)", "[Remastered 2011]", "- 2009 Remaster", "(feat. …)".
+    /// The title without what players add to it: "(Official Video)", "[Remastered 2011]", "- 2009 Remaster", "(feat. …)", "feat. …".
     static func plain(_ title: String) -> String {
         let extra = /(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|remaster(ed)?|feat\.?|ft\.?|with|hd|4k|mv)\b[^\)\]]*[\)\]]/
         let tail = /(?i)\s+-\s+(\d{4}\s+)?(digital\s+)?remaster(ed)?(\s+\d{4})?(\s+version)?\s*$/
-        let plain = title.replacing(extra, with: "").replacing(tail, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let guest = /(?i)\s+(feat|ft)\.\s+.+$/
+        let plain = title.replacing(extra, with: "").replacing(tail, with: "").replacing(guest, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         return plain.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : plain
     }
 }
@@ -235,17 +236,25 @@ public struct LyricsRecord: Codable, Equatable, Sendable {
     /// A search also finds songs whose title or artist only has some of these words in it. The title has to be the
     /// same but for case, accents and signs. Of several artists, the player or the record may name fewer.
     private func isOf(_ song: LyricsQuery) -> Bool {
-        guard let trackName, let artistName,
-              Self.words(LyricsQuery.plain(trackName)).joined() == Self.words(song.title).joined() else { return false }
-        let named = Set(Self.words(artistName)), asked = Set(Self.words(song.artist))
-        return named.isSubset(of: asked) || asked.isSubset(of: named)
+        guard let trackName, let artistName, Self.key(LyricsQuery.plain(trackName)) == Self.key(song.title) else { return false }
+        if Self.key(artistName) == Self.key(song.artist) { return true }
+        let named = Self.artists(artistName), asked = Self.artists(song.artist)
+        return !named.isEmpty && !asked.isEmpty && (named.isSubset(of: asked) || asked.isSubset(of: named))
     }
 
-    /// A name that is all signs is one word.
-    private static func words(_ name: String) -> [String] {
-        let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        let words = plain.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return words.isEmpty ? [plain.trimmingCharacters(in: .whitespacesAndNewlines)] : words
+    /// A name that is all signs keeps them.
+    private static func key(_ name: some StringProtocol) -> String {
+        let plain = name.replacingOccurrences(of: "&", with: " and ")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let letters = plain.filter { $0.isLetter || $0.isNumber }
+        return letters.isEmpty ? plain.trimmingCharacters(in: .whitespacesAndNewlines) : letters
+    }
+
+    /// The names in "A, B & C", "A feat. B" or "A x B". A band with such a word in its name comes apart as well, in
+    /// both that are compared.
+    private static func artists(_ names: String) -> Set<String> {
+        Set(names.split(separator: /(?i)\s*[,;&+×]\s*|\s+(?:\/|feat\.?|ft\.?|featuring|with|and|x|vs\.?)\s+/)
+            .map { key($0.replacing(/(?i)^\s*the\s+/, with: "")) })
     }
 }
 
