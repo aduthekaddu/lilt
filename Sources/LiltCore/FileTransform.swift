@@ -326,6 +326,11 @@ public enum FileTransformPlan {
             .joined(separator: ", ")
     }
 
+    /// The one that is told where there are several. That one has no text is no reason why the others could not be read.
+    private static func gravest(_ refusals: [FileTransformRefusal]) -> FileTransformRefusal? {
+        [.noSpace, .failed, .needsPassword, .notAllowed].first(where: refusals.contains) ?? refusals.first
+    }
+
     /// The same in the two or three words that a tile of the tray has room for.
     public static func shortRefusal(_ kind: FileTransformKind, because refusals: [FileTransformRefusal]) -> String? {
         if refusals.contains(.animated) { return "Can't be animated" }
@@ -339,7 +344,7 @@ public enum FileTransformPlan {
             case .compress, .extractArchive: nil
             }
         }
-        return switch refusals[0] {
+        return switch gravest(refusals) {
         case .needsPassword: "Needs a password"
         case .notAllowed: "Not allowed"
         case .noSubject: "No subject"
@@ -347,7 +352,7 @@ public enum FileTransformPlan {
         case .tooLong: "Too long"
         case .noSound: "No sound"
         case .onePage: "Only one page"
-        case .noText, .animated, .noSpace, .failed: "No text"
+        case .noText, .animated, .noSpace, .failed, nil: "No text"
         }
     }
 
@@ -355,23 +360,24 @@ public enum FileTransformPlan {
     public static func refusal(_ kind: FileTransformKind, of names: [String], because refusals: [FileTransformRefusal]) -> (title: String, reason: String) {
         let what = names.count == 1 ? AgentText.visible(names[0]) : "\(names.count) files"
         // The reason comes first: beside an open page there is only room for the title.
-        let animated = refusals.count { $0 == .animated }
-        if animated > 0 {
-            let title = names.count == 1 ? "\(what) is animated" : animated == 1 ? "1 file is animated" : "\(animated) files are animated"
-            return (title, "Only the first frame would be left, so nothing was changed.")
+        /// Those that it holds for, with what is said of one and of several.
+        func said(_ refusal: FileTransformRefusal, _ one: String, _ several: String) -> String {
+            let count = refusals.count { $0 == refusal }
+            return names.count == 1 ? "\(what) \(one)" : count == 1 ? "1 file \(one)" : "\(count) files \(several)"
         }
-        // One that has no text is no reason why the others could not be read.
-        let reason = refusals.first { $0 == .noSpace } ?? refusals.first { $0 == .failed } ?? refusals.first { $0 == .needsPassword } ?? refusals.first
-        switch reason {
+        if refusals.contains(.animated) {
+            return (said(.animated, "is animated", "are animated"), "Only the first frame would be left, so nothing was changed.")
+        }
+        switch gravest(refusals) {
         case .noSubject: return ("No subject in \(what)", "No person, animal or thing stands out from the background.")
         case .noText: return ("No text in \(what)", "There are no words and no codes that can be read.")
-        case .needsPassword: return ("\(what) needs a password", "Open it in Preview first, and save it without one.")
-        case .notAllowed: return ("\(what) is protected", "Its owner allows this only to those who have the password for it.")
+        case .needsPassword: return (said(.needsPassword, "needs a password", "need a password"), "Open it in Preview first, and save it without one.")
+        case .notAllowed: return (said(.notAllowed, "is protected", "are protected"), "Its owner allows this only to those who have the password for it.")
         case .noSpace: return ("Not enough space on the disk", "Nothing was made of \(what), and nothing was changed.")
         case .small:
             return names.count == 1 && kind.limit != nil ? ("\(what) fits already", "It is smaller than that as it is.")
-                : ("\(what) \(names.count == 1 ? "is" : "are") small already", "Any smaller, and it would show.")
-        case .tooLong: return ("\(what) \(names.count == 1 ? "is" : "are") too long", "Not much of a picture would be left in \((kind.limit ?? 0) / 1_000_000) MB.")
+                : (said(.small, "is small already", "are small already"), "Any smaller, and it would show.")
+        case .tooLong: return (said(.tooLong, "is too long", "are too long"), "Not much of a picture would be left in \((kind.limit ?? 0) / 1_000_000) MB.")
         case .noSound: return ("No sound in \(what)", "There is only a picture to it.")
         case .onePage: return ("\(what) has only one page", "There is nothing to split.")
         case .failed, .animated, nil: break
