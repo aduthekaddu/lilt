@@ -144,10 +144,7 @@ enum MediaShrinker {
     static func writeGIF(_ asset: AVURLAsset, _ plan: GIFPlan, to file: URL, control: FileWorkControl, progress: @escaping (Double) -> Void) -> Bool {
         guard let destination = CGImageDestinationCreateWithURL(file as CFURL, "com.compuserve.gif" as CFString, plan.frames, nil) else { return false }
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: plan.side, height: plan.side)
-        generator.dynamicRangePolicy = .forceSDR
+        let generator = generator(asset, side: plan.side)
         // Near enough to look even, and far quicker than the very frame.
         generator.requestedTimeToleranceBefore = CMTime(seconds: plan.step / 3, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
@@ -168,15 +165,19 @@ enum MediaShrinker {
         return isDrawn && CGImageDestinationFinalize(destination)
     }
 
-    /// A frame near the beginning, to stand for the video.
-    static func poster(_ url: URL, side: Int) -> CGImage? {
-        guard let (asset, facts) = facts(url), facts.hasPicture else { return nil }
+    /// Its pictures are upright and in the colours of an ordinary display.
+    private static func generator(_ asset: AVURLAsset, side: Int) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: side, height: side)
-        generator.dynamicRangePolicy = .forceSDR
+        return generator
+    }
+
+    /// A frame near the beginning, to stand for the video.
+    static func poster(_ url: URL, side: Int) -> CGImage? {
+        guard let (asset, facts) = facts(url), facts.hasPicture else { return nil }
         // The first frame of many a video is black.
-        return try? generator.copyCGImage(at: CMTime(seconds: min(1, facts.duration / 4), preferredTimescale: 600), actualTime: nil)
+        return try? generator(asset, side: side).copyCGImage(at: CMTime(seconds: min(1, facts.duration / 4), preferredTimescale: 600), actualTime: nil)
     }
 
     /// AVFoundation answers only a caller that waits in Swift's way. This thread has nothing else to do.
