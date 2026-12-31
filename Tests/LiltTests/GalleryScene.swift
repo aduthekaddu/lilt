@@ -298,8 +298,8 @@ extension GalleryScene {
             + each("timer", "tea") { tea(.running(endsAt: $0.clock + 97))($0) }
             + each("timer-pointer", "tea", [.card, .full], pointer: true) { tea(.running(endsAt: $0.clock + 4210), "Write the chapter about the harbour", 7200)($0) }
             + each("timer-long", "tea", [.drop]) { tea(.running(endsAt: $0.clock + 4210), "Write", 7200)($0) }
-            + each("timer-paused", "tea", tea(.paused(remaining: 130)))
-            + each("timer-done", "tea", tea(.finished))
+            + each("timer-paused", "tea", PieceForm.allCases, tea(.paused(remaining: 130)))
+            + each("timer-done", "tea", PieceForm.allCases, tea(.finished))
             + each("timer-stopped", "tea", [.card, .full], tea(.stopped(remaining: 80)))
             + each("focus-done", "tea", [.card, .full]) { timer($0, TimerContent(label: "Focus", duration: 1500, phase: .finished, focus: FocusSession())) }
             + each("agent", AgentLedger.activityID) { working($0) }

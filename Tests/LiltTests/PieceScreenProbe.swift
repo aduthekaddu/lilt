@@ -1,5 +1,5 @@
 import AppKit
-import LiltCore
+@testable import LiltCore
 import SwiftUI
 import Testing
 @testable import Lilt
