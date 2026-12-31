@@ -91,7 +91,7 @@ struct LyricsLibrary: Sendable {
         try await Task.sleep(for: .milliseconds(300))
         do {
             guard let url = query.searchURL(on: server), let data = try await answer(url) else { return exact.map { ($0, true) } }
-            let found = LyricsRecord.best(of: try JSONDecoder().decode([LyricsRecord].self, from: data), duration: query.duration)
+            let found = LyricsRecord.best(of: try JSONDecoder().decode([LyricsRecord].self, from: data), for: query)
             if let found, case .synced = found.result { return (found, true) }
             return (exact ?? found).map { ($0, true) }
         } catch {

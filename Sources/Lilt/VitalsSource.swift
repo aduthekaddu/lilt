@@ -38,8 +38,7 @@ final class VitalsMonitor {
             var next = ContinuousClock.now, wait = first
             while !Task.isCancelled {
                 let sample = await look()
-                guard !Task.isCancelled else { return }
-                self?.ledger.take(sample)
+                guard !Task.isCancelled, self?.ledger.take(sample) != nil else { return }
                 next = max(next.advanced(by: wait), .now)
                 wait = interval
                 try? await Task.sleep(until: next, tolerance: interval / 50)
