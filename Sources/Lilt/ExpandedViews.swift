@@ -1290,6 +1290,9 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
+    /// Tiles on screen hold their own icon.
+    func trim() { cache.removeAllObjects() }
+
     /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
     /// shows another file.
     func icon(for path: String) async -> NSImage? {
@@ -1319,6 +1322,9 @@ final class ShelfThumbnails {
     /// The thumbnails' own gate for each disk. It allows 4 at once, the same limit as the shelf's
     /// file checks: a handful of stuck reads, never one per tile.
     private static var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
+
+    /// Tiles on screen hold their own thumbnail.
+    func trim() { cache.removeAll() }
 
     /// The last thumbnail made for this file at this size, whatever its date.
     func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }

@@ -117,6 +117,7 @@ final class IslandHostView: NSView {
     private func everyFrame(_ draw: @escaping (TimeInterval) -> Void) -> () -> Void {
         let frames = FrameClock(draw)
         let link = displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        link.preferredFrameRateRange = FramePace.glide.range()
         link.add(to: .main, forMode: .common)
         return { link.invalidate() }
     }

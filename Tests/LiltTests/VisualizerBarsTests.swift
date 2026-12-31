@@ -20,12 +20,13 @@ struct VisualizerBarsTests {
         try autoreleasepool {
             let hosting = NSHostingView(rootView: AnyView(
                 VisualizerBars(isPlaying: true, color: .white).environment(\.visualizerMode, .ticked).frame(width: 18, height: 14)))
-            let shown = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 60, height: 40),
-                                 styleMask: [.borderless], backing: .buffered, defer: false)
+            let shown = SeenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 60, height: 40),
+                                   styleMask: [.borderless], backing: .buffered, defer: false)
             shown.isReleasedWhenClosed = false
             shown.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
             bars = try #require(find(in: hosting))
+            #expect(bars?.isTicking == true)
             switch teardown {
             case .windowReleased: break
             case .windowClosed: shown.close()
@@ -41,6 +42,40 @@ struct VisualizerBarsTests {
         await until { bars == nil }
         #expect(bars == nil)
         window?.close()
+    }
+
+    /// Behind the lock screen, or under another window, nobody sees them move.
+    @Test func coveredBarsStandStill() throws {
+        let window = SeenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 60, height: 40),
+                                styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let bars = VisualizerView(frame: NSRect(x: 0, y: 0, width: 18, height: 14))
+        window.contentView = bars
+        bars.update(isPlaying: true, color: .white, mode: .ticked, tintEase: nil)
+        #expect(bars.isTicking)
+        window.isSeen = false
+        #expect(!bars.isTicking)
+        window.isSeen = true
+        #expect(bars.isTicking)
+        window.contentView = nil
+        #expect(!bars.isTicking)
+    }
+
+    /// These are moved by the window server, which goes on under a window that covers them.
+    @Test func coveredSmoothBarsStandStillToo() {
+        let window = SeenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 60, height: 40),
+                                styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let bars = VisualizerView(frame: NSRect(x: 0, y: 0, width: 18, height: 14))
+        window.contentView = bars
+        bars.update(isPlaying: true, color: .white, mode: .smooth, tintEase: nil)
+        #expect(bars.isDancing)
+        window.isSeen = false
+        #expect(!bars.isDancing)
+        window.isSeen = true
+        #expect(bars.isDancing)
     }
 
     /// Bars with no room for their gaps have no width, rather than a negative one that is painted
@@ -64,4 +99,13 @@ struct VisualizerBarsTests {
         if let bars = view as? VisualizerView { return bars }
         return view.subviews.lazy.compactMap { find(in: $0) }.first
     }
+}
+
+/// Off the screen, yet seen or covered as the test says.
+@MainActor
+private final class SeenWindow: NSWindow {
+    var isSeen = true {
+        didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
+    }
+    override var occlusionState: NSWindow.OcclusionState { isSeen ? .visible : [] }
 }

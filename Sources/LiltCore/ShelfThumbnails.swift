@@ -203,4 +203,9 @@ public struct ThumbnailCache<Image> {
     public mutating func remove(_ key: Key) {
         if let entry = entries.removeValue(forKey: key) { bytes -= entry.bytes }
     }
+
+    public mutating func removeAll() {
+        entries = [:]
+        bytes = 0
+    }
 }
