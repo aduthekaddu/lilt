@@ -47,15 +47,29 @@ final class AgentDesk {
     /// - Parameter line: The line the user pressed, in place of one from before.
     func write(to session: AgentSession, about line: AgentRemark.Line? = nil) {
         guard session.reach != nil else { return }
-        change(draft(for: session.key).words, for: session)
+        if AgentRemark(draft(for: session.key).words).words.isEmpty { change("", for: session) }
         writingTo = session.key
         if let line { drafts[session.key, default: Draft()].line = line }
         closeList()
         calls += 1
     }
 
+    /// Whose words the last letter went to, and when.
+    private var last: (agent: AgentSessionKey, at: TimeInterval)?
+    /// Tests replace it.
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// The user is in the middle of words for an agent that is no longer in view, so the next keys are not for the one that is.
+    /// They count again after a second without any.
+    func isMidWord(besides agent: AgentSessionKey?) -> Bool {
+        guard let last, last.agent != agent, uptime() - last.at < 1 else { return false }
+        self.last?.at = uptime()
+        return true
+    }
+
     /// The first letters, typed before the field has the keyboard.
     func type(_ letters: String, to session: AgentSession) {
+        last = (session.key, uptime())
         if writingTo != session.key { write(to: session) } else { calls += 1 }
         if writingTo == session.key { drafts[session.key, default: Draft()].words += letters }
     }
@@ -66,6 +80,7 @@ final class AgentDesk {
         // With nothing written, the next words are for what is there now.
         if AgentRemark(words).words.isEmpty { draft.answering = if case .answer(let asked) = session.reach { asked } else { nil } }
         drafts[session.key] = draft
+        if !words.isEmpty { last = (session.key, uptime()) }
     }
 
     func forgetLine(for agent: AgentSessionKey) { drafts[agent]?.line = nil }
@@ -79,8 +94,8 @@ final class AgentDesk {
     /// What to send, or nil when there is nothing. The field closes.
     func take(for agent: AgentSessionKey) -> (remark: AgentRemark, answering: String?)? {
         let draft = draft(for: agent), remark = AgentRemark(draft.words, line: draft.line)
-        guard !remark.words.isEmpty else { return nil }
-        drafts[agent] = nil
+        guard !remark.words.isEmpty, AgentRemark.excess(draft.words) == 0 else { return nil }
+        (drafts[agent], last) = (nil, nil)
         stopWriting()
         return (remark, draft.answering)
     }

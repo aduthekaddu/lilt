@@ -181,17 +181,23 @@ final class IslandPanel: NSPanel {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isKeyWindow, !self.passesKeys, self.isTyping?() != true else { return event }
             guard event.window === self || event.window == nil else { return event }
-            let chord = Self.chord(from: event)
-            if chord.event == .escape {
-                self.closeFromKeyboard()
-                return nil
-            }
-            if self.onKey?(chord) == true {
-                return nil
-            }
-            if let letters = Self.letters(from: event), self.onType?(letters) == true { return nil }
-            return chord.forwardsToControls ? event : nil
+            return self.keeps(event) ? nil : event
         }
+    }
+
+    /// Whether a key does something here, or nothing at all, instead of going on to the focused control.
+    func keeps(_ event: NSEvent) -> Bool {
+        let chord = Self.chord(from: event)
+        if chord.event == .escape {
+            closeFromKeyboard()
+            return true
+        }
+        // A letter is a letter first. The key of `2` writes é on a French keyboard, and must not press the second button.
+        let typed = Self.letters(from: event), isWord = typed?.allSatisfy(\.isLetter) == true
+        if isWord, let typed, onType?(typed) == true { return true }
+        if onKey?(chord) == true { return true }
+        if !isWord, let typed, onType?(typed) == true { return true }
+        return !chord.forwardsToControls
     }
 
     private func removeKeyMonitor() {

@@ -85,9 +85,14 @@ struct AgentReplyBar: View {
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
-        let draft = desk?.draft(for: session.key) ?? AgentDesk.Draft(), isEmpty = AgentRemark(draft.words).words.isEmpty
+        let draft = desk?.draft(for: session.key) ?? AgentDesk.Draft(), isEmpty = AgentRemark(draft.words).words.isEmpty, excess = AgentRemark.excess(draft.words)
+        let cannotSend = isEmpty || excess > 0
         let hint = AgentReplyWords.hint(session, answers: draft.answering != nil && draft.answering == session.request?.asks, hasLine: draft.line != nil)
         VStack(alignment: .leading, spacing: openSize.scale(5)) {
+            if excess > 0 {
+                Text("\(excess) letters too many for one note").font(.system(size: openSize.scale(11), weight: .semibold)).foregroundStyle(LiltStyle.warning)
+                    .padding(.leading, openSize.scale(9)).frame(height: openSize.scale(18))
+            }
             if let line = draft.line { AgentLineChip(line: line) { desk?.forgetLine(for: session.key) } }
             HStack(alignment: .bottom, spacing: openSize.scale(7)) {
                 AgentReplyField(words: draft.words, fontSize: fontSize, fills: fills, calls: desk?.calls ?? 0, label: AgentReplyWords.title(session),
@@ -104,13 +109,13 @@ struct AgentReplyBar: View {
                     .padding(.vertical, openSize.scale(6))
                     .padding(.leading, openSize.scale(12))
                 Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: openSize.scale(11), weight: .bold)).foregroundStyle(isEmpty ? LiltStyle.tertiary : Color.black)
+                    Image(systemName: "arrow.up").font(.system(size: openSize.scale(11), weight: .bold)).foregroundStyle(cannotSend ? LiltStyle.tertiary : Color.black)
                         .frame(width: openSize.scale(22), height: openSize.scale(22))
-                        .background(Circle().fill(isEmpty ? Color.white.opacity(0.1) : LiltStyle.primary))
+                        .background(Circle().fill(cannotSend ? Color.white.opacity(0.1) : LiltStyle.primary))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isEmpty)
+                .disabled(cannotSend)
                 .padding(openSize.scale(3))
                 // What is typed covers it, and may be from before the agent asked.
                 .help(hint)

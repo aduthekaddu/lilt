@@ -492,7 +492,7 @@ public enum AgentHookProtocol {
         let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
         guard let text = patchText(input) else { return input.string(pathKeys).map { [$0] } ?? [] }
         return text.components(separatedBy: "\n").compactMap { line in
-            ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/", "--- a/", "rename to "].first(where: line.hasPrefix)
+            (fileMarks + ["--- a/", "rename to "]).first(where: line.hasPrefix)
                 .map { line.dropFirst($0.count).trimmingCharacters(in: .whitespaces) }
         }
     }
@@ -532,6 +532,9 @@ public enum AgentHookProtocol {
         // A name without its folder may be all the agent told before. The patch has the whole path.
         return response?.string("patch").flatMap { (path.contains("/") ? nil : patch($0, path: nil)) ?? patch($0, path: path) }
     }
+
+    /// What stands before the name of a file in a patch.
+    static let fileMarks = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/"]
 
     /// Reads a unified diff, or the `*** Begin Patch` form Codex writes. Several files count together, and the first one is shown.
     static func patch(_ text: String, path: String?) -> AgentDiff? {

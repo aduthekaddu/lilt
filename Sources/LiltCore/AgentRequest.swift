@@ -70,6 +70,8 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
 
     public var id: String
     public var subject: Subject
+    /// Answers in the user's own words, in case nobody is there to take them in the end.
+    var own: [AgentRemark] = []
     public var allow: Allow
 
     public init(id: String, subject: Subject, allow: Allow = .once) {
@@ -121,8 +123,13 @@ public struct AgentRemark: Equatable, Sendable {
         public var name: String { AgentText.fileName(file) + (number.map { ":\($0)" } ?? "") }
     }
 
-    /// Claude puts longer texts of a hook in a file of their own.
-    static let maximumLetters = 6000
+    /// The text field sends no more than this.
+    public static let maximumLetters = 6000
+    /// Claude puts a text of more than 10,000 letters from a hook in a file, and may not read it.
+    static let mostInOneHook = 9000
+
+    /// How many letters are too many for one note.
+    public static func excess(_ words: String) -> Int { max(0, words.trimmingCharacters(in: .whitespacesAndNewlines).count - maximumLetters) }
 
     public var words: String
     public var line: Line?

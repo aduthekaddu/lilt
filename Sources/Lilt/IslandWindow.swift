@@ -35,6 +35,8 @@ final class IslandWindow {
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller, weak self] chord in
             guard let controller else { return false }
+            // Its agent has just left the page, and the rest of a word is not for the next one.
+            if controller.model.isExpanded, !controller.model.isEditing, controller.state.agentDesk.isMidWord(besides: controller.model.agentToTypeTo?.key) { return true }
             // The text field is on its way, so its first letters press no buttons.
             if controller.state.agentDesk.writingTo != nil, controller.model.agentToTypeTo?.key == controller.state.agentDesk.writingTo { return false }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPinToggle {
@@ -61,7 +63,9 @@ final class IslandWindow {
         }
         // On the agents' page the user can just start to type.
         panel.onType = { [weak controller] letters in
-            guard let controller, let agent = controller.model.agentToTypeTo else { return false }
+            guard let controller else { return false }
+            if controller.model.isExpanded, controller.state.agentDesk.isMidWord(besides: controller.model.agentToTypeTo?.key) { return true }
+            guard let agent = controller.model.agentToTypeTo else { return false }
             guard controller.state.agentDesk.writingTo == agent.key || !letters.allSatisfy(\.isWhitespace) else { return false }
             controller.state.agentDesk.type(letters, to: agent)
             return true

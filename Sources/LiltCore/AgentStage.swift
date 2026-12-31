@@ -79,6 +79,22 @@ public struct AgentDiff: Equatable, Sendable {
         return AgentDiff(path: path, added: added, removed: removed, lines: Array(short.prefix(Self.maximumLines)), files: files)
     }
 
+    /// The file of each line in a request that shows the patch of several files as it came. Nil for a line of the first one.
+    public var owners: [String?] {
+        guard files.count > 1 else { return Array(repeating: nil, count: lines.count) }
+        var owner: String?, before = ""
+        return lines.map { line in
+            defer { before = line.text }
+            // `+++ b/` could be a line that was added, unless it stands under the old name.
+            if let mark = AgentHookProtocol.fileMarks.first(where: line.text.hasPrefix), mark.hasPrefix("*") || before.hasPrefix("--- ") {
+                let name = String(line.text.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
+                let index = files.firstIndex { [$0.path, $0.oldPath].contains { $0 == name || $0?.hasSuffix("/" + name) == true } }
+                owner = index == 0 ? nil : index.map { files[$0].path } ?? name
+            }
+            return owner
+        }
+    }
+
     public var file: String { AgentText.fileName(path) }
     /// The line of the file where the change starts, when the agent said where it is.
     public var firstLine: Int? { lines.first { $0.kind != .context && $0.number != nil }?.number }

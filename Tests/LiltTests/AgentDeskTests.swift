@@ -174,6 +174,78 @@ struct AgentDeskTests {
         #expect(rig.told.isEmpty && rig.desk.writingTo != nil)
     }
 
+    /// Claude would not read all of it, so it stays in the field, which says how much is too much.
+    @Test func aTextThatIsTooLongIsKept() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.open()
+        let words = String(repeating: "a", count: AgentRemark.maximumLetters + 1)
+        rig.desk.type(words, to: rig.session)
+        #expect(await until(looks: 200) { rig.field?.string == words })
+        try rig.press("\r", code: 36)
+        #expect(rig.told.isEmpty && rig.desk.draft(for: rig.session.key).words == words && rig.desk.writingTo != nil)
+        rig.desk.change(String(words.dropLast()), for: rig.session)
+        #expect(await until(looks: 200) { rig.field?.string.count == words.count - 1 })
+        try rig.press("\r", code: 36)
+        #expect(rig.told.count == 1)
+    }
+
+    /// The agent the user writes to is gone, and another one's buttons are there. The rest of the word presses none of them.
+    @Test func theRestOfAWordIsNotForTheNextAgent() {
+        let desk = AgentDesk(), other = AgentSessionKey(agent: .codex, id: "2")
+        var ledger = AgentLedger(), now = 10.0
+        desk.uptime = { now }
+        _ = ledger.reduce(.hook(AgentHookEvent(key: .init(agent: .claude, id: "1"), kind: .prompt("Go")), requestID: nil, isInFront: false), now: Date())
+        let agent = ledger.sessions[0]
+        #expect(!desk.isMidWord(besides: other))
+        desk.type("u", to: agent)
+        #expect(!desk.isMidWord(besides: agent.key) && desk.isMidWord(besides: other) && desk.isMidWord(besides: nil))
+        for _ in 0..<5 {
+            now += 0.5
+            #expect(desk.isMidWord(besides: other), "the user types on")
+        }
+        now += 1
+        #expect(!desk.isMidWord(besides: other))
+        desk.change("use", for: agent)
+        #expect(desk.isMidWord(besides: other))
+        #expect(desk.take(for: agent.key) != nil)
+        #expect(!desk.isMidWord(besides: other), "the words are sent, so the next key is a new one")
+    }
+
+    /// On a French keyboard the key of `2` writes é, and on a German one the key of `[` writes ü.
+    @Test func aLetterIsTypedWhateverItsKeyDoesElsewhere() throws {
+        let controller = IslandController(notch: NotchMetrics(width: 185, height: 32, hasNotch: true), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+        controller.watchClicks = { _ in nil }
+        let window = IslandWindow(controller: controller, actions: IslandActions(), artwork: ArtworkProvider())
+        controller.onKeyboardFocus = nil
+        var ledger = AgentLedger(), pressed: [String] = []
+        controller.onAction = { pressed.append($1) }
+        defer {
+            controller.send(.command(.collapse))
+            window.panel.contentView = nil
+            window.panel.close()
+        }
+        let key = AgentSessionKey(agent: .claude, id: "s"), call = AgentToolCall(name: "Bash", subject: "npm install", stage: .command(AgentCommand("npm install")))
+        for effect in ledger.reduce(.hook(AgentHookEvent(key: key, kind: .asked(.permission(call, warning: nil), allow: .always)), requestID: "ask", isInFront: false), now: Date()) {
+            if case .publish(let activity, let alert) = effect { controller.send(.upsert(activity, alert: alert)) }
+        }
+        controller.send(.command(.expand))
+        controller.send(.selectPage(.activity(AgentLedger.activityID)))
+        func press(_ letters: String, code: UInt16) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                      characters: letters, charactersIgnoringModifiers: letters, isARepeat: false, keyCode: code))
+            #expect(window.panel.keeps(event), "\(letters)")
+        }
+        try press("é", code: 19)
+        try press("ü", code: 33)
+        #expect(pressed.isEmpty && controller.model.expansion.page == .activity(AgentLedger.activityID))
+        #expect(controller.state.agentDesk.draft(for: key).words == "éü")
+        controller.state.agentDesk.stopWriting()
+        try press("2", code: 19)
+        #expect(pressed.count == 1, "a digit still presses its button")
+    }
+
     @Test func aListGivesWayToWhatTheAgentAsks() async throws {
         let rig = Rig()
         defer { rig.close() }

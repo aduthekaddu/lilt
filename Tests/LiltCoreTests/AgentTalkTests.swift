@@ -296,6 +296,114 @@ struct AgentTalkTests {
         #expect(other.agentToTypeTo == nil)
     }
 
+    /// Two agents work. The user writes to the first, and the second one asks, or the first one's turn ends.
+    @Test func theAgentBeingWrittenToStaysInView() {
+        var ledger = AgentLedger(), model = IslandModel(behavior: IslandBehavior())
+        let third = AgentSessionKey(agent: .claude, id: "3")
+        func send(_ key: AgentSessionKey, _ kind: AgentHookEvent.Kind, _ id: String? = nil, after seconds: TimeInterval) {
+            for effect in ledger.reduce(.hook(AgentHookEvent(key: key, process: 100, kind: kind), requestID: id, isInFront: false), now: t0 + seconds) {
+                if case .publish(let activity, let alert) = effect { _ = model.reduce(.upsert(activity, alert: alert), now: t0 + seconds) }
+            }
+        }
+        func inView() -> AgentSessionKey? {
+            guard case .activity(let id)? = model.expansion.page, case .agents(let board)? = model.shown(id)?.content else { return nil }
+            return board.front.key
+        }
+        for key in [third, codex, claude] { send(key, .prompt("Go"), after: 0) }
+        for event in [IslandEvent.shortcut, .selectPage(.activity(AgentLedger.activityID))] { _ = model.reduce(event, now: t0 + 1) }
+        let written = inView()
+        #expect(written != nil)
+        let other = written == codex ? claude : codex
+        _ = model.reduce(.editing(true), now: t0 + 2)
+        send(other, permission("rm -rf build"), "one", after: 3)
+        #expect(ledger.sessions.contains { $0.request?.id == "one" } && inView() == written)
+        if let written { send(written, .finished("Done"), after: 4) }
+        #expect(inView() == written, "the end of its turn changes nothing either")
+        #expect(model.pageActions.isEmpty, "no key can answer a request that is not in view")
+        // Once the words are sent, whoever asked comes.
+        _ = model.reduce(.editing(false), now: t0 + 5)
+        #expect(inView() == other)
+    }
+
+    /// An hour of silence is no reason to lose what the user wrote. The end of the agent is.
+    @Test func wordsThatWaitKeepTheirAgent() {
+        var talk = working(codex)
+        hook(&talk, codex, .finished("Done"), after: 5)
+        talk.send(.say(codex, AgentRemark("One more thing"), answering: nil), at: t0 + 6)
+        talk.send(.sweep, at: t0 + 9000)
+        #expect(talk.ledger.sessions.count == 1)
+        hook(&talk, codex, .prompt("Go on"), after: 9001)
+        hook(&talk, codex, .toolEnded(read, failed: false), "end", after: 9002)
+        #expect(talk.replies == ["end": .say("One more thing")])
+
+        talk.send(.say(codex, AgentRemark("Again"), answering: nil), at: t0 + 9003)
+        // More agents than the island keeps. The ones without words go first.
+        for index in 0..<40 { hook(&talk, AgentSessionKey(agent: .codex, id: "more \(index)"), .prompt("Go"), after: 9004 + Double(index)) }
+        #expect(talk.ledger.sessions.contains { $0.key == codex && $0.remarks.count == 1 })
+        talk.send(.processEnded(100), at: t0 + 9100)
+        #expect(talk.ledger.sessions.isEmpty)
+    }
+
+    /// Claude may not read a longer text, so what does not fit waits for the next step.
+    @Test func moreThanOneHookCanCarryGoesInParts() {
+        var talk = working(claude)
+        let notes = ["a", "b", "c"].map { String(repeating: $0, count: 4000) }
+        for note in notes { talk.send(.say(claude, AgentRemark(note), answering: nil), at: t0) }
+        hook(&talk, claude, .toolEnded(read, failed: false), "one")
+        #expect(talk.replies["one"] == .say(notes[0] + "\n\n" + notes[1]) && talk.held == [claude])
+        hook(&talk, claude, .toolEnded(read, failed: false), "two")
+        #expect(talk.replies["two"] == .say(notes[2]) && talk.held.isEmpty)
+        #expect(AgentRemark.excess(String(repeating: "a", count: AgentRemark.maximumLetters) + "\n") == 0 && AgentRemark.excess(String(repeating: "a", count: AgentRemark.maximumLetters + 3)) == 3)
+    }
+
+    /// Claude waits for the user while a helper works on. What the helper does starts no new turn.
+    @Test func aHelperThatWorksOnLeavesTheListeningHook() {
+        var talk = working(claude)
+        hook(&talk, claude, .finished("The helper is still at it"), after: 5)
+        hook(&talk, claude, .listens, "ear", after: 5)
+        hook(&talk, claude, .toolStarted(read), isHelper: true, after: 6)
+        #expect(talk.replies.isEmpty && talk.session.reach == .wake)
+        hook(&talk, claude, .toolEnded(read, failed: false), "helper", isHelper: true, after: 7)
+        talk.send(.say(claude, AgentRemark("Now the docs"), answering: nil), at: t0 + 8)
+        #expect(talk.replies == ["ear": .say("Now the docs")] && talk.session.remarks.isEmpty)
+    }
+
+    /// The hook that listens is there first, and the words come before the end of the turn, whose own hook was let through without them.
+    @Test func wordsAtTheEndOfATurnUseTheHookThatListensAlready() {
+        var talk = working(claude)
+        hook(&talk, claude, .listens, "ear")
+        talk.send(.say(claude, AgentRemark("Wait"), answering: nil), at: t0)
+        #expect(talk.replies.isEmpty && talk.session.reach == .nextStep)
+        hook(&talk, claude, .finished("Done"), carries: false)
+        #expect(talk.replies == ["ear": .say("Wait")] && talk.session.remarks.isEmpty)
+    }
+
+    /// The question was answered in the agent's own window in the moment of the last answer. What the user wrote here is not lost.
+    @Test func ownAnswersNobodyTookWait() {
+        let questions = [AgentQuestion(text: "Which?", options: [.init("A")]), AgentQuestion(text: "And?", options: [.init("C")])]
+        var talk = working(claude)
+        hook(&talk, claude, .asked(.questions(questions, picks: [[], []], position: 0), allow: .once), "ask")
+        talk.send(.say(claude, AgentRemark("Neither"), answering: "ask#0"), at: t0)
+        talk.send(.say(claude, AgentRemark("D"), answering: "ask#1"), at: t0)
+        #expect(talk.replies == ["ask": .answers([["Neither"], ["D"]])] && talk.session.remarks.isEmpty)
+        talk.send(.requestGone("ask"), at: t0)
+        #expect(talk.session.remarks.map(\.words) == ["My answer to “Which?”: Neither", "My answer to “And?”: D"])
+    }
+
+    /// A request shows the whole patch, so a line can be from any of its files.
+    @Test func aLineOfAPatchBelongsToItsFile() throws {
+        let codexForm = "*** Begin Patch\n*** Update File: a.swift\n@@\n-one\n+two\n*** Update File: src/b.swift\n@@\n-three\n+four\n+++ b/c.swift\n*** End Patch"
+        let unified = "--- a/a.swift\n+++ b/a.swift\n@@ -1 +1 @@\n-one\n+two\n--- a/src/b.swift\n+++ b/src/b.swift\n@@ -1 +1 @@\n-three\n+four"
+        for patch in [codexForm, unified] {
+            var diff = try #require(AgentHookProtocol.patch(patch, path: nil))
+            diff.lines = patch.components(separatedBy: "\n").map { AgentDiffLine(.context, $0) }
+            let owners = zip(diff.lines.map(\.text), diff.owners)
+            #expect(owners.first { $0.0 == "+two" }?.1 == nil)
+            #expect(owners.first { $0.0 == "+four" }?.1 == "src/b.swift")
+            #expect(owners.map(\.1).last == "src/b.swift")
+        }
+    }
+
     @Test func nothingIsNotSent() {
         var talk = working(claude)
         for words in ["", "  \n "] { talk.send(.say(claude, AgentRemark(words), answering: nil), at: t0) }

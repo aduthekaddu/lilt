@@ -54,6 +54,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     var handed: Handed?
     /// The connection of a hook that stays after the end of a turn, to wake the agent with the user's words.
     var ear: String?
+    /// Whether its own turn is over. What its helpers do after that does not start another.
+    var isResting = false
 
     public var id: AgentSessionKey { key }
     public var request: AgentRequest? { requests.first }
@@ -64,7 +66,17 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public var reach: AgentReach? {
         guard AgentHookProtocol.hears(key.agent) else { return nil }
         if let request { return .answer(request.asks) }
-        return state.isBusy ? .nextStep : ear == nil ? nil : .wake
+        // Its own turn can be over while a helper still works.
+        if ear != nil, isResting || !state.isBusy { return .wake }
+        return state.isBusy ? .nextStep : nil
+    }
+
+    /// As many of the words that wait as one hook can carry.
+    mutating func takeRemarks() -> [AgentRemark] {
+        var count = 1
+        while count < remarks.count, AgentRemark.told(Array(remarks.prefix(count + 1))).count <= AgentRemark.mostInOneHook { count += 1 }
+        defer { remarks.removeFirst(min(count, remarks.count)) }
+        return Array(remarks.prefix(count))
     }
 
     struct Handed: Equatable, Sendable {
