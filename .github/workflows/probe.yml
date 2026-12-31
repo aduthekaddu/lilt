@@ -4,32 +4,30 @@ on:
     branches: ["probe/tear-off"]
 permissions:
   contents: write
+concurrency:
+  group: probe-tear-off
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build
-        run: |
-          mkdir -p results/gallery results/screen
-          set -o pipefail
-          swift build --build-tests 2>&1 | grep -E "error|warning: (var|unused|imm)|Compiling|Build" | tail -80 | tee results/build.txt
-      - name: Tests
-        if: success()
-        run: |
-          LILT_SCREEN=$PWD/results/screen swift test --skip-build --no-parallel --filter "PieceScreenProbe" 2>&1 | tail -60 > results/screen.txt || true
-          swift test --skip-build --no-parallel --filter "Piece" --skip "PieceScreenProbe" 2>&1 | tail -150 > results/tests.txt || true
-          LILT_GALLERY=$PWD/results/gallery swift test --skip-build --filter GalleryTests 2>&1 | tail -20 > results/gallery.txt || true
-          find results/gallery -name '*.png' ! -name 'piece-*' -delete
-      - name: Send back
-        if: always()
+      - name: Rounds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd results
-          git init -q -b out . && git add -A
-          git -c user.name=probe -c user.email=probe@localhost commit -qm "Results of ${{ github.run_id }}"
-          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/${GITHUB_REF_NAME}-out"
+          url="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY"
+          # A new commit within three minutes is built here too, and needs no other runner.
+          for round in 1 2 3 4 5 6; do
+            bash Tests/round.sh || true
+            now=$(git rev-parse HEAD); new=$now
+            for i in $(seq 1 12); do
+              new=$(git ls-remote "$url" "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+              [ "$new" != "$now" ] && break
+              sleep 15
+            done
+            [ "$new" = "$now" ] && break
+            git fetch -q "$url" "$new" && git checkout -q -f "$new"
+          done

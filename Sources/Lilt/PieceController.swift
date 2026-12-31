@@ -647,7 +647,7 @@ private func + (point: CGPoint, offset: CGSize) -> CGPoint { CGPoint(x: point.x 
 private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }
 
 extension PieceController.Desk {
-    static var current: Self {
+    @MainActor static var current: Self {
         let screens = NSScreen.screens, top = screens.first?.frame.maxY ?? 0
         func turned(_ frame: NSRect) -> CGRect { CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height) }
         let rooms = screens.map { PieceRoom(display: $0.lastingName, bounds: turned($0.frame), frame: turned($0.visibleFrame)) }

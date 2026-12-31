@@ -166,4 +166,24 @@ struct LooseActivityTests {
         #expect(!timer("tea", phase: .stopped(remaining: 4)).canFloat)
         #expect(timer("tea", phase: .finished).canFloat)
     }
+
+    @Test func theHandPullsWhatItIsOn() {
+        var model = model(music(), timer("tea"), timer("rice", startedAt: 5))
+        #expect(model.presentation.bubble?.id != nil && model.presentation.leftBubble?.id != nil)
+        #expect(model.pullable(from: .onBubble) == model.presentation.bubble?.id)
+        #expect(model.pullable(from: .onLeftBubble) == model.presentation.leftBubble?.id)
+        #expect(model.pullable(from: .outside) == nil)
+        _ = model.reduce(.command(.expand), now: start)
+        _ = model.reduce(.toggleDuo, now: start)
+        guard case .duo(let first, let second)? = model.expansion.page else { Issue.record("no two pages"); return }
+        #expect(model.pullable(from: .inside, isLeadingHalf: true) == first)
+        #expect(model.pullable(from: .inside, isLeadingHalf: false) == second)
+        _ = model.reduce(.selectPage(.home), now: start)
+        #expect(model.pullable(from: .inside) == nil)
+    }
+
+    @Test func theKeysForIt() {
+        #expect(IslandKeyChord(code: 17, command: true).isFloat && !IslandKeyChord(code: 17).isFloat)
+        #expect(IslandKeyChord(code: 17, shift: true, command: true).isDockAll && !IslandKeyChord(code: 17, shift: true, command: true).isFloat)
+    }
 }
