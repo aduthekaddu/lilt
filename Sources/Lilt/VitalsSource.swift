@@ -34,6 +34,8 @@ final class VitalsMonitor {
         watch?.cancel()
         watch = nil
         guard on else { return }
+        // What happened while nobody looked is not known.
+        ledger = VitalsLedger()
         watch = Task { [weak self, look, first, interval] in
             var next = ContinuousClock.now, wait = first
             while !Task.isCancelled {

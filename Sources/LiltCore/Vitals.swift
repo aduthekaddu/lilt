@@ -236,30 +236,26 @@ public struct VitalsLedger: Equatable, Sendable {
     public private(set) var upload = VitalsTrace()
     /// How many readings there have been, so a line knows that it has a new point even at the same height.
     public private(set) var count = 0
-    private var last: VitalsSample?
+    /// The newest looks, oldest first. A reading covers all of them, about three seconds: an app's share jumps
+    /// about from one second to the next, and the ranking with it. All figures cover the same time, so the apps
+    /// add up to the processor's meter.
+    private var looks: [VitalsSample] = []
 
     /// Two looks this far apart leave a hole in the traces, so they start again.
     static let longestGap: TimeInterval = 5
-    /// How much of the way an app's share goes to its newest value with each reading.
-    static let follows = 0.4
+    static let looksPerReading = 4
 
     public init() {}
 
     public mutating func take(_ sample: VitalsSample) {
-        if let last, sample.time - last.time > Self.longestGap { self = VitalsLedger() }
+        if let last = looks.last, sample.time - last.time > Self.longestGap { self = VitalsLedger() }
         // The first look, or a counter that went past its largest number and starts from 0.
-        guard let last, sample.totalTicks >= last.totalTicks, sample.busyTicks >= last.busyTicks else {
-            self.last = sample
+        guard let first = looks.first, let last = looks.last, sample.totalTicks >= last.totalTicks, sample.busyTicks >= last.busyTicks else {
+            looks = [sample]
             return
         }
-        guard var next = VitalsReading(from: last, to: sample) else { return }
-        self.last = sample
-        // An app's share jumps about from one second to the next, and the ranking with it.
-        let before = Dictionary(uniqueKeysWithValues: (reading?.apps ?? []).map { ($0.id, $0.cpu) })
-        for place in next.apps.indices {
-            guard let old = before[next.apps[place].id] else { continue }
-            next.apps[place].cpu = old + (next.apps[place].cpu - old) * Self.follows
-        }
+        guard let next = VitalsReading(from: first, to: sample) else { return }
+        looks = (looks + [sample]).suffix(Self.looksPerReading - 1)
         reading = next
         count += 1
         cpu.add(next.cpu)
