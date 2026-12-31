@@ -20,6 +20,12 @@ struct GalleryTests {
             for size in OpenSize.allCases where size != .standard {
                 for scene in GalleryScene.all where scene.name.hasPrefix("agent-open") { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
             }
+            for tray in GalleryScene.trays {
+                group.addTask { @MainActor in
+                    let card = GalleryScene.tray(for: tray.names)
+                    try await GalleryScene.draw(card.view, canvas: card.size, to: Self.folder.appendingPathComponent(tray.name + ".png"))
+                }
+            }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
             try await group.waitForAll()
         }

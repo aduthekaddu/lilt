@@ -8,199 +8,235 @@ import UniformTypeIdentifiers
 /// Outcome of a local file transform run from the Floating Tray or Shelf.
 enum FileTransformResult: Equatable, Sendable {
     case made([URL], summary: String)
-    /// Nothing was written. Pictures that move are counted apart, as they are the only ones left out on purpose.
-    case nothing(animatedSkipped: Int)
+    /// The words and codes in the files. Nothing was written.
+    case read(FileReading)
+    /// Nothing was written, for one reason per file that was left out. None when the work was stopped.
+    case nothing([FileTransformRefusal])
 }
 
-/// Native macOS local file transform engine using ImageIO, PDFKit, and ditto.
+extension FileTransformRefusal: Error {}
+
+/// Native macOS local file transform engine using ImageIO, Vision, PDFKit, and ditto.
 ///
 /// Runs off the main thread in a private 0700 staging folder and publishes outputs beside the
-/// source files without overwriting existing files.
+/// source files without overwriting existing files. The files it reads are never written to.
 enum FileTransformer {
-    static func run(_ kind: FileTransformKind, on urls: [URL]) async -> FileTransformResult {
-        guard !urls.isEmpty else { return .nothing(animatedSkipped: 0) }
+    /// `fallback` takes what has no place beside its original: in a folder that cannot be written in, such as that of
+    /// a locked card, or that went away meanwhile. What is on the shelf from there is there until it is taken off.
+    static func run(_ kind: FileTransformKind, on urls: [URL], control: FileWorkControl = FileWorkControl(),
+                    fallback: URL = ClipboardShelf.cacheDirectory) async -> FileTransformResult {
+        guard !urls.isEmpty else { return .nothing([]) }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: runSync(kind, on: urls))
+                let result = Job(control: control, fallback: fallback).run(kind, on: urls)
+                continuation.resume(returning: result)
             }
         }
     }
+}
 
-    private static func runSync(_ kind: FileTransformKind, on urls: [URL]) -> FileTransformResult {
-        switch kind {
-        case .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata:
-            return transformImages(kind, urls: urls)
-        case .mergePDF:
-            return mergeToPDF(urls) ?? .nothing(animatedSkipped: 0)
-        case .compress:
-            guard let archive = FileCompressor.zipReturningURL(urls) else { return .nothing(animatedSkipped: 0) }
-            let original = urls.reduce(Int64(0)) { $0 + fileSize($1) }
-            let compressed = fileSize(archive)
-            let summary = FileTransformPlan.savingsSummary(originalBytes: original, outputBytes: compressed)
-            return .made([archive], summary: summary == "Optimized" ? "Zipped" : summary)
-        case .extractArchive:
-            return extractArchive(urls) ?? .nothing(animatedSkipped: 0)
+private struct Job {
+    let control: FileWorkControl
+    let fallback: URL
+
+    func run(_ kind: FileTransformKind, on urls: [URL]) -> FileTransformResult {
+        let result: FileTransformResult = switch kind {
+        case .copyText: TextReader.read(urls, control: control)
+        case .removeBackground, .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata: transformImages(kind, urls: urls)
+        case .mergePDF: mergeToPDF(urls)
+        case .compress: compress(urls)
+        case .extractArchive: extractArchive(urls)
         }
+        guard case .made(let outputs, let summary) = result,
+              outputs.contains(where: { $0.deletingLastPathComponent().path == fallback.path }),
+              !urls.contains(where: { $0.deletingLastPathComponent().path == fallback.path }) else { return result }
+        return .made(outputs, summary: "\(summary), only on the shelf")
     }
 
-    // MARK: - ImageIO Transforms
+    private func place(_ staged: URL, beside folder: URL, as name: String) -> URL? {
+        FileCompressor.placeURL(staged, in: folder, as: name, or: fallback)
+    }
 
-    private static func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
-        let imageURLs = urls.filter { FileTransformPlan.isImage($0.lastPathComponent) }
+    /// Why a file could not be written.
+    private func reason(in folder: URL, bytes: Int64) -> FileTransformRefusal { FileCompressor.isFull(folder, for: bytes) ? .noSpace : .failed }
 
-        var outputs: [URL] = []
-        var animatedSkipped = 0
-        var totalOriginal: Int64 = 0
-        var totalOutput: Int64 = 0
+    // MARK: - Pictures
 
-        for url in imageURLs {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { continue }
-            // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
-            if FileTransformPlan.keepsEveryFrame(kind), CGImageSourceGetCount(source) > 1 {
-                animatedSkipped += 1
-                continue
-            }
-            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
-            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-            let orientation = props?[kCGImagePropertyOrientation]
+    /// A finished picture that has no place yet.
+    private struct Staged {
+        let file: URL
+        let folder: URL
+        let name: String
+        let originalBytes: Int64
+    }
 
-            let alphaInfo = cgImage.alphaInfo
-            let hasAlpha = alphaInfo != .none && alphaInfo != .noneSkipFirst && alphaInfo != .noneSkipLast
+    /// Every picture is finished before the first gets its place, so stopping halfway leaves none.
+    private func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
+        let pictures = urls.filter { FileTransformPlan.isImage($0.lastPathComponent) }
+        var staged: [Staged] = [], refusals = Array(repeating: FileTransformRefusal.failed, count: urls.count - pictures.count)
+        var staging: [URL: URL] = [:]
+        defer { staging.values.forEach(StagingFolders.shared.remove) }
+
+        for (index, url) in pictures.enumerated() {
+            guard !control.isStopped else { return .nothing([]) }
             let folder = url.deletingLastPathComponent()
-            guard let work = FileCompressor.privateDirectory(near: folder) else { continue }
-            defer { try? FileManager.default.removeItem(at: work) }
-
-            let targetType: UTType
-            let quality: Double?
-            let outputName: String
-            switch kind {
-            case .optimizeImage:
-                let usePNG = hasAlpha
-                targetType = usePNG ? .png : .jpeg
-                quality = usePNG ? nil : 0.80
-                outputName = FileTransformPlan.outputFilename(for: .optimizeImage, inputs: [url.lastPathComponent], prefersPNGForOptimize: usePNG)
-            case .convertToJPEG:
-                targetType = .jpeg
-                quality = 0.88
-                outputName = FileTransformPlan.outputFilename(for: .convertToJPEG, inputs: [url.lastPathComponent])
-            case .convertToPNG:
-                targetType = .png
-                quality = nil
-                outputName = FileTransformPlan.outputFilename(for: .convertToPNG, inputs: [url.lastPathComponent])
-            case .stripMetadata:
-                let ext = FileTransformPlan.fileExtension(of: url.lastPathComponent)
-                let useJPEG = ext == "jpg" || ext == "jpeg"
-                targetType = useJPEG ? .jpeg : .png
-                quality = useJPEG ? 0.90 : nil
-                outputName = FileTransformPlan.outputFilename(for: .stripMetadata, inputs: [url.lastPathComponent])
-            default:
+            guard let work = staging[folder] ?? FileCompressor.privateDirectory(near: folder) else {
+                refusals.append(reason(in: folder, bytes: 0))
                 continue
             }
+            staging[folder] = work
+            switch autoreleasepool(invoking: { stage(kind, url, as: work.appendingPathComponent("\(index)")) }) {
+            case .success(let picture): staged.append(picture)
+            // The rest would only fail for the same reason, one after the other.
+            case .failure(.noSpace): return .nothing([.noSpace])
+            case .failure(let refusal): refusals.append(refusal)
+            }
+            // One picture alone says no more than that it is being worked on.
+            if pictures.count > 1 { control.report(Double(index + 1) / Double(pictures.count)) }
+        }
+        guard !control.isStopped else { return .nothing([]) }
 
-            let staged = work.appendingPathComponent("output.\(targetType.preferredFilenameExtension ?? "png")")
-            guard let destination = CGImageDestinationCreateWithURL(staged as CFURL, targetType.identifier as CFString, 1, nil) else {
+        var outputs: [URL] = [], originalBytes: Int64 = 0
+        for picture in staged {
+            guard let url = place(picture.file, beside: picture.folder, as: picture.name) else {
+                refusals.append(.failed)
                 continue
             }
+            outputs.append(url)
+            originalBytes += picture.originalBytes
+        }
+        guard !outputs.isEmpty else { return .nothing(refusals) }
+        let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
+        let summary = switch kind {
+        case .removeBackground: outputs.count == 1 ? bytes.formatted(.byteCount(style: .file)) : "\(outputs.count) cutouts"
+        case .optimizeImage: FileTransformPlan.savingsSummary(originalBytes: originalBytes, outputBytes: bytes)
+        case .convertToJPEG: outputs.count == 1 ? "Saved JPEG" : "\(outputs.count) JPEGs"
+        case .convertToPNG: outputs.count == 1 ? "Saved PNG" : "\(outputs.count) PNGs"
+        case .stripMetadata: "Cleaned EXIF"
+        case .copyText, .mergePDF, .compress, .extractArchive: "Done"
+        }
+        return .made(outputs, summary: FileTransformPlan.summary(summary, leaving: refusals))
+    }
 
-            // Writing from CGImage strips EXIF, GPS, TIFF, and IPTC metadata while preserving orientation.
-            var options: [CFString: Any] = [:]
-            if let quality {
-                options[kCGImageDestinationLossyCompressionQuality] = quality
-            }
-            if let orientation {
-                options[kCGImagePropertyOrientation] = orientation
-            }
-            CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else { continue }
+    private func stage(_ kind: FileTransformKind, _ url: URL, as file: URL) -> Result<Staged, FileTransformRefusal> {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
+        // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
+        if FileTransformPlan.keepsEveryFrame(kind), CGImageSourceGetCount(source) > 1 { return .failure(.animated) }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
 
-            guard let published = FileCompressor.placeURL(staged, in: folder, as: outputName) else { continue }
-            totalOriginal += fileSize(url)
-            totalOutput += fileSize(published)
-            outputs.append(published)
+        // Writing from CGImage strips EXIF, GPS, TIFF, and IPTC metadata while preserving orientation.
+        var options: [CFString: Any] = [:]
+        let picture: CGImage
+        if kind == .removeBackground {
+            guard let upright = UprightPicture.read(source) else { return .failure(.failed) }
+            switch PictureCutout.cut(upright, control: control) {
+            case .success(let cutout): picture = cutout
+            case .failure(let refusal): return .failure(refusal)
+            }
+            // As large on a page as the original.
+            for key in [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] { options[key] = properties?[key] }
+        } else {
+            guard let read = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return .failure(.failed) }
+            picture = read
+            options[kCGImagePropertyOrientation] = properties?[kCGImagePropertyOrientation]
         }
 
-        guard !outputs.isEmpty else { return .nothing(animatedSkipped: animatedSkipped) }
-        let summary: String
+        let name = url.lastPathComponent
+        let type: UTType
         switch kind {
-        case .optimizeImage:
-            summary = FileTransformPlan.savingsSummary(originalBytes: totalOriginal, outputBytes: totalOutput)
-        case .convertToJPEG:
-            summary = outputs.count == 1 ? "Saved JPEG" : "\(outputs.count) JPEGs"
-        case .convertToPNG:
-            summary = outputs.count == 1 ? "Saved PNG" : "\(outputs.count) PNGs"
-        case .stripMetadata:
-            summary = "Cleaned EXIF"
-        default:
-            summary = "Done"
+        case .optimizeImage: type = picture.hasTransparency ? .png : .jpeg
+        case .convertToJPEG: type = .jpeg
+        case .stripMetadata: type = ["jpg", "jpeg"].contains(FileTransformPlan.fileExtension(of: name)) ? .jpeg : .png
+        default: type = .png
         }
-        return .made(outputs, summary: FileTransformPlan.summary(summary, animatedSkipped: animatedSkipped))
+        if type == .jpeg {
+            let quality: Double = switch kind {
+            case .optimizeImage: 0.80
+            case .convertToJPEG: 0.88
+            default: 0.90
+            }
+            options[kCGImageDestinationLossyCompressionQuality] = quality
+        }
+        let bytes = fileSize(url)
+        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, 1, nil) else {
+            return .failure(reason(in: file.deletingLastPathComponent(), bytes: bytes))
+        }
+        CGImageDestinationAddImage(destination, picture, options as CFDictionary)
+        // Read back too: on a disk that filled up meanwhile a file can be there and end early.
+        guard CGImageDestinationFinalize(destination), UprightPicture.isWhole(file) else {
+            return .failure(reason(in: file.deletingLastPathComponent(), bytes: bytes))
+        }
+        return .success(Staged(file: file, folder: url.deletingLastPathComponent(),
+                               name: FileTransformPlan.outputFilename(for: kind, inputs: [name], prefersPNGForOptimize: type == .png), originalBytes: bytes))
     }
 
     // MARK: - PDF Merge & Image-to-PDF
 
-    private static func mergeToPDF(_ urls: [URL]) -> FileTransformResult? {
-        guard let first = urls.first else { return nil }
-        let folder = first.deletingLastPathComponent()
-        guard let work = FileCompressor.privateDirectory(near: folder) else { return nil }
-        defer { try? FileManager.default.removeItem(at: work) }
+    private func mergeToPDF(_ urls: [URL]) -> FileTransformResult {
+        let folder = urls[0].deletingLastPathComponent()
+        guard let work = FileCompressor.privateDirectory(near: folder) else { return .nothing([reason(in: folder, bytes: 0)]) }
+        defer { StagingFolders.shared.remove(work) }
 
         let merged = PDFDocument()
-        for url in urls {
-            let name = url.lastPathComponent
-            if FileTransformPlan.isPDF(name), let doc = PDFDocument(url: url) {
-                for index in 0..<doc.pageCount {
-                    if let page = doc.page(at: index) {
-                        merged.insert(page, at: merged.pageCount)
-                    }
+        var refusals: [FileTransformRefusal] = []
+        for (index, url) in urls.enumerated() {
+            guard !control.isStopped else { return .nothing([]) }
+            let name = url.lastPathComponent, before = merged.pageCount
+            if FileTransformPlan.isPDF(name), let document = PDFDocument(url: url) {
+                if document.isLocked {
+                    refusals.append(.needsPassword)
+                    continue
+                }
+                for index in 0..<document.pageCount {
+                    if let page = document.page(at: index) { merged.insert(page, at: merged.pageCount) }
                 }
             } else if FileTransformPlan.isImage(name), let image = NSImage(contentsOf: url), let page = PDFPage(image: image) {
                 merged.insert(page, at: merged.pageCount)
             }
+            if merged.pageCount == before { refusals.append(.failed) }
+            if urls.count > 1 { control.report(0.9 * Double(index + 1) / Double(urls.count)) }
         }
-        guard merged.pageCount > 0 else { return nil }
+        let pages = merged.pageCount
+        guard pages > 0 else { return .nothing(refusals) }
 
         let staged = work.appendingPathComponent("merged.pdf")
-        guard merged.write(to: staged) else { return nil }
+        guard merged.write(to: staged) else { return .nothing([reason(in: work, bytes: urls.reduce(0) { $0 + fileSize($1) })]) }
+        guard !control.isStopped else { return .nothing([]) }
         let outputName = FileTransformPlan.outputFilename(for: .mergePDF, inputs: urls.map(\.lastPathComponent))
-        guard let published = FileCompressor.placeURL(staged, in: folder, as: outputName) else { return nil }
-        let pages = merged.pageCount
-        let summary = pages == 1 ? "1 page PDF" : "\(pages) pages"
-        return .made([published], summary: summary)
+        guard let published = place(staged, beside: folder, as: outputName) else { return .nothing([reason(in: folder, bytes: 0)]) }
+        return .made([published], summary: FileTransformPlan.summary(pages == 1 ? "1 page PDF" : "\(pages) pages", leaving: refusals))
     }
 
-    // MARK: - Archive Extraction
+    // MARK: - Archives
 
-    private static func extractArchive(_ urls: [URL]) -> FileTransformResult? {
-        guard let archive = urls.first, FileTransformPlan.isZip(archive.lastPathComponent) else { return nil }
+    private func compress(_ urls: [URL]) -> FileTransformResult {
+        guard let archive = FileCompressor.zipReturningURL(urls, control: control, or: fallback) else {
+            let folder = urls[0].deletingLastPathComponent()
+            return .nothing(control.isStopped ? [] : [reason(in: folder, bytes: urls.reduce(0) { $0 + fileSize($1) } / 2)])
+        }
+        let original = urls.reduce(Int64(0)) { $0 + fileSize($1) }
+        let summary = FileTransformPlan.savingsSummary(originalBytes: original, outputBytes: fileSize(archive))
+        return .made([archive], summary: summary == "Optimized" ? "Zipped" : summary)
+    }
+
+    private func extractArchive(_ urls: [URL]) -> FileTransformResult {
+        let archive = urls[0]
+        guard FileTransformPlan.isZip(archive.lastPathComponent) else { return .nothing([.failed]) }
         let fileManager = FileManager.default
         let folder = archive.deletingLastPathComponent()
-        guard let work = FileCompressor.privateDirectory(near: folder) else { return nil }
-        defer { try? fileManager.removeItem(at: work) }
+        guard let work = FileCompressor.privateDirectory(near: folder) else { return .nothing([reason(in: folder, bytes: 0)]) }
+        defer { StagingFolders.shared.remove(work) }
 
         let extractDir = work.appendingPathComponent("extracted", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: extractDir, withIntermediateDirectories: false)
-        } catch {
-            return nil
+        guard (try? fileManager.createDirectory(at: extractDir, withIntermediateDirectories: false)) != nil,
+              FileCompressor.runDitto(["-x", "-k", archive.path, extractDir.path], control: control) else {
+            return .nothing(control.isStopped ? [] : [reason(in: work, bytes: 0)])
         }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: FileCompressor.ditto)
-        process.arguments = ["-x", "-k", archive.path, extractDir.path]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
 
         // Keep hidden payload files (such as .env or .gitignore); filter only macOS archive metadata.
         let entries = ((try? fileManager.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey], options: [])) ?? [])
             .filter { $0.lastPathComponent != "__MACOSX" && $0.lastPathComponent != ".DS_Store" }
-        guard !entries.isEmpty else { return nil }
+        guard !entries.isEmpty else { return .nothing([.failed]) }
 
         let sourceToPublish: URL
         let targetName: String
@@ -212,12 +248,43 @@ enum FileTransformer {
             targetName = FileTransformPlan.outputFilename(for: .extractArchive, inputs: [archive.lastPathComponent])
         }
 
-        guard let published = FileCompressor.placeURL(sourceToPublish, in: folder, as: targetName) else { return nil }
+        guard let published = place(sourceToPublish, beside: folder, as: targetName) else { return .nothing([reason(in: folder, bytes: 0)]) }
         return .made([published], summary: "Extracted")
     }
 
-    private static func fileSize(_ url: URL) -> Int64 {
+    private func fileSize(_ url: URL) -> Int64 {
         let values = try? url.resourceValues(forKeys: [.fileSizeKey])
         return Int64(values?.fileSize ?? 0)
     }
+}
+
+/// Reads pictures the way they are looked at.
+enum UprightPicture {
+    /// The first picture of a file in full size and turned upright, or nil when there is none.
+    static func read(_ source: CGImageSource) -> CGImage? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        // As it is in the file, with all its colours, unless it has to be turned.
+        guard let turn = properties?[kCGImagePropertyOrientation] as? Int, turn != 1,
+              let width = properties?[kCGImagePropertyPixelWidth] as? Int, let height = properties?[kCGImagePropertyPixelHeight] as? Int else {
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        return read(source, side: max(width, height))
+    }
+
+    /// At most `side` pixels wide and high. A picture is not made larger.
+    static func read(_ source: CGImageSource, side: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side,
+        ] as CFDictionary)
+    }
+
+    static func isWhole(_ file: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return false }
+        return CGImageSourceGetStatus(source) == .statusComplete && CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+    }
+}
+
+extension CGImage {
+    var hasTransparency: Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(alphaInfo) }
 }

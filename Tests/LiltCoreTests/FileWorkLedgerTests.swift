@@ -1,0 +1,135 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+@Suite("File work ledger")
+struct FileWorkLedgerTests {
+    private func shown(_ effects: [FileWorkEffect]) -> (work: FileWork, alert: Bool)? {
+        for case .publish(let activity, let alert) in effects { if case .files(let work) = activity.content { return (work, alert) } }
+        return nil
+    }
+
+    private func deadline(_ effects: [FileWorkEffect]) -> Int? {
+        for case .expire(_, let deadline, _) in effects { return deadline }
+        return nil
+    }
+
+    @Test func aCutoutIsOnTheIslandFromItsStartToItsResult() throws {
+        var ledger = FileWorkLedger()
+        let started = ledger.reduce(.start(.removeBackground, files: ["/p/cat.jpg"]), now: now)
+        let begun = try #require(shown(started))
+        #expect(begun.work.title == "Removing the background" && begun.work.detail == "cat.jpg" && !begun.alert)
+        #expect(started.contains(.run(begun.work)))
+
+        let done = try #require(shown(ledger.reduce(.finished(1, .made(["/p/cat-cutout.png"], summary: "1.2 MB")), now: now)))
+        #expect(done.alert)
+        #expect(done.work.title == "Background removed" && done.work.detail == "cat-cutout.png · 1.2 MB")
+        #expect(done.work.actions.map(\.id) == ["copy", "show", "undo"])
+        #expect(ledger.running.isEmpty)
+    }
+
+    @Test func aQuickConversionSaysNothing() {
+        var ledger = FileWorkLedger()
+        let started = ledger.reduce(.start(.convertToJPEG, files: ["/p/a.png"]), now: now)
+        #expect(shown(started) == nil)
+        #expect(started.contains(.tellIfLong(1, after: 1)))
+        #expect(ledger.reduce(.finished(1, .made(["/p/a.jpg"], summary: "Saved JPEG")), now: now).isEmpty)
+        #expect(ledger.reduce(.tookLong(1), now: now).isEmpty)
+    }
+
+    @Test func aLongOneShowsItselfAndItsResult() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.compress, files: ["/p/film.mov"]), now: now)
+        #expect(ledger.reduce(.progressed(1, 0.2), now: now).isEmpty)
+        #expect(try #require(shown(ledger.reduce(.tookLong(1), now: now))).work.detail == "film.mov · 20%")
+        let done = try #require(shown(ledger.reduce(.finished(1, .made(["/p/film.zip"], summary: "Saved 3%")), now: now)))
+        #expect(done.work.title == "Zipped" && done.alert)
+    }
+
+    @Test func aFailureIsAlwaysSaid() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.convertToPNG, files: ["/p/torn.jpg"]), now: now)
+        let failed = try #require(shown(ledger.reduce(.finished(1, .nothing([.failed])), now: now)))
+        #expect(failed.alert && failed.work.title == "Couldn't convert torn.jpg")
+        #expect(failed.work.actions.isEmpty)
+    }
+
+    /// A second press on the menu, or a second drop of the same files, makes no second file.
+    @Test func theSameWorkIsNotStartedTwice() {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg", "/p/b.jpg"]), now: now)
+        #expect(ledger.reduce(.start(.removeBackground, files: ["/p/b.jpg", "/p/a.jpg"]), now: now).isEmpty)
+        #expect(ledger.running(.removeBackground, ["/p/b.jpg", "/p/a.jpg"])?.number == 1)
+        // Another transform of them, or one of them alone, is something else.
+        #expect(!ledger.reduce(.start(.copyText, files: ["/p/a.jpg", "/p/b.jpg"]), now: now).isEmpty)
+        #expect(!ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg"]), now: now).isEmpty)
+        _ = ledger.reduce(.finished(1, .made(["/p/a-cutout.png"], summary: "")), now: now)
+        #expect(!ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg", "/p/b.jpg"]), now: now).isEmpty)
+    }
+
+    @Test func progressOnlyGoesForwardAndInWholePercents() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.copyText, files: ["/p/book.pdf"]), now: now)
+        #expect(try #require(shown(ledger.reduce(.progressed(1, 0.314), now: now))).work.progress == 0.31)
+        #expect(ledger.reduce(.progressed(1, 0.3149), now: now).isEmpty)
+        #expect(ledger.reduce(.progressed(1, 0.2), now: now).isEmpty)
+        #expect(try #require(shown(ledger.reduce(.progressed(1, 7), now: now))).work.progress == 1)
+    }
+
+    @Test func stoppingEndsTheWorkAndWhatComesAfterIsIgnored() {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg"]), now: now)
+        #expect(ledger.reduce(.dismiss(1), now: now) == [.stop(1), .end("transform.1")])
+        #expect(ledger.reduce(.progressed(1, 0.9), now: now).isEmpty)
+        #expect(ledger.reduce(.finished(1, .made(["/p/a-cutout.png"], summary: "")), now: now).isEmpty)
+        #expect(ledger.reduce(.dismiss(1), now: now).isEmpty)
+        // One that never showed leaves nothing to take away.
+        _ = ledger.reduce(.start(.compress, files: ["/p/a.jpg"]), now: now)
+        #expect(ledger.reduce(.dismiss(2), now: now) == [.stop(2)])
+    }
+
+    @Test func aResultStaysWhileItIsLookedAt() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.copyText, files: ["/p/note.png"]), now: now)
+        let first = try #require(deadline(ledger.reduce(.finished(1, .read(FileReading(text: "Hello there", areas: [], codes: []))), now: now)))
+        #expect(ledger.reduce(.viewed(1, true), now: now).isEmpty)
+        #expect(ledger.reduce(.expired(1, deadline: first), now: now).isEmpty)
+        // It counts again from when the page is left. The old deadline ends nothing.
+        let second = try #require(deadline(ledger.reduce(.viewed(1, false), now: now)))
+        #expect(ledger.reduce(.expired(1, deadline: first), now: now).isEmpty)
+        #expect(ledger.reduce(.expired(1, deadline: second), now: now) == [.end("transform.1")])
+    }
+
+    @Test func aPageLeftWhileItWorksDoesNotEndTheWork() {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.copyText, files: ["/p/note.png"]), now: now)
+        #expect(ledger.reduce(.viewed(1, true), now: now).isEmpty)
+        #expect(ledger.reduce(.viewed(1, false), now: now).isEmpty)
+        #expect(ledger.reduce(.expired(1, deadline: 0), now: now).isEmpty)
+        #expect(ledger.running.count == 1)
+    }
+
+    @Test func oneOfManyReasonsIsSaid() {
+        func title(_ names: [String], _ refusals: [FileTransformRefusal]) -> String { FileTransformPlan.refusal(.removeBackground, of: names, because: refusals).title }
+        #expect(title(["sky.jpg"], [.noSubject]) == "No subject in sky.jpg")
+        #expect(title(["a.jpg", "b.jpg"], [.noSubject, .failed]) == "Couldn't cut out 2 files")
+        #expect(title(["a.jpg", "b.jpg"], [.noSpace, .failed]) == "Not enough space on the disk")
+        #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.needsPassword]).title == "bank.pdf needs a password")
+        #expect(FileTransformPlan.summary("3 cutouts", leaving: [.animated, .noSubject, .failed]) == "3 cutouts, 1 animated skipped, 2 left out")
+        #expect(FileTransformPlan.summary("3 cutouts", leaving: []) == "3 cutouts")
+    }
+
+    @Test func theTrayAndTheMenuShowWhatFitsTheFiles() {
+        #expect(FileTransformPlan.leadingTransforms(for: ["photo.jpg"]) == [.removeBackground, .copyText])
+        #expect(FileTransformPlan.leadingTransforms(for: ["scan.pdf"]) == [.copyText])
+        #expect(FileTransformPlan.leadingTransforms(for: ["notes.txt"]).isEmpty)
+        #expect(FileTransformPlan.trayTransforms(for: ["photo.jpg", "cat.heic"]) == [.removeBackground, .copyText, .optimizeImage, .mergePDF, .compress])
+        #expect(FileTransformPlan.trayTransforms(for: ["scan.pdf"]) == [.copyText, .compress])
+        #expect(FileTransformPlan.trayTransforms(for: ["old.zip"]) == [.extractArchive])
+        #expect(FileTransformPlan.trayTransforms(for: ["Photos", "notes.txt"]) == [.compress])
+        // Not known: what the tray offered before it looked at the files.
+        #expect(FileTransformPlan.trayTransforms(for: []) == [.optimizeImage, .mergePDF, .compress])
+    }
+}

@@ -5,7 +5,7 @@ import Foundation
 
 /// An element that appears in more than one presentation of an activity.
 public enum MorphRole: String, Hashable, Sendable, CaseIterable {
-    case artwork, bars, ring, remaining, symbol, title
+    case artwork, bars, ring, remaining, symbol, title, picture
 
     /// The elements of a template that are drawn once and travel between presentations.
     public static func travelling(for template: ActivityContent.Template) -> [MorphRole] {
@@ -13,6 +13,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
         case .nowPlaying: [.artwork, .bars]
         case .timer: [.ring, .remaining]
         case .battery, .generic, .agents: [.symbol]
+        case .files: [.picture]
         case .shelf, .clipboard: []
         }
     }
@@ -21,7 +22,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
     public static func titleTravels(for template: ActivityContent.Template) -> Bool {
         switch template {
         case .nowPlaying, .generic: true
-        case .timer, .battery, .shelf, .agents, .clipboard: false
+        case .timer, .battery, .shelf, .agents, .clipboard, .files: false
         }
     }
 }
@@ -143,6 +144,7 @@ public enum MorphMetrics {
         case .symbol:
             if template == .battery { return expanded ? (52, 28) : (24, 12) }
             return expanded ? (40, 40) : (22, 22)
+        case .picture: return expanded ? (150, 110) : (20, 20)
         // Titles are text in the layout's own frames, not drawn by the morph layer.
         case .title: return (0, 0)
         }

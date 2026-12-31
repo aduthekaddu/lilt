@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
+    private let fileWork = FileWorkSource()
     private let clipboard = ClipboardSource()
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
@@ -78,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
-        sources = [timers, keepAwake, external, questions, nowPlaying, battery, shelf, calendar, welcome]
+        sources = [timers, keepAwake, fileWork, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
         keepAwake.playsSound = preferences.timerSound
@@ -191,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func warn(_ title: String, _ reason: String) {
         let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
-        host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
+        host.upsert(Activity(id: "shelf.full", source: "shelf.full", priority: .active, content: .generic(content),
                              startedAt: Date(), expiresAt: Date() + 6), alert: true)
     }
 
@@ -210,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// decides when the drag has left; without its events the island behaves as before.
     private func wireDragWatcher() {
         tray.keep = { [weak self] urls in self?.keep(urls) ?? [] }
+        tray.transform = { [weak self] kind, urls, whenDone in self?.fileWork.begin(kind, urls, whenDone: whenDone) }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
         tray.look = { [weak self] in
             guard let self else { return FloatingTray.Look() }
@@ -284,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         agents.stop()
         clipboard.stop()
         keepAwake.stop()
+        fileWork.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -310,19 +313,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         keepAwake.onActiveChange = { [weak self] active in
             self?.controller.state.isKeepAwakeActive = active
         }
+        // One with something to look at takes the user to its page, as a timer does.
         actions.transformShelfItems = { [weak self] kind, urls in
-            Task { @MainActor [weak self] in
-                let result = await FileTransformer.run(kind, on: urls)
-                guard let self else { return }
-                switch result {
-                case .made(let outputs, _):
-                    if self.keep(outputs).count == outputs.count { SoundEngine.shared.play(.drop) }
-                case .nothing(let animatedSkipped):
-                    let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
-                    self.warn(words.title, words.reason)
-                }
-            }
+            guard let self, let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
+            self.controller.send(.selectPage(.activity(work.activityID)))
         }
+        actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
+        fileWork.keep = { [weak self] urls in self?.keep(urls) ?? [] }
+        fileWork.takeOffShelf = { [weak self] paths in self?.shelf.remove(paths) }
+        fileWork.onCopy = { [weak self] in self?.clipboard.refreshNow() }
+        fileWork.onQuietResult = { SoundEngine.shared.play(.drop) }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
         actions.renameTimer = { [weak self] id, name in self?.timers.rename(id, to: name) }
@@ -390,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             QuestionRequest.source: questions,
             AgentSource.source: agents,
             WelcomeStep.source: welcome,
+            FileWork.source: fileWork,
         ]
     }
 

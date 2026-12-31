@@ -21,8 +21,7 @@ struct FloatingTrayView: View {
         VStack(alignment: .leading, spacing: 10) {
             if state.kept.isEmpty {
                 header("Drop files here", symbol: "tray.and.arrow.down.fill", pipMood: anyTileTargeted ? .swallowing : .curious)
-                let cols = state.actions.count > 4 ? Self.threeColumns : Self.twoColumns
-                LazyVGrid(columns: cols, spacing: 8) {
+                LazyVGrid(columns: Self.columns(state.columns), spacing: 8) {
                     ForEach(state.actions) { action in
                         TrayTile(action: action, status: state.status[action] ?? .idle, motion: state.motion, accent: accent,
                                  onTargeted: { targeted in anyTileTargeted = targeted }) { drop(action, $0) }
@@ -31,7 +30,7 @@ struct FloatingTrayView: View {
             } else {
                 header(state.keptOverflow > 0 ? "Kept, \(state.keptOverflow) more on the shelf" : "Kept on the shelf",
                        symbol: "tray.full.fill", pipMood: .celebrating)
-                LazyVGrid(columns: Self.twoColumns, spacing: 8) {
+                LazyVGrid(columns: Self.columns(2), spacing: 8) {
                     ForEach(state.kept) { item in TrayFileTile(item: item) }
                 }
                 .transition(.opacity)
@@ -39,7 +38,7 @@ struct FloatingTrayView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(width: FloatingTray.cardSize.width, height: FloatingTray.cardSize.height)
+        .frame(width: FloatingTray.cardSize(columns: state.columns).width, height: FloatingTray.cardSize.height)
         .background {
             TrayBackdrop(shape: shape, usesGlass: state.usesGlass, ambientGlow: state.ambientGlow, accent: accent)
         }
@@ -62,8 +61,7 @@ struct FloatingTrayView: View {
         .environment(\.islandMotion, state.motion)
     }
 
-    private static let twoColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-    private static let threeColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+    private static func columns(_ count: Int) -> [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: count) }
 
     private func header(_ title: String, symbol: String, pipMood: CompanionMood) -> some View {
         HStack(spacing: 6) {

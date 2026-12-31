@@ -265,6 +265,8 @@ struct SharedElement: View {
             AgentPip(session: board.front, size: full, isTiny: size <= 30)
                 .fixedSize()
                 .scaleEffect(size / full)
+        case (.picture, .files(let work)):
+            FileWorkPicture(work: work, isOpen: stage == .expanded)
         default:
             EmptyView()
         }
