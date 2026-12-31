@@ -70,8 +70,10 @@ struct SettingsNavigationTests {
         // The light goes out, and the result stays chosen until another page comes.
         state.lit = nil
         #expect(state.found == "surfaceStyle")
+        // Its light goes out with the page, so that finding it again lights it up and scrolls to it once more.
+        state.show("surfaceStyle")
         state.page = .motion
-        #expect(state.found == nil)
+        #expect(state.found == nil && state.lit == nil)
         state.goBack()
         #expect(state.page == .appearance)
         state.goBack()

@@ -81,7 +81,7 @@ final class SettingsState {
             visits.append(newValue)
             if visits.count > Self.mostVisits { visits.removeFirst() }
             place = visits.count - 1
-            found = nil
+            (found, lit) = (nil, nil)
         }
     }
     private var visits = [SettingsPage.island]
@@ -105,7 +105,7 @@ final class SettingsState {
 
     private func go(to place: Int) {
         self.place = place
-        found = nil
+        (found, lit) = (nil, nil)
     }
 
     /// Goes to a control and lights it up.
