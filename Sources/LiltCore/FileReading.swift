@@ -179,8 +179,13 @@ public struct FileReading: Equatable, Sendable {
 
     public var isEmpty: Bool { text.isEmpty && codes.isEmpty }
 
-    /// What goes to the clipboard: the words, or what the codes hold in a picture without any.
-    public var copied: String { text.isEmpty ? codes.map(\.payload).joined(separator: "\n") : text }
+    /// What goes to the clipboard at once: the words, or what the codes hold in a picture without any. Not the password
+    /// of a network, which waits for a press.
+    public var copied: String? {
+        guard text.isEmpty else { return text }
+        let open = codes.filter { if case .wifi = $0.content { false } else { true } }
+        return open.isEmpty ? nil : open.map(\.payload).joined(separator: "\n")
+    }
 
     /// The one code that a button can act on.
     public var code: ReadCode? { codes.count == 1 ? codes[0] : nil }
@@ -203,7 +208,7 @@ public struct FileReading: Equatable, Sendable {
     }
 
     /// What is on the clipboard, where `title` and `detail` speak of the code.
-    public var note: String? { code == nil || text.isEmpty ? nil : copiedWords }
+    public var note: String? { code == nil || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
 
     private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }

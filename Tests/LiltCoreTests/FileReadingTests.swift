@@ -64,11 +64,12 @@ struct FileReadingTests {
     @Test func aCodeWithAnAddressOffersToOpenIt() {
         let alone = FileReading(text: "", areas: [], codes: [code("https://example.com/menu?table=4")])
         #expect(alone.title == "example.com" && alone.detail == "https://example.com/menu?table=4")
-        #expect(alone.copied == "https://example.com/menu?table=4" && alone.note == nil)
+        #expect(alone.copied == "https://example.com/menu?table=4" && alone.note == "Copied")
         let work = FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(alone))
-        #expect(work.actions.map(\.id) == ["openLink", "copy"])
+        #expect(work.actions.map(\.id) == ["openLink"])
         // With words around it, those are what was asked for.
         let poster = FileReading(text: "Scan me", areas: [], codes: [code("https://example.com")])
+        #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(poster)).actions.map(\.id) == ["openLink", "copy"])
         #expect(poster.copied == "Scan me" && poster.detail == "https://example.com" && poster.note == "Copied 2 words")
     }
 
@@ -88,6 +89,9 @@ struct FileReadingTests {
         let reading = FileReading(text: "Join us", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")])
         #expect(reading.title == "Wi-Fi: Harbor Guest" && !reading.detail.contains("seagull"))
         #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(reading)).actions.map(\.title) == ["Copy Password"])
+        // Nothing is copied before that is pressed.
+        let alone = FileReading(text: "", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")])
+        #expect(alone.copied == nil && alone.note == nil)
     }
 
     @Test func severalCodesAreCopiedTogether() {

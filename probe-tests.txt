@@ -1,1 +1,1 @@
-PictureAction|FileWorkSource|OpenSizePage|ProbeTests
+PictureAction|FileWorkSource|ProbeTests
