@@ -48,6 +48,23 @@ struct SettingsWindowTests {
         #expect(again.title == SettingsPage.motion.title)
     }
 
+    /// There is no Edit menu to give them to the search field.
+    @Test func theEditingKeysReachAField() throws {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        let window = rig.controller.makeWindow()
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        window.contentView?.addSubview(text)
+        #expect(window.makeFirstResponder(text))
+        text.string = "glass"
+        text.setSelectedRange(NSRange(location: 5, length: 0))
+        let commandA = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        #expect(window.performKeyEquivalent(with: commandA))
+        #expect(text.selectedRange() == NSRange(location: 0, length: 5))
+    }
+
     @Test func closingTheWindowEndsTheRecordingOfAShortcut() async throws {
         let rig = SettingsRig()
         defer { rig.close() }

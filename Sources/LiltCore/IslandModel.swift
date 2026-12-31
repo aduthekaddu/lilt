@@ -692,7 +692,10 @@ public struct IslandModel: Equatable, Sendable {
                 collapse(now: now, &effects)
             } else {
                 if expansion.page != page { effects.append(.feedback(.pageTurn)) }
-                // Also in an island that only a resting pointer had opened, the next keys are for this page now.
+                // The next keys are for this page now, also in an island that only a resting pointer had opened, or
+                // whose keyboard went to another app since. A note that was typed on makes way, and is not waited for.
+                if hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+                editedPage = nil
                 view(page, origin: .shortcut)
                 cancel(.collapse, &effects)
             }

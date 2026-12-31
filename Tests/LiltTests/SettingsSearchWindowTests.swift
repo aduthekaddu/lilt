@@ -38,7 +38,7 @@ struct EverySettingTests {
             window.orderOut(nil)
             window.contentView = nil
         }
-        let expected = SettingsItem.all.filter { $0.page == page }
+        let expected = SettingsItem.all.filter { $0.page == page && $0.isHere }
         await until(looks: 100) { Set(expected.map(\.id)).isSubset(of: marked.ids) }
         let spoken = await SpokenElement.all(in: hosting).map(\.words)
         for item in expected {

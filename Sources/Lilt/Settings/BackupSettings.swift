@@ -17,7 +17,7 @@ struct BackupSettings: View {
     }
 
     var body: some View {
-        let changed = preferences.changedEntries
+        let changed = preferences.changedEntries.filter { SettingsItem.withID($0.key)?.isHere == true }
         Form {
             Section {
                 HStack {

@@ -38,7 +38,8 @@ struct ShortcutActionTests {
         var model = island()
         #expect(model.reduce(.pageShortcut(.activity("music")), now: now).contains(.claimKeyboardFocus))
         #expect(model.expansion.page == .activity("music"))
-        _ = model.reduce(.pageShortcut(.activity("build")), now: now)
+        // The panel may have lost the keyboard to another app, which the model does not hear of, so it asks again.
+        #expect(model.reduce(.pageShortcut(.activity("build")), now: now).contains(.claimKeyboardFocus))
         #expect(model.expansion.page == .activity("build"))
         _ = model.reduce(.pageShortcut(.activity("build")), now: now)
         #expect(!model.isExpanded)
@@ -67,5 +68,19 @@ struct ShortcutActionTests {
         #expect(model.expansion.page == page)
         _ = model.reduce(.pageShortcut(page), now: now)
         #expect(!model.isExpanded)
+    }
+
+    /// The note is taken off the page, and says so. That is not the user being done with the island.
+    @Test func leavingANoteByKeysDoesNotCloseTheIsland() {
+        var model = island()
+        _ = model.reduce(.pointerEntered, now: now)
+        _ = model.reduce(.clicked, now: now)
+        let page = model.expansion.page!
+        _ = model.reduce(.editing(true), now: now)
+        _ = model.reduce(.pointerExited, now: now)
+        _ = model.reduce(.pageShortcut(page, closes: false), now: now)
+        let effects = model.reduce(.editing(false), now: now)
+        #expect(!effects.contains { if case .schedule = $0 { true } else { false } }, "\(effects)")
+        #expect(model.isExpanded && !model.isEditing)
     }
 }
