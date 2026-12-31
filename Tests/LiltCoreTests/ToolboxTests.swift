@@ -155,6 +155,21 @@ struct ToolboxTests {
         #expect(toolbox.homeTools == [.clipboard, .stayAwake, .timers])
     }
 
+    /// As in the open island's header, where only the pages of the moment stand.
+    @Test func aPageMovedInTheHeaderGoesBehindItsNewNeighbour() {
+        var toolbox = Toolbox()
+        let shown: [PageKind] = [.part(.agents), .part(.timers), .home]
+        toolbox.move(.home, behind: .part(.agents), shown: shown)
+        #expect(toolbox.pageList.filter(shown.contains) == [.part(.agents), .home, .part(.timers)])
+        #expect(Set(toolbox.pageList) == Set(PageKind.all))
+        // First means first, also before a page that is not there now.
+        toolbox.move(.part(.timers), behind: nil, shown: shown)
+        #expect(toolbox.pageList.first == .part(.timers))
+        let before = toolbox
+        toolbox.move(.home, behind: .home, shown: shown)
+        #expect(toolbox == before)
+    }
+
     /// The last tools lose their words first, and the timers keep their buttons.
     @Test func aFullRowKeepsWhatItCan() {
         let widths: [HomeTool: Double] = [.focus: 70, .stayAwake: 105, .timers: 190, .clipboard: 95, .notes: 70, .settings: 85]

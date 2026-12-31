@@ -68,6 +68,46 @@ extension PointerTests {
             }
         }
 
+        /// As the app hands on a move: to the settings, which hand the new order to the island.
+        private func takesMoves(_ island: PointedIsland) {
+            var toolbox = Toolbox()
+            island.actions.movePage = { [controller = island.controller] in
+                toolbox.move($0, behind: $1, shown: $2)
+                controller.send(.setBehavior(IslandBehavior(haptics: false, toolbox: toolbox)))
+            }
+        }
+
+        @Test func aButtonThatIsHeldMovesItsPage() async throws {
+            try await island(["Tea"]) { island, _ in
+                takesMoves(island)
+                let tea = try page("Tea", in: island)
+                #expect(island.controller.model.pages == [tea, .home])
+                let home = try await middle(of: "Home", in: island), first = try await middle(of: "Tea", in: island)
+                await island.pointer.press(home)
+                await island.pointer.settle(0.4)
+                for step in 1...6 { await island.pointer.drag(to: CGPoint(x: home.x + (first.x - home.x) * Double(step) / 6, y: home.y + 2)) }
+                #expect(island.controller.model.pages == [.home, tea])
+                await island.pointer.release(first)
+                await island.pointer.settle(0.6)
+                let after = try await middle(of: "Home", in: island)
+                #expect(abs(after.x - first.x) < 1, "Home rests at \(after.x), not at \(first.x).")
+                #expect(island.controller.model.isExpanded)
+            }
+        }
+
+        @Test func aPressThatSlipsMovesNothing() async throws {
+            try await island(["Tea"]) { island, _ in
+                takesMoves(island)
+                let pages = island.controller.model.pages
+                let home = try await middle(of: "Home", in: island), first = try await middle(of: "Tea", in: island)
+                await island.pointer.press(home)
+                await island.pointer.drag(to: first)
+                await island.pointer.release(first)
+                await island.pointer.settle(0.4)
+                #expect(island.controller.model.pages == pages)
+            }
+        }
+
         @Test func voiceOverPressesAPageButton() async throws {
             try await island(["Tea"]) { island, picked in
                 let button = try await button("Tea", in: island)

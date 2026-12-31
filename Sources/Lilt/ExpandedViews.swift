@@ -232,7 +232,11 @@ struct PageButtons: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
+    @LocalState private var held: (page: ExpandedPage, drag: RowDrag)?
+    /// Goes back to false also when the system takes the pointer away in the middle.
+    @GestureState private var isHolding = false
 
+    private static let space = "pageButtons"
     private var width: CGFloat { openSize.scale(IslandLayout.pageButtonWidth) }
     private var height: CGFloat { openSize.scale(18) }
 
@@ -253,30 +257,85 @@ struct PageButtons: View {
             )
             ZStack(alignment: .leading) {
                 if let slot {
+                    let x = held.flatMap { $0.page == current ? $0.drag.offset : nil } ?? slot * width
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: CGFloat(slot) * width)
+                        .offset(x: x)
+                        .transaction { if held?.page == current { $0.animation = nil } }
                 }
-                HStack(spacing: 0) {
-                    ForEach(direct, id: \.page) { label in
-                        Button { select(label.page) } label: { Image(systemName: label.symbol) }
-                            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: width, height: height, selected: label.page == current)))
-                            .help(label.title)
-                            .accessibilityLabel(Text(label.title))
-                            .accessibilityAddTraits(label.page == current ? .isSelected : [])
-                    }
-                    if split.overflow {
-                        Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
-                            .buttonStyle(PageButtonStyle(width: width, height: height, selected: restSelected))
-                            .help("More pages")
-                            .accessibilityLabel(Text("More pages"))
-                    }
+                ForEach(Array(direct.enumerated()), id: \.element.page) { index, label in button(label, at: index, among: direct) }
+                if split.overflow {
+                    Button { actions?.showPageMenu(rest, current) } label: { Image(systemName: "ellipsis") }
+                        .buttonStyle(PageButtonStyle(width: width, height: height, selected: restSelected))
+                        .help("More pages")
+                        .accessibilityLabel(Text("More pages"))
+                        .offset(x: Double(split.direct) * width)
                 }
             }
+            .frame(width: Double(split.direct + (split.overflow ? 1 : 0)) * width, alignment: .leading)
+            .coordinateSpace(.named(Self.space))
             .jumpsWithReduceMotion()
-            .animation(slide == nil ? slideAnimation : nil, value: slot)
+            .animation(slide == nil && held == nil ? slideAnimation : nil, value: slot)
+            .onChange(of: isHolding) { if !isHolding { letGo() } }
         }
+    }
+
+    // MARK: - Moving a page
+
+    /// A button that is held for a moment comes loose and goes where the pointer takes it. The others make room.
+    private func button(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some View {
+        let isHeld = held?.page == label.page
+        return Button { select(label.page) } label: { Image(systemName: label.symbol) }
+            .buttonStyle(PagePressStyle(look: PageButtonStyle(width: width, height: height, selected: label.page == current), isLoose: isHeld))
+            .help(label.title)
+            .accessibilityLabel(Text(label.title))
+            .accessibilityAddTraits(label.page == current ? .isSelected : [])
+            .accessibilityActions {
+                if label.kind != nil {
+                    if index > 0 { Button("Move Left") { move(label, from: index, to: index - 1, among: direct) } }
+                    if index < direct.count - 1 { Button("Move Right") { move(label, from: index, to: index + 1, among: direct) } }
+                }
+            }
+            .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
+            .offset(x: held.flatMap { isHeld ? $0.drag.offset : nil } ?? Double(index) * width)
+            .transaction { if isHeld { $0.animation = nil } }
+            .zIndex(isHeld ? 1 : 0)
+    }
+
+    private func holding(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.25, maximumDistance: 5)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space)))
+            .updating($isHolding) { value, isHolding, _ in if case .second(true, _) = value { isHolding = true } }
+            .onChanged { value in
+                guard case .second(true, let pointer) = value else { return }
+                var drag = held?.page == label.page ? held!.drag : RowDrag(row: index, of: direct.count, rowHeight: width)
+                if held == nil { actions?.tick() }
+                let slot = drag.slot
+                drag.move(by: pointer?.translation.width ?? 0)
+                var change = Transaction()
+                change.tracksVelocity = true
+                withTransaction(change) { held = (label.page, drag) }
+                if drag.slot != slot, let from = direct.firstIndex(where: { $0.page == label.page }) {
+                    actions?.tick()
+                    move(label, from: from, to: drag.slot, among: direct)
+                }
+            }
+            .onEnded { _ in letGo() }
+    }
+
+    private func letGo() {
+        guard held != nil else { return }
+        withAnimation(slideAnimation) { held = nil }
+    }
+
+    /// Pages of one part, such as several timers, move together.
+    private func move(_ label: PageLabel, from index: Int, to target: Int, among direct: [PageLabel]) {
+        guard let kind = label.kind else { return }
+        var moved = direct
+        moved.insert(moved.remove(at: index), at: target)
+        let other = moved.prefix(target).last { $0.kind != nil && $0.kind != kind }?.kind
+        actions?.movePage(kind, other, pages.compactMap(\.kind))
     }
 
     private var slideAnimation: Animation {
@@ -344,19 +403,26 @@ private struct PageButtonStyle: ButtonStyle {
 /// it is held and wherever it comes up.
 private struct PagePressStyle: PrimitiveButtonStyle {
     let look: PageButtonStyle
+    /// Held long enough to be moved.
+    let isLoose: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Pressed(configuration: configuration, look: look)
+        Pressed(configuration: configuration, look: look, isLoose: isLoose)
     }
 
     private struct Pressed: View {
         let configuration: PrimitiveButtonStyleConfiguration
         let look: PageButtonStyle
+        let isLoose: Bool
         @LocalState private var isPressed = false
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
+            let micro = (motion ?? MotionSystem()).spring(.micro)
             // Only the press's start and end matter, so it never becomes a long one.
-            look.look(configuration.label, isPressed: isPressed)
+            look.look(configuration.label, isPressed: isPressed && !isLoose)
+                .scaleEffect(isLoose && motion?.reduceMotion != true ? 1.3 : 1)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isLoose)
                 .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
                     isPressed = pressing
                     if pressing { configuration.trigger() }

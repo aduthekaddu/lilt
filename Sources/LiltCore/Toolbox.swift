@@ -253,8 +253,9 @@ public struct Toolbox: Equatable, Sendable {
 
     /// Every page in its place, those of parts that are off included. A page that came with a newer version than the
     /// user's order goes behind the one it follows in `PageKind.all`.
-    public var pageList: [PageKind] {
-        guard !order.isEmpty else { return PageKind.all }
+    public var pageList: [PageKind] { order.isEmpty ? PageKind.all : Self.completed(order) }
+
+    private static func completed(_ order: [PageKind]) -> [PageKind] {
         var list = order
         for (index, kind) in PageKind.all.enumerated() where !list.contains(kind) {
             // Those before it are in the list by now.
@@ -268,6 +269,16 @@ public struct Toolbox: Equatable, Sendable {
         var list = pageList
         guard let from = list.firstIndex(of: page), list.indices.contains(index), from != index else { return }
         list.insert(list.remove(at: from), at: index)
+        order = list
+    }
+
+    /// Puts a page right behind another one, or first. `shown` are the pages in the header now, in its order: without an
+    /// order of the user's own the others go around them.
+    public mutating func move(_ page: PageKind, behind other: PageKind?, shown: [PageKind]) {
+        guard page != other else { return }
+        var list = order.isEmpty ? Self.completed(shown) : pageList
+        list.removeAll { $0 == page }
+        list.insert(page, at: other.flatMap(list.firstIndex).map { $0 + 1 } ?? 0)
         order = list
     }
 

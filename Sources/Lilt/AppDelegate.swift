@@ -342,6 +342,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
         }
         actions.openSettings = { [weak self] in self?.settings.show() }
+        actions.movePage = { [preferences] in preferences.toolbox.move($0, behind: $1, shown: $2) }
+        actions.tick = { [preferences] in
+            if preferences.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        }
         actions.updateScratchpad = { [weak self] text in self?.clipboard.updateScratchpad(text) }
         actions.clearScratchpad = { [weak self] in self?.clipboard.clearScratchpad() }
         actions.undoScratchpad = { [weak self] in self?.clipboard.undoScratchpad() }

@@ -51,8 +51,8 @@ struct ToolboxSettings: View {
             header("Pages", reset: preferences.toolbox.order.isEmpty ? nil : "Use Automatic Order") { preferences.toolbox.forgetOrder() }
         } footer: {
             note(preferences.toolbox.order.isEmpty
-                ? "The busiest page comes first and Home last. Drag a page to give every one its own place."
-                : "Lilt opens on the first page unless something new came up.",
+                ? "The busiest page comes first and Home last. Drag a page to give every one its own place, here or by its button in the open island: hold it, then move it."
+                : "Lilt opens on the first page unless something new came up. You can also move a page by its button in the open island: hold it, then drag.",
                  "The eye hides a page's button and leaves the rest of it alone. The switch turns all of it off, and nothing of it runs until you turn it on again.")
         }
     }

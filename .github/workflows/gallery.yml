@@ -5,11 +5,7 @@ on:
     branches: [tmp/toolbox-pictures]
 
 permissions:
-  contents: read
-
-concurrency:
-  group: toolbox-pictures
-  cancel-in-progress: true
+  contents: write
 
 jobs:
   pictures:
@@ -17,15 +13,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: mkdir -p out && scripts/gallery.sh out
-      - uses: actions/upload-artifact@v4
+      - run: mkdir -p "$RUNNER_TEMP/out" && scripts/gallery.sh "$RUNNER_TEMP/out"
+      - name: Put the pictures on a branch of their own
         if: always()
-        with:
-          name: pictures
-          path: out
-          if-no-files-found: ignore
+        run: |
+          cd "$RUNNER_TEMP/out" && ls | head -3
+          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin tmp/toolbox-pictures-out:refs/remotes/origin/out || true
+          export GIT_DIR="$GITHUB_WORKSPACE/.git" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$RUNNER_TEMP/index"
+          git add -f .
+          tree=$(git write-tree)
+          parent=$(git rev-parse -q --verify refs/remotes/origin/out || true)
+          commit=$(git -c user.name=pictures -c user.email=pictures@localhost commit-tree "$tree" ${parent:+-p $parent} -m "pictures of $GITHUB_SHA")
+          git push -q origin "$commit:refs/heads/tmp/toolbox-pictures-out"
   tests:
     runs-on: macos-26
     timeout-minutes: 20
@@ -35,3 +34,11 @@ jobs:
           persist-credentials: false
       - run: swift build --build-tests 2>&1 | grep -E "error|warning|Compiling|Build" | tail -60; test "${PIPESTATUS[0]}" = 0
       - run: swift test --skip-build --no-parallel --filter LiltTests
+  mine:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift test --no-parallel --filter 'PartSources|StoredToolbox|Toolbox|HomeTool|HomeTimer|PageButton|SettingsWindow|BatterySource|PowerMonitor|WelcomeSource'

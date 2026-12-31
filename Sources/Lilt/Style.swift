@@ -55,6 +55,10 @@ final class IslandActions {
     var undoShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// Puts a page right behind another one, or first. The last value is the header's order until then.
+    var movePage: (PageKind, PageKind?, [PageKind]) -> Void = { _, _, _ in }
+    /// A light tick of the trackpad, for a user who wants any.
+    var tick: () -> Void = {}
     /// Pops up a menu of these pages at the pointer, marking the current one.
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
     /// A press on one of an activity's actions; the source that owns the activity handles it.
