@@ -32,6 +32,9 @@ struct LineUnit: Equatable, Sendable {
     func base(_ number: Decimal) -> Decimal { number * factor + offset }
     func from(base: Decimal) -> Decimal { (base - offset) / factor }
 
+    /// The currency in it, also in what something costs an hour.
+    var currency: Character? { measures.money == 0 ? nil : symbol.first(where: \.isCurrencySymbol) }
+
     /// `number` of this, written out.
     func write(_ number: String) -> String {
         if measures == .money { return number.hasPrefix("−") ? "−\(symbol)\(number.dropFirst())" : symbol + number }

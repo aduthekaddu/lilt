@@ -70,7 +70,9 @@ import Testing
         ("1/0", "Can't divide by zero"), ("5 mod 0", "Can't divide by zero"), ("5 % (3 - 3)", "Can't divide by zero"), ("0^-1", "Can't divide by zero"),
         ("sqrt(-1)", "There is no such number"), ("ln(0)", "There is no such number"), ("(-8)^0.5", "There is no such number"), ("tan(90°)", "There is no such number"),
         ("(-3)!", "There is no such number"), ("9^9^9", "Too large to work out"), ("500!", "Too large to work out"), ("10^100 * 10^100", "Too large to work out"),
-        ("5 km + 2 kg", "km and kg don't add up"), ("5 km in kg", "km can't become kg"), ("$5 + €3", "Rates need the internet"), ("20 usd in eur", "Rates need the internet"),
+        ("5 km + 2 kg", "km and kg don't add up"), ("5 km in kg", "km can't become kg"), ("$5 + €3", "Rates need the internet"), ("$5 is what % of €10", "Rates need the internet"),
+        ("what % of €200 is $50", "Rates need the internet"), ("% change from €50 to $100", "Rates need the internet"), ("€30/h + $5/h", "Rates need the internet"),
+        ("$100 / (€50/h)", "Rates need the internet"), ("20 usd in eur", "Rates need the internet"),
         ("50 is what % of 0", "Can't divide by zero"), ("2.5 in hex", "Only whole numbers have one"), ("-5 in binary", "Only whole numbers have one"),
     ])
     func refusals(line: String, answer: String) {
