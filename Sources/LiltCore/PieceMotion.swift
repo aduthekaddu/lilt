@@ -61,6 +61,8 @@ public struct PieceMotion: Equatable, Sendable {
     public static let joinLength = 58.0
     /// How far the piece stays behind the hand just before the neck parts.
     static let lag = 30.0
+    /// What a piece keeps of its speed when the hand catches it, at most.
+    static let catchSpeed = 1500.0
     /// From here on the notch bulges towards a piece that comes near.
     static let bulgeLength = 128.0
     /// The radius of a whole drop, and the share of it that is left in the notch.
@@ -130,6 +132,8 @@ public struct PieceMotion: Equatable, Sendable {
         handVelocity = .zero
         grip = center - point
         start = 0
+        // Caught at full speed it would shoot far past the hand.
+        velocity = velocity * min(1, Self.catchSpeed / max(1, velocity.length))
         change(to: distance(of: point) < Self.joinLength ? .tied : .held)
         if state == .tied, !neck.isTied { neck.tie() }
     }

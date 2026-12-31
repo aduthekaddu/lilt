@@ -293,7 +293,7 @@ final class PieceController {
     private func letGo(_ piece: Piece) {
         let desk = desk(), edge = edge(on: desk)
         let center = piece.motion.center + piece.state.offset
-        switch PieceLanding(center: center, shape: piece.state.shape, velocity: piece.motion.throwVelocity,
+        switch PieceLanding(center: center, hand: desk.down(mouse()), shape: piece.state.shape, velocity: piece.motion.throwVelocity,
                             isTied: piece.motion.state == .tied, edge: edge, rooms: desk.rooms) {
         case .place(let place): rest(piece, at: place)
         case .notch where piece.reach < Self.clickReach:

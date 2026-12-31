@@ -146,10 +146,11 @@ public enum PieceLanding: Equatable, Sendable {
 
     /// - Parameters:
     ///   - center: The middle of the piece as it is, with its shape.
+    ///   - hand: Where the hand is on it. A throw can be aimed with the pointer or with the piece.
     ///   - edge: The notch, if the island is there to take it.
-    public init?(center: CGPoint, shape: PieceShape, velocity: CGPoint, isTied: Bool, edge: NotchEdge?, rooms: [PieceRoom]) {
+    public init?(center: CGPoint, hand: CGPoint? = nil, shape: PieceShape, velocity: CGPoint, isTied: Bool, edge: NotchEdge?, rooms: [PieceRoom]) {
         let stop = center + velocity * Self.throwTime
-        if let edge, isTied || Self.enters(edge, from: center, to: stop, speed: velocity.length) {
+        if let edge, isTied || [center, hand ?? center].contains(where: { Self.enters(edge, from: $0, to: $0 + velocity * Self.throwTime, speed: velocity.length) }) {
             self = .notch
             return
         }

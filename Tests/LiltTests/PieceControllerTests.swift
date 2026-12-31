@@ -337,7 +337,7 @@ struct PieceControllerTests {
         #expect(rig.pieces.pieces.isEmpty && rig.island.model.activities.loose.isEmpty)
     }
 
-    @Test func withReduceMotionNothingStretchesOrFlies() throws {
+    @Test func withReduceMotionNothingStretchesOrFlies() async throws {
         let rig = Rig(motion: MotionSystem(reduceMotion: true))
         defer { rig.close() }
         rig.music()
@@ -346,6 +346,7 @@ struct PieceControllerTests {
         let piece = try #require(rig.pieces.pieces.first)
         #expect(piece.neckPanel == nil && piece.state.scale == 1)
         #expect(abs(piece.panel.frame.midX - rig.hand.x) < 1 && abs(piece.panel.frame.midY - rig.hand.y) < 1, "It is where the hand is")
+        await until { piece.state.isShown }
         rig.drag(to: 300, 400)
         rig.hold()
         rig.letGo()
