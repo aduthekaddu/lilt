@@ -24,9 +24,9 @@ public struct PointerTracker: Equatable, Sendable {
     /// When the pointer was last measured directly. Enter, exit and movement callbacks queued
     /// before then describe states the measurement already superseded, so they are dropped.
     public private(set) var reconciledAt: TimeInterval = -.infinity
-    /// Where the pointer was when it left. A window that covers the island and goes again makes AppKit report an
-    /// exit and an entry of a pointer that has not moved.
-    private var leftFrom: Place?
+    /// Where the pointer was last seen on the island, also after it left. A window that covers the island and goes
+    /// again makes AppKit report an exit and an entry of a pointer that has not moved.
+    private var place: Place?
 
     private struct Place: Equatable, Sendable { var x, y: Double }
 
@@ -73,10 +73,12 @@ public struct PointerTracker: Equatable, Sendable {
 
     private mutating func arrive(on part: Pointer, x: Double, y: Double, at time: TimeInterval, moved: Bool) {
         if part == .outside {
-            if let place = intent.place { leftFrom = Place(x: place.x, y: place.y) }
             intent.exit()
-        } else if !intent.isTracking || (self.part != .outside && self.part != part) {
-            intent.enter(x: x, y: y, at: time, moved: moved && leftFrom != Place(x: x, y: y))
+        } else {
+            if !intent.isTracking || (self.part != .outside && self.part != part) {
+                intent.enter(x: x, y: y, at: time, moved: moved && place != Place(x: x, y: y))
+            }
+            place = Place(x: x, y: y)
         }
         self.part = part
     }
@@ -100,6 +102,7 @@ public struct PointerTracker: Equatable, Sendable {
 
     public mutating func moved(x: Double, y: Double, at time: TimeInterval) -> IslandEvent? {
         guard time >= reconciledAt else { return nil }
+        place = Place(x: x, y: y)
         return intent.move(x: x, y: y, at: time) ? .pointerRested : nil
     }
 
