@@ -538,7 +538,7 @@ struct AgentStageCard: View {
                 InPlaceSwap(key: stage.identity) {
                     let page = Group {
                         // On the page a text field that grows takes room from the card, which then shows fewer whole rows.
-                        if scrolls { GeometryReader { card in page(in: card.size.height) } } else { page(in: nil) }
+                        if scrolls { GeometryReader { card in whole(in: card.size.height) } } else { whole(in: nil) }
                     }
                     if tools.isEmpty { page } else { page.contentShape(Rectangle()).agentToolMenu(tools, actions) }
                 }
@@ -559,7 +559,8 @@ struct AgentStageCard: View {
 
     private var isSmall: Bool { if case .tool = stage { true } else { false } }
 
-    private func page(in height: CGFloat?) -> some View {
+    /// What the agent did last, in as many whole rows as fit.
+    private func whole(in height: CGFloat?) -> some View {
         func rows(_ most: Int, _ row: Double) -> Int { height.map { min(most, max(1, Int(($0 - 2 * scale(AgentPeek.cardPadding)) / scale(row) + 0.1))) } ?? most }
         return VStack(alignment: .leading, spacing: 0) { content(lines: rows(lines, AgentPeek.lineHeight), wordLines: rows(wordLines, AgentPeek.wordHeight)) }
             .padding(insets)
