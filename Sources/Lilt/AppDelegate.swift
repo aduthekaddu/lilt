@@ -370,6 +370,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
+        actions.tellAgent = { [weak self] remark, agent, asked in self?.agents.say(remark, to: agent, answering: asked) }
+        actions.takeBackWords = { [weak self] agent in self?.agents.unsay(agent) }
         actions.openFile = { path, line, place in if !EditorJump.open(path, line: line, near: place) { NSSound.beep() } }
         actions.showFile = { path in NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
         actions.copyText = { text in

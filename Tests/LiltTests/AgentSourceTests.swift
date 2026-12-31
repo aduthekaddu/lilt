@@ -171,6 +171,94 @@ struct AgentSourceTests {
         #expect(try await answer(rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"])) == Data())
     }
 
+    // MARK: - Words for an agent
+
+    /// Runs `lilt hook` the way an agent does, and returns what the agent reads.
+    private func lilt(_ rig: Rig, _ payload: [String: Any], _ options: [String] = []) async throws -> (status: Int32, output: String, error: String) {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lilt-hook-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("in"), output = folder.appendingPathComponent("out"), error = folder.appendingPathComponent("err")
+        try JSONSerialization.data(withJSONObject: payload).write(to: input)
+        for file in [output, error] { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        let process = Process()
+        process.executableURL = Bundle(for: BundleLocator.self).bundleURL.deletingLastPathComponent().appendingPathComponent("LiltCLI")
+        process.arguments = ["hook", "--agent", "claude", "--socket", rig.path] + options
+        process.standardInput = try FileHandle(forReadingFrom: input)
+        process.standardOutput = try FileHandle(forWritingTo: output)
+        process.standardError = try FileHandle(forWritingTo: error)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            process.terminationHandler = { _ in done.resume() }
+            do { try process.run() } catch { done.resume(throwing: error) }
+        }
+        return (process.terminationStatus, try String(contentsOf: output, encoding: .utf8), try String(contentsOf: error, encoding: .utf8))
+    }
+
+    private final class BundleLocator {}
+    private static let key = AgentSessionKey(agent: .claude, id: "s")
+    private static let step: [String: Any] = ["session_id": "s", "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": ["command": "ls"], "tool_response": ["stdout": "a"]]
+
+    @Test func aNoteGoesWithTheNextStepAndWithNoOther() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        // Without a note the agent goes on at once, and reads nothing.
+        #expect(try await lilt(rig, Self.step) == (0, "", ""))
+        #expect(await until(looks: 200) { rig.board?.front.reach == .nextStep })
+        rig.source.say(AgentRemark("Use pnpm"), to: Self.key, answering: nil)
+        let read = try await lilt(rig, Self.step)
+        let object = try #require(JSONSerialization.jsonObject(with: Data(read.output.utf8)) as? [String: [String: String]])
+        #expect(read.status == 0 && object["hookSpecificOutput"]?["additionalContext"]?.hasSuffix("\nUse pnpm") == true)
+        #expect(await until(looks: 200) { rig.board?.front.remarks.isEmpty == true })
+        #expect(try await lilt(rig, Self.step) == (0, "", ""))
+    }
+
+    /// Claude starts this hook at the end of its turn and does not wait for it. When it ends with 2, Claude wakes up.
+    @Test func wordsWakeClaudeAfterItsTurn() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let stop: [String: Any] = ["session_id": "s", "hook_event_name": "Stop", "last_assistant_message": "Done", "background_tasks": [Any]()]
+        #expect(try await lilt(rig, stop) == (0, "", ""))
+        async let listening = lilt(rig, stop, ["--listen"])
+        #expect(await until(looks: 400) { rig.board?.front.reach == .wake })
+        rig.source.say(AgentRemark("Now the tests"), to: Self.key, answering: nil)
+        let woken = try await listening
+        #expect(woken.status == 2 && woken.output.isEmpty && woken.error.hasSuffix("\nNow the tests\n"))
+        #expect(rig.board?.front.phase == .thinking)
+    }
+
+    @Test func theListeningHookEndsWithNothingToSay() async throws {
+        let rig = Rig()
+        // A Claude that would wait for it is let go at once.
+        #expect(try await lilt(rig, ["session_id": "s", "hook_event_name": "Stop"], ["--listen"]) == (0, "", ""))
+        let stop: [String: Any] = ["session_id": "s", "hook_event_name": "Stop", "background_tasks": [Any]()]
+        async let first = lilt(rig, stop, ["--listen"])
+        #expect(await until(looks: 400) { rig.board?.front.reach == .wake })
+        close(try rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "In the terminal"]))
+        #expect(try await first == (0, "", ""))
+        async let second = lilt(rig, stop, ["--listen"])
+        #expect(await until(looks: 400) { rig.board != nil })
+        try await Task.sleep(for: .milliseconds(300))
+        rig.close()
+        #expect(try await second == (0, "", ""))
+        #expect(try await lilt(rig, stop, ["--listen"]) == (0, "", ""))
+    }
+
+    /// The buttons of a request that came while the user typed are where the send button was.
+    @Test func sendingIsNotThePressOnAButtonThatCameMeanwhile() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        close(try rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Go"]))
+        let waiting = try rig.hook(Self.asks)
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        let request = try #require(rig.board?.front.request?.id)
+        rig.now += 60
+        rig.source.say(AgentRemark("Later, please"), to: Self.key, answering: nil)
+        rig.act(.allow(request), after: 0.2)
+        #expect(rig.board?.front.request?.id == request && rig.board?.front.remarks.count == 1)
+        rig.source.say(AgentRemark("Use make"), to: Self.key, answering: request)
+        #expect(AgentHookProtocol.decode(try #require(await answer(waiting))) == .say("Use make"))
+    }
+
     @Test(arguments: ["not json", "{}", #"{"agent":"claude","payload":{"hook_event_name":"PermissionRequest"}"#, "[1,2]"])
     func aMessageLiltCannotReadIsLetGoAtOnce(message: String) async throws {
         let rig = Rig()

@@ -44,6 +44,15 @@ final class AgentSource: ActivitySource, ActionHandling {
         send(.action(actionID))
     }
 
+    /// What the user typed for an agent.
+    func say(_ remark: AgentRemark, to key: AgentSessionKey, answering request: String?) {
+        // A request that came while they typed has its buttons where the field was.
+        host?.renewButtons()
+        send(.say(key, remark, answering: request))
+    }
+
+    func unsay(_ key: AgentSessionKey) { send(.unsay(key)) }
+
     /// Puts the session in front away, and leaves what it asked to its own window.
     func dismiss(_ activityID: ActivityID) {
         if let board = ledger.board { send(.action(AgentAction.dismiss(board.focus).id)) }
@@ -94,6 +103,7 @@ final class AgentSource: ActivitySource, ActionHandling {
             case .publish(let activity, let alert): host?.upsert(activity, alert: alert)
             case .end: host?.end(AgentLedger.activityID)
             case .reply(let request, let answer): server.reply(request, AgentHookProtocol.encode(answer))
+            case .hold(let sessions): server.hold(sessions)
             case .jump(let place, let folder): onJump(place, folder)
             case .sound(let cue): onSound?(cue)
             case .companion(let event): onCompanionEvent?(event)

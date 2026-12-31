@@ -104,11 +104,62 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
     }
 }
 
+/// What the user typed for an agent, and the line of its change it is about.
+public struct AgentRemark: Equatable, Sendable {
+    public struct Line: Equatable, Sendable {
+        public var file: String
+        public var number: Int?
+        public var text: String
+
+        public init(file: String, number: Int?, text: String) {
+            self.file = file
+            self.number = number
+            self.text = text
+        }
+
+        /// "IslandModel.swift:42"
+        public var name: String { AgentText.fileName(file) + (number.map { ":\($0)" } ?? "") }
+    }
+
+    /// Claude puts longer texts of a hook in a file of their own.
+    static let maximumLetters = 6000
+
+    public var words: String
+    public var line: Line?
+
+    public init(_ words: String, line: Line? = nil) {
+        self.words = String(words.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumLetters))
+        self.line = line
+    }
+
+    /// The words with what they are about, as the agent reads them.
+    var told: String {
+        guard let line else { return words }
+        let place = line.file + (line.number.map { ", line \($0)" } ?? "")
+        return "About \(place):\n> \(line.text.trimmingCharacters(in: .whitespaces).prefix(300))\n\(words)"
+    }
+
+    static func told(_ remarks: [AgentRemark]) -> String { remarks.map(\.told).joined(separator: "\n\n") }
+}
+
+/// How words the user types on the island get to an agent.
+public enum AgentReach: Equatable, Sendable {
+    /// Instead of Allow: they say no to what it asks, and what to do. Or they are the user's own answer to its question. The text
+    /// names the request (`AgentRequest.asks`).
+    case answer(String)
+    /// It works, and hears them with the end of its next step.
+    case nextStep
+    /// Its turn is over, and they start the next one.
+    case wake
+}
+
 /// What the user decided.
 public enum AgentAnswer: Equatable, Sendable {
     case allow
     case always
     case deny
+    /// The user's own words. To an agent that asks for something they also mean no.
+    case say(String)
     /// The options chosen for each question, in the agent's own words.
     case answers([[String]])
     /// Lilt gives no answer, so the agent asks in its own window.

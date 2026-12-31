@@ -62,7 +62,7 @@ struct AgentExpanded: View {
             ZStack {
                 ForEach(shown, id: \.agent) { place, agent in
                     let y = (Double(place) + (slide?.offset ?? 0)) * distance
-                    AgentCard(activity, board: board.showing(agent), isFront: place == 0, slides: slide != nil)
+                    AgentCard(activity, board: board.showing(agent), isFront: place == 0, slides: slide != nil) { send(.editing($0)) }
                         // As pages slide: each frame says where it is, in whole pixels.
                         .animation(nil) { $0.offset(y: (y * displayScale).rounded() / displayScale) }
                         .allowsHitTesting(place == 0)
@@ -107,33 +107,56 @@ private struct AgentCard: View {
     let activity: Activity
     let board: AgentBoard
     let isFront: Bool, slides: Bool
+    /// The text field has the keyboard, or gave it back.
+    let editing: (Bool) -> Void
 
-    init(_ activity: Activity, board: AgentBoard, isFront: Bool, slides: Bool) {
+    init(_ activity: Activity, board: AgentBoard, isFront: Bool, slides: Bool, editing: @escaping (Bool) -> Void) {
         var activity = activity
         activity.content = .agents(board)
-        (self.activity, self.board, self.isFront, self.slides) = (activity, board, isFront, slides)
+        (self.activity, self.board, self.isFront, self.slides, self.editing) = (activity, board, isFront, slides, editing)
     }
 
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.agentDesk) private var desk
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        let session = board.front
+        let session = board.front, isWriting = isFront && desk?.writingTo == session.key
         VStack(alignment: .leading, spacing: openSize.scale(IslandLayout.agentGap)) {
             AgentHeader(activity: activity, board: board, isFront: isFront, slides: slides).frame(height: openSize.scale(IslandLayout.agentHeader))
             if let request = session.request, let question = request.question {
-                AgentQuestionCard(activity: activity, board: board, question: question)
+                AgentQuestionCard(activity: activity, board: board, question: question, isWriting: isWriting, editing: editing)
             } else {
                 AgentStageCard(stage: session.stage, request: session.request, listing: shown(of: session), tools: tools(of: session), scrolls: true,
                                scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                    .environment(\.agentLinePress, press(in: session))
                     .frame(maxHeight: .infinity)
-                AgentFooter(activity: activity, board: board, list: shown(of: session)?.list) { desk?.toggle($0, of: session.key) }
-                    .frame(height: openSize.scale(28))
+                ZStack(alignment: .bottom) {
+                    if isWriting {
+                        AgentReplyBar(session: session, editing: editing).transition(.textReplace(motion ?? MotionSystem()))
+                    } else {
+                        AgentFooter(activity: activity, board: board, list: shown(of: session)?.list) { desk?.toggle($0, of: session.key) }
+                            .frame(height: openSize.scale(28))
+                            .transition(.textReplace(motion ?? MotionSystem()))
+                    }
+                }
             }
         }
         // The work comes back once the agent asked something, and when the page opens again.
         .onChange(of: session.request?.id) { if isFront, session.request != nil { desk?.closeList() } }
-        .onDisappear { if isFront { desk?.closeList() } }
+        .onDisappear {
+            guard isFront else { return }
+            desk?.closeList()
+            if desk?.writingTo == session.key { desk?.stopWriting() }
+        }
+    }
+
+    /// What a press on a line of the change does: the next words are about it.
+    private func press(in session: AgentSession) -> AgentLinePress? {
+        var stage = session.stage
+        if case .permission(let call, _) = session.request?.subject { stage = call.stage }
+        guard isFront, session.reach != nil, let desk, case .diff(let diff) = stage, let file = diff.files.first else { return nil }
+        return AgentLinePress(chosen: desk.writingTo == session.key ? desk.draft(for: session.key).line : nil, file: file.path(in: session.folder)) { desk.write(to: session, about: $0) }
     }
 
     /// Nothing covers what the agent asks.
@@ -205,7 +228,8 @@ private struct AgentHeader: View {
             }
             Spacer(minLength: 0)
             AgentVitals(session: session, limits: board.frontLimits)
-            // Where the time stands while it works.
+            // Where the time stands while it works. A question keeps all of its own row, so the user's own answer starts up here.
+            if session.request?.question != nil, session.reach != nil { AgentReplyButton(session: session, size: openSize.scale(24)) }
             if let action = board.answerElsewhere {
                 Button { actions?.performAction(activity.id, action.id) } label: {
                     Image(systemName: "arrow.up.forward").font(.system(size: openSize.scale(10.5), weight: .bold))
@@ -313,7 +337,9 @@ private struct AgentFooter: View {
                 .padding(.horizontal, session.diff.hasChanges || session.tasks != nil ? -openSize.scale(7) : 0)
             }
             if session.helpers > 0 { AgentChip(symbol: "person.2.fill", text: "\(session.helpers)") }
+            if !session.remarks.isEmpty { AgentWaitingWords(session: session) }
             HStack(spacing: openSize.scale(7)) {
+                if session.reach != nil { AgentReplyButton(session: session, size: openSize.scale(28)) }
                 ForEach(Array(board.actions.enumerated()), id: \.element.id) { index, action in
                     AgentButton(activity: activity.id, action: action, isMain: index == 0 && session.request != nil, height: openSize.scale(28), size: openSize.scale(12))
                         .fixedSize()
@@ -682,6 +708,7 @@ struct AgentWarning: View {
 
 /// A change as in an editor: line numbers, and a tint behind what came and what went.
 private struct AgentDiffLines: View {
+    @Environment(\.agentLinePress) private var linePress
     let diff: AgentDiff
     let scale: (Double) -> Double
     let lines: Int
@@ -697,6 +724,13 @@ private struct AgentDiffLines: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(diff.file), \(diff.added) lines added, \(diff.removed) removed"))
         .accessibilityValue(Text(spoken))
+        .accessibilityActions {
+            if let linePress {
+                ForEach(shown.filter { $0.element.kind != .context }, id: \.offset) { _, line in
+                    Button("Say something about: \(line.text.trimmingCharacters(in: .whitespaces))") { linePress.press(linePress.remark(line)) }
+                }
+            }
+        }
     }
 
     /// The lines on screen, as VoiceOver reads them.
@@ -714,7 +748,31 @@ private struct AgentDiffLines: View {
     }
 }
 
+/// A press on a line of the change that is on the page.
+struct AgentLinePress {
+    /// The line the user writes about now.
+    let chosen: AgentRemark.Line?
+    /// The file, as the agent is told.
+    let file: String
+    let press: (AgentRemark.Line) -> Void
+
+    func remark(_ line: AgentDiffLine) -> AgentRemark.Line { AgentRemark.Line(file: file, number: line.number, text: line.text) }
+}
+
+private struct AgentLinePressKey: EnvironmentKey {
+    static let defaultValue: AgentLinePress? = nil
+}
+
+extension EnvironmentValues {
+    var agentLinePress: AgentLinePress? {
+        get { self[AgentLinePressKey.self] }
+        set { self[AgentLinePressKey.self] = newValue }
+    }
+}
+
 private struct AgentDiffRow: View {
+    @Environment(\.agentLinePress) private var linePress
+    @LocalState private var isHovered = false
     let line: AgentDiffLine
     let file: String
     let hasNumber: Bool
@@ -723,12 +781,21 @@ private struct AgentDiffRow: View {
     let scale: (Double) -> Double
 
     var body: some View {
+        let about = linePress.map { $0.remark(line) }
+        let isChosen = about != nil && linePress?.chosen == about, isMarked = isChosen || isHovered && linePress != nil
         HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
-            if hasNumber {
-                Text(line.number.map(String.init) ?? "").foregroundStyle(color.opacity(line.kind == .context ? 0.32 : 0.75)).lineLimit(1)
-                    .frame(width: scale(27), alignment: .trailing)
-            } else {
-                Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color)
+            // The mark of a press stands where the number is, so it covers nothing of the line.
+            Group {
+                if hasNumber {
+                    Text(line.number.map(String.init) ?? "").foregroundStyle(color.opacity(line.kind == .context ? 0.32 : 0.75)).lineLimit(1)
+                        .frame(width: scale(27), alignment: .trailing)
+                } else {
+                    Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color)
+                }
+            }
+            .opacity(isMarked ? 0 : 1)
+            .overlay(alignment: .trailing) {
+                if isMarked { Image(systemName: "text.bubble.fill").font(.system(size: scale(9))).foregroundStyle(LiltStyle.primary).fixedSize() }
             }
             Text(code: line.text, of: file, as: wraps ? .asked : line.kind == .context ? .around : .shown).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
                 .fixedSize(horizontal: false, vertical: wraps)
@@ -736,7 +803,27 @@ private struct AgentDiffRow: View {
         .font(.system(size: scale(11), weight: .medium, design: .monospaced))
         .lineLimit(wraps ? nil : 1)
         .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), maxHeight: wraps ? nil : scale(AgentPeek.lineHeight), alignment: .leading)
-        .background { if line.kind != .context { Rectangle().fill(color.opacity(0.13)).padding(.horizontal, -scale(AgentPeek.cardPadding + 1)) } }
+        .background {
+            let edge = -scale(AgentPeek.cardPadding + 1)
+            if line.kind != .context { Rectangle().fill(color.opacity(0.13)).padding(.horizontal, edge) }
+            if isMarked { Rectangle().fill(Color.white.opacity(isChosen ? 0.16 : 0.09)).padding(.horizontal, edge) }
+        }
+        .modifier(LinePressing(press: about.flatMap { line in linePress.map { linePress in { linePress.press(line) } } }, isHovered: $isHovered))
+    }
+
+    /// Only a line on the page takes a press. On the pop-up a press opens the page.
+    private struct LinePressing: ViewModifier {
+        let press: (() -> Void)?
+        @Binding var isHovered: Bool
+
+        func body(content: Content) -> some View {
+            if let press {
+                content.contentShape(Rectangle()).onHover { isHovered = $0 }.onTapGesture(perform: press).help("Say something about this line")
+                    .accessibilityAction(named: "Say something about this line", press)
+            } else {
+                content
+            }
+        }
     }
 
     private var color: Color {
@@ -787,7 +874,11 @@ private struct AgentQuestionCard: View {
     let activity: Activity
     let board: AgentBoard
     let question: AgentQuestion
+    /// The user answers in their own words, so the field stands where the answers were.
+    let isWriting: Bool
+    let editing: (Bool) -> Void
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let actions = board.actions, room = question.onPage
@@ -797,23 +888,33 @@ private struct AgentQuestionCard: View {
                     .lineLimit(AgentPeek.mostQuestionRows).minimumScaleFactor(AgentPeek.smallestQuestion)
                 Spacer(minLength: 0)
                 // The last action of a question with several answers sends them.
-                if question.allowsSeveral, let send = actions.last {
+                if question.allowsSeveral, !isWriting, let send = actions.last {
                     AgentButton(activity: activity.id, action: send, isMain: true, height: openSize.scale(28), size: openSize.scale(12)).fixedSize()
                 }
             }
             .frame(height: openSize.scale(room.height))
             let rows = stride(from: 0, to: question.options.count, by: 2).map { Array($0..<min($0 + 2, question.options.count)) }
-            VStack(spacing: openSize.scale(6)) {
-                ForEach(rows, id: \.first) { row in
-                    HStack(spacing: openSize.scale(6)) {
-                        ForEach(row, id: \.self) { index in
-                            AgentOption(activity: activity.id, action: actions[index], detail: question.options[index].detail,
-                                        isPicked: board.front.request?.picked.contains(index) == true, scale: { openSize.scale($0) })
+            if isWriting {
+                VStack(alignment: .leading, spacing: openSize.scale(6)) {
+                    // What the agent offered, since an answer often starts from it.
+                    Text(question.options.map(\.label).joined(separator: "  ·  ")).font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.secondary).lineLimit(1)
+                    AgentReplyBar(session: board.front, fills: true, editing: editing)
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
+            } else {
+                VStack(spacing: openSize.scale(6)) {
+                    ForEach(rows, id: \.first) { row in
+                        HStack(spacing: openSize.scale(6)) {
+                            ForEach(row, id: \.self) { index in
+                                AgentOption(activity: activity.id, action: actions[index], detail: question.options[index].detail,
+                                            isPicked: board.front.request?.picked.contains(index) == true, scale: { openSize.scale($0) })
+                            }
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
+                .transition(.textReplace(motion ?? MotionSystem()))
             }
-            .frame(maxHeight: .infinity)
         }
     }
 }
@@ -890,7 +991,7 @@ struct AgentButton: View {
     }
 }
 
-private struct AgentButtonStyle: ButtonStyle {
+struct AgentButtonStyle: ButtonStyle {
     let isMain: Bool, isDanger: Bool
     let height: CGFloat, size: CGFloat
     let fills: Bool

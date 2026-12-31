@@ -31,6 +31,9 @@ public struct AgentChangedFile: Equatable, Sendable {
 
     public var name: String { AgentText.fileName(path) }
 
+    /// The whole path, from the project's folder.
+    public func path(in folder: String?) -> String { AgentText.path(path, in: folder) }
+
     /// The folder it is in, from the project's folder. Empty for a file right in it.
     public func place(in folder: String?) -> String {
         let whole = AgentText.path(path, in: folder)

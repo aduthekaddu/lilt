@@ -9,12 +9,23 @@ enum AgentCommands {
         guard isatty(STDIN_FILENO) == 0 else { fail("hook takes an agent's report from the standard input") }
         let agent = AgentKind(rawIdentifier: options["agent"] ?? "claude")
         let payload = FileHandle.standardInput.readDataToEndOfFile()
-        guard let (message, socket) = send(payload, agent: agent, options: options),
-              AgentHookProtocol.parse(data: message)?.isBlocking == true else { exit(0) }
-        // The agent waits for the person now, until Lilt closes the connection.
-        let answer = AgentHookProtocol.decode(LocalSocket.readToEnd(socket))
+        if options["listen"] != nil { listen(payload, agent: agent, options: options) }
+        guard let (message, socket) = send(payload, agent: agent, options: options), let event = AgentHookProtocol.parse(data: message),
+              event.isBlocking || event.canCarryWords else { exit(0) }
+        // The agent waits for the person now, until Lilt closes the connection. Where it does not wait for anyone, only words that
+        // are there already go along, and Lilt closes the connection at once.
+        let answer = AgentHookProtocol.decode(LocalSocket.readToEnd(socket, within: event.isBlocking ? nil : 2))
         FileHandle.standardOutput.write(AgentHookProtocol.output(answer, agent: agent, payload: payload))
         exit(0)
+    }
+
+    /// Stays in the background after a turn of Claude, asleep, until the person writes something on the island. Ending with 2
+    /// wakes Claude with the words. Lilt lets go of it when the next turn starts or the session leaves the island.
+    private static func listen(_ payload: Data, agent: AgentKind, options: [String: String]) -> Never {
+        guard agent == .claude, AgentHookProtocol.canBeWoken(payload), let (_, socket) = send(payload, agent: agent, options: options, listens: true),
+              case .say(let words) = AgentHookProtocol.decode(LocalSocket.readToEnd(socket)) else { exit(0) }
+        FileHandle.standardError.write(Data((AgentHookProtocol.note(words) + "\n").utf8))
+        exit(2)
     }
 
     /// Claude tells its plan's limits, and how full its memory is, only to a status line. This one passes
@@ -38,11 +49,11 @@ enum AgentCommands {
         exit(process.terminationStatus)
     }
 
-    private static func send(_ payload: Data, agent: AgentKind, options: [String: String]) -> (message: Data, socket: Int32)? {
+    private static func send(_ payload: Data, agent: AgentKind, options: [String: String], listens: Bool = false) -> (message: Data, socket: Int32)? {
         guard let socket = LocalSocket.connect(options["socket"] ?? AgentHookInstaller.socketPath()) else { return nil }
         let surroundings = Surroundings()
         guard let message = AgentHookProtocol.message(agent: agent, payload: payload, folder: FileManager.default.currentDirectoryPath,
-                                                      place: surroundings.place, process: surroundings.agent),
+                                                      place: surroundings.place, process: surroundings.agent, listens: listens),
               LocalSocket.write(message, to: socket) else { return nil }
         return (message, socket)
     }

@@ -243,7 +243,10 @@ public enum AgentHookInstaller {
             var hooks = root["hooks"] as? [String: Any] ?? [:]
             for event in events(target) {
                 // Gemini counts in milliseconds.
-                hooks[event] = (hooks[event] as? [Any] ?? []) + [["matcher": "*", "hooks": [handler(event, scale: target == .gemini ? 1000 : 1)]] as [String: Any]]
+                var handlers = [handler(event, scale: target == .gemini ? 1000 : 1)]
+                // The second one stays behind when Claude's turn is over, and wakes it with what the user types on the island.
+                if target == .claude, event == "Stop" { handlers.append(["type": "command", "command": command + " --listen", "timeout": patience, "asyncRewake": true]) }
+                hooks[event] = (hooks[event] as? [Any] ?? []) + [["matcher": "*", "hooks": handlers] as [String: Any]]
             }
             root["hooks"] = hooks
         case .cursor:
@@ -320,7 +323,7 @@ public enum AgentHookInstaller {
     /// Whether a list of hooks, or one entry of it, has nothing in it but what Lilt writes.
     static func isOnlyLilt(_ value: Any) -> Bool {
         if let list = value as? [Any] { return !list.isEmpty && list.allSatisfy(isOnlyLilt) }
-        guard let entry = value as? [String: Any], Set(entry.keys).isSubset(of: ["matcher", "hooks", "type", "command", "bash", "timeout", "timeoutSec"]) else { return false }
+        guard let entry = value as? [String: Any], Set(entry.keys).isSubset(of: ["matcher", "hooks", "type", "command", "bash", "timeout", "timeoutSec", "asyncRewake"]) else { return false }
         return isLilt(entry) || entry["hooks"].map(isOnlyLilt) == true
     }
 

@@ -22,6 +22,8 @@ final class IslandPanel: NSPanel {
     var onEscape: (() -> Void)?
     /// Offered each key before the controls see it, while this panel is key. True when it used it.
     var onKey: ((IslandKeyChord) -> Bool)?
+    /// Offered the letters of a key nothing else used, while this panel is key. True when a text field opens for them.
+    var onType: ((String) -> Bool)?
     /// A left click claims the keyboard when this is true (the island is already open).
     var clickClaimsKey: (() -> Bool)?
     /// Called around the hide-and-show that gives up key status, so a false pointer exit is ignored.
@@ -187,6 +189,7 @@ final class IslandPanel: NSPanel {
             if self.onKey?(chord) == true {
                 return nil
             }
+            if let letters = Self.letters(from: event), self.onType?(letters) == true { return nil }
             return chord.forwardsToControls ? event : nil
         }
     }
@@ -196,6 +199,13 @@ final class IslandPanel: NSPanel {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+    }
+
+    /// What a key writes, or nil for one that does something else.
+    private static func letters(from event: NSEvent) -> String? {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .function]), let typed = event.characters, !typed.isEmpty,
+              typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) else { return nil }
+        return typed
     }
 
     /// Lilt has no menu bar, so there is no Edit menu to give a text field these.

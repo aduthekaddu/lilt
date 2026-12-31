@@ -12,6 +12,8 @@ final class AgentHookServer: @unchecked Sendable {
     /// The file this server made. Another Lilt may have put its own in the same place since.
     private var file: ino_t?
     private var connections: [ObjectIdentifier: Connection] = [:]
+    /// The sessions with words from the user that wait for their next hook. Every other hook gets its answer at once: none.
+    private var held: Set<AgentSessionKey> = []
 
     /// Both are called on the main queue.
     var onEvent: ((AgentHookEvent, String?) -> Void)?
@@ -64,10 +66,12 @@ final class AgentHookServer: @unchecked Sendable {
     func reply(_ request: String, _ data: Data) {
         queue.async { [self] in
             guard let connection = connections.values.first(where: { $0.request == request }) else { return }
-            LocalSocket.write(data, to: connection.descriptor)
+            if !LocalSocket.write(data, to: connection.descriptor) { DispatchQueue.main.async { [onGone] in onGone?(request) } }
             close(connection)
         }
     }
+
+    func hold(_ sessions: Set<AgentSessionKey>) { queue.async { [self] in held = sessions } }
 
     private func open(_ descriptor: Int32) {
         guard connections.count < Self.maximumConnections else { return _ = Darwin.close(descriptor) }
@@ -106,11 +110,11 @@ final class AgentHookServer: @unchecked Sendable {
         }
     }
 
-    /// Reads the message. The agent goes on at once unless it asked something, or sent something Lilt cannot read.
+    /// Reads the message. The agent goes on at once unless it asked something, or the user has something to tell it.
     private func take(_ connection: Connection) {
         let event = AgentHookProtocol.parse(data: connection.received)
         connection.received = Data()
-        if let event, event.isBlocking { connection.request = UUID().uuidString } else { close(connection) }
+        if let event, event.isBlocking || event.canCarryWords && held.contains(event.key) { connection.request = UUID().uuidString } else { close(connection) }
         if let event { DispatchQueue.main.async { [onEvent, request = connection.request] in onEvent?(event, request) } }
     }
 

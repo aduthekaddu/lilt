@@ -19,6 +19,8 @@ public struct AgentHookEvent: Equatable, Sendable {
         case interrupted
         case vitals(context: Double?, limits: AgentLimits?)
         case ended
+        /// The turn is over, and this connection waits for words that start the next one.
+        case listens
     }
 
     public var key: AgentSessionKey
@@ -34,6 +36,8 @@ public struct AgentHookEvent: Equatable, Sendable {
     public var isHelper = false
     /// Claude tells that a prompt is still open. A request may have told about it before.
     public var isReminder = false
+    /// The agent reads what its hook writes at this moment, so words the user typed for it can go along.
+    public var canCarryWords = false
     public var kind: Kind
 
     public init(key: AgentSessionKey, folder: String? = nil, place: AgentPlace? = nil, model: String? = nil, process: Int32? = nil,
@@ -49,7 +53,13 @@ public struct AgentHookEvent: Equatable, Sendable {
         self.kind = kind
     }
 
-    public var isBlocking: Bool { if case .asked = kind { true } else { false } }
+    /// The agent, or the hook that listens for it, waits until the user did something.
+    public var isBlocking: Bool {
+        switch kind {
+        case .asked, .listens: true
+        default: false
+        }
+    }
 }
 
 /// Reads what the agents' hooks report, and writes the answers the way each agent reads them.
@@ -71,6 +81,10 @@ public enum AgentHookProtocol {
             ?? folder ?? "default"
         let call = toolCall(payload, folder: folder)
         guard var kind = kind(of: name, payload, agent: agent, call: call, folder: folder, now: now) else { return nil }
+        if root.flag("listens") {
+            guard case .finished = kind else { return nil }
+            kind = .listens
+        }
         // Allow covers all of a request, so one that did not come whole, or that nobody would read here, is asked in the agent's own window.
         if case .asked(let subject, _) = kind, root.flag("shortened") || payload.flag("shortened") || subject.length > maximumRequest {
             kind = .calling("Asks for something too long to show here")
@@ -83,6 +97,8 @@ public enum AgentHookProtocol {
         event.transcript = payload.string("transcript_path", "transcriptPath")
         event.isHelper = payload.string("agent_id") != nil
         event.isReminder = payload.string("notification_type") == "permission_prompt"
+        // What a helper hears stays with the helper.
+        event.canCarryWords = !event.isHelper && hears(agent) && carriers[name] != nil && kind != .listens
         switch kind {
         case .toolStarted, .toolEnded(_, failed: false): event.tasks = tasks(payload, tool: call.name)
         default: break
@@ -90,12 +106,25 @@ public enum AgentHookProtocol {
         return event
     }
 
+    /// Whether words typed on the island get to this agent through its hooks.
+    static func hears(_ agent: AgentKind) -> Bool { agent == .claude || agent == .codex }
+
+    /// The hooks whose output the agent reads, and what it does with it.
+    private enum Carrier { case beside, instead }
+    private static let carriers: [String: Carrier] = ["PostToolUse": .beside, "PostToolUseFailure": .beside, "Stop": .instead]
+
+    /// Whether this Claude can be woken by a hook that stays after its turn. An older one would wait for it with its prompt.
+    /// `background_tasks` came to the same message later than the way to wake it.
+    public static func canBeWoken(_ payload: Data) -> Bool { AgentFields(payload)?.raw["background_tasks"] != nil }
+
     /// The message `lilt hook` sends: the agent's own words, and where it runs.
-    public static func message(agent: AgentKind, payload data: Data, folder: String, place: [String: String], process: Int32?) -> Data? {
+    /// - Parameter listens: The hook stays until there are words for the agent.
+    public static func message(agent: AgentKind, payload data: Data, folder: String, place: [String: String], process: Int32?, listens: Bool = false) -> Data? {
         guard let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         var root: [String: Any] = ["agent": agent.rawIdentifier, "cwd": folder, "payload": payload]
         if !place.isEmpty { root["place"] = place }
         if let process { root["pid"] = process }
+        if listens { root["listens"] = true }
         // The output of one command can be larger than Lilt takes. The island shows a few lines of it.
         if data.count > maximumBytes / 2 {
             root["payload"] = shortened(payload)
@@ -606,6 +635,7 @@ public enum AgentHookProtocol {
         case .always: json(["answer": "always"])
         case .deny: json(["answer": "deny"])
         case .answers(let labels): json(["answer": "answers", "labels": labels])
+        case .say(let words): json(["answer": "say", "words": words])
         case .elsewhere: Data()
         }
     }
@@ -617,6 +647,7 @@ public enum AgentHookProtocol {
         case "always": return .always
         case "deny": return .deny
         case "answers": return (fields.raw["labels"] as? [[String]]).map(AgentAnswer.answers) ?? .elsewhere
+        case "say": return fields.string("words").map(AgentAnswer.say) ?? .elsewhere
         default: return .elsewhere
         }
     }
@@ -626,6 +657,12 @@ public enum AgentHookProtocol {
     public static func output(_ answer: AgentAnswer, agent: AgentKind, payload data: Data) -> Data {
         guard answer != .elsewhere, let payload = AgentFields(data) else { return Data() }
         guard agent == .claude || agent == .codex else { return encode(answer) }
+        if case .say(let words) = answer, let name = payload.string("hook_event_name"), let carrier = carriers[name] {
+            return switch carrier {
+            case .beside: json(["hookSpecificOutput": ["hookEventName": name, "additionalContext": note(words)]])
+            case .instead: json(["decision": "block", "reason": note(words)])
+            }
+        }
         var decision: [String: Any] = [:]
         switch answer {
         case .allow, .always, .answers:
@@ -641,10 +678,16 @@ public enum AgentHookProtocol {
         case .deny:
             decision["behavior"] = "deny"
             decision["message"] = payload.string("tool_name") == "ExitPlanMode" ? "The user wants to keep planning." : "The user said no."
+        case .say(let words):
+            decision["behavior"] = "deny"
+            decision["message"] = (payload.string("tool_name") == "ExitPlanMode" ? "The user wants to keep planning, and wrote:\n" : "The user said no, and wrote:\n") + words
         case .elsewhere: break
         }
         return json(["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]])
     }
+
+    /// The user's words, with who they are from. An agent is careful with a text in a hook that only gives orders.
+    public static func note(_ words: String) -> String { "The user wrote this to you in Lilt, the app that shows them your work:\n\(words)" }
 
     private static func json(_ object: [String: Any]) -> Data {
         ((try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data()) + Data("\n".utf8)

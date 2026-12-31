@@ -48,11 +48,29 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     var nextStep = 0
     /// Calls the user allowed on the island that have not ended yet.
     var allowed: [AgentToolCall] = []
+    /// What the user typed that the agent has not heard yet, oldest first.
+    public internal(set) var remarks: [AgentRemark] = []
+    /// What was just sent, and on which connection. It comes back when nobody was there any more.
+    var handed: Handed?
+    /// The connection of a hook that stays after the end of a turn, to wake the agent with the user's words.
+    var ear: String?
 
     public var id: AgentSessionKey { key }
     public var request: AgentRequest? { requests.first }
     /// A waiting request comes before whatever the session did last.
     public var phase: AgentPhase { requests.isEmpty ? state : .waiting }
+
+    /// How words typed now get to the agent, or nil when only its own window takes them.
+    public var reach: AgentReach? {
+        guard AgentHookProtocol.hears(key.agent) else { return nil }
+        if let request { return .answer(request.asks) }
+        return state.isBusy ? .nextStep : ear == nil ? nil : .wake
+    }
+
+    struct Handed: Equatable, Sendable {
+        var request: String
+        var remarks: [AgentRemark]
+    }
 
     public init(key: AgentSessionKey, project: String, folder: String? = nil, startedAt: Date) {
         self.key = key

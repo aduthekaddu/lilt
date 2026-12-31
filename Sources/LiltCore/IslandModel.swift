@@ -842,9 +842,17 @@ public struct IslandModel: Equatable, Sendable {
 
     /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
     /// is on (`ExpansionOrigin.takesKeyboardFocus`): the next keys may be meant for the app in front.
-    private var keyedActions: [ActivityAction] {
-        if behavior.voiceOver, case .expanded(_, let origin) = expansion, !origin.takesKeyboardFocus(voiceOver: false) { return [] }
-        return pageActions
+    private var keyedActions: [ActivityAction] { keysMayBeForOthers ? [] : pageActions }
+
+    private var keysMayBeForOthers: Bool {
+        guard behavior.voiceOver, case .expanded(_, let origin) = expansion else { return false }
+        return !origin.takesKeyboardFocus(voiceOver: false)
+    }
+
+    /// The agent that hears what is typed on the open island before anything there has the keys: the one in view.
+    public var agentToTypeTo: AgentSession? {
+        guard !isEditing, !keysMayBeForOthers, case .activity(let id)? = expansion.page, case .agents(let board)? = shown(id)?.content, board.front.reach != nil else { return nil }
+        return board.front
     }
 
     // MARK: - Transitions

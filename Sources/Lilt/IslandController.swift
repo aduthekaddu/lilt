@@ -146,6 +146,7 @@ final class IslandController {
     }
     /// Since when it has been that offer, in system uptime.
     private(set) var offeredSince = -TimeInterval.infinity
+    func renewOffer() { offeredSince = uptime() }
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.

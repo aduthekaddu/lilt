@@ -34,9 +34,9 @@ struct GalleryScene {
         }
 
         /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
-        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
+        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1, listens: Bool = false) {
             clock += seconds
-            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "payload": payload]),
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "listens": listens, "payload": payload]),
                   let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
             send(.hook(event, requestID: UUID().uuidString, isInFront: false))
         }
@@ -166,6 +166,12 @@ extension GalleryScene {
         tool(rig, "TodoWrite", ["todos": tasks.map { ["content": $0.0, "status": $0.1] }])
         tool(rig, "Edit", ["file_path": "/Users/me/code/lilt/Sources/Lilt/Settings/GeneralSettings.swift", "old_string": "        Toggle(\"Open on hover\", isOn: $preferences.opensOnHover)",
                            "new_string": "        Toggle(\"Open on hover\", isOn: $preferences.opensOnHover)\n        // Off for everyone who had Lilt before.\n        Toggle(\"Go back to the page after a call\", isOn: $preferences.remembersPage)"], isDone: false)
+    }
+
+    private static func write(_ rig: Rig, _ words: String, line: AgentRemark.Line? = nil) {
+        guard let session = rig.ledger.sessions.first(where: { $0.key.id == session }) else { return }
+        rig.controller.state.agentDesk.write(to: session, about: line)
+        rig.controller.state.agentDesk.type(words, to: session)
     }
 
     private static func others(_ rig: Rig) {
@@ -421,6 +427,29 @@ extension GalleryScene {
             rig.controller.state.agentDesk.toggle(.files, of: AgentSessionKey(agent: .claude, id: session))
         },
         agents("open-planned") { planned($0) },
+        agents("open-write") { rig in working(rig); write(rig, "") },
+        agents("open-write-line") { rig in
+            planned(rig)
+            others(rig)
+            write(rig, "Say \"Return to the last page\" here, and use the same words in the documents", line: .init(file: "Sources/Lilt/Settings/GeneralSettings.swift", number: nil, text: "        // Off for everyone who had Lilt before."))
+        },
+        agents("open-write-long") { rig in
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": "npm install left-pad --save && npm run build && npm test -- --watch=false"])
+            write(rig, "Use pnpm, the lock file is pnpm-lock.yaml. And do not add left-pad, String(padStart) does the same and is already in the runtime. If a test needs it, change the test, and tell me which one it was so that I can look at it myself.")
+        },
+        agents("open-write-answer") { working($0, isDone: true); ask($0, "AskUserQuestion", question); write($0, "Home, but only when") },
+        agents("open-waiting") { rig in
+            planned(rig)
+            others(rig)
+            rig.send(.say(AgentSessionKey(agent: .claude, id: session), AgentRemark("Use the async version"), answering: nil))
+        },
+        agents("open-wake") { rig in
+            working(rig, isDone: true)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session], listens: true)
+            write(rig, "")
+        },
         agents("open-code") { rig in
             planned(rig)
             others(rig)
