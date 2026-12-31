@@ -85,9 +85,7 @@ public struct AgentLedger: Equatable, Sendable {
                 // No turn started, unless the agent did something since.
                 if let before = handed.before.first, session.state == .thinking, session.steps.isEmpty { session = before }
                 (session.remarks, session.handed) = (remarks, nil)
-                if let end = handed.end {
-                    if session.ear == nil { alert = finish(&session, with: end.words, isInFront: end.isInFront, now: now, &effects) } else { wake(&session, now: now, &effects) }
-                }
+                if let end = handed.end { alert = finish(&session, with: end.words, isInFront: end.isInFront, now: now, &effects) }
                 sessions[index] = session
             }
             edit(requestID: id) { session, index in
@@ -243,10 +241,7 @@ public struct AgentLedger: Equatable, Sendable {
             if session.state == .finished, !session.remarks.isEmpty { wake(&session, now: now, &effects) }
 
         case .finished(let words):
-            let isNews = finish(&session, with: words, isInFront: isInFront, now: now, &effects)
-            // Words that came too late for this hook start the next turn, when the other one listens already.
-            guard session.ear != nil, !session.remarks.isEmpty else { return isNews }
-            wake(&session, now: now, &effects)
+            return finish(&session, with: words, isInFront: isInFront, now: now, &effects)
 
         case .failed(let words):
             release(&session, &effects)
@@ -295,6 +290,11 @@ public struct AgentLedger: Equatable, Sendable {
         session.settle()
         session.helpers = 0
         session.isQuiet = false
+        // Words that came too late for the last hook of the turn start the next one, when the hook that listens is there already.
+        guard session.ear == nil || session.remarks.isEmpty else {
+            wake(&session, now: now, &effects)
+            return false
+        }
         effects.append(.companion(.agentFinished))
         guard !isInFront else { return false }
         effects.append(.sound(.agentDone))

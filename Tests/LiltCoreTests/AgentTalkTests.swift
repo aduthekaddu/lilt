@@ -130,7 +130,11 @@ struct AgentTalkTests {
         #expect(talk.session.phase == .thinking && talk.replies["ear"] == nil)
         talk.send(.requestGone("stop"), at: t0 + 3)
         if listens {
-            #expect(talk.replies["ear"] == .say("Also fix the docs") && talk.session.phase == .thinking && talk.session.remarks.isEmpty)
+            #expect(talk.replies["ear"] == .say("Also fix the docs") && talk.session.phase == .thinking && talk.session.remarks.isEmpty && talk.alerts == 0)
+            // Nor did this one. Now the turn is over for sure, and the words wait for the next hook that listens.
+            talk.send(.requestGone("ear"), at: t0 + 4)
+            #expect(talk.session.phase == .finished && talk.session.stage == .message("All done") && talk.session.reach == nil)
+            #expect(talk.session.remarks == [AgentRemark("Also fix the docs")])
         } else {
             #expect(talk.session.phase == .finished && talk.session.stage == .message("All done") && talk.alerts == 1)
             #expect(talk.session.remarks == [AgentRemark("Also fix the docs")])
