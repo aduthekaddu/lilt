@@ -143,7 +143,9 @@ struct FileWorkPicture: View {
                 .opacity(work.isWorking || work.isDone ? 1 : 0.45)
                 .overlay {
                     if isOpen, work.isWorking, !work.isWaiting { Sweep() }
-                    if isOpen, work.kind == .makeGIF, let made = work.made.first { MovingPicture(path: made) }
+                    if isOpen, work.kind == .makeGIF, let made = work.made.first {
+                        MovingPicture(path: made).clipShape(RoundedRectangle(cornerRadius: openSize.scale(5), style: .continuous))
+                    }
                     if isOpen, let reading = work.reading { FoundPlaces(reading: reading, tint: tint, size: size, isShown: isRevealed) }
                 }
         }
@@ -374,7 +376,8 @@ struct FileWorkExpanded: View {
                         Text(work.saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
                             .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(LiltStyle.secondary)
-                            .frame(width: openSize.scale(32), alignment: .trailing)
+                            .lineLimit(1)
+                            .frame(width: openSize.scale(38), alignment: .trailing)
                             .accessibilityHidden(true)
                     }
                     .padding(.bottom, openSize.scale(11))

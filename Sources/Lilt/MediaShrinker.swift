@@ -13,7 +13,7 @@ enum MediaShrinker {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         return wait {
             guard let (duration, playable, protected) = try? await asset.load(.duration, .isPlayable, .hasProtectedContent), playable, !protected,
-                  let videos = try? await asset.loadTracks(withMediaType: .video), let sounds = try? await asset.loadTracks(withMediaType: .audio) else { return nil }
+                  let (videos, sounds) = await tracks(of: asset) else { return nil }
             var facts = MediaFacts(bytes: Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), duration: duration.seconds)
             guard facts.duration.isFinite, facts.duration > 0, !videos.isEmpty || !sounds.isEmpty else { return nil }
             if let video = videos.first, let (size, turn, frames, beat, rate) = try? await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .minFrameDuration, .estimatedDataRate) {
@@ -34,18 +34,36 @@ enum MediaShrinker {
         }
     }
 
+    /// Those that a player plays. A film can hold another language, and a phone's film its sound once more for headphones.
+    /// In a sound, a picture is only its cover.
+    private static func tracks(of asset: AVURLAsset) async -> (videos: [AVAssetTrack], sounds: [AVAssetTrack])? {
+        guard let videos = try? await asset.loadTracks(withMediaType: .video), let sounds = try? await asset.loadTracks(withMediaType: .audio) else { return nil }
+        func played(_ tracks: [AVAssetTrack]) async -> [AVAssetTrack] {
+            var played: [AVAssetTrack] = []
+            for track in tracks {
+                guard let (isEnabled, formats) = try? await track.load(.isEnabled, .formatDescriptions) else { continue }
+                // `apac` is the one for headphones.
+                if isEnabled, tracks.count == 1 || formats.first?.mediaSubType.rawValue != 0x6170_6163 { played.append(track) }
+            }
+            return played.isEmpty ? Array(tracks.prefix(1)) : played
+        }
+        return (await played(FileTransformPlan.isSound(asset.url.lastPathComponent) ? [] : videos), await played(sounds))
+    }
+
     /// Writes `asset` to `file` as `plan` says: H.264 and AAC in an MP4 with a picture, and AAC in an M4A without. Whatever is in the
     /// file besides, such as where it was filmed, stays behind.
     static func write(_ asset: AVURLAsset, _ plan: MediaPlan, to file: URL, control: FileWorkControl, progress: @escaping (Double) -> Void) -> Bool {
         let hasPicture = plan.width > 0
-        guard let videos = wait({ try? await asset.loadTracks(withMediaType: .video) }), let sounds = wait({ try? await asset.loadTracks(withMediaType: .audio) }),
+        // A writer writes nothing where there is a file, such as one that came out too large.
+        try? FileManager.default.removeItem(at: file)
+        guard let (videos, sounds) = wait({ await tracks(of: asset) }),
               let duration = wait({ try? await asset.load(.duration) }),
               let reader = try? AVAssetReader(asset: asset), let writer = try? AVAssetWriter(outputURL: file, fileType: hasPicture ? .mp4 : .m4a) else { return false }
         writer.shouldOptimizeForNetworkUse = true
 
-        var lines: [(input: AVAssetWriterInput, output: AVAssetReaderOutput, isPicture: Bool)] = []
+        var lines: [Line] = [], pictureEnd = duration
         if hasPicture, let video = videos.first {
-            guard let composition = composition(of: video, plan, duration) else { return false }
+            guard let end = wait({ try? await video.load(.timeRange).end }), let composition = composition(of: video, plan, duration) else { return false }
             let output = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
             output.videoComposition = composition
             output.alwaysCopiesSampleData = false
@@ -57,7 +75,8 @@ enum MediaShrinker {
                     AVVideoExpectedSourceFrameRateKey: Int(plan.frameRate.rounded(.up)), AVVideoMaxKeyFrameIntervalDurationKey: 4,
                 ] as [String: Any],
             ])
-            lines.append((input, output, true))
+            pictureEnd = end
+            lines.append(Line(input, output, isPicture: true))
         }
         if plan.audioRate > 0, !sounds.isEmpty {
             // Several tracks, such as those of two microphones, are mixed as a player would mix them.
@@ -69,7 +88,7 @@ enum MediaShrinker {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: plan.channels, AVEncoderBitRateKey: Int(plan.audioRate),
             ])
-            lines.append((input, output, false))
+            lines.append(Line(input, output, isPicture: false))
         }
         guard !lines.isEmpty else { return false }
         for line in lines {
@@ -82,27 +101,28 @@ enum MediaShrinker {
         writer.startSession(atSourceTime: .zero)
 
         let group = DispatchGroup()
-        for (index, line) in lines.enumerated() {
+        for line in lines {
             group.enter()
-            let queue = DispatchQueue(label: "dev.lilt.media.\(index)", qos: .userInitiated)
-            var isOver = false
-            line.input.requestMediaDataWhenReady(on: queue) {
-                guard !isOver else { return }
-                while line.input.isReadyForMoreMediaData {
+            line.input.requestMediaDataWhenReady(on: line.queue) {
+                while line.input.isReadyForMoreMediaData, !line.isOver {
                     // Asked before every frame, as a reader must not be cancelled while it reads one.
-                    guard !control.isStopped, reader.status == .reading, let sample = line.output.copyNextSampleBuffer(), line.input.append(sample) else {
-                        isOver = true
-                        line.input.markAsFinished()
-                        group.leave()
-                        return
+                    guard !control.isStopped, reader.status == .reading, let sample = line.output.copyNextSampleBuffer() else {
+                        if writer.status == .writing { line.input.markAsFinished() }
+                        return line.end(group)
                     }
-                    if line.isPicture || !hasPicture {
-                        progress(min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / duration.seconds))
-                    }
+                    let time = CMSampleBufferGetPresentationTimeStamp(sample)
+                    // The sound can go on a moment longer than the picture. The frames for that would be black.
+                    if line.isPicture, time >= pictureEnd { continue }
+                    guard line.input.append(sample) else { return line.end(group) }
+                    if line.isPicture || !hasPicture { progress(min(1, time.seconds / duration.seconds)) }
                 }
             }
         }
-        group.wait()
+        // A writer that failed, as on a full disk, may never ask for more.
+        while group.wait(timeout: .now() + 0.25) == .timedOut {
+            guard control.isStopped || writer.status != .writing else { continue }
+            for line in lines { line.queue.sync { line.end(group) } }
+        }
         guard reader.status == .completed, !control.isStopped, writer.status == .writing else {
             reader.cancelReading()
             writer.cancelWriting()
@@ -112,6 +132,28 @@ enum MediaShrinker {
         writer.finishWriting { isWritten.signal() }
         isWritten.wait()
         return writer.status == .completed
+    }
+
+    /// The picture or the sound, on its way from the reader to the writer.
+    private final class Line: @unchecked Sendable {
+        let input: AVAssetWriterInput
+        let output: AVAssetReaderOutput
+        let isPicture: Bool
+        let queue = DispatchQueue(label: "dev.lilt.media", qos: .userInitiated)
+        /// Only read and changed on `queue`.
+        private(set) var isOver = false
+
+        init(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, isPicture: Bool) {
+            self.input = input
+            self.output = output
+            self.isPicture = isPicture
+        }
+
+        func end(_ group: DispatchGroup) {
+            guard !isOver else { return }
+            isOver = true
+            group.leave()
+        }
     }
 
     /// The colours every display and every app takes. A phone films in more of them, which it says in a way that many players miss.
@@ -144,7 +186,8 @@ enum MediaShrinker {
 
     /// Writes the frames of `plan` as one GIF that starts over by itself.
     static func writeGIF(_ asset: AVURLAsset, _ plan: GIFPlan, to file: URL, control: FileWorkControl, progress: @escaping (Double) -> Void) -> Bool {
-        guard let video = wait({ try? await asset.loadTracks(withMediaType: .video).first }), let duration = wait({ try? await asset.load(.duration) }),
+        guard let video = wait({ await tracks(of: asset)?.videos.first }), let duration = wait({ try? await asset.load(.duration) }),
+              let end = wait({ try? await video.load(.timeRange).end }),
               let composition = composition(of: video, MediaPlan(width: plan.width, height: plan.height, frameRate: 1 / plan.step), duration),
               let reader = try? AVAssetReader(asset: asset),
               let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.gif.identifier as CFString, plan.frames, nil) else { return false }
@@ -163,7 +206,9 @@ enum MediaShrinker {
         for frame in 0..<plan.frames {
             guard !control.isStopped else { return false }
             let isRead = autoreleasepool { () -> Bool in
-                guard let buffer = output.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer) else { return false }
+                guard let sample = output.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) else { return false }
+                // Black, where the sound goes on longer than the picture.
+                guard last == nil || CMSampleBufferGetPresentationTimeStamp(sample) < end else { return true }
                 var picture: CGImage?
                 VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &picture)
                 last = picture ?? last
@@ -172,10 +217,13 @@ enum MediaShrinker {
             // A video can end a moment before it says so. The file was promised this many frames.
             guard let last, isRead || reader.status == .completed else { return false }
             CGImageDestinationAddImage(destination, last, shown)
-            progress(0.7 * Double(frame + 1) / Double(plan.frames))
+            // Its colours are picked at the end, which takes about as long.
+            progress(0.5 * Double(frame + 1) / Double(plan.frames))
         }
         reader.cancelReading()
-        return !control.isStopped && CGImageDestinationFinalize(destination)
+        guard !control.isStopped, CGImageDestinationFinalize(destination), let made = CGImageSourceCreateWithURL(file as CFURL, nil) else { return false }
+        // On a disk that filled up meanwhile it can be there and end early.
+        return CGImageSourceGetCount(made) == plan.frames && UprightPicture.isWhole(made)
     }
 
     /// A frame near the beginning, to stand for the video.
@@ -189,7 +237,8 @@ enum MediaShrinker {
         return try? generator.copyCGImage(at: CMTime(seconds: min(1, facts.duration / 4), preferredTimescale: 600), actualTime: nil)
     }
 
-    /// AVFoundation answers only a caller that waits in Swift's way. This thread has nothing else to do.
+    /// AVFoundation answers only a caller that waits in Swift's way. Never call it from a task: this blocks its thread, which
+    /// has to be one of Dispatch's own.
     private static func wait<T>(_ body: @escaping () async -> T) -> T {
         let answer = Answer<T>(), isDone = DispatchSemaphore(value: 0)
         Task.detached(priority: .userInitiated) {

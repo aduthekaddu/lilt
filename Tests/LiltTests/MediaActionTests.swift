@@ -52,7 +52,7 @@ struct MediaActionTests {
 
     @Test func aVideoThatIsSmallAlreadyIsNotMadeAgain() async throws {
         let folder = try Folder()
-        let clip = try Film(width: 640, height: 360, seconds: 3, rate: 400_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let clip = try Film(width: 640, height: 360, seconds: 3, rate: 100_000).write(to: folder.url.appendingPathComponent("clip.mov"))
         #expect(await FileTransformer.run(.makeSmaller, on: [clip]) == .nothing([.small]))
         #expect(folder.names == ["clip.mov"])
     }
@@ -64,6 +64,33 @@ struct MediaActionTests {
         #expect(try size(await made(.fit8MB, clip)) <= 8_000_000)
         #expect(folder.names == ["clip-8MB.mp4", "clip.mov"])
         #expect(await FileTransformer.run(.fit8MB, on: [folder.url.appendingPathComponent("clip-8MB.mp4")]) == .nothing([.small]))
+    }
+
+    /// The first try comes out too large on purpose: the encoder needs more than so few bytes for so much that moves.
+    @Test func whatComesOutTooLargeIsWrittenAgain() async throws {
+        let folder = try Folder()
+        let clip = try Film(width: 1920, height: 1080, seconds: 2, rate: 60_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let (asset, facts) = try #require(MediaShrinker.facts(clip)), file = folder.url.appendingPathComponent("again.mp4")
+        var plan = try #require(MediaPlan.fitting(facts, in: 4_000_000)), sizes: [Int] = []
+        for _ in 0..<2 {
+            #expect(MediaShrinker.write(asset, plan, to: file, control: FileWorkControl()) { _ in })
+            sizes.append(try size(file))
+            plan = plan.tighter(Int64(sizes[0]), for: Int64(sizes[0] / 2))
+        }
+        #expect(sizes[1] < sizes[0] * 3 / 4)
+    }
+
+    /// Where the sound goes on longer, the copy must not end on black.
+    @Test func thePictureDoesNotEndOnBlack() async throws {
+        let folder = try Folder()
+        let clip = try Film(width: 640, height: 360, seconds: 1, rate: 4_000_000, longerSound: 0.5).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let small = try await made(.makeSmaller, clip), gif = try await made(.makeGIF, clip)
+        let picture = try #require(try await AVURLAsset(url: small).loadTracks(withMediaType: .video).first)
+        #expect(try await picture.load(.timeRange).end.seconds < 1.1)
+        #expect(abs(try #require(MediaShrinker.facts(small)).facts.duration - 1.5) < 0.15)
+        let frames = try #require(CGImageSourceCreateWithURL(gif as CFURL, nil)), last = CGImageSourceGetCount(frames) - 1
+        let frame = NSBitmapImageRep(cgImage: try #require(CGImageSourceCreateImageAtIndex(frames, last, nil)))
+        #expect(last == 24 && (try #require(frame.colorAt(x: 5, y: 200)?.usingColorSpace(.sRGB))).blueComponent > 0.4)
     }
 
     @Test func aGIFPlaysAndTheSoundStandsAlone() async throws {
@@ -125,6 +152,8 @@ struct Film {
     var rate: Int
     var isTurned = false
     var hasSound = true
+    /// Seconds that the sound goes on without a picture.
+    var longerSound = 0.0
     private static let fps = 30, sampleRate = 44_100
 
     func write(to url: URL) throws -> URL {
@@ -149,7 +178,7 @@ struct Film {
             guard let pool = frames.pixelBufferPool, let buffer = draw(index, in: pool) else { return }
             frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(Self.fps)))
         }
-        if hasSound { feed(sound, as: "sound", count: Int(seconds * 10), group) { index in if let tone = tone(index) { sound.append(tone) } } }
+        if hasSound { feed(sound, as: "sound", count: Int((seconds + longerSound) * 10), group) { index in if let tone = tone(index) { sound.append(tone) } } }
         group.wait()
         let isDone = DispatchSemaphore(value: 0)
         writer.finishWriting { isDone.signal() }

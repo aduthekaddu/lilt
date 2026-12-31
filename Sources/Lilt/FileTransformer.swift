@@ -178,6 +178,7 @@ private struct Job {
                     let bytes = fileSize(file)
                     isMade = bytes <= limit
                     if !isMade { plan = plan.tighter(bytes, for: limit) }
+                    if !isMade, attempt == 2 { return .failure(.tooLong) }
                 }
             } else {
                 guard let plan = MediaPlan.smaller(facts) else { return .failure(.small) }
@@ -362,8 +363,9 @@ private struct Job {
     }
 
     private func fileSize(_ url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-        return Int64(values?.fileSize ?? 0)
+        // Asked anew each time. A URL would remember what it said before.
+        var info = stat()
+        return stat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? Int64(info.st_size) : 0
     }
 }
 

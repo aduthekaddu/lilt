@@ -66,7 +66,8 @@ public struct FileWork: Equatable, Sendable {
     public var detail: String {
         switch phase {
         case .working: subject
-        case .made(let files, let summary): files.count == 1 ? "\(Self.name(files[0])) · \(summary)" : summary
+        // How much was saved is what counts, and there is not room for the name too.
+        case .made(let files, let summary): files.count == 1 && saving == nil ? "\(Self.name(files[0])) · \(summary)" : summary
         case .read(let reading): reading.detail
         case .failed(_, let reason): reason
         }
@@ -249,6 +250,7 @@ public struct FileWorkLedger: Sendable {
             guard let work = entries[number]?.work, work.isDone else { return [] }
             entries[number]?.work.phase = .failed(title: work.made.count == 1 ? "\(FileWork.name(work.made[0])) stays" : "The changed files stay",
                                                   reason: "Something was changed since it was made.")
+            entries[number]?.work.saving = nil
             return publish(number, alert: false) + startDeadline(number)
 
         case .viewed(let number, let isViewed):
