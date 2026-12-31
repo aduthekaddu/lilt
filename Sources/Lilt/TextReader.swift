@@ -18,9 +18,13 @@ enum TextReader {
             }
             guard !control.isStopped else { return .nothing([]) }
             switch found {
-            case .success(let sheet):
+            case .success(var sheet):
+                if sheet.text.isEmpty, sheet.codes.isEmpty {
+                    // Left out as a whole, and not page by page besides.
+                    refusals.append(.noText)
+                    sheet.missed = 0
+                }
                 whole.add(sheet, isFirst: index == 0)
-                if sheet.text.isEmpty, sheet.codes.isEmpty { refusals.append(.noText) }
             case .failure(let refusal): refusals.append(refusal)
             }
         }
