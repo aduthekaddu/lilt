@@ -167,21 +167,8 @@ struct LineZone: Equatable {
         return LineZone(zone: zone, name: place.name)
     }
 
-    /// The zone at the start of `words`, and how many of them it takes: "UTC", "PST", "Tokyo time", "in New York". Nil where they can
-    /// be about something else, as in "at 5pm Paris trip". `names` are the same words as they were typed.
-    static func first(in words: some Collection<String>, _ names: some Collection<String>) -> (zone: LineZone, count: Int)? {
-        let words = Array(words), names = Array(names), start = words.first == "in" ? 1 : 0
-        for count in (1...3).reversed() where start + count <= words.count {
-            let end = start + count, place = words[start..<end]
-            guard let zone = named(place) else { continue }
-            guard end < words.count else { return place.contains("eat") || place.contains("west") || place.contains("wet") ? nil : (zone, end) }
-            if words[end] == "time" { return (zone, end + 1) }
-            // "eat" is a zone in capitals and nowhere else.
-            let isShort = names[start..<end].allSatisfy { $0 == $0.uppercased() }
-            return start == 1 || isShort || ["to", "for", "about", "that", "and"].contains(words[end]) ? (zone, end) : nil
-        }
-        return nil
-    }
+    /// Letters that stand for a zone and nothing else. A PT session and a GST return are things to do.
+    var isSure: Bool { name == name.uppercased() && name.count > 2 && !["GST", "EAT", "WET", "WEST", "WAT", "NYC", "UAE"].contains(name) }
 
     /// utc+5:30, gmt-3, utc
     private static func offset(_ name: String) -> LineZone? {
@@ -379,6 +366,25 @@ struct LineMoment {
     }
 
     private static let dayHalves: [String: Half] = ["morning": .morning, "afternoon": .later, "evening": .later, "night": .night]
+
+    /// The zone at the start of `words`, and how many of them it takes: "UTC", "Tokyo time", "in New York". Nil where they can be about
+    /// something else, as in "at 5pm Paris trip". `names` are the same words as they were typed.
+    func zone(in words: some Collection<String>, _ names: some Collection<String>) -> (zone: LineZone, count: Int)? {
+        let words = Array(words), names = Array(names), start = words.first == "in" ? 1 : 0
+        for count in (1...3).reversed() where start + count <= words.count {
+            let end = start + count
+            guard let zone = LineZone.named(words[start..<end]) else { continue }
+            let next = end < words.count ? words[end] : nil
+            if next == "time" { return (zone, end + 1) }
+            if start == 1 || zone.isSure { return (zone, end) }
+            // These are zones in capitals and nowhere else.
+            if ["eat", "west", "wet"].contains(words[start]), names[start] != names[start].uppercased() { return nil }
+            let isAlone = next.map { ["to", "for", "about", "that", "and"].contains($0) } ?? true
+            let isBeforeDay = (1...4).contains { end + $0 <= words.count && day(words[end..<(end + $0)]) != nil }
+            return isAlone || isBeforeDay ? (zone, end) : nil
+        }
+        return nil
+    }
 
     /// Today at this time, on the clock of `zone`.
     private func today(_ clock: Clock, in zone: TimeZone) -> Date? {

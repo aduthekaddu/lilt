@@ -57,7 +57,11 @@ import Testing
         // On another clock.
         ("remind me at 9am UTC", 1800, "2:30 PM"), ("remind me at 9am utc to call", 1800, "Call"), ("alarm 9am Tokyo time", 55_800, "5:30 AM"),
         ("remind me to ship at 5pm PST", 59_400, "Ship"), ("remind me at 8am tomorrow in London to call", 84_600, "Call"), ("remind me at 9 am UTC+1 to call", 84_600, "Call"),
-        ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"),
+        ("remind me at 9am in WET", 1800, "2:30 PM"), ("remind me at 9am WET to call", 1800, "Call"), ("remind me at 8am London tomorrow", 84_600, "1:30 PM"),
+        ("remind me at 9am pst standup", 30_600, "Standup"), ("remind me at 9am utc+1 tomorrow", 84_600, "1:30 PM"),
+        // These are about the thing to do.
+        ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"), ("remind me at 6pm PT session", 14_400, "PT session"),
+        ("remind me at 5pm GST filing", 10_800, "GST filing"), ("remind me at 5pm wet the plants", 10_800, "Wet the plants"),
     ] as [(String, TimeInterval, String)])
     func timers(line: String, seconds: TimeInterval, label: String) {
         #expect(first(line)?.act == .startTimer(seconds, label: label))
@@ -66,7 +70,7 @@ import Testing
     @Test("What a timer cannot do is said, and nothing rings at another time", arguments: [
         "remind me on saturday at 5pm to ship", "remind me at 5pm on 25 dec to call", "remind me next friday at 5pm", "remind me every day at 9", "remind me to stand every 20 min",
         "remind me friday at 5pm to ship", "remind me today at 9am", "call mum saturday at 5pm", "timer for two thirds of an hour", "timer an hour and three fifths",
-        "timer for 25 hours", "remind me daily at 9",
+        "timer for 25 hours", "remind me daily at 9", "remind me at 9am London tomorrow",
     ])
     func refusedTimers(line: String) {
         let readings = LineReader.read(line, in: Self.context())

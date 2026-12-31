@@ -264,7 +264,7 @@ private struct LineWords {
                 // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day.
                 var there = moment, zone: LineZone?
                 for start in 0...min(4, after.count) where isAsked && zone == nil && (start == 0 || moment.day(after.prefix(start)) != nil) {
-                    guard let found = LineZone.first(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
+                    guard let found = moment.zone(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
                     zone = found.zone
                     there.calendar.timeZone = found.zone.zone
                     after.removeSubrange(start..<(start + found.count))
