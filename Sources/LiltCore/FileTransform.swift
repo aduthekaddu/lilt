@@ -260,7 +260,8 @@ public enum FileTransformPlan {
     }
 
     /// Output file or folder name before non-clobbering numbering (`FileNaming.numbered`).
-    public static func outputFilename(for kind: FileTransformKind, inputs: [String], prefersPNGForOptimize: Bool = false) -> String {
+    /// `hasPicture` says of a film whether there is anything to see in it. Its own name does not tell.
+    public static func outputFilename(for kind: FileTransformKind, inputs: [String], prefersPNGForOptimize: Bool = false, hasPicture: Bool? = nil) -> String {
         let first = inputs.first ?? "File"
         let base = shortStem(of: first)
         switch kind {
@@ -280,7 +281,7 @@ public enum FileTransformPlan {
         case .mergePDF:
             return inputs.count == 1 ? "\(base).pdf" : "Merged.pdf"
         case .makeSmaller:
-            return "\(base)-small.\(isSound(first) ? "m4a" : "mp4")"
+            return "\(base)-small.\(hasPicture ?? !isSound(first) ? "mp4" : "m4a")"
         case .fit25MB:
             return "\(base)-25MB.mp4"
         case .fit8MB:

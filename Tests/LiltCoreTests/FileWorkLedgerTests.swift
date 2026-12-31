@@ -147,6 +147,8 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["song.wav"]) == "song-small.m4a")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"]) == "Clip-small.mp4")
+        // A film can be nothing but sound.
+        #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"], hasPicture: false) == "Clip-small.m4a")
     }
 
     /// A disk takes 255 bytes for a name, and three of them can be one letter.

@@ -153,7 +153,7 @@ private struct Job {
     private func stageMedia(_ kind: FileTransformKind, _ url: URL, as file: URL, progress: @escaping (Double) -> Void,
                             onCut: () -> Void) -> Result<Staged, FileTransformRefusal> {
         guard let (asset, facts) = MediaShrinker.facts(url) else { return .failure(.failed) }
-        let work = file.deletingLastPathComponent(), name = FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
+        let work = file.deletingLastPathComponent(), name = FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent], hasPicture: facts.hasPicture)
         let file = file.appendingPathExtension((name as NSString).pathExtension)
         func write(_ plan: MediaPlan, _ progress: @escaping (Double) -> Void) -> Bool { MediaShrinker.write(asset, plan, to: file, control: control, progress: progress) }
 
@@ -283,7 +283,8 @@ private struct Job {
     /// A folder with one PDF for each page, as many files at once would bury the shelf.
     private func splitPDF(_ url: URL) -> FileTransformResult {
         guard let document = PDFDocument(url: url) else { return .nothing([.failed]) }
-        guard !document.isLocked, document.allowsDocumentAssembly else { return .nothing([.needsPassword]) }
+        guard !document.isLocked else { return .nothing([.needsPassword]) }
+        guard document.allowsDocumentAssembly else { return .nothing([.notAllowed]) }
         guard document.pageCount > 1 else { return .nothing([document.pageCount == 1 ? .onePage : .failed]) }
         let folder = url.deletingLastPathComponent(), name = url.lastPathComponent
         guard let work = FileCompressor.privateDirectory(near: folder) else { return .nothing([reason(in: folder, bytes: 0)]) }
