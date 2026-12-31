@@ -16,7 +16,7 @@ struct TopEdgeTests {
             y = min(Self.top, y + speed / 120)
             time += 1.0 / 120
             guard y >= Self.bottom else { continue }
-            if entered { _ = intent.move(x: 0, y: y, at: time) } else { intent.enter(x: 0, y: y, at: time) }
+            if entered { _ = intent.move(x: 0, y: y, at: time) } else { intent.enter(x: 0, y: y, at: time, moved: true) }
             entered = true
         }
         // The hand comes to rest: the pointer still trembles along the edge.
@@ -41,6 +41,21 @@ struct TopEdgeTests {
             for step in 1...6 { _ = intent.move(x: 0, y: Self.top - Double(step), at: time + 0.05 + Double(step) / 120) }
         })
         #expect(deadline < 0.45)
+    }
+
+    /// The island came to the pointer, which was at the edge already and has been thrown nowhere.
+    @Test func anIslandThatGrowsUnderThePointerDoesNotMakeItWait() throws {
+        var intent = HoverIntent(restDuration: 0.35)
+        intent.topEdge = Self.top
+        intent.enter(x: 0, y: Self.top, at: 0)
+        #expect(intent.deadline == nil)
+        for step in 1...3 { _ = intent.move(x: Double(step) / 2, y: Self.top, at: 5 + Double(step) / 120) }
+        #expect(try #require(intent.deadline) < 5.4)
+    }
+
+    @Test func turningTheGuardOffCountsForAPointerThatIsThere() throws {
+        let deadline = try #require(delay(speed: 3000) { intent, _ in intent.topEdge = nil })
+        #expect(deadline < 0.4)
     }
 
     @Test func itStillOpensForSomeoneWhoStays() throws {

@@ -79,6 +79,24 @@ struct StepAsideTests {
         #expect(!rig.host.isWatchingKey)
     }
 
+    /// The key goes down a moment before the island would open, between two looks at it.
+    @Test func aKeyPressedJustBeforeItOpensCounts() async throws {
+        let rig = try rig(.option, held: [])
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.05, haptics: false, stepAside: .option)))
+        rig.host.behaviorChanged()
+        rig.jump(to: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        #expect(rig.host.pendingWorkCount == 1)
+        rig.host.heldKeys = { .option }
+        #expect(await until { rig.host.pendingWorkCount == 0 })
+        #expect(!rig.controller.model.isExpanded)
+        #expect(rig.controller.state.presentation == .hidden)
+        rig.host.heldKeys = { [] }
+        rig.host.lookAtStepAsideKey()
+        try await Task.sleep(for: .seconds(0.1))
+        #expect(rig.controller.state.presentation.kind == .compact, "the pointer has not rested on it since")
+    }
+
     /// A pointer that was left on the island for an hour does not wake the Mac.
     @Test func theKeyIsNotWatchedForLongNorWithoutTheSetting() throws {
         let rig = try rig(.option, held: [])

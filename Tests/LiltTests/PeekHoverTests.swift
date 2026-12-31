@@ -184,8 +184,10 @@ final class PointerRig {
         }
     }
 
-    /// AppKit says the pointer came onto the island at `place`, and it is not there.
-    func reportEntering(at place: NSPoint) throws {
+    /// AppKit says the pointer came onto the island at `place`, and it is not there: it never was, or it has gone on
+    /// to `now`.
+    func reportEntering(at place: NSPoint, now: NSPoint? = nil) throws {
+        if let now { point = now }
         time = max(time + 1.0 / 120, ProcessInfo.processInfo.systemUptime)
         let area = try #require(host.trackingAreas.first { $0.owner === host && NSMouseInRect(place, $0.rect, false) })
         host.mouseEntered(with: try #require(NSEvent.enterExitEvent(

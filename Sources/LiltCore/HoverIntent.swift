@@ -57,7 +57,7 @@ public struct HoverIntent: Equatable, Sendable {
     /// when it has not moved yet or has already rested.
     public var deadline: TimeInterval? {
         guard !hasFired, let restingSince else { return nil }
-        return restingSince + restDuration + (overshot ? Self.overshootRest : 0)
+        return restingSince + restDuration + (overshot && topEdge != nil ? Self.overshootRest : 0)
     }
 
     private func isAtTopEdge(_ y: Double) -> Bool { topEdge.map { y >= $0 - 2 } ?? false }
@@ -74,7 +74,7 @@ public struct HoverIntent: Equatable, Sendable {
         restingSince = moved ? time : nil
         hasFired = false
         enteredAt = time
-        overshot = isAtTopEdge(y)
+        overshot = moved && isAtTopEdge(y)
     }
 
     public mutating func exit() {
