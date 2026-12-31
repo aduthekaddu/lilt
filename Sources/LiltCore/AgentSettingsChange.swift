@@ -102,11 +102,21 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         case .around(let text): line = text
         case .changed(let changed): line = changed.text
         }
-        guard line.ranges(of: /"(?:[^"\\]|\\.)*"\s*:/).count > 1 else { return false }
         let own = String(withoutComma(line)).trimmingCharacters(in: .whitespaces)
-        if let entry = JSONText.value(of: Data(own.utf8)) { return !AgentHookInstaller.isOnlyLilt(entry) }
-        guard let object = JSONText.value(of: Data("{\(own)}".utf8)), object.count == 1, let (name, value) = object.first else { return true }
-        return name != "statusLine" && !AgentHookInstaller.isOnlyLilt(value)
+        if let entry = try? JSONSerialization.jsonObject(with: Data(own.utf8), options: .fragmentsAllowed) { return countOfValues(entry) > 1 && !AgentHookInstaller.isOnlyLilt(entry) }
+        if let object = JSONText.value(of: Data("{\(own)}".utf8)), object.count == 1, let (name, value) = object.first {
+            return name != "statusLine" && countOfValues(value) > 1 && !AgentHookInstaller.isOnlyLilt(value)
+        }
+        // A list or an object that goes on below, or more than one member. The name of the only one is no value.
+        return own.matches(of: /"(?:[^"\\]|\\.)*"|[-+.\w]+/).count > 1
+    }
+
+    private static func countOfValues(_ value: Any) -> Int {
+        switch value {
+        case let object as [String: Any]: object.values.reduce(0) { $0 + countOfValues($1) }
+        case let list as [Any]: list.reduce(0) { $0 + countOfValues($1) }
+        default: 1
+        }
     }
 
     /// The file with every value on a line of its own, and a hook of Lilt in one piece.

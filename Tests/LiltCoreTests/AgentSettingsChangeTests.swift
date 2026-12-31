@@ -198,6 +198,33 @@ struct AgentSettingsChangeTests {
         }
     }
 
+    /// Every value of a random file is a secret, and its lines break anywhere. Only those that change may show.
+    @Test func noValueThatStaysIsEverShown() throws {
+        var rng = SplitMix64(seed: 11)
+        func gap(_ spaces: Bool = true) -> String { rng.next() % 3 == 0 ? "\n" + String(repeating: " ", count: Int(rng.next() % 5)) : spaces && rng.next() % 2 == 0 ? " " : "" }
+        for _ in 0..<1500 {
+            var count = 0
+            func value(_ depth: Int) -> String {
+                let size = Int(rng.next() % 4)
+                switch depth > 3 ? 0 : rng.next() % 4 {
+                case 0, 1:
+                    count += 1
+                    return rng.next() % 4 == 0 ? "\(700_000 + count)" : "\"sk-\(count).\""
+                case 2: return "[" + gap() + (0..<size).map { _ in value(depth + 1) + gap() }.joined(separator: "," + gap()) + "]"
+                default: return "{" + gap() + (0..<size).map { "\"k\($0)\"" + gap(false) + ":" + gap() + value(depth + 1) + gap() }.joined(separator: "," + gap()) + "}"
+                }
+            }
+            let old = "{" + gap() + "\"a\": " + value(0) + "," + gap() + "\"b\": " + value(1) + "," + gap() + "\"c\": " + value(1) + gap() + "}"
+            let changed = Set((1...max(1, count)).filter { _ in rng.next() % 5 == 0 })
+            var new = old
+            for one in changed { new = new.replacingOccurrences(of: "sk-\(one).", with: "new-\(one).").replacingOccurrences(of: "\(700_000 + one)", with: "\(800_000 + one)") }
+            let change = AgentSettingsChange(target: .claude, edit: .disconnect, file: URL(fileURLWithPath: "/x"), before: .present(Data(old.utf8), mode: 0o600), after: .present(Data(new.utf8), mode: 0o600))
+            let text = change.text
+            for one in 1...max(1, count) where !changed.contains(one) { #expect(!text.contains("sk-\(one).") && !text.contains("\(700_000 + one)"), "\(old)\n\(text)") }
+            for one in changed { #expect(text.contains("new-\(one).") || text.contains("\(800_000 + one)"), "\(old)\n\(text)") }
+        }
+    }
+
     /// The preview takes both files apart, and then they look the same.
     @Test func anotherSpacingIsSaid() throws {
         let home = try Home(#"{"a":1,"b":2}"#)
@@ -225,6 +252,14 @@ struct AgentSettingsChangeTests {
         let back = try home.change(.restore(try #require(home.copies.last)))
         #expect(back.rows.filter { if case .changed = $0 { true } else { false } }.count == 2)
         #expect(back.text.contains("haiku") && back.text.contains("opus") && !back.text.contains("sk-"))
+        // One value of a list that stands on one line, whole and going on below.
+        for list in [#"["--key", "sk-secret", "--mode", "fast"]"#, #"[["sk-secret", "fast"], 1]"#, "[\"sk-secret\", \"fast\",\n    \"more\"]", #"{"run": ["sk-secret", "fast"]}"#] {
+            let home = try Home("{\n  \"model\": \"opus\",\n  \"args\": \(list)\n}\n")
+            try home.apply(Self.connect)
+            try home.write(try #require(home.text).replacingOccurrences(of: "fast", with: "slow"))
+            let back = try home.change(.restore(try #require(home.copies.first))).text
+            #expect(back.contains("+ ") && back.contains("\"fast\"") && back.contains("\"slow\"") && !back.contains("sk-"), "\(back)")
+        }
         // Two changes far apart in a long file, on lines and on one line.
         let long = "{\n  \"model\": \"opus\",\n  \"env\": {\n" + (0..<900).map { "    \"KEY_\($0)\": \"sk-\($0)\"" }.joined(separator: ",\n") + "\n  },\n  \"theme\": \"dark\"\n}\n"
         for text in [long, long.replacingOccurrences(of: "\n", with: "")] {
