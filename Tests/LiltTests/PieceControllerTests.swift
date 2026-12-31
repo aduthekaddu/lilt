@@ -441,6 +441,7 @@ extension PointerTests {
             defer { pointer.close() }
             var pressed: [(ActivityID, IslandEvent?)] = []
             host.onPress = { pressed.append(($0, $1)) }
+            rig.island.onGeometryTarget = { [weak host] in host?.setTarget($0) }
             let wing = NSPoint(x: host.bounds.midX - 100, y: host.bounds.maxY - 12)
             host.mouseLocation = { [panel = pointer.panel] in panel.convertPoint(toScreen: wing) }
             host.mouseDown(with: try event(.leftMouseDown, wing, in: pointer.panel))
