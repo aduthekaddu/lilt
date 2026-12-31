@@ -117,6 +117,68 @@ struct PictureActionTests {
         #expect(folder.names == ["plant.png"])
     }
 
+    /// A small disk of its own, mounted for the test.
+    private final class Disk {
+        let url: URL
+        private let folder: Folder
+
+        init(megabytes: Int) throws {
+            folder = try Folder()
+            url = folder.url.appendingPathComponent("disk", isDirectory: true)
+            let image = folder.url.appendingPathComponent("disk.dmg").path
+            try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
+            try Self.hdiutil("attach", "-nobrowse", "-mountpoint", url.path, image)
+        }
+
+        deinit { pull() }
+
+        func pull() { try? Self.hdiutil("detach", url.path, "-force") }
+
+        /// Leaves no more room than `spare` bytes.
+        func fill(leaving spare: Int) throws {
+            let free = try #require(FileManager.default.attributesOfFileSystem(forPath: url.path)[.systemFreeSize] as? Int)
+            try Data(repeating: 1, count: max(0, free - spare)).write(to: url.appendingPathComponent("rest"))
+        }
+
+        private static func hdiutil(_ arguments: String...) throws {
+            let process = try Process.run(URL(fileURLWithPath: "/usr/bin/hdiutil"), arguments: arguments + ["-quiet"])
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0, "hdiutil \(arguments[0]) failed")
+        }
+    }
+
+    @Test(arguments: [FileTransformKind.removeBackground, .convertToPNG, .mergePDF, .compress])
+    func aFullDiskSaysSoAndLosesNothing(kind: FileTransformKind) async throws {
+        let disk = try Disk(megabytes: 12), folder = try Folder()
+        let drawn = try folder.write(try picture(FilePicture.plant), "plant.png")
+        let photo = disk.url.appendingPathComponent("plant.png")
+        try FileManager.default.copyItem(at: drawn, to: photo)
+        try disk.fill(leaving: 20_000)
+        #expect(await FileTransformer.run(kind, on: [photo], fallback: folder.url.appendingPathComponent("shelf")) == .nothing([.noSpace]))
+        #expect(try Data(contentsOf: photo) == Data(contentsOf: drawn))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: disk.url.path).filter { !$0.hasPrefix(".") }.sorted() == ["plant.png", "rest"])
+    }
+
+    /// A stick that is pulled out halfway takes its pictures with it, and nothing else.
+    @Test func aPulledDiskEndsTheWork() async throws {
+        let disk = try Disk(megabytes: 60), shelf = try Folder()
+        let source = try picture(FilePicture.plant)
+        let photos = try (1...6).map { index in
+            let file = disk.url.appendingPathComponent("\(index).png")
+            let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, source, nil)
+            try #require(CGImageDestinationFinalize(destination))
+            return file
+        }
+        let control = FileWorkControl { share in if share > 0.3 { disk.pull() } }
+        guard case .nothing(let refusals) = await FileTransformer.run(.convertToPNG, on: photos, control: control, fallback: shelf.url) else {
+            Issue.record("something was made of nothing")
+            return
+        }
+        #expect(!refusals.isEmpty)
+        #expect(shelf.names.isEmpty)
+    }
+
     @Test(arguments: [FileTransformKind.removeBackground, .copyText, .convertToJPEG, .mergePDF, .compress], [false, true])
     func whatIsStoppedLeavesNothing(kind: FileTransformKind, halfway: Bool) async throws {
         let folder = try Folder()
