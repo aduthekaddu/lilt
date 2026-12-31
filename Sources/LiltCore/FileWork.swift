@@ -253,7 +253,7 @@ public struct FileWorkLedger: Sendable {
             guard let entry = entries[number], entry.work.isDone, let sizes = entry.work.sizes, bytes != entry.work.limit ?? entry.work.kind.limit else { return [] }
             var work = entry.work
             work.phase = .working(nil)
-            work.saving = nil
+            (work.saving, work.isCopied) = (nil, false)
             work.limit = min(sizes.largest, max(sizes.smallest, bytes))
             work.isWaiting = running.contains { $0.kind.isHeavy }
             entries[number]?.former = entry.work
