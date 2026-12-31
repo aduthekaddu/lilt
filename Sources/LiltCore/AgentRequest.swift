@@ -112,11 +112,14 @@ public struct AgentRemark: Equatable, Sendable {
         public var file: String
         public var number: Int?
         public var text: String
+        /// Which row of the change it is, because several can have the same text. The agent is not told.
+        public var row: Int?
 
-        public init(file: String, number: Int?, text: String) {
+        public init(file: String, number: Int?, text: String, row: Int? = nil) {
             self.file = file
             self.number = number
             self.text = text
+            self.row = row
         }
 
         /// "IslandModel.swift:42"

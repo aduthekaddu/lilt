@@ -40,7 +40,8 @@ struct AgentReviewTests {
         let diff = AgentDiff(path: "a.swift", added: 2, removed: 1, lines: lines)
         func shown(_ count: Int, _ chosen: Int? = nil) -> String { diff.window(count, with: chosen).map(\.text).joined() }
         #expect([shown(9), shown(6), shown(5), shown(3), shown(1), shown(0)] == ["abcdef", "abcdef", "bcdef", "bcd", "b", ""])
-        #expect([shown(3, 2), shown(3, 4), shown(3, 5), shown(3, 0), shown(1, 4), shown(6, 5)] == ["bcd", "cde", "def", "abc", "e", "abcdef"])
+        #expect([shown(3, 2), shown(3, 4), shown(3, 5), shown(3, 0), shown(1, 4), shown(6, 5), shown(3, 9)] == ["bcd", "cde", "def", "abc", "e", "abcdef", "bcd"])
+        #expect(diff.window(3, with: 5).indices == 3..<6)
         #expect(AgentDiff(path: "a", added: 0, removed: 0, lines: Array(lines.prefix(2))).window(1).map(\.text) == ["a"])
     }
 

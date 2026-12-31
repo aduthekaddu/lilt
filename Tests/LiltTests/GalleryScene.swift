@@ -431,7 +431,7 @@ extension GalleryScene {
         agents("open-write-line") { rig in
             planned(rig)
             others(rig)
-            write(rig, "Say \"Return to the last page\" here, and use the same words in the documents", line: .init(file: "Sources/Lilt/Settings/GeneralSettings.swift", number: nil, text: "        // Off for everyone who had Lilt before."))
+            write(rig, "Say \"Return to the last page\" here, and use the same words in the documents", line: .init(file: "Sources/Lilt/Settings/GeneralSettings.swift", number: nil, text: "        // Off for everyone who had Lilt before.", row: 1))
         },
         agents("open-write-long") { rig in
             working(rig, isDone: true)
@@ -440,7 +440,7 @@ extension GalleryScene {
         },
         agents("open-write-line-long") { rig in
             working(rig)
-            write(rig, "Keep it. The page before the call can be gone by then, and going home is what someone expects who has closed it. If it is still there, go back to it, and say so in the documents too.", line: .init(file: "Sources/LiltCore/IslandModel.swift", number: nil, text: "        send(.collapse)"))
+            write(rig, "Keep it. The page before the call can be gone by then, and going home is what someone expects who has closed it. If it is still there, go back to it, and say so in the documents too.", line: .init(file: "Sources/LiltCore/IslandModel.swift", number: nil, text: "        send(.collapse)", row: 4))
         },
         agents("open-write-too-long") { rig in working(rig); write(rig, String(repeating: "Say what to do instead, please. ", count: 190) + "And then stop.") },
         agents("open-write-answer") { working($0, isDone: true); ask($0, "AskUserQuestion", question); write($0, "Home, but only when") },

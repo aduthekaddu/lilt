@@ -648,7 +648,7 @@ struct AgentReviewLines: View {
     }
 
     private enum Line {
-        case words(String), command(String, isFirst: Bool), change(AgentDiffLine, hasNumber: Bool, owner: String?), tool(AgentToolCall), detail(String)
+        case words(String), command(String, isFirst: Bool), change(AgentDiffLine, row: Int, hasNumber: Bool, owner: String?), tool(AgentToolCall), detail(String)
     }
 
     var body: some View {
@@ -670,7 +670,7 @@ struct AgentReviewLines: View {
                 return command.text.components(separatedBy: "\n").enumerated().map { .command($1, isFirst: $0 == 0) } + details
             case .diff(let diff):
                 let hasNumber = diff.lines.contains { $0.number != nil }
-                return (diff.showsPath ? [.detail(diff.path)] : []) + zip(diff.lines, diff.owners).map { .change($0, hasNumber: hasNumber, owner: $1) } + details
+                return (diff.showsPath ? [.detail(diff.path)] : []) + zip(diff.lines, diff.owners).enumerated().map { .change($1.0, row: $0, hasNumber: hasNumber, owner: $1.1) } + details
             default: return [.tool(call)] + details
             }
         }
@@ -686,8 +686,8 @@ struct AgentReviewLines: View {
                 Text(code: text, of: "command.sh", as: .asked).foregroundStyle(LiltStyle.primary)
             }
             .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
-        case .change(let change, let hasNumber, let owner):
-            AgentDiffRow(line: change, file: owner ?? file, owner: owner, hasNumber: hasNumber, wraps: true, scale: scale)
+        case .change(let change, let row, let hasNumber, let owner):
+            AgentDiffRow(line: change, row: row, file: owner ?? file, owner: owner, hasNumber: hasNumber, wraps: true, scale: scale)
         case .tool(let call):
             whole {
                 Image(systemName: call.work.symbol).font(.system(size: scale(11), weight: .semibold)).foregroundStyle(call.work.color).frame(width: scale(16)).accessibilityHidden(true)
@@ -726,35 +726,37 @@ private struct AgentDiffLines: View {
     let lines: Int
 
     var body: some View {
-        let shown = Array(window.enumerated())
+        let window = diff.window(lines, with: chosenRow), shown = Array(zip(window.indices, window).enumerated())
         let hasNumbers = diff.lines.contains { $0.number != nil }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(shown, id: \.offset) { _, line in
-                AgentDiffRow(line: line, file: diff.file, hasNumber: hasNumbers, wraps: false, scale: scale)
+                AgentDiffRow(line: line.1, row: line.0, file: diff.file, hasNumber: hasNumbers, wraps: false, scale: scale)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(diff.file), \(diff.added) lines added, \(diff.removed) removed"))
-        .accessibilityValue(Text(spoken))
+        .accessibilityValue(Text(spoken(window)))
         .accessibilityActions {
             if let linePress {
-                ForEach(shown.filter { $0.element.kind != .context }, id: \.offset) { _, line in
-                    Button("Say something about: \(line.text.trimmingCharacters(in: .whitespaces))") { linePress.press(linePress.remark(line)) }
+                ForEach(shown.filter { $0.element.1.kind != .context }, id: \.offset) { _, line in
+                    Button("Say something about: \(line.1.text.trimmingCharacters(in: .whitespaces))") { linePress.press(linePress.remark(line.1, row: line.0)) }
                 }
             }
         }
     }
 
+    /// The line the user writes about, unless the agent has gone on to another change since.
+    private var chosenRow: Int? {
+        guard let linePress, let row = linePress.chosen?.row, diff.lines.indices.contains(row), linePress.remark(diff.lines[row], row: row) == linePress.chosen else { return nil }
+        return row
+    }
+
     /// The lines on screen, as VoiceOver reads them.
-    private var spoken: String {
+    private func spoken(_ window: ArraySlice<AgentDiffLine>) -> String {
         window.map { line in
             let kind = switch line.kind { case .added: "Added"; case .removed: "Removed"; case .context: "Unchanged" }
             return "\(kind): \(line.text.trimmingCharacters(in: .whitespaces))"
         }.joined(separator: "\n")
-    }
-
-    private var window: ArraySlice<AgentDiffLine> {
-        diff.window(lines, with: linePress?.chosen.flatMap { chosen in diff.lines.firstIndex { linePress?.remark($0) == chosen } })
     }
 }
 
@@ -767,7 +769,7 @@ struct AgentLinePress {
     let press: (AgentRemark.Line) -> Void
 
     /// - Parameter owner: The line's file, when it is not the first one of the change.
-    func remark(_ line: AgentDiffLine, of owner: String? = nil) -> AgentRemark.Line { AgentRemark.Line(file: owner ?? file, number: line.number, text: line.text) }
+    func remark(_ line: AgentDiffLine, row: Int, of owner: String? = nil) -> AgentRemark.Line { AgentRemark.Line(file: owner ?? file, number: line.number, text: line.text, row: row) }
 }
 
 private struct AgentLinePressKey: EnvironmentKey {
@@ -785,6 +787,7 @@ private struct AgentDiffRow: View {
     @Environment(\.agentLinePress) private var linePress
     @LocalState private var isHovered = false
     let line: AgentDiffLine
+    let row: Int
     let file: String
     var owner: String?
     let hasNumber: Bool
@@ -793,7 +796,7 @@ private struct AgentDiffRow: View {
     let scale: (Double) -> Double
 
     var body: some View {
-        let about = linePress.map { $0.remark(line, of: owner) }
+        let about = linePress.map { $0.remark(line, row: row, of: owner) }
         let isChosen = about != nil && linePress?.chosen == about, isMarked = isChosen || isHovered && linePress != nil
         HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
             // The mark of a press stands where the number is, so it covers nothing of the line.
