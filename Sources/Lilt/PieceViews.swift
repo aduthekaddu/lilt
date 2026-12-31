@@ -208,6 +208,13 @@ private struct CardRim: Shape {
 }
 
 private extension View {
+    /// In the corner of a card, above its own buttons.
+    func cardButtons(_ piece: PieceState, _ commands: PieceCommands) -> some View {
+        frame(maxHeight: .infinity).overlay(alignment: .topTrailing) {
+            PieceButtons(piece: piece, commands: commands).scaleEffect(0.8, anchor: .topTrailing).padding(.top, 6).padding(.trailing, 14)
+        }
+    }
+
     /// Laid out for one form at its size, and gone when the piece takes another.
     func ofForm(_ form: PieceForm, _ activity: Activity, _ motion: MotionSystem?) -> some View {
         let shape = activity.pieceShape(form)
@@ -269,6 +276,7 @@ private struct MusicPiece: View {
         }
         .padding(.leading, 84)
         .padding(.trailing, 14)
+        .frame(maxHeight: .infinity)
         .overlay {
             PieceProgress(line: line, edge: CardRim(radius: PieceShape.card.radius - 2.5), length: CardRim.length(.card), tint: tint, width: 1.5).padding(2.5)
         }
@@ -284,6 +292,7 @@ private struct MusicPiece: View {
                     words(song.title, size: 16, weight: .semibold, color: LiltStyle.primary)
                     if !byline.isEmpty { words(byline, size: 12.5, weight: .medium, color: Color.white.opacity(0.78)) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if shows {
                     VStack(spacing: 9) {
                         Scrubber(content: song, tint: tint, tintsProgress: accent != nil) { actions?.media(.seek($0)) }.frame(height: 16)
@@ -383,16 +392,22 @@ private struct TimerPiece: View {
                 .accessibilityHidden(true)
                 .padding(.trailing, 6)
             VStack(alignment: .leading, spacing: 0) {
-                TimerText(timer: timer, font: .system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(LiltStyle.primary).minimumScaleFactor(0.6)
-                label(size: 11.5)
+                if timer.isFinished, timer.focus != nil {
+                    // What comes next is a long button, which has a line of its own.
+                    Text("\(name) done").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.primary).lineLimit(1)
+                    nextPhase.padding(.top, 5)
+                } else {
+                    TimerText(timer: timer, font: .system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(LiltStyle.primary).minimumScaleFactor(0.6)
+                    label(size: 11.5)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            controls(small: 26, large: 30)
+            controls(small: 26, large: 30, hasNextPhase: false)
         }
         .padding(.leading, 16)
         .padding(.trailing, 14)
-        .overlay(alignment: .topTrailing) { PieceButtons(piece: piece, commands: commands).scaleEffect(0.8, anchor: .topTrailing).padding(.top, 6).padding(.trailing, 14) }
+        .cardButtons(piece, commands)
     }
 
     private var full: some View {
@@ -417,7 +432,15 @@ private struct TimerPiece: View {
         }
     }
 
-    @ViewBuilder private func controls(small: CGFloat, large: CGFloat) -> some View {
+    @ViewBuilder private var nextPhase: some View {
+        if let focus = timer.focus {
+            Button(focus.nextActionTitle) { actions?.advanceFocus(id) }
+                .buttonStyle(PillButtonStyle(tint: LiltStyle.tint(for: timer)))
+                .fixedSize()
+        }
+    }
+
+    @ViewBuilder private func controls(small: CGFloat, large: CGFloat, hasNextPhase: Bool = true) -> some View {
         switch timer.phase {
         case .running, .paused:
             Button { actions?.extendTimer(id, 60) } label: { Text("+1").font(.system(size: small * 0.4, weight: .bold, design: .rounded)) }
@@ -428,11 +451,7 @@ private struct TimerPiece: View {
                 .buttonStyle(IslandButtonStyle(size: large, prominent: true))
                 .accessibilityLabel(timer.isPaused ? "Resume \(name)" : "Pause \(name)")
         case .finished:
-            if let focus = timer.focus {
-                Button(focus.nextActionTitle) { actions?.advanceFocus(id) }
-                    .buttonStyle(PillButtonStyle(tint: LiltStyle.tint(for: timer)))
-                    .fixedSize()
-            }
+            if hasNextPhase { nextPhase }
         case .stopped:
             Button("Undo") { actions?.undoTimer() }.buttonStyle(PillButtonStyle()).fixedSize().accessibilityLabel("Undo stopping \(name)")
         }
@@ -468,14 +487,14 @@ private struct AgentPiece: View {
 
     private var drop: some View {
         AgentPip(session: session, size: 38)
-            .overlay(alignment: .topTrailing) {
+            .overlay(alignment: .bottomTrailing) {
                 if let badge {
                     Image(systemName: badge.symbol)
                         .font(.system(size: 9, weight: .heavy)).foregroundStyle(Color.black)
                         .frame(width: 17, height: 17)
                         .background(Circle().fill(badge.color))
                         .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5).padding(-1.5))
-                        .offset(x: 6, y: -3)
+                        .offset(x: 3, y: 2)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
@@ -513,7 +532,7 @@ private struct AgentPiece: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 18)
-        .overlay(alignment: .topTrailing) { PieceButtons(piece: piece, commands: commands).scaleEffect(0.8, anchor: .topTrailing).padding(.top, 6).padding(.trailing, 14) }
+        .cardButtons(piece, commands)
     }
 
     /// The agents' page of the open island, at its size, so all that it shows of a request is here too.
@@ -593,10 +612,11 @@ private struct GenericPiece: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 14)
+        .frame(maxHeight: .infinity)
         .overlay {
             PieceProgress(line: piece.activity.content.progressLine, edge: CardRim(radius: PieceShape.card.radius - 2.5), length: CardRim.length(.card), tint: tint, width: 2).padding(3)
         }
-        .overlay(alignment: .topTrailing) { PieceButtons(piece: piece, commands: commands).scaleEffect(0.8, anchor: .topTrailing).padding(.top, 6).padding(.trailing, 14) }
+        .cardButtons(piece, commands)
     }
 }
 
