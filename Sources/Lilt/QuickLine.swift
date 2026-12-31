@@ -196,7 +196,7 @@ final class QuickLine {
         guard let shown = chosen, shown.state == .ready else { return refuse() }
         // "at 5pm" was so many minutes away when it was typed, and is fewer now.
         read()
-        let fresh = readings.first { $0 == shown } ?? readings.first { $0.kind == shown.kind && $0.answer == shown.answer }
+        let fresh = readings.first { $0 == shown } ?? readings.first { $0.kind == shown.kind && ($0.answer == shown.answer || $0.act.isLater(than: shown.act)) }
         if let index = fresh.flatMap(readings.firstIndex(of:)) { choice = index }
         switch shown.act {
         case .startTimer, .focus, .stayAwake:

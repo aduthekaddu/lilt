@@ -29,6 +29,14 @@ public enum LineAct: Equatable, Sendable {
     /// Puts this on the line, for the user to go on from.
     case complete(String)
     case none
+
+    /// Whether this ends when `old` did, some time later: "focus until 5pm" is shorter with every second. After 5 it is a day longer.
+    public func isLater(than old: LineAct) -> Bool {
+        switch (self, old) {
+        case (.focus(let new), .focus(let old)), (.stayAwake(let new?), .stayAwake(let old?)): new <= old
+        default: false
+        }
+    }
 }
 
 public enum LineMedia: String, Equatable, Sendable {

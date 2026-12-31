@@ -174,6 +174,22 @@ struct QuickLineTests {
         #expect(desk.line.text.isEmpty)
     }
 
+    @Test func anEndThatComesNearerIsStillTheSame() {
+        let desk = Desk()
+        desk.type("focus until 5pm")
+        desk.now += 5
+        desk.line.accept()
+        desk.type("stay awake until 6pm")
+        desk.now += 5
+        desk.line.accept()
+        #expect(desk.done == [.focus(10_795), .stayAwake(14_390)])
+        // Five has passed. The next one is tomorrow, and that is shown before anything starts.
+        desk.type("focus until 5pm")
+        desk.now += 10_800
+        desk.line.accept()
+        #expect(desk.done.count == 2 && desk.line.text == "focus until 5pm")
+    }
+
     /// "at 5pm" is a length of time from now, and now is when Return is pressed.
     @Test func aTimerUntilATimeCountsFromReturn() {
         let desk = Desk()
