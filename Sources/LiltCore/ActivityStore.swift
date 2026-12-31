@@ -43,4 +43,26 @@ public struct ActivityStore: Equatable, Sendable {
 
     /// The highest-ranked one other than `shown`: the one beside it in the closed island.
     public func next(to shown: ActivityID) -> Activity? { ranked.first { $0.id != shown && $0.showsWhenClosed } }
+
+    /// The highest-ranked activity other than `first` and `second`, shown in the left bubble when three run.
+    public func third(besides first: ActivityID, and second: ActivityID) -> Activity? {
+        ranked.first { $0.id != first && $0.id != second && $0.showsWhenClosed }
+    }
+
+    /// Top two distinct live activities suitable for Duo split view, preferring visible closed-island activities.
+    public var duoPair: (primary: Activity, secondary: Activity)? {
+        let visible = ranked.filter(\.showsWhenClosed)
+        if visible.count >= 2 { return (visible[0], visible[1]) }
+        let eligible = ranked.filter { activity in
+            switch activity.content {
+            case .shelf(let shelf): return !shelf.isEmpty
+            case .timer(let timer): return !timer.isStopped
+            // It is there for as long as its setting is on, so it would make a pair with anything.
+            case .clipboard: return false
+            case .nowPlaying, .battery, .generic, .agents: return true
+            }
+        }
+        guard eligible.count >= 2 else { return nil }
+        return (eligible[0], eligible[1])
+    }
 }

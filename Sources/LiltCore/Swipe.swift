@@ -92,6 +92,15 @@ public enum Swipe<Page: SwipedPage>: Equatable, Sendable {
         }
     }
 
+    /// The pages beside the one in front, whether or not they are in view.
+    var beside: [Page] {
+        switch self {
+        case .idle: []
+        case .held(let grip): Array(grip.beside.values)
+        case .settling(let settle): Array(settle.beside.values)
+        }
+    }
+
     /// The only way the fingers change it. `front` is the page the island is on and `pages` are all of
     /// them, in order. Afterwards `page` is the page to be on.
     public mutating func take(_ touch: Touch, front: Page, pages: [Page], now: Date) {
@@ -344,11 +353,14 @@ public struct PageSlide: Equatable, Sendable {
     public struct Page: Equatable, Sendable {
         public var page: ExpandedPage
         public var activity: Activity?
+        /// The second of two activities side by side.
+        public var secondary: Activity?
         public var place: Int
 
-        public init(page: ExpandedPage, activity: Activity?, place: Int) {
+        public init(page: ExpandedPage, activity: Activity?, secondary: Activity? = nil, place: Int) {
             self.page = page
             self.activity = activity
+            self.secondary = secondary
             self.place = place
         }
     }

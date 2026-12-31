@@ -13,6 +13,8 @@ struct IslandSettings: View {
                 DelaySlider(title: "Wait before closing", seconds: $preferences.collapseDelay, range: 0.1...1.5)
                 Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures)
                 Toggle("Swipe sideways to change pages, up or down to change agents", isOn: $preferences.swipeBetweenPages)
+                Toggle("Show a third live activity beside the left wing", isOn: $preferences.dualBubbles)
+                Toggle("Open in Duo split view when two activities run", isOn: $preferences.autoDuo)
                 Toggle("Haptic feedback", isOn: $preferences.haptics)
             }
             Section {

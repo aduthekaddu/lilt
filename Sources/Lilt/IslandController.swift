@@ -28,6 +28,8 @@ final class IslandViewState {
     /// The same for the agents on their page.
     var agentSlide: AgentSlide?
     var pages: [PageLabel] = []
+    /// Whether the header has the split button (`IslandModel.canShowDuo`).
+    var canShowDuo = false
     /// The action button the keyboard is on.
     var selectedAction: String?
     var shelfSelection = ShelfSelection()
@@ -135,8 +137,8 @@ final class IslandController {
     private enum Offer: Equatable { case none, drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id, asks: activity.content.asks)
-        case .compact(let activity, _): .spoken(activity.id, asks: activity.content.asks)
+        case .peek(let activity, _, _), .expanded(_, let activity?, _): .drawn(activity.id, asks: activity.content.asks)
+        case .compact(let activity, _, _): .spoken(activity.id, asks: activity.content.asks)
         case .hidden, .dormant, .hud, .expanded: .none
         }
     }
@@ -333,6 +335,8 @@ final class IslandController {
         defer { onGeometryTarget?(layout.restingGeometry(for: model)) }
         let presentation = model.presentation
         let hover = model.hover
+        let canShowDuo = model.canShowDuo
+        if state.canShowDuo != canShowDuo { state.canShowDuo = canShowDuo }
         follow(model.pageSwipe, .pages) { $0.drawSlide() }
         follow(model.agentSwipe, .agents) { $0.drawAgentSlide() }
         let slide = slideToDraw(), agentSlide = agentSlideToDraw()

@@ -124,13 +124,16 @@ final class DebugInterface: NSObject {
         switch event {
         case .pointerEntered: name = "pointerEntered"
         case .pointerEnteredBubble: name = "pointerEnteredBubble"
+        case .pointerEnteredLeftBubble: name = "pointerEnteredLeftBubble"
         case .pointerOnFoothold: name = "pointerOnFoothold"
         case .pointerExited: name = "pointerExited"
+        case .pointerLeftBehind: name = "pointerLeftBehind"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
         case .editing(let editing): name = editing ? "editingStarted" : "editingEnded"
         case .clicked: name = "clicked"
         case .clickedBubble: name = "clickedBubble"
+        case .clickedLeftBubble: name = "clickedLeftBubble"
         case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
@@ -143,6 +146,7 @@ final class DebugInterface: NSObject {
         case .agentSwipe(.moved): name = "agentSwipe.moved"
         case .agentSwipe(.lifted): name = "agentSwipe.lifted"
         case .agentSwipe(.cancelled): name = "agentSwipe.cancelled"
+        case .toggleDuo: name = "toggleDuo"
         case .showAgent: name = "showAgent"
         case .escape: name = "escape"
         case .upsert: name = "upsert"
@@ -178,10 +182,13 @@ final class DebugInterface: NSObject {
             switch parts.dropFirst().first {
             case "enter": controller.send(.pointerEntered)
             case "enterBubble": controller.send(.pointerEnteredBubble)
+            case "enterLeftBubble": controller.send(.pointerEnteredLeftBubble)
             case "exit": controller.send(.pointerExited)
             case "rest": controller.send(.pointerRested)
             case "click": controller.send(.clicked)
             case "clickBubble": controller.send(.clickedBubble)
+            case "clickLeftBubble": controller.send(.clickedLeftBubble)
+            case "toggleDuo": controller.send(.toggleDuo)
             case "dismissPeek": controller.send(.dismissPeek)
             case "outside": controller.send(.clickedOutside)
             case "swipe": if parts.count > 2, let d = SwipeDirection(rawValue: parts[2]) { controller.send(.swipe(d)) }
@@ -249,6 +256,9 @@ final class DebugInterface: NSObject {
             "bubble": state.presentation.bubble.flatMap { activity in
                 g.bubble.map { ["activity": activity.id.rawValue, "x": controller.canvasSize.width / 2 + $0.x, "y": $0.y, "diameter": $0.diameter] as [String: Any] }
             } ?? NSNull(),
+            "leftBubble": state.presentation.leftBubble.flatMap { activity in
+                g.leftBubble.map { ["activity": activity.id.rawValue, "x": controller.canvasSize.width / 2 + $0.x, "y": $0.y, "diameter": $0.diameter] as [String: Any] }
+            } ?? NSNull(),
             // The glass backdrop is in the hierarchy. It stays through a close until that close settles.
             "glassMounted": state.glassMounted,
             "notch": ["width": state.notch.width, "height": state.notch.height, "hasNotch": state.notch.hasNotch],
@@ -295,6 +305,7 @@ private extension Pointer {
         case .outside: "outside"
         case .inside: "inside"
         case .onBubble: "onBubble"
+        case .onLeftBubble: "onLeftBubble"
         case .onFoothold: "onFoothold"
         }
     }

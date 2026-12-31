@@ -9,6 +9,7 @@ import Observation
 final class Preferences {
     enum Key: String {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
+        case dualBubbles, autoDuo
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
@@ -31,6 +32,8 @@ final class Preferences {
     var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
+    var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
+    var autoDuo: Bool { didSet { save(.autoDuo, autoDuo) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
@@ -104,6 +107,8 @@ final class Preferences {
             Key.soundVolume.rawValue: 0.25,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
+            Key.dualBubbles.rawValue: true,
+            Key.autoDuo.rawValue: false,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -147,6 +152,8 @@ final class Preferences {
         soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
+        dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
+        autoDuo = defaults.bool(forKey: Key.autoDuo.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -205,7 +212,8 @@ final class Preferences {
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
-                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
+                              dualBubbles: dualBubbles, autoDuo: autoDuo)
     }
 
     var dragOptions: DragWatcher.Options {

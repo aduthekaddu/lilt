@@ -210,7 +210,7 @@ struct ActivityFlowTests {
         h.send(.upsert(activity("music", .active, startedAt: t0), alert: false))
         h.send(.upsert(activity("timer", .active, startedAt: t0.addingTimeInterval(5)), alert: false))
         h.send(.upsert(activity("battery", .ambient, startedAt: t0.addingTimeInterval(9)), alert: false))
-        guard case .compact(let primary, let secondary) = h.model.presentation else {
+        guard case .compact(let primary, let secondary, _) = h.model.presentation else {
             Issue.record("expected compact")
             return
         }
@@ -265,7 +265,7 @@ struct ActivityFlowTests {
         h.send(.selectPage(.activity("timer.1")))
         #expect(h.model.expansion == .expanded(page: .activity("timer.1"), origin: .click))
         #expect(h.model.peek == nil)
-        guard case .expanded(page: .activity, activity: let shown?) = h.model.presentation else {
+        guard case .expanded(page: .activity, activity: let shown?, _) = h.model.presentation else {
             Issue.record("expected the timer's page")
             return
         }
@@ -666,13 +666,14 @@ struct EventStormTests {
             if model.activities.isEmpty, !model.isExpanded, model.hud == nil, !model.isSuppressed {
                 #expect(model.presentation == .dormant)
             }
-            // The bubble and the wings never show the same activity, and only the closed island has a bubble.
+            // Bubbles and wings never repeat an activity, and only the closed island has bubbles.
             switch model.presentation {
-            case .compact(let shown, let second), .peek(let shown, let second):
+            case .compact(let shown, let second, let third), .peek(let shown, let second, let third):
                 #expect(second?.id != shown.id)
+                #expect(third?.id != shown.id && (third == nil || third?.id != second?.id))
                 #expect((second == nil) == (model.activities.count == 1))
             default:
-                #expect(model.presentation.bubble == nil)
+                #expect(model.presentation.bubble == nil && model.presentation.leftBubble == nil)
             }
             for (slot, _) in model.timers {
                 if case .expiry(let id) = slot { #expect(model.activities[id] != nil) }
@@ -693,7 +694,7 @@ struct EventStormTests {
             if model.agentSwipe == .idle {
                 #expect(model.agentSlide == nil && model.timers[.agentSwipe] == nil)
             } else {
-                guard case .expanded(_, let page?) = model.presentation, case .agents(let board) = page.content else { Issue.record("no agents are open"); return }
+                guard case .expanded(_, let page?, _) = model.presentation, case .agents(let board) = page.content else { Issue.record("no agents are open"); return }
                 slides += 1
                 #expect(model.agentSwipe.page == board.focus && model.timers[.agentSwipe] != nil)
                 let shown = (model.agentSlide.map { Array($0.beside.values) } ?? []) + [board.focus]

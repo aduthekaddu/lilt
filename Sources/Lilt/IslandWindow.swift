@@ -42,6 +42,10 @@ final class IslandWindow {
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
                 return self?.onPaste?() ?? false
             }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isToggleDuo, controller.model.canShowDuo {
+                if !chord.isRepeat { controller.send(.toggleDuo) }
+                return true
+            }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
                 if !chord.isHeldPress { controller.send(event) }

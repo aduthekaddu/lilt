@@ -117,6 +117,28 @@ struct PageSwipeTests {
         fingers.expectAtRest()
     }
 
+    @Test func twoSideBySideAreInThePlaceOfTheFirstAndSlideAwayTogether() throws {
+        var fingers = Fingers()
+        fingers.send(.toggleDuo)
+        let duo = ExpandedPage.duo("music", "tea")
+        try #require(fingers.model.expansion.page == duo)
+
+        fingers.down()
+        fingers.move(-200, in: 0.3)
+        #expect(fingers.model.pageSlide?.beside.first { $0.place == 1 }?.page == .activity("tea"))
+        fingers.lift()
+        #expect(fingers.model.expansion.page == .activity("tea"))
+        let left = try #require(fingers.model.pageSlide?.beside.first { $0.place == -1 })
+        #expect(left.page == duo && left.activity?.id == "music" && left.secondary?.id == "tea")
+
+        // Caught on the way, they come back.
+        fingers.drawn = fingers.offset
+        fingers.swipe(200, in: 0.1)
+        #expect(fingers.model.expansion.page == duo)
+        fingers.wait(1)
+        #expect(fingers.model.pageSwipe == .idle && fingers.model.isDuo)
+    }
+
     @Test func aDragAcrossSeveralPagesTurnsOne() {
         var fingers = Fingers(on: 0)
         fingers.swipe(-1_500, in: 0.5)

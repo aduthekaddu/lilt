@@ -14,6 +14,11 @@ public struct PageLabel: Equatable, Sendable {
 
     public init(page: ExpandedPage, activity: Activity?) {
         self.page = page
+        if case .duo = page {
+            title = "Duo"
+            symbol = "rectangle.split.2x1"
+            return
+        }
         if page == .dropZone {
             // Files are being dragged over the island: it is the shelf's drop zone.
             title = "Shelf"

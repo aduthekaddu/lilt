@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 struct GalleryScene {
     enum Look {
-        case compact, peek, open(ActivityID?)
+        case compact, peek, open(ActivityID?), duo
         /// The agents' page while two fingers hold the card so many points from its place.
         case swiping(Double)
     }
@@ -64,6 +64,8 @@ struct GalleryScene {
             rig.controller.send(.dismissPeek)
             rig.controller.send(.command(.expand))
             if let id { rig.controller.send(.selectPage(.activity(id))) } else { rig.controller.send(.selectPage(.home)) }
+        case .duo:
+            for event: IslandEvent in [.dismissPeek, .command(.expand), .toggleDuo] { rig.controller.send(event) }
         case .swiping(let points):
             // Fingers that say nothing for a while let go. These hold on.
             rig.controller.after = { _, _ in }
@@ -240,6 +242,11 @@ extension GalleryScene {
         rig.host.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(timer), startedAt: rig.clock), alert: false)
     }
 
+    private static func build(_ rig: Rig) {
+        rig.host.upsert(Activity(id: "build", source: "external", priority: .active, content: .generic(GenericContent(
+            title: "Build", subtitle: "Compiling 214 of 356", symbol: "hammer.fill", progress: 0.6, accent: ActivityColor(red: 0.35, green: 0.66, blue: 1))), startedAt: rig.clock), alert: false)
+    }
+
     private static func clipboard(_ rig: Rig, mode: ClipboardViewMode = .history, isEmpty: Bool = false, note: String = "", first: Int = 0, isUnsaved: Bool = false) {
         let clips: [(ClipboardItemKind, String, String)] = isEmpty ? [] : [
             (.link(host: "developer.apple.com"), "https://developer.apple.com/design/human-interface-guidelines", "Safari"),
@@ -265,6 +272,14 @@ extension GalleryScene {
         GalleryScene(name: "music-compact", look: .compact) { music($0) },
         GalleryScene(name: "timer", look: .open("tea")) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
         GalleryScene(name: "timer-compact", look: .compact) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "three-compact", look: .compact) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
+        GalleryScene(name: "duo", look: .duo) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "duo-build", look: .duo) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
+        GalleryScene(name: "duo-asking", look: .duo) { rig in
+            music(rig)
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": "git fetch --all --prune && git log --oneline -20 && swift build -c release && swift test --parallel && rm -rf ~/Documents"])
+        },
         GalleryScene(name: "line-music", look: .compact) { rig in
             rig.controller.updateProgressLine(true)
             music(rig)

@@ -59,10 +59,10 @@ For contributors adding a built-in source (a simplified battery source; the real
 ```
 LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Activity, ActivityContent      what wants to be shown, as data
-  ActivityStore                  ordered by priority, then recency; picks the main and the second one
+  ActivityStore                  ordered by priority, then recency; picks the primary, right-bubble, left-bubble, and Duo pair
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
-  Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded
-  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubble, foothold)
+  Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded (single or Duo)
+  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubbles, foothold)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
@@ -88,8 +88,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
-  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, ClipboardViews, Pip, AgentScore, AgentExpanded
+  IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubbles and the pointer's foothold
+  Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
   FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
@@ -122,15 +122,15 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the active HUD;
 - the active peek, and the activities whose peek waits for the user;
 - the action button the keyboard is on;
-- the pointer (`outside`, `inside`, `onBubble` or `onFoothold`; hover intent and clicks arrive as events, not pointer states);
-- the user's expansion (`collapsed` or `expanded(page:origin:)`), the page last viewed and when a hover opened it;
+- the pointer (`outside`, `inside`, `onBubble`, `onLeftBubble` or `onFoothold`; hover intent and clicks arrive as events, not pointer states);
+- the user's expansion (`collapsed` or `expanded(page:origin:)`, including `.duo(first, second)`), the page last viewed and when a hover opened it;
 - which activities are new since the island last closed;
 - whether a file drag is over the island and whether a menu opened from it is open;
 - the page the user is typing on, if any;
 - how far two fingers have pulled the island down or pushed it up (`pull`), 0 at rest;
 - the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
 - suppressions (fullscreen, user-hidden, no display);
-- the behaviour settings (hover delays, haptics and the like) and whether VoiceOver is on;
+- the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo and the like) and whether VoiceOver is on;
 - the live timer tokens.
 
 Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, give feedback, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
@@ -159,14 +159,18 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 - **The stage.** The page shows the last thing that happened (`AgentStage`): a change, a command with the end of its output, or the agent's words. Reading and searching do not replace a change or a command, so there is something to read while the agent looks around. The ledger keeps at most 24 lines of a change; a waiting request keeps all of its lines.
 - **Settings files.** `AgentHookInstaller` parses the file, removes every entry of Lilt's, adds the current ones and writes the result in one step with the file's own permissions. It refuses a file it cannot parse. A symbolic link stays a link. Claude's status line is wrapped and not replaced: Lilt reads the numbers and then runs the old command.
 
-### Two activities
+### Three activities, and two side by side
 
-The closed island shows at most two activities. The first has the notch and the wings. The second, the highest-ranked of the others, has a round bubble 8 pt beside the right wing with its cover, its ring or its symbol. A third waits until one of them ends. The compact and peek presentations carry the second activity (`Presentation.bubble`), so a view cannot show a bubble in any other state:
+The closed island shows at most three activities. The first has the notch and the wings. The second, the highest-ranked of the others, has a round bubble 8 pt beside the right wing with its cover, its ring or its symbol. The third has the same on the left, unless `IslandBehavior.dualBubbles` is off. A fourth waits until one of them ends. The compact and peek presentations carry them (`Presentation.bubble`, `Presentation.leftBubble`), so a view cannot show a bubble in any other state:
 
-- A timer or a script that takes the wings from the music sends the music to the bubble, and the other way round. The store's ranking decides which is which.
-- A peek keeps the bubble. When the second activity peeks, the two change places until the peek ends.
-- A HUD and the open island have no bubble. It goes behind the wing and comes back after them.
-- The bubble has no bars. Nothing in it moves by itself but a running timer's ring, once a second.
+- A timer or a script that takes the wings from the music sends the music to the right bubble, and what was there to the left. The store's ranking decides which goes where.
+- A peek keeps the bubbles. When the second activity peeks, it changes places with the first until the peek ends.
+- A HUD and the open island have no bubbles. They go behind their wings and come back after them.
+- The bubbles have no bars. Nothing in them moves by itself but a running timer's ring, once a second.
+
+The open island can show the two first activities next to each other (`ExpandedPage.duo`, Duo in the interface). `Command-D` and the split button in the header go there and back, and with `IslandBehavior.autoDuo` the island opens there ([Opening the island](#opening-the-island)). `ActivityStore.duoPair` picks the two. The clipboard is never one of them: it is there for as long as its setting is on. When one of the two ends, the page of the other takes its place. Two fingers slide the pair like any page, from the place of its first activity. Half a page cuts long words, so it answers nothing (`Activity.asksSomething`): a question or an agent's request has one button there, which opens its page, and its pop-up still comes when the island closes.
+
+The pair is wider than most pages, so a pointer that pressed the split button can be beside the page that comes. It has not left the island (`.pointerLeftBehind`), and gets 2.8 s to come to the page before the island closes. The same goes for any page that no longer reaches a pointer that lay still.
 
 ### Opening the island
 
@@ -187,6 +191,8 @@ However it is opened, except by a drag or from the bubble, it shows the first of
 3. the page last viewed, if the island closed less than five minutes ago;
 4. the highest-ranked activity;
 5. Home.
+
+With `IslandBehavior.autoDuo`, rules 2 to 4 show the two first activities side by side when the page they pick belongs to one of them and that one asks nothing.
 
 What counts as new:
 

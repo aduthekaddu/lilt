@@ -21,7 +21,7 @@ struct WelcomeSourceTests {
 
     private var presentation: Presentation { controller.state.presentation }
     private var peeking: ActivityID? {
-        if case .peek(let activity, _) = presentation { activity.id } else { nil }
+        if case .peek(let activity, _, _) = presentation { activity.id } else { nil }
     }
     private var title: String? {
         if case .generic(let content) = controller.model.activities[WelcomeStep.activityID]?.content { content.title } else { nil }
@@ -340,7 +340,7 @@ struct WelcomeSourceTests {
         #expect(peeking == WelcomeStep.activityID)
         // Put away by the user, it leaves the wings to the newer activity.
         send(.dismissPeek)
-        guard case .compact(let primary, let secondary) = presentation else { Issue.record("\(presentation)"); return }
+        guard case .compact(let primary, let secondary, _) = presentation else { Issue.record("\(presentation)"); return }
         #expect(primary.id == timer)
         #expect(secondary?.id == WelcomeStep.activityID)
     }

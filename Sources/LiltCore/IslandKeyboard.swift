@@ -85,6 +85,11 @@ public struct IslandKeyChord: Equatable, Sendable {
         code == 9 && command && !shift && !control && !option
     }
 
+    /// Command-D toggles Duo split view when two live activities are running.
+    public var isToggleDuo: Bool {
+        code == 2 && command && !shift && !control && !option
+    }
+
     /// Command-P pins or unpins the open island so it stays visible while working in other apps.
     public var isPinToggle: Bool {
         code == 35 && command && !shift && !control && !option

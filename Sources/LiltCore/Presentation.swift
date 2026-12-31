@@ -4,11 +4,11 @@ import Foundation
 public enum Presentation: Equatable, Sendable {
     case hidden
     case dormant
-    /// The primary activity is in the wings, the secondary one in the bubble beside them.
-    case compact(primary: Activity, secondary: Activity?)
-    case peek(Activity, secondary: Activity? = nil)
+    /// Primary activity in the wings, optional secondary in the right bubble, optional tertiary in the left bubble.
+    case compact(primary: Activity, secondary: Activity?, tertiary: Activity? = nil)
+    case peek(Activity, secondary: Activity? = nil, tertiary: Activity? = nil)
     case hud(HUDState)
-    case expanded(page: ExpandedPage, activity: Activity?)
+    case expanded(page: ExpandedPage, activity: Activity?, secondary: Activity? = nil)
 
     public var kind: Kind {
         switch self {
@@ -42,7 +42,15 @@ public enum Presentation: Equatable, Sendable {
     /// The activity in the bubble beside the right wing, if there is one.
     public var bubble: Activity? {
         switch self {
-        case .compact(_, let secondary), .peek(_, let secondary): secondary
+        case .compact(_, let secondary, _), .peek(_, let secondary, _): secondary
+        case .hidden, .dormant, .hud, .expanded: nil
+        }
+    }
+
+    /// The third live activity in the bubble beside the left wing, if there is one.
+    public var leftBubble: Activity? {
+        switch self {
+        case .compact(_, _, let tertiary), .peek(_, _, let tertiary): tertiary
         case .hidden, .dormant, .hud, .expanded: nil
         }
     }
@@ -51,13 +59,13 @@ public enum Presentation: Equatable, Sendable {
     /// page body replaces another (`MotionSystem.pageSwap`). An activity updating on its own page,
     /// and opening or closing, are not page changes.
     public static func swapsPage(from old: Presentation?, to new: Presentation) -> Bool {
-        guard case .expanded(let oldPage, _)? = old, case .expanded(let newPage, _) = new else { return false }
+        guard case .expanded(let oldPage, _, _)? = old, case .expanded(let newPage, _, _) = new else { return false }
         return oldPage != newPage
     }
 
     /// The agent on the open agents' page.
     public var agentInView: AgentSessionKey? {
-        if case .expanded(_, let activity?) = self, case .agents(let board) = activity.content { board.focus } else { nil }
+        if case .expanded(_, let activity?, _) = self, case .agents(let board) = activity.content { board.focus } else { nil }
     }
 
     /// Whether going from `previous` to this changes something SwiftUI has to animate: words,
@@ -66,12 +74,14 @@ public enum Presentation: Equatable, Sendable {
     /// keeps ticking after the pixels have stopped.
     public func needsContentAnimation(from previous: Presentation) -> Bool {
         switch (previous, self) {
-        case (.compact(let oldPrimary, let oldSecondary), .compact(let newPrimary, let newSecondary)),
-             (.peek(let oldPrimary, let oldSecondary), .peek(let newPrimary, let newSecondary)):
-            return !sameStillPicture(oldPrimary, newPrimary) || !sameStillOptional(oldSecondary, newSecondary)
-        case (.expanded(let oldPage, let oldActivity), .expanded(let newPage, let newActivity)):
+        case (.compact(let oldPrimary, let oldSecondary, let oldTertiary), .compact(let newPrimary, let newSecondary, let newTertiary)),
+             (.peek(let oldPrimary, let oldSecondary, let oldTertiary), .peek(let newPrimary, let newSecondary, let newTertiary)):
+            return !sameStillPicture(oldPrimary, newPrimary)
+                || !sameStillOptional(oldSecondary, newSecondary)
+                || !sameStillOptional(oldTertiary, newTertiary)
+        case (.expanded(let oldPage, let oldActivity, let oldSecondary), .expanded(let newPage, let newActivity, let newSecondary)):
             if oldPage != newPage { return true }
-            return !sameExpandedActivity(oldActivity, newActivity)
+            return !sameExpandedActivity(oldActivity, newActivity) || !sameExpandedActivity(oldSecondary, newSecondary)
         case (.hud(let old), .hud(let new)):
             return old != new
         default:
@@ -124,6 +134,9 @@ extension IslandModel {
             return .hidden
         }
         if case .expanded(let page, _) = expansion {
+            if case .duo(let first, let second) = page, let primary = shown(first), let secondary = shown(second) {
+                return .expanded(page: page, activity: primary, secondary: secondary)
+            }
             if case .activity(let id) = page, let activity = shown(id) {
                 return .expanded(page: page, activity: activity)
             }
@@ -133,8 +146,16 @@ extension IslandModel {
             return .expanded(page: .home, activity: nil)
         }
         if let hud { return .hud(hud) }
-        if let peek, let activity = alertActivity(peek) { return .peek(activity, secondary: activities.next(to: peek)) }
-        if let primary = activities.primary { return .compact(primary: primary, secondary: activities.next(to: primary.id)) }
+        if let peek, let activity = alertActivity(peek) {
+            let secondary = activities.next(to: peek)
+            let tertiary = behavior.dualBubbles ? secondary.flatMap { activities.third(besides: peek, and: $0.id) } : nil
+            return .peek(activity, secondary: secondary, tertiary: tertiary)
+        }
+        if let primary = activities.primary {
+            let secondary = activities.next(to: primary.id)
+            let tertiary = behavior.dualBubbles ? secondary.flatMap { activities.third(besides: primary.id, and: $0.id) } : nil
+            return .compact(primary: primary, secondary: secondary, tertiary: tertiary)
+        }
         return .dormant
     }
 

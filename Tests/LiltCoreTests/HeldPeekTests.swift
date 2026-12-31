@@ -40,7 +40,7 @@ private struct Island {
     }
 
     var peeking: ActivityID? {
-        if case .peek(let activity, _) = model.presentation { activity.id } else { nil }
+        if case .peek(let activity, _, _) = model.presentation { activity.id } else { nil }
     }
 
     var page: ActivityID? {

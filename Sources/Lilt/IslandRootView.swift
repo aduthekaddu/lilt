@@ -13,8 +13,8 @@ struct IslandRootView: View {
     private var ambientTint: Color? {
         guard state.ambientGlow else { return nil }
         let activity: Activity? = switch state.presentation {
-        case .expanded(_, let activity): activity
-        case .peek(let activity, _), .compact(let activity, _): activity
+        case .expanded(_, let activity, _): activity
+        case .peek(let activity, _, _), .compact(let activity, _, _): activity
         case .hidden, .dormant, .hud: nil
         }
         guard let activity else {
@@ -47,12 +47,12 @@ struct IslandRootView: View {
         let shape = IslandShape(geometry)
         let kind = state.presentation.kind
         ZStack(alignment: .top) {
-            // Under the island, so a bubble on its way out or in is hidden by the wing it comes from.
+            // Under the island, so bubbles on their way out or in are hidden by the wing they come from.
             BubbleLayer(state: state, send: send)
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
                           glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant,
                           highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
-            if state.showsProgressLine, case .compact(let activity, _) = state.presentation, let line = activity.content.progressLine {
+            if state.showsProgressLine, case .compact(let activity, _, _) = state.presentation, let line = activity.content.progressLine {
                 ClosedProgressLine(line: line, geometry: geometry, tint: tint(of: activity))
                     .transition(.asymmetric(insertion: .identity, removal: .islandFade(state.motion)))
             }
@@ -85,12 +85,12 @@ struct IslandRootView: View {
     }
 }
 
-/// The second activity's bubble. It is always there, waiting behind the wing while no activity
-/// needs it, so it comes out and goes back on the silhouette's spring. With Reduce Motion nothing
-/// travels: it is there only while needed, and fades in place.
+/// The bubbles of the second activity, on the right, and the third, on the left. They are always there,
+/// waiting behind their wing while no activity needs them, so they come out and go back on the
+/// silhouette's spring. With Reduce Motion nothing travels: each is there only while needed, and fades in place.
 ///
 /// A view of its own, so it renders in the spring's transaction only. The root view also renders
-/// for `contentSize`, which changes without animation and would take the bubble's content with it.
+/// for `contentSize`, which changes without animation and would take the bubbles' content with it.
 private struct BubbleLayer: View {
     let state: IslandViewState
     let send: (IslandEvent) -> Void
@@ -98,7 +98,14 @@ private struct BubbleLayer: View {
     var body: some View {
         let geometry = state.geometry
         let bubble = geometry.bubble
+        let leftBubble = geometry.leftBubble
         ZStack(alignment: .top) {
+            if !state.motion.reduceMotion || leftBubble != nil {
+                ActivityBubble(activity: state.presentation.leftBubble, notch: state.notch,
+                               geometry: leftBubble ?? .tuckedLeft(behind: geometry, notch: state.notch),
+                               highContrast: state.highContrast) { send(.clickedLeftBubble) }
+                    .transition(.opacity)
+            }
             if !state.motion.reduceMotion || bubble != nil {
                 ActivityBubble(activity: state.presentation.bubble, notch: state.notch,
                                geometry: bubble ?? .tucked(behind: geometry, notch: state.notch),
@@ -125,7 +132,7 @@ struct IslandContentView: View {
         // lays out their anchors in the same update, so the source table never names an anchor
         // that did not mount (see `MorphSources`).
         let slide = state.slide
-        let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity) } ?? []
+        let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity, secondary: $0.secondary) } ?? []
         let sources = state.renderMorphSources(presentation, beside: beside)
         let swapsPage = state.renderSwapsPage(presentation)
         ZStack(alignment: .top) {
@@ -142,9 +149,10 @@ struct IslandContentView: View {
                     .id("hud.\(hud.kind)")
                     .transition(.islandFade(motion))
             }
-            if case .expanded(let page, let activity) = presentation {
+            if case .expanded(let page, let activity, let secondary) = presentation {
                 // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
+                ExpandedView(page: page, activity: activity, secondary: secondary, canShowDuo: state.canShowDuo,
+                             slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
                     .id("expanded")
                     .transition(.islandFade(motion))
             }
