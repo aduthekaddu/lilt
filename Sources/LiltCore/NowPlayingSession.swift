@@ -148,7 +148,12 @@ public struct NowPlayingSession: Equatable, Sendable {
             health = .missing
 
         case .helperSpoke:
-            health = .working
+            if unanswered == 0 {
+                health = .working
+            } else if !hasSpoken {
+                // macOS has let it run, so what it was asked at its start is answered at once now.
+                set(.answer, now.addingTimeInterval(Self.answerWithin), &actions)
+            }
             hasSpoken = true
 
         case .helperAnswered:

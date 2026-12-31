@@ -91,6 +91,14 @@ struct LyricsLookupTests {
         }
     }
 
+    /// Its documentation asks for an album and a length, which not every player names. The search needs neither.
+    @Test func aServerThatWantsToKnowMoreIsSearched() async throws {
+        try await withLibrary(["get": (400, "{}"), "search": (200, "[\(Self.synced)]")]) { library, server in
+            guard case .synced = await library.look(song) else { Issue.record("no words"); return }
+            #expect(await server.asked == ["get", "search"])
+        }
+    }
+
     @Test func withoutANetworkItFails() async throws {
         try await withLibrary([:]) { library, _ in #expect(await library.look(song) == .failed) }
     }
