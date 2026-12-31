@@ -397,15 +397,15 @@ final class IslandHostView: NSView {
     var pendingWorkCount: Int { restCheck == nil ? 0 : 1 }
 
     /// Tells the tracker and the reducer where the pointer really is, measured against the
-    /// current shapes. Never counts as movement.
-    private func reconcilePointer() {
+    /// current shapes. Counts as movement only if the pointer `moved` to be here.
+    private func reconcilePointer(moved: Bool = false) {
         guard !pointerReportsHeld else { return }
         // Time first, then position: the boundary is never later than the position it describes,
         // so a move made between the two reads is not dropped as stale.
         let time = ProcessInfo.processInfo.systemUptime
         guard let point = pointerLocation else { return }
         readHoverRules()
-        deliver(tracker.reconcile(on: part(at: point), x: point.x, y: point.y, at: time, reducer: controller.model.pointer))
+        deliver(tracker.reconcile(on: part(at: point), x: point.x, y: point.y, at: time, reducer: controller.model.pointer, moved: moved))
     }
 
     /// Where the pointer is on the screen. Tests replace it.
@@ -646,13 +646,16 @@ final class IslandHostView: NSView {
     override func mouseMoved(with event: NSEvent) {
         guard !pointerReportsHeld, tracksMoves else { return }
         let point = convert(event.locationInWindow, from: nil)
-        // A move off the part the tracker has the pointer on means an enter or exit went missing.
         let part = part(at: point)
-        guard part == tracker.part else { return reconcilePointer() }
-        // Over a clear corner of the bubble's square, which is no place to rest.
-        guard part != .outside, !stepsAside() else { return }
-        deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
-        watchKey()
+        if part != .outside, stepsAside() { return }
+        if part != tracker.part {
+            // An enter or exit went missing, or is still to come.
+            reconcilePointer(moved: true)
+        } else if part != .outside {
+            deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
+        }
+        // Outside the part is a clear corner of a bubble's square, which is no place to rest.
+        if part != .outside { watchKey() }
     }
 
     /// The page buttons' overflow menu. Popping it up here, rather than with a SwiftUI menu,

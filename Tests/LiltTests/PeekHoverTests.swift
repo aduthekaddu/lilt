@@ -83,6 +83,18 @@ struct PeekHoverTests {
         #expect(rig.controller.model.expansion == .expanded(page: .activity(PointerRig.id), origin: .hover))
     }
 
+    /// The pointer came so fast that AppKit has one thing to say about it: that it is there, as an entry or as a move.
+    @Test(arguments: [true, false])
+    func aPointerThrownOntoTheNotchOpensIt(asEntry: Bool) async throws {
+        let rig = try PointerRig(below: 300)
+        defer { rig.close() }
+        let place = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.maxY - 1)
+        asEntry ? rig.cross(to: place) : rig.jump(to: place)
+        #expect(rig.controller.model.pointer == .inside)
+        try await until { rig.controller.model.isExpanded }
+        #expect(rig.controller.model.expansion == .expanded(page: .home, origin: .hover))
+    }
+
     /// Opening would take the button away just before it is pressed.
     @Test func restingOnThePeeksButtonLeavesItThereToPress() throws {
         let rig = try PointerRig(below: 20)

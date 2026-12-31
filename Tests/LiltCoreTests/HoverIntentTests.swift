@@ -300,22 +300,50 @@ struct DeliberateHoverTests {
         #expect(!p.model.isBreathing)
     }
 
+    /// A fast hand can bring the pointer from the middle of the screen to its edge between two reports. The one that it
+    /// is on the island is then the only one, and it says that the pointer moved.
+    @Test func aPointerThrownOntoTheNotchOpensTheIslandWithoutAnotherMovement() {
+        var p = HoverRig()
+        p.enter()
+        p.wait(0.3)
+        #expect(!p.model.isExpanded)
+        p.wait(0.1)
+        #expect(p.model.expansion == .expanded(page: .home, origin: .hover))
+    }
+
+    /// A window that comes over the island and goes again makes AppKit report the pointer gone and back.
+    @Test func aPointerThatWasOnlyCoveredHasNotMoved() {
+        var p = HoverRig()
+        p.enter()
+        p.move(speed: 40, for: 0.1)
+        p.exit()
+        p.enter()
+        p.wait(5)
+        #expect(!p.model.isExpanded)
+        p.move(speed: 40, for: 0.05)
+        p.wait(0.4)
+        #expect(p.model.isExpanded)
+    }
+
     @Test func theIslandGrowsUnderAStillPointerAndStaysClosed() {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
-        // The peek grew under the pointer: AppKit reports an entry but the pointer never moves.
+        // The peek grew under the pointer: the host finds it there, and AppKit reports an entry, but it never moved.
+        p.replaceArea(pointerInside: true)
         p.enter()
         p.wait(5)
         #expect(!p.model.isExpanded)
-        p.exit()
+        p.replaceArea(pointerInside: false)
         p.fire(.peek)
         // The same for a HUD, and for the plain compact island.
-        p.enter()
         p.send(.hud(HUDState(kind: .volume, level: 0.4)))
+        p.replaceArea(pointerInside: true)
+        p.enter()
         p.wait(5)
         #expect(!p.model.isExpanded)
-        p.exit()
+        p.replaceArea(pointerInside: false)
         p.fire(.hud)
+        p.replaceArea(pointerInside: true)
         p.enter()
         p.wait(5)
         #expect(!p.model.isExpanded)
@@ -743,7 +771,7 @@ struct TrackingAreaTests {
     @Test func aHeldPeekThatShrinksAwayReleasesThePointer() {
         var p = HoverRig()
         p.send(.upsert(activity("music"), alert: true))
-        p.enter()
+        p.replaceArea(pointerInside: true)
         p.wait(1)
         #expect(p.model.presentation.kind == .peek)
         // The activity ends; the island shrinks to dormant, away from the still pointer, and

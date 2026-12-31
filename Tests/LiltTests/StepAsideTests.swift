@@ -35,6 +35,18 @@ struct StepAsideTests {
         #expect(!rig.controller.model.isExpanded, "the pointer has not rested on it since")
     }
 
+    /// Thrown onto the island, the pointer is reported there once and then lies still.
+    @Test(arguments: [true, false])
+    func itGivesWayToAPointerThatIsReportedOnce(asEntry: Bool) async throws {
+        let rig = try rig(.option, held: .option)
+        defer { rig.close() }
+        let place = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY)
+        asEntry ? rig.cross(to: place) : rig.jump(to: place)
+        #expect(rig.controller.state.presentation == .hidden)
+        try await Task.sleep(for: .seconds(0.5))
+        #expect(!rig.controller.model.isExpanded)
+    }
+
     @Test func anotherKeyOrNoneChosenOpensItAsAlways() throws {
         for (key, held) in [(StepAsideKey.option, NSEvent.ModifierFlags.command), (.none, .option), (.option, [])] {
             let rig = try rig(key, held: held)
