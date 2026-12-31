@@ -320,10 +320,10 @@ public enum AgentHookInstaller {
         return command.range(of: #"^\s*('.*/lilt'|"[^"]*/lilt"|([^\s'"]*/)?lilt)\s+hook(\s|$)"#, options: .regularExpression) != nil
     }
 
-    /// Whether a list of hooks, or one entry of it, has nothing in it but what Lilt writes.
+    /// Whether a list of hooks, or one entry of it, has nothing in it but Lilt.
     static func isOnlyLilt(_ value: Any) -> Bool {
         if let list = value as? [Any] { return !list.isEmpty && list.allSatisfy(isOnlyLilt) }
-        guard let entry = value as? [String: Any], Set(entry.keys).isSubset(of: ["matcher", "hooks", "type", "command", "bash", "timeout", "timeoutSec", "asyncRewake"]) else { return false }
+        guard let entry = value as? [String: Any] else { return false }
         return isLilt(entry) || entry["hooks"].map(isOnlyLilt) == true
     }
 
