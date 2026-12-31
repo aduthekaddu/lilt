@@ -41,9 +41,48 @@ import Testing
         ("remind me to ship v2 at 5pm", 10_800, "Ship v2"), ("ship v2 at 17:00", 10_800, "Ship v2"), ("until 5:30pm", 12_600, "5:30 PM"), ("5pm", 10_800, "5:00 PM"),
         ("alarm 7am", 61_200, "7:00 AM"), ("wake me at 7", 18_000, "7:00 PM"), ("alarm 1", 39_600, "1:00 AM"), ("standup at 5", 10_800, "Standup"),
         ("remind me to call at 3 pm", 3600, "Call"), ("call tomorrow at 9am", 68_400, "Call"), ("24h", 86_400, "24 hr"), ("iPhone update 10m", 600, "iPhone update"),
+        // Halves, quarters and words for numbers.
+        ("timer for an hour and a half", 5400, "90 min"), ("an hour and a half", 5400, "90 min"), ("timer for 2 and a half hours", 9000, "150 min"), ("nap half an hour", 1800, "Nap"),
+        ("timer 1 and a half hours", 5400, "90 min"), ("timer for quarter of an hour", 900, "15 min"), ("three quarters of an hour", 2700, "45 min"), ("1/2 hour", 1800, "30 min"),
+        ("1 1/2 h bread", 5400, "Bread"), ("remind me in five minutes to stretch", 300, "Stretch"), ("timer twenty five min", 1500, "25 min"), ("timer 1,5 h", 5400, "90 min"),
+        ("1,500 s", 1500, "25 min"), ("timer 5:00", 300, "5 min"), ("timer for 1:30 eggs", 90, "Eggs"), ("phase two 15m", 900, "Phase two"),
+        // Bare numbers, and the words around them.
+        ("timer for 20", 1200, "20 min"), ("remind me in 20", 1200, "20 min"), ("remind me to call mum in 20", 1200, "Call mum"), ("remind me in 20 to call mum", 1200, "Call mum"),
+        ("alarm 630", 16_200, "6:30 PM"), ("wake me at 0630", 59_400, "6:30 AM"), ("alarm 1845", 17_100, "6:45 PM"), ("wake me in 20", 1200, "20 min"), ("alarm for 7", 18_000, "7:00 PM"),
+        // Days, and halves of them.
+        ("remind me on friday at 9am to ship", 68_400, "Ship"), ("remind me friday 9am to ship", 68_400, "Ship"), ("remind me on 1 jan at 9am", 68_400, "9:00 AM"),
+        ("call tomorrow at 9", 68_400, "Call"), ("remind me to call at 9 tomorrow", 68_400, "Call"), ("remind me tomorrow to call at 9", 68_400, "Call"), ("call tomorrow at 1", 82_800, "Call"),
+        ("remind me tomorrow morning at 8", 64_800, "8:00 AM"), ("remind me tonight at 8", 21_600, "8:00 PM"), ("remind me tonight at 12", 36_000, "12:00 AM"), ("remind me at 9 in the morning", 68_400, "9:00 AM"),
+        ("remind me to send friday report at 5pm", 10_800, "Send friday report"), ("remind me to call at 5:30", 12_600, "Call"), ("tomorrow at 9am", 68_400, "9:00 AM"),
     ] as [(String, TimeInterval, String)])
     func timers(line: String, seconds: TimeInterval, label: String) {
         #expect(first(line)?.act == .startTimer(seconds, label: label))
+    }
+
+    @Test("What a timer cannot do is said, and nothing rings at another time", arguments: [
+        "remind me on saturday at 5pm to ship", "remind me at 5pm on 25 dec to call", "remind me next friday at 5pm", "remind me every day at 9", "remind me to stand every 20 min",
+        "remind me friday at 5pm to ship", "remind me today at 9am", "call mum saturday at 5pm", "timer for two thirds of an hour", "timer an hour and three fifths",
+        "timer for 25 hours", "remind me daily at 9",
+    ])
+    func refusedTimers(line: String) {
+        let readings = LineReader.read(line, in: Self.context())
+        #expect(!readings.contains { if case .startTimer = $0.act { true } else { false } }, "\(readings.map(\.answer))")
+        #expect(readings.first?.kind == .timer && readings.first?.state == .refused, "\(readings.map(\.answer))")
+    }
+
+    @Test("A reminder without a time asks for one, and Return leaves it alone", arguments: [
+        ("remind me to call mum", "When?"), ("timer tea", "How long?"), ("timer for two hundred minutes", "How long?"), ("wake me", nil), ("alarm bread", "When?"),
+    ])
+    func unfinishedTimers(line: String, answer: String?) {
+        guard let answer else { return #expect(first(line)?.state != .refused) }
+        #expect(first(line)?.answer == answer && first(line)?.state == .partial && first(line)?.act == LineAct.none)
+    }
+
+    @Test("In a place with 24 hours, 5:30 is in the morning")
+    func wholeDays() {
+        #expect(first("remind me to call at 5:30", Self.context(locale: "de_DE"))?.act == .startTimer(55_800, label: "Call"))
+        #expect(first("focus until 3:30")?.act == .focus(5400))
+        #expect(first("focus until 3:30", Self.context(locale: "de_DE"))?.act == .focus(48_600))
     }
 
     @Test("A timer says when it rings")
@@ -60,6 +99,7 @@ import Testing
 
     @Test("A number or a length inside other words starts no timer", arguments: [
         "iphone 15", "look at 5 apples", "15", "version 2 at last", "5 of 12", "what time is it", "90 min in hours", "2h before 6pm", "how many min in 2 h", "10 km",
+        "a second opinion", "one day we should travel", "maybe one day", "look at 500", "sold every friday at 5pm", "most of an hour",
     ])
     func noTimers(line: String) {
         #expect(!LineReader.read(line, in: Self.context()).contains { if case .startTimer = $0.act { true } else { false } })
@@ -143,7 +183,8 @@ import Testing
         #expect(first("deploy staging 'two words' $(whoami)", full)?.act == .run(deploy, words: ["staging", "'two", "words'", "$(whoami)"]))
         #expect(first("deploy a;b", full)?.reading == "make deploy 'a;b'")
         #expect(first("deploy it's", full)?.reading == "make deploy 'it'\\''s'")
-        #expect(first("dep", full)?.act == .run(deploy, words: []))
+        // Only the whole name runs it. A part of the name finishes that.
+        #expect(first("dep", full)?.act == .complete("deploy "))
         var pasted = full
         pasted.mayRunCommands = false
         for line in ["deploy", "deploy now", "dep"] {
@@ -151,6 +192,35 @@ import Testing
         }
         #expect(first("deploy", pasted)?.state == .refused)
         #expect(!LineReader.read("deployment plan", in: full).contains { if case .run = $0.act { true } else { false } })
+    }
+
+    @Test("A command waits for the word it needs, and takes none where they would be lost or run by themselves")
+    func commandWords() {
+        var context = full
+        context.commands = [LineCommand(name: "clean", script: "rm -rf ~/builds/$1"), LineCommand(name: "make", script: "make all\nmake install"),
+                            LineCommand(name: "safari", script: "x"), LineCommand(name: "safari reset", script: "y"), LineCommand(name: "column", script: "awk '{print $1}'")]
+        #expect(first("clean", context)?.state == .partial)
+        #expect(first("clean old", context)?.reading == "rm -rf ~/builds/$1 ← old")
+        #expect(first("make", context)?.reading == "make all ⏎ make install")
+        #expect(first("make x", context)?.state == .refused)
+        #expect(first("column a", context)?.reading == "awk '{print $1}' a")
+        // The app's own name is the app, whatever a command that begins like it does.
+        context.commands.remove(at: 2)
+        #expect(first("safari", context)?.act == .open(path: "/Applications/Safari.app"))
+    }
+
+    @Test("A command that runs can be stopped by name")
+    func runs() {
+        var context = full
+        context.runs = [.init(id: "line.run.2", name: "serve")]
+        #expect(first("stop serve", context)?.act == .stopRun("line.run.2"))
+        #expect(first("stop bread", context)?.act == .stopTimer("timer.1"))
+    }
+
+    @Test("A snippet's text is shown once its whole name is there")
+    func snippetText() {
+        #expect(first("addr", full)?.answer == "Copy address")
+        #expect(first("address", full)?.answer == "1 Main Street")
     }
 
     // MARK: Places
@@ -229,7 +299,7 @@ import Testing
     @Test("Clocks and lengths", arguments: [
         ("9:30 to 17:15", "7 h 45 min"), ("9am - 5:30pm", "8 h 30 min"), ("from 9am to 5pm", "8 h"), ("9am-5pm", "8 h"), ("11pm to 7am", "8 h"),
         ("now + 90 min", "3:30 PM"), ("3pm - 45 min", "2:15 PM"), ("90 min before 6pm", "4:30 PM"), ("90 min from now", "3:30 PM"), ("2h ago", "12:00 PM"),
-        ("now + 12h", "2:00 AM, the next day"),
+        ("now + 12h", "2:00 AM, the next day"), ("9:30 to 5:30", "8 h"), ("9am to 5:30", "8 h 30 min"), ("10pm to 6:30", "8 h 30 min"), ("2:15 to 4:00", "1 h 45 min"),
     ])
     func clocks(line: String, answer: String) {
         #expect(first(line)?.answer == answer)
@@ -242,10 +312,20 @@ import Testing
         ("2 weeks from today", "Thu, Jan 14, 2027", "14 d after Thu, Dec 31, 2026"), ("in 3 weeks", "Thu, Jan 21, 2027", "21 days from today"), ("christmas", "Sat, Dec 25, 2027", "In 359 days"),
         ("4 july 2027", "Sun, Jul 4, 2027", "In 185 days"), ("july 4th, 2027", "Sun, Jul 4, 2027", "In 185 days"), ("friday", "Fri, Jan 1, 2027", "Tomorrow"),
         ("tomorrow", "Fri, Jan 1, 2027", "Tomorrow"), ("feb 29", "Tue, Feb 29, 2028", "In 425 days"), ("2026-12-25", "Fri, Dec 25, 2026", "6 days ago"),
+        ("12/3/2027", "Fri, Dec 3, 2027", "In 337 days"), ("25.12.2027", "Sat, Dec 25, 2027", "In 359 days"), ("days until 12/25/2027", "359 days", "Until Sat, Dec 25, 2027"),
+        ("in 10,000 days", "Mon, May 18, 2054", "10,000 days from today"), ("two weeks from today", "Thu, Jan 14, 2027", "14 d after Thu, Dec 31, 2026"),
     ])
     func dates(line: String, answer: String, reading: String) {
         #expect(first(line)?.answer == answer)
         #expect(first(line)?.reading == reading)
+    }
+
+    @Test("A date in numbers goes by this place, shows the other way too, and is nothing to divide")
+    func numberedDates() {
+        let british = LineReader.read("3/12/2027", in: Self.context(locale: "en_GB")).filter { $0.kind == .date }.map(\.answer)
+        #expect(british.count == 2 && british[0].contains("3 Dec") && british[1].contains("12 Mar"), "\(british)")
+        #expect(LineReader.read("12/25/2027", in: Self.context(locale: "en_GB")).map(\.kind).filter { $0 == .date }.count == 1)
+        for line in ["12/3/2027", "2026-12-25", "25-12-2027"] { #expect(!LineReader.read(line, in: Self.context()).contains { $0.kind == .sum }, "\(line)") }
     }
 
     @Test("A day that is on no calendar, or that reads two ways, is no date", arguments: ["30 feb", "feb 30 2027", "2027-02-30", "3/4", "32 jan", "13/25/2026"])
@@ -272,6 +352,9 @@ import Testing
             }
         }
         #expect(first("in 99999999999999999999 days")?.kind != .date)
+        // Exactly as many days as no whole number holds.
+        #expect(first("in 442721857769029238784h30")?.kind != .date)
+        #expect(first("442721857769029238784h30 ago")?.kind != .time)
         #expect(first("focus 999999999999999999")?.state == .refused)
         #expect(first("awake 999999999999999999")?.state == .refused)
     }

@@ -681,7 +681,8 @@ public struct IslandModel: Equatable, Sendable {
             openLine(&effects)
 
         case .lineShortcut:
-            if expansion.page == .line { collapse(now: now, &effects) } else { openLine(&effects) }
+            // A pinned line can be in view while the keys are with another app. Then they come here.
+            if expansion.page == .line, isEditing { collapse(now: now, &effects) } else { openLine(&effects) }
 
         case .accessibilityPress:
             if !isExpanded, !isSuppressed { expand(origin: .accessibility, now: now, &effects) }
@@ -1064,7 +1065,8 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func view(_ page: ExpandedPage, origin: ExpansionOrigin) {
         if page != expansion.page { editedPage = nil }
         expansion = .expanded(page: page, origin: origin)
-        viewedPage = page == .line ? .home : page
+        // The line is no page to come back to. The one before it still is.
+        if page != .line { viewedPage = page }
         newActivities = []
         switch page {
         case .activity(let id): see(id, on: page)

@@ -49,6 +49,33 @@ struct GlobalHotKeyTests {
     }
 
     /// Both shortcuts rest while one is recorded, so the other's keys can be seen, and both answer again after it.
+    /// The keys that one shortcut has already stay its own, and the other one says that they are taken.
+    @Test func recordingTheKeysOfTheOtherLeavesThemToIt() throws {
+        final class Desk { var held: [IslandShortcut] = [] }
+        final class Held {
+            let end: () -> Void
+            init(_ end: @escaping () -> Void) { self.end = end }
+            deinit { end() }
+        }
+        let desk = Desk()
+        func hotKey() -> GlobalHotKey {
+            GlobalHotKey { shortcut, _ throws(GlobalHotKey.Problem) in
+                guard !desk.held.contains(shortcut) else { throw .usedByAnotherApp }
+                desk.held.append(shortcut)
+                return Held { desk.held.removeAll { $0 == shortcut } }
+            }
+        }
+        let island = hotKey(), line = hotKey()
+        (island.other, line.other) = (line, island)
+        island.set(controlOptionL)
+        line.record { line.set($0) }
+        #expect(line.pressed(try key(37, "l", [.control, .option])))
+        #expect(island.status == .active && line.status == .failed(.usedByAnotherApp))
+        line.set(nil)
+        island.set(nil)
+        #expect(desk.held.isEmpty)
+    }
+
     @Test func theOtherShortcutRestsWhileOneIsRecorded() throws {
         var held: [ObjectIdentifier: IslandShortcut] = [:]
         final class Held {

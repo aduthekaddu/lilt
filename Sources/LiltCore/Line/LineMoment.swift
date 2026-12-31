@@ -1,6 +1,6 @@
 import Foundation
 
-/// "1h 30m", "90 min", "half an hour": a length of time in words.
+/// "1h 30m", "90 min", "half an hour", "2 and a half hours": a length of time in words.
 enum LineDuration {
     private static let units: [(names: Set<String>, seconds: TimeInterval)] = [
         (["s", "sec", "secs", "second", "seconds"], 1), (["m", "min", "mins", "minute", "minutes"], 60),
@@ -8,49 +8,133 @@ enum LineDuration {
     ]
 
     /// The most words at the start, or the end, that are a length of time.
-    static func first(in words: [String]) -> (seconds: TimeInterval, count: Int)? {
+    static func first(in words: [String], _ numbers: LineNumbers) -> (seconds: TimeInterval, count: Int)? {
         for count in (1...8).reversed() where count <= words.count {
-            if let seconds = read(words.prefix(count)) { return (seconds, count) }
+            if let seconds = read(words.prefix(count), numbers) { return (seconds, count) }
         }
         return nil
     }
 
-    static func last(in words: [String]) -> (seconds: TimeInterval, count: Int)? {
+    static func last(in words: [String], _ numbers: LineNumbers) -> (seconds: TimeInterval, count: Int)? {
         for count in (1...8).reversed() where count <= words.count {
-            if let seconds = read(words.suffix(count)) { return (seconds, count) }
+            if let seconds = read(words.suffix(count), numbers) { return (seconds, count) }
         }
         return nil
     }
+
+    /// Whether the words beside a length say that it is another one, as in "an hour and two thirds" or "two hundred minutes".
+    static func isCut(before: some Collection<String>, _ length: some BidirectionalCollection<String>, after: some Collection<String>) -> Bool {
+        let before = Array(before.suffix(2)), after = Array(after.prefix(3))
+        if let last = before.last {
+            if last == "of" { return true }
+            // "phase two 15m" is a name and a length of its own.
+            if parts.contains(last), length.first?.first?.isDigit != true { return true }
+            if last == "and", before.count == 2, parts.contains(before[0]) || before[0].first?.isDigit == true { return true }
+        }
+        // "an hour and three fifths"
+        if let next = after.first, shareNames.contains(next), let last = length.last, ones[last] != nil { return true }
+        return after.first == "and" && after.dropFirst(after.count > 1 && after[1] == "a" ? 2 : 1).first.map { parts.contains($0) } == true
+    }
+
+    private static let shareNames: Set<String> = ["half", "halves", "third", "thirds", "quarter", "quarters", "fifth", "fifths", "sixths", "eighths", "tenths"]
+
+    private static let parts = shareNames.union(["dozen", "hundred", "thousand", "couple", "few"]).union(ones.keys).union(tens.keys)
 
     /// Ten thousand years. No calendar goes on from there.
     private static let longest: TimeInterval = 10_000 * 365 * 86_400
 
     /// All of `words` as one length of time, the larger units first. Every number but the last needs a unit: "1h30" is fine, "30" is not.
-    static func read(_ words: ArraySlice<String>) -> TimeInterval? {
+    static func read(_ words: ArraySlice<String>, _ numbers: LineNumbers) -> TimeInterval? {
         var rest = words.joined(separator: " ").lowercased()[...]
         var total = 0.0, unit = TimeInterval.infinity
+        func within(_ length: TimeInterval) -> TimeInterval? { length > 0 && length <= longest ? length : nil }
         while !rest.isEmpty {
-            if total > 0, rest.hasPrefix("and ") { rest = rest.dropFirst(4) }
-            let count: Double
-            if let word = ["half an ", "half a ", "half ", "an ", "a "].first(where: rest.hasPrefix) {
-                count = word.hasPrefix("half") ? 0.5 : 1
-                rest = rest.dropFirst(word.count)
-            } else {
-                let number = rest.prefix { $0.isDigit || $0 == "." || $0 == "," }
-                guard number.first?.isDigit == true, number.last?.isDigit == true,
-                      let value = Double(number.replacing(",", with: ".")) else { return nil }
-                rest = rest.dropFirst(number.count)
-                count = value
+            if total > 0, rest.hasPrefix("and ") {
+                rest = rest.dropFirst(4)
+                // An hour and a half.
+                if let share = shares[String(rest)] { return within(total + share * unit) }
             }
+            guard let count = amount(&rest, numbers) else { return nil }
             rest = rest.drop { $0 == " " }
             let name = String(rest.prefix(while: \.isLetter))
-            if name.isEmpty, rest.isEmpty, unit == 3600, count < 60 { return total + count * 60 }
+            if name.isEmpty, rest.isEmpty, unit == 3600, count < 60 { return within(total + count * 60) }
             guard let next = units.first(where: { $0.names.contains(name) })?.seconds, next < unit else { return nil }
             rest = rest.dropFirst(name.count).drop { $0 == " " }
             unit = next
             total += count * unit
         }
-        return total > 0 && total <= longest ? total : nil
+        return within(total)
+    }
+
+    private static let shares = ["a half": 0.5, "half": 0.5, "a quarter": 0.25, "quarter": 0.25, "three quarters": 0.75]
+    private static let marks: [Character: Double] = ["½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1.0 / 3, "⅔": 2.0 / 3]
+    private static let ones = ["one": 1.0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9]
+    private static let tens = ["ten": 10.0, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+                               "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+                               "eighty": 80, "ninety": 90]
+    /// Longer ones first, where one begins like another.
+    private static let phrases: [(words: String, count: Double)] = [
+        ("three quarters of an ", 0.75), ("three quarters of a ", 0.75), ("a quarter of an ", 0.25), ("a quarter of a ", 0.25), ("quarter of an ", 0.25),
+        ("quarter of a ", 0.25), ("a quarter ", 0.25), ("quarter ", 0.25), ("half an ", 0.5), ("half a ", 0.5), ("a half ", 0.5), ("half ", 0.5), ("an ", 1), ("a ", 1),
+    ]
+
+    /// How many of the unit that comes next: "2", "1.5", "1½", "3/4", "two", "twenty five", "half an" and "2 and a half".
+    private static func amount(_ rest: inout Substring, _ numbers: LineNumbers) -> Double? {
+        if let phrase = phrases.first(where: { rest.hasPrefix($0.words) }) {
+            rest = rest.dropFirst(phrase.words.count)
+            return phrase.count
+        }
+        var count = 0.0
+        if let part = fraction(&rest) { return part }
+        if let mark = rest.first, let part = marks[mark] {
+            rest = rest.dropFirst()
+            return part
+        }
+        if rest.first?.isDigit == true {
+            guard let number = numbers.read(Array(rest), at: 0) else { return nil }
+            rest = rest.dropFirst(number.end)
+            count = number.value.double
+        } else {
+            let word = String(rest.prefix(while: \.isLetter))
+            guard let value = ones[word] ?? tens[word] else { return nil }
+            rest = rest.dropFirst(word.count)
+            count = value
+            // Twenty five, or twenty-five.
+            if value >= 20, let join = rest.first, join == " " || join == "-" {
+                let next = String(rest.dropFirst().prefix(while: \.isLetter))
+                if let one = ones[next] {
+                    count += one
+                    rest = rest.dropFirst(1 + next.count)
+                }
+            }
+        }
+        if let mark = rest.first, let part = marks[mark] {
+            rest = rest.dropFirst()
+            return count + part
+        }
+        for (words, share) in [(" and a half ", 0.5), (" and half ", 0.5), (" and a quarter ", 0.25), (" and three quarters ", 0.75)] where rest.hasPrefix(words) {
+            rest = rest.dropFirst(words.count)
+            return count + share
+        }
+        // 1 1/2
+        var after = rest.dropFirst()
+        if rest.first == " ", let part = fraction(&after), part < 1 {
+            rest = after
+            return count + part
+        }
+        return count
+    }
+
+    /// 3/4, with nothing but a unit after it.
+    private static func fraction(_ rest: inout Substring) -> Double? {
+        let above = rest.prefix(while: \.isDigit), after = rest.dropFirst(above.count)
+        guard (1...2).contains(above.count), after.first == "/" else { return nil }
+        let below = after.dropFirst().prefix(while: \.isDigit)
+        guard (1...2).contains(below.count), let top = Double(above), let bottom = Double(below), top > 0, bottom > 0 else { return nil }
+        let end = after.dropFirst(1 + below.count)
+        guard end.first == " " || end.first?.isLetter == true else { return nil }
+        rest = end
+        return top / bottom
     }
 
     /// "1 h 30 min". The two largest units that count, and no more digits than a clock.
@@ -157,13 +241,26 @@ struct LineMoment {
     // MARK: Clock times
 
     struct Clock: Equatable {
+        enum Form {
+            /// One time and no other: 3pm, 15:30, 05:30, noon.
+            case exact
+            /// 5:30, which is twice a day where the clock has am and pm.
+            case halfDay
+            /// 5, which is so everywhere.
+            case bare
+        }
+
         /// Minutes since midnight. Nil is now.
         var minutes: Int?
         var words: Int
+        var form = Form.exact
     }
 
-    /// The time at the start of `words`: 3pm, 3:30 pm, 15:30, noon, now. With `allowsBare`, 5 is one too, whichever of its two comes first.
-    static func clock(_ words: some Collection<String>, allowsBare: Bool = false) -> Clock? {
+    /// The part of the day that words name. A night goes on after midnight.
+    enum Half { case morning, later, night }
+
+    /// The time at the start of `words`: 3pm, 3:30 pm, 15:30, noon, now. With `allowsBare`, 5 is one too, and with `allowsDigits` 0630.
+    static func clock(_ words: some Collection<String>, allowsBare: Bool = false, allowsDigits: Bool = false) -> Clock? {
         let words = Array(words.prefix(2))
         guard let first = words.first?.lowercased() else { return nil }
         switch first {
@@ -173,6 +270,10 @@ struct LineMoment {
         default: break
         }
         let digits = first.prefix { $0.isDigit || $0 == ":" || $0 == "." }
+        if allowsDigits, digits == first, (3...4).contains(digits.count), let value = Int(digits) {
+            guard value / 100 < 24, value % 100 < 60 else { return nil }
+            return Clock(minutes: value / 100 * 60 + value % 100, words: 1, form: first.hasPrefix("0") || !(100..<1300).contains(value) ? .exact : .halfDay)
+        }
         var half = String(first.dropFirst(digits.count)), used = 1
         if half.isEmpty, words.count == 2, let next = Self.halves[words[1].lowercased()] { half = next; used = 2 }
         let parts = digits.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }.map(String.init)
@@ -188,28 +289,88 @@ struct LineMoment {
         }
         // 15.30 is a number. 15:30 is a time.
         guard half.isEmpty, hour < 24, digits.contains(":") || (allowsBare && parts.count == 1) else { return nil }
-        return Clock(minutes: hour * 60 + minute, words: 1)
+        let isTwice = (1...12).contains(hour) && !first.hasPrefix("0")
+        return Clock(minutes: hour * 60 + minute, words: 1, form: !isTwice ? .exact : parts.count == 1 ? .bare : .halfDay)
     }
 
     private static let halves = ["am": "am", "a.m.": "am", "a.m": "am", "a": "am", "pm": "pm", "p.m.": "pm", "p.m": "pm", "p": "pm"]
 
-    /// The next moment that a clock here shows this time.
-    func next(_ clock: Clock, isBare: Bool = false) -> Date? {
-        guard let minutes = clock.minutes else { return now }
-        func after(_ minutes: Int) -> Date? {
-            calendar.nextDate(after: now, matching: DateComponents(hour: minutes / 60, minute: minutes % 60), matchingPolicy: .nextTime)
+    /// Whether it can be meant in the morning and in the afternoon.
+    func isTwice(_ clock: Clock) -> Bool {
+        switch clock.form {
+        case .exact: false
+        case .halfDay: hasHalves
+        case .bare: true
         }
-        guard isBare, (60..<13 * 60).contains(minutes) else { return after(minutes) }
-        // "at 5" is the next of 5 in the morning and 5 in the afternoon.
-        return [after(minutes % 720), after(minutes % 720 + 720)].compactMap(\.self).min()
     }
+
+    /// Clocks here show am and pm.
+    private var hasHalves: Bool { [.oneToTwelve, .zeroToEleven].contains(locale.hourCycle) }
+
+    /// The next moment that a clock here shows this time. "at 5" is the next of 5 in the morning and 5 in the afternoon.
+    /// On a day that is named, a time that can be both is the one people are awake at. Nil if the time has passed on that day.
+    func next(_ clock: Clock, on day: Date? = nil, half: Half? = nil) -> Date? {
+        guard let minutes = clock.minutes else { return day == nil ? now : nil }
+        let both = isTwice(clock) ? [minutes % 720, minutes % 720 + 720] : [minutes]
+        let isLate = both.count == 2 && half == .night && minutes % 720 < 5 * 60
+        let times = both.count == 1 || half == nil ? both : [both[half == .morning || isLate ? 0 : 1]]
+        guard let day = isLate ? day.flatMap({ calendar.date(byAdding: .day, value: 1, to: $0) }) : day else {
+            return times.compactMap { calendar.nextDate(after: now, matching: DateComponents(hour: $0 / 60, minute: $0 % 60), matchingPolicy: .nextTime) }.min()
+        }
+        let isToday = calendar.isDate(day, inSameDayAs: now)
+        let dates = (times.count == 1 || isToday ? times : [Self.daytime(minutes)])
+            .compactMap { calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: day) }
+        return dates.filter { $0 > now }.min()
+    }
+
+    /// Seven to noon is in the morning, and the rest after it.
+    private static func daytime(_ minutes: Int) -> Int { minutes % 720 + (minutes % 720 < 7 * 60 ? 720 : 0) }
+
+    /// What the words beside a time of day say about the day.
+    struct Day: Equatable {
+        var date: Date?
+        var half: Half?
+        /// A day that Lilt could only guess, such as next Friday, or one that comes again and again.
+        var isUnsure = false
+    }
+
+    /// The day in all of `words`: "tomorrow", "on friday", "tonight", "tomorrow morning", "in the evening", "25 dec".
+    func day(_ words: some Collection<String>) -> Day? {
+        var words = Array(words)
+        guard let last = words.last else { return nil }
+        if words.count == 1 {
+            switch last {
+            case "tonight": return Day(date: calendar.startOfDay(for: now), half: .night)
+            case "daily", "weekly", "monthly", "everyday", "weekdays", "yesterday": return Day(isUnsure: true)
+            case "now": return nil
+            default: break
+            }
+        }
+        if ["every", "each", "next", "last"].contains(words[0]) {
+            guard words.count == 2, last == "day" || last == "week" || last == "weekday" || last == "morning" || last == "evening" || last == "night" || self.day([last]) != nil else { return nil }
+            return Day(isUnsure: true)
+        }
+        if let half = Self.dayHalves[last] {
+            words.removeLast()
+            if words == ["in", "the"] || words == ["at"] { return Day(half: half) }
+            if words == ["this"] { return Day(date: calendar.startOfDay(for: now), half: half) }
+            guard !words.isEmpty, var day = self.day(words), day.half == nil, day.date != nil else { return nil }
+            day.half = half
+            return day
+        }
+        if words.count > 1, ["on", "this", "coming"].contains(words[0]) { words.removeFirst() }
+        return date(words).map { Day(date: $0) }
+    }
+
+    private static let dayHalves: [String: Half] = ["morning": .morning, "afternoon": .later, "evening": .later, "night": .night]
 
     /// Today at this time, on the clock of `zone`.
     private func today(_ clock: Clock, in zone: TimeZone) -> Date? {
         guard let minutes = clock.minutes else { return now }
+        let time = isTwice(clock) ? Self.daytime(minutes) : minutes
         var calendar = calendar
         calendar.timeZone = zone
-        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: now)
+        return calendar.date(bySettingHour: time / 60, minute: time % 60, second: 0, of: now)
     }
 
     func time(_ date: Date, in zone: TimeZone? = nil) -> String {
@@ -267,13 +428,15 @@ struct LineMoment {
 
         if ["to", "-", "until", "till", "and"].contains(first), let end = Self.clock(rest.dropFirst()), rest.count == 1 + end.words,
            let from = clock.minutes, let to = end.minutes {
-            // Ends the next day where it would end before it starts.
-            let length = (to - from + 1440) % 1440
-            guard length > 0 else { return nil }
+            let start = isTwice(clock) ? Self.daytime(from) : from
+            // Ends the next day where it would end before it starts. An end that can be both is the one that comes first.
+            let lengths = (isTwice(end) ? [to % 720, to % 720 + 720] : [to]).map { ($0 - start + 1440) % 1440 }.filter { $0 > 0 }
+            guard let length = lengths.min() else { return nil }
+            let stop = (start + length) % 1440
             let day = calendar.startOfDay(for: now)
             func text(_ minutes: Int) -> String { calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: day).map { time($0) } ?? "" }
             return [Found(kind: .time, answer: LineDuration.text(TimeInterval(length * 60), numbers: numbers),
-                          reading: "\(text(from)) to \(text(to))\(to < from ? " the next day" : "")")]
+                          reading: "\(text(start)) to \(text(stop))\(stop < start ? " the next day" : "")")]
         }
 
         let links: Set<String> = ["in", "to", "into", "as", "at"]
@@ -323,17 +486,17 @@ struct LineMoment {
         }
         if let clock = Self.clock(words) {
             let rest = words.dropFirst(clock.words)
-            guard let sign = rest.first, ["+", "-", "plus", "minus"].contains(sign), let length = LineDuration.read(rest.dropFirst()),
+            guard let sign = rest.first, ["+", "-", "plus", "minus"].contains(sign), let length = LineDuration.read(rest.dropFirst(), numbers),
                   let start = today(clock, in: calendar.timeZone) else { return nil }
             let isPlus = sign == "+" || sign == "plus"
             return found(start, from: start, by: isPlus ? length : -length,
                          "\(LineDuration.text(length, numbers: numbers)) \(isPlus ? "after" : "before") \(clock.minutes == nil ? "now" : time(start))")
         }
         // "in 3 weeks" is a date. "in 20 min" is more likely a timer.
-        if words[0] == "in", let length = LineDuration.read(words.dropFirst()), length.truncatingRemainder(dividingBy: 86_400) == 0 {
+        if words[0] == "in", let length = LineDuration.read(words.dropFirst(), numbers), length.truncatingRemainder(dividingBy: 86_400) == 0 {
             return day(from: now, by: Int(length / 86_400), "\(count(Int(length / 86_400), "days")) from today")
         }
-        guard let length = LineDuration.first(in: words) else { return nil }
+        guard let length = LineDuration.first(in: words, numbers) else { return nil }
         let rest = Array(words.dropFirst(length.count)), text = LineDuration.text(length.seconds, numbers: numbers)
         // Whole days move the date and leave the clock alone.
         let isDays = length.seconds.truncatingRemainder(dividingBy: 86_400) == 0
@@ -390,20 +553,24 @@ struct LineMoment {
         }
         for ask in [["what", "day", "is"], ["what", "day", "was"], ["when", "is"]] where rest.starts(with: ask) { rest = rest.dropFirst(ask.count) }
         if let sign = rest.firstIndex(where: { ["+", "-", "plus", "minus"].contains($0) }), sign > rest.startIndex, let start = date(Array(rest[..<sign])),
-           let length = LineDuration.read(rest[(sign + 1)...]), length.truncatingRemainder(dividingBy: 86_400) == 0 {
+           let length = LineDuration.read(rest[(sign + 1)...], numbers), length.truncatingRemainder(dividingBy: 86_400) == 0 {
             let isPlus = ["+", "plus"].contains(rest[sign]), days = Int(length / 86_400)
             return day(from: start, by: isPlus ? days : -days, "\(count(days, "days")) \(isPlus ? "after" : "before") \(date(start))")
         }
-        guard let day = date(Array(rest)),
-              let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: day)).day else { return nil }
-        let distance = switch days {
+        // 12/3/2027 is two days, unless one of them is on no calendar.
+        let days = rest.count == 1 ? numbered(rest.first!) : []
+        let found = (days.isEmpty ? [date(Array(rest))].compactMap(\.self) : days).map { Found(kind: .date, answer: date($0), reading: distance(to: $0)) }
+        return found.isEmpty ? nil : found
+    }
+
+    private func distance(to day: Date) -> String {
+        switch calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: day)).day ?? 0 {
         case 0: "Today"
         case 1: "Tomorrow"
         case -1: "Yesterday"
-        case 2...: "In \(count(days, "days"))"
-        default: "\(count(-days, "days")) ago"
+        case let days where days > 0: "In \(count(days, "days"))"
+        case let days: "\(count(-days, "days")) ago"
         }
-        return [Found(kind: .date, answer: date(day), reading: distance)]
     }
 
     private static let lengths = ["day": 1, "days": 1, "week": 7, "weeks": 7]
@@ -422,7 +589,7 @@ struct LineMoment {
     ]
 
     /// The day that all of `words` name. Without a year it is the next one, or the last one with `isPast`.
-    /// Months are named or in the order of 2026-12-25, because 3/4 is a different day in different places.
+    /// 3/4 is no day, because it is a different one in different places and a share everywhere.
     private func date(_ words: [String], isPast: Bool = false) -> Date? {
         let name = words.joined(separator: " "), today = calendar.startOfDay(for: now)
         switch name {
@@ -439,6 +606,7 @@ struct LineMoment {
             let parts = name.split(separator: "-", omittingEmptySubsequences: false)
             if parts.count == 3, parts[0].count == 4, parts.allSatisfy({ $0.allSatisfy(\.isDigit) }),
                let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) { return self.day(year, month, day) }
+            if let day = numbered(name).first { return day }
         }
         if let feast = Self.feasts[name] { return nearest(feast.month, feast.day, isPast: isPast) }
         guard (2...3).contains(words.count) else { return nil }
@@ -453,6 +621,18 @@ struct LineMoment {
         if words.count == 2 { return nearest(found.0, found.1, isPast: isPast) }
         guard words[2].count == 4, words[2].allSatisfy(\.isDigit), let year = Int(words[2]) else { return nil }
         return day(year, found.0, found.1)
+    }
+
+    /// The days that 12/3/2027, 12-3-2027 or 12.3.2027 can be: first in the order that this place writes them, then the other way round.
+    private func numbered(_ word: String) -> [Date] {
+        guard let mark = word.first(where: { "/-.".contains($0) }) else { return [] }
+        let parts = word.split(separator: mark, omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[2].count == 4, parts.prefix(2).allSatisfy({ (1...2).contains($0.count) }), parts.allSatisfy({ $0.allSatisfy(\.isDigit) }),
+              let first = Int(parts[0]), let second = Int(parts[1]), let year = Int(parts[2]) else { return [] }
+        let order = DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: locale) ?? "d/M/y"
+        let isDayFirst = (order.firstIndex(of: "d") ?? order.startIndex) < (order.firstIndex(of: "M") ?? order.endIndex)
+        let ways = [isDayFirst ? (second, first) : (first, second)] + (first == second ? [] : [isDayFirst ? (first, second) : (second, first)])
+        return ways.compactMap { day(year, $0.0, $0.1) }
     }
 
     /// Nil for a day that is on no calendar, such as February 30.

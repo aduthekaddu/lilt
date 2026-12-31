@@ -65,8 +65,9 @@ final class GlobalHotKey {
         guard let recording else { return }
         if let keys = recording.keys { NSEvent.removeMonitor(keys) }
         self.recording = nil
-        apply()
+        // The other one had its keys first. If they are the same now, it is this one that says so.
         other?.apply()
+        apply()
     }
 
     /// A key pressed in Lilt. True when it was meant for the recording.

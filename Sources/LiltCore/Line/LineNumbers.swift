@@ -153,8 +153,6 @@ public struct LineNumbers: Equatable, Sendable {
     struct Shown: Equatable {
         var text: String
         var plain: String
-        /// Digits were left out.
-        var isRounded: Bool
     }
 
     /// Exact where the number has no more than `exact` digits, or is whole. Any other is cut to `digits` digits.
@@ -163,27 +161,26 @@ public struct LineNumbers: Equatable, Sendable {
         let size = Self.significantDigits(exact)
         let isWhole = !exact.contains(".")
         if size <= longest || (isWhole && exact.count <= 22), Self.magnitude(value) < 21, Self.magnitude(value) > -10 || value == 0 {
-            return written(exact, isRounded: false)
+            return written(exact)
         }
         let magnitude = Self.magnitude(value)
         if (-7..<15).contains(magnitude) {
-            let rounded = value.rounded(places: max(0, max(digits, magnitude + 1) - 1 - magnitude))
-            return written(rounded.plainText, isRounded: rounded != value)
+            return written(value.rounded(places: max(0, max(digits, magnitude + 1) - 1 - magnitude)).plainText)
         }
-        let short = (value / Self.tenTo(magnitude)).rounded(places: digits - 1)
-        let text = written(short.plainText, isRounded: short * Self.tenTo(magnitude) != value)
-        return Shown(text: "\(text.text) × 10\(Self.raised(magnitude))", plain: "\(text.plain)e\(magnitude)", isRounded: text.isRounded)
+        let text = written((value / Self.tenTo(magnitude)).rounded(places: digits - 1).plainText)
+        return Shown(text: "\(text.text) × 10\(Self.raised(magnitude))", plain: "\(text.plain)e\(magnitude)")
     }
 
-    /// Money: two places, or none for a whole amount.
+    /// Money: two places, or none for a whole amount. A few cents and less keep the digits that count.
     func showMoney(_ value: Decimal) -> Shown {
         let rounded = value.rounded(places: 2)
+        if rounded != value, abs(value) < Decimal(1) / 10 { return show(value, exact: 4, digits: 3) }
         var digits = rounded.plainText
         if let point = digits.firstIndex(of: "."), digits.distance(from: point, to: digits.endIndex) == 2 { digits += "0" }
-        return written(digits, isRounded: rounded != value)
+        return written(digits)
     }
 
-    private func written(_ digits: String, isRounded: Bool) -> Shown {
+    private func written(_ digits: String) -> Shown {
         let isNegative = digits.hasPrefix("-")
         let parts = digits.drop { $0 == "-" }.split(separator: ".")
         let whole = Array(parts[0])
@@ -197,7 +194,7 @@ public struct LineNumbers: Equatable, Sendable {
         let fraction = parts.count == 2 ? "\(decimal)\(parts[1])" : ""
         let mark = grouping == " " ? "\u{A0}" : String(grouping)
         return Shown(text: (isNegative ? "−" : "") + groups.joined(separator: mark) + fraction,
-                     plain: (isNegative ? "-" : "") + String(whole) + fraction, isRounded: isRounded)
+                     plain: (isNegative ? "-" : "") + String(whole) + fraction)
     }
 
     private static func raised(_ power: Int) -> String {
@@ -251,4 +248,7 @@ extension Decimal {
 
     var double: Double { NSDecimalNumber(decimal: self).doubleValue }
     var isWhole: Bool { rounded(places: 0) == self }
+    /// Nil for what is no whole number, or too large for one. NSDecimalNumber's intValue is another number altogether
+    /// for a 5 that came out of a division, with its long row of zeros.
+    var whole: Int? { isWhole ? Int(rounded(places: 0).plainText) : nil }
 }

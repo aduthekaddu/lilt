@@ -177,6 +177,7 @@ enum LineUnits {
         entry("Kb", .data, "125", "Kb,kbit,kilobit,kilobits"),
         entry("Mb", .data, "125000", "Mb,mbit,megabit,megabits"),
         entry("Gb", .data, "125000000", "Gb,gbit,gigabit,gigabits"),
+        entry("Tb", .data, "125000000000", "Tb,tbit,terabit,terabits"),
 
         entry("Mbps", .dataRate, "125000", "mbps,mbit/s,Mb/s,megabit/s,megabits/s"),
         entry("Kbps", .dataRate, "125", "kbps,kbit/s,Kb/s,kilobit/s,kilobits/s"),

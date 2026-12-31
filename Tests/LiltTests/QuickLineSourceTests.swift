@@ -21,10 +21,11 @@ struct QuickLineSourceTests {
         private(set) var opened: [String] = []
         var file: URL { folder.appendingPathComponent("quick-line.json") }
 
-        init(book: String? = nil) {
+        init(book: String? = nil, isFolder: Bool = false) {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent("quick-line.json")
             if let book { try? Data(book.utf8).write(to: file) }
+            if isFolder { try? FileManager.default.createDirectory(at: file, withIntermediateDirectories: true) }
             controller.watchClicks = { _ in nil }
             host = ActivityHost(controller: controller)
             clipboard = ClipboardSource(pasteboard: pasteboard, storageDirectory: folder, imageDirectory: folder, frontApp: { nil })
@@ -36,7 +37,7 @@ struct QuickLineSourceTests {
             source = QuickLineSource(line: line, host: host, reach: .init(
                 timers: timers, keepAwake: keepAwake, clipboard: clipboard, send: { [controller] in controller.send($0) },
                 model: { [controller] in controller.model }, media: { _ in }, openSettings: { open("settings") }),
-                file: file, pasteboard: pasteboard, apps: LineApps(folders: []), openFile: { open($0.path) })
+                file: file, apps: LineApps(folders: []), openFile: { open($0.path) })
             open = { [weak self] in self?.opened.append($0) }
             controller.send(.openLine)
         }
@@ -189,6 +190,54 @@ struct QuickLineSourceTests {
         desk.enter("snippet sig: Cheers")
         desk.undoFromTheReceipt()
         #expect(desk.source.book.snippets == [LineSnippet(name: "sig", text: "Best, Ada")])
+        // One that was changed since stays as it is.
+        desk.enter("snippet sig: Cheers")
+        desk.source.change { $0.keep(LineSnippet(name: "sig", text: "Yours")) }
+        desk.undoFromTheReceipt()
+        #expect(desk.source.book.snippets == [LineSnippet(name: "sig", text: "Yours")])
+    }
+
+    @Test func aSnippetIsNeitherShownOnTheClosedIslandNorKeptInTheHistory() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.source.change { $0.keep(LineSnippet(name: "wifi", text: "correct horse battery")) }
+        desk.enter("wifi")
+        #expect(desk.copied == "correct horse battery")
+        #expect(desk.receipt?.title == "wifi" && desk.receipt?.subtitle == "Copied")
+        desk.clipboard.refreshNow()
+        #expect(desk.clipboard.content.items.isEmpty)
+        // What another app copies still is.
+        desk.pasteboard.clearContents()
+        desk.pasteboard.setString("from elsewhere", forType: .string)
+        desk.clipboard.refreshNow()
+        #expect(desk.clipboard.content.items.map(\.text) == ["from elsewhere"])
+    }
+
+    @Test func anUndoKnowsWhatWasTouchedSince() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("15m tea")
+        let id = try #require(desk.controller.model.activities.ranked.first { $0.source == "timer" }?.id)
+        desk.enter("pause tea")
+        desk.timers.toggle(id)
+        desk.enter("undo")
+        guard case .timer(let timer)? = desk.host.activity(id)?.content, case .running = timer.phase else { return #expect(Bool(false), "it is paused again") }
+        desk.enter("awake 2h")
+        desk.keepAwake.startAwake(duration: 60)
+        desk.enter("undo")
+        #expect(desk.keepAwake.isActive)
+    }
+
+    @Test func aBookFromElsewhereIsClosedToOthersAndAFolderInItsPlaceDoesNoHarm() throws {
+        let desk = Desk(book: #"{"snippets":[{"name":"sig","text":"Best"}]}"#)
+        defer { desk.close() }
+        #expect(desk.source.book.snippets.count == 1)
+        #expect(try FileManager.default.attributesOfItem(atPath: desk.file.path)[.posixPermissions] as? Int == 0o600)
+        let other = Desk(isFolder: true)
+        defer { other.close() }
+        #expect(other.source.book == LineBook())
+        other.enter("6*7")
+        #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: other.file)).tape.count == 1)
     }
 
     @Test func aBookThatCannotBeReadIsPutAsideAndNotLost() throws {
@@ -266,6 +315,40 @@ struct QuickLineSourceTests {
         #expect(words(of: desk.host.activity("line.run.1"))?.actions.map(\.title) == ["Stop"])
         desk.source.perform("stop", on: "line.run.1")
         #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Stopped") == true })
+        #expect(desk.line.runs.isEmpty)
+    }
+
+    @Test func aCommandThatWasPutAsideCanStillBeStopped() async {
+        let desk = desk("serve", "sleep 60")
+        defer { desk.close() }
+        desk.enter("serve")
+        desk.source.dismiss("line.run.1")
+        #expect(desk.host.activity("line.run.1") == nil)
+        #expect(desk.line.runs.map(\.name) == ["serve"])
+        desk.enter("stop serve")
+        #expect(desk.receipt?.title == "serve" && desk.receipt?.subtitle == "Stopped")
+        #expect(await until { desk.line.runs.isEmpty })
+        #expect(desk.host.activity("line.run.1") == nil)
+    }
+
+    @Test func aCommandThatWritesWithoutEndIsStopped() async {
+        let ended = Ended()
+        let run = LineRun(LineCommand(name: "flood", script: "while :; do echo lilt; done"), words: [], mostWritten: 200_000, watchEvery: 0.1) { _, _, _ in ended.isTrue = true }
+        #expect(run != nil)
+        #expect(await until { ended.isTrue })
+        #expect(run?.wroteTooMuch == true && run?.isRunning == false)
+        #expect((run?.output?.count ?? 0) <= 200_000)
+    }
+
+    @MainActor private final class Ended { var isTrue = false }
+
+    @Test func aKeyThatACommandWroteIsCopiedAndNotShown() async {
+        let desk = desk("token", "echo k3y-16C7e42F292c6912E7710c838347")
+        defer { desk.close() }
+        desk.enter("token")
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Done") == true })
+        desk.source.perform("copy", on: "line.run.1")
+        #expect(desk.copied == "k3y-16C7e42F292c6912E7710c838347")
     }
 
     @Test func aCommandOfPastedTextDoesNotRunHoweverItIsAskedFor() {
