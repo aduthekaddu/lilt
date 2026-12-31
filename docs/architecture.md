@@ -159,14 +159,18 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 - **The stage.** The page shows the last thing that happened (`AgentStage`): a change, a command with the end of its output, or the agent's words. Reading and searching do not replace a change or a command, so there is something to read while the agent looks around. The ledger keeps at most 24 lines of a change; a waiting request keeps all of its lines.
 - **Settings files.** `AgentHookInstaller` parses the file, removes every entry of Lilt's, adds the current ones and writes the result in one step with the file's own permissions. It refuses a file it cannot parse. A symbolic link stays a link. Claude's status line is wrapped and not replaced: Lilt reads the numbers and then runs the old command.
 
-### Multiple activities, dual bubbles, and Duo view
+### Three activities, and two side by side
 
-The closed island shows up to three live activities. The first has the notch and wings. The second sits in a round bubble 8 pt beside the right wing (`Presentation.bubble`), and the third sits in a mirror bubble 8 pt beside the left wing (`Presentation.leftBubble`, optional via `IslandBehavior.dualBubbles`). When two or more live activities run, the open island also offers Duo split view (`ExpandedPage.duo`, toggled via the header split button or `Command-D`, or entered on open when `IslandBehavior.autoDuo` is enabled):
+The closed island shows at most three activities. The first has the notch and the wings. The second, the highest-ranked of the others, has a round bubble 8 pt beside the right wing with its cover, its ring or its symbol. The third has the same on the left, unless `IslandBehavior.dualBubbles` is off. A fourth waits until one of them ends. The compact and peek presentations carry them (`Presentation.bubble`, `Presentation.leftBubble`), so a view cannot show a bubble in any other state:
 
-- A timer or a script that takes the wings from the music sends the music to the right bubble, and a third activity appears in the left bubble. The store's ranking decides which goes where.
-- A peek keeps the bubble. When the second activity peeks, the two change places until the peek ends.
-- A HUD and the open island have no bubble. It goes behind the wing and comes back after them.
-- The bubble has no bars. Nothing in it moves by itself but a running timer's ring, once a second.
+- A timer or a script that takes the wings from the music sends the music to the right bubble, and what was there to the left. The store's ranking decides which goes where.
+- A peek keeps the bubbles. When the second activity peeks, it changes places with the first until the peek ends.
+- A HUD and the open island have no bubbles. They go behind their wings and come back after them.
+- The bubbles have no bars. Nothing in them moves by itself but a running timer's ring, once a second.
+
+The open island can show the two first activities next to each other (`ExpandedPage.duo`, Duo in the interface). `Command-D` and the split button in the header go there and back, and with `IslandBehavior.autoDuo` the island opens there. `ActivityStore.duoPair` picks the two. The clipboard is never one of them: it is there for as long as its setting is on. When one of the two ends, the page of the other takes its place. Two fingers slide the pair like any page, from the place of its first activity.
+
+The pair is wider than most pages, so a pointer that pressed the split button can be beside the page that comes. It has not left the island (`.pointerLeftBehind`), and gets 2.8 s to come to the page before the island closes. The same goes for any page that no longer reaches a pointer that lay still.
 
 ### Opening the island
 

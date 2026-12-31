@@ -52,6 +52,31 @@ struct DuoViewTests {
         #expect(rig.controller.model.expansion == .expanded(page: .activity(Self.music.id), origin: .click))
     }
 
+    /// The page behind the split button is so much narrower that it does not reach the pointer that pressed it.
+    @Test func leavingDuoGivesThePointerTimeToCome() throws {
+        let rig = try PointerRig()
+        defer { rig.close() }
+        rig.controller.watchClicks = { _ in nil }
+        rig.controller.send(.upsert(Self.music, alert: false))
+        rig.controller.send(.upsert(Self.timer, alert: false))
+        rig.controller.send(.command(.expand))
+        rig.controller.send(.toggleDuo)
+        rig.cross(to: NSPoint(x: rig.host.islandRect.maxX - 30, y: rig.host.islandRect.maxY - 16))
+        try #require(rig.controller.model.pointer == .inside)
+
+        var waits: [TimeInterval] = []
+        rig.controller.after = { seconds, _ in waits.append(seconds) }
+        rig.controller.send(.toggleDuo)
+        #expect(rig.controller.model.pointer == .outside && rig.controller.model.timers[.collapse] != nil)
+        #expect(waits == [rig.controller.model.behavior.peekDuration])
+
+        // A pointer that really leaves closes the island as soon as ever.
+        rig.cross(to: NSPoint(x: rig.host.islandRect.midX, y: rig.host.islandRect.midY))
+        waits = []
+        rig.cross(to: NSPoint(x: rig.host.islandRect.midX, y: rig.host.islandRect.minY - 40))
+        #expect(waits == [rig.controller.model.behavior.collapseDelay])
+    }
+
     @Test func duoViewRendersAtAllThreeSizesWithoutLeakingPendingWork() async throws {
         let island = DrawnIsland(MotionSystem())
         defer { island.close() }

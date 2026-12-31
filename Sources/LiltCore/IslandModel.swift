@@ -180,6 +180,8 @@ public enum IslandEvent: Equatable, Sendable {
     /// pointer, or its outline is not back there yet.
     case pointerOnFoothold(Foothold)
     case pointerExited
+    /// The open page became smaller, or another took its place, and no longer reaches a pointer that lay still on it.
+    case pointerLeftBehind
     /// The pointer moved onto the island and came to rest on it (`HoverIntent`).
     case pointerRested
     /// A menu opened from the island started (true) or finished (false) tracking. The island
@@ -451,12 +453,12 @@ public struct IslandModel: Equatable, Sendable {
             guard pageSwipe != .idle else { return [] }
             pointerArrived(on: .onFoothold(foothold), &effects)
 
-        case .pointerExited:
+        case .pointerExited, .pointerLeftBehind:
             guard pointer != .outside else { return [] }
             // The bubble goes into the island as it opens, and a narrow page may not reach the
             // pointer that opened it. Nor does the page reach a foothold. The pointer has not left
             // the page, so it gets time to come.
-            let wasOnPage = pointer == .inside
+            let wasOnPage = pointer == .inside && event == .pointerExited
             pointer = .outside
             if closesWithoutPointer {
                 schedule(.collapse, after: wasOnPage ? behavior.collapseDelay : behavior.peekDuration, &effects)

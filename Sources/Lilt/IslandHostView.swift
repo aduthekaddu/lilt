@@ -251,9 +251,11 @@ final class IslandHostView: NSView {
 
     func setTarget(_ geometry: IslandGeometry) {
         let oldRects = [islandRect, bubbleRect, leftBubbleRect, footholdRect]
+        let pointer = pointerLocation, wasOnPage = pointer.map(part(at:)) == .inside
         var geometry = geometry
         geometry.foothold = foothold(on: geometry)
         target = geometry
+        if wasOnPage, pointer.map(part(at:)) == .outside, controller.model.isExpanded, !pointerReportsHeld { controller.send(.pointerLeftBehind) }
         if [islandRect, bubbleRect, leftBubbleRect, footholdRect] != oldRects || wantsMoves != tracksMoves { updateTrackingAreas() }
     }
 

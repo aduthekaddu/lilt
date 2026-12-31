@@ -127,6 +127,7 @@ final class DebugInterface: NSObject {
         case .pointerEnteredLeftBubble: name = "pointerEnteredLeftBubble"
         case .pointerOnFoothold: name = "pointerOnFoothold"
         case .pointerExited: name = "pointerExited"
+        case .pointerLeftBehind: name = "pointerLeftBehind"
         case .pointerRested: name = "pointerRested"
         case .menuTracking(let open): name = open ? "menuOpened" : "menuClosed"
         case .editing(let editing): name = editing ? "editingStarted" : "editingEnded"
