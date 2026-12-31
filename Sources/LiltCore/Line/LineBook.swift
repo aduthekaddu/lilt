@@ -58,6 +58,12 @@ public struct LineBook: Equatable, Sendable, Codable {
 
     public mutating func clearTape() { tape = [] }
 
+    /// The newest answers. Two sums can come to the same, which is then there once.
+    public func recent(_ count: Int) -> [Entry] {
+        var answers = Set<String>()
+        return Array(tape.lazy.filter { answers.insert($0.answer).inserted }.prefix(count))
+    }
+
     /// The number that "ans" stands for: the newest answer that is one.
     public func lastAnswer(_ numbers: LineNumbers) -> Decimal? {
         tape.lazy.compactMap { entry in

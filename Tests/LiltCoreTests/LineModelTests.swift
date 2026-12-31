@@ -112,6 +112,12 @@ import Testing
         #expect(book.tape.count(where: { $0.line == "30*1" }) == 1)
     }
 
+    @Test func twoSumsWithOneAnswerShowItOnce() {
+        let tape = [("6*7", "42"), ("40+2", "42"), ("1+1", "2"), ("3", "3")].map { LineBook.Entry(line: $0.0, answer: $0.1, copied: $0.1) }
+        #expect(LineBook(tape: tape).recent(2).map(\.line) == ["6*7", "1+1"])
+        #expect(LineBook().recent(2).isEmpty)
+    }
+
     @Test func theLastAnswerIsTheNewestNumber() {
         var book = LineBook()
         #expect(book.lastAnswer(LineNumbers()) == nil)

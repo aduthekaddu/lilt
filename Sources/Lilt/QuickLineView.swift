@@ -319,7 +319,7 @@ private struct QuickLineStart: View {
         if let undo = line.undoName {
             pills.append(LinePill(reading: LineReading(.undo, undo), words: "Undo \(undo)", help: "") { line.undo() })
         }
-        pills += line.tape.prefix(2).map { entry in
+        pills += line.book.recent(2).map { entry in
             LinePill(reading: entry.reading, words: entry.answer, help: "\(entry.line) = \(entry.answer). Copies it again.") { line.copy(entry) }
         }
         pills += LineReader.examples.map { example in
