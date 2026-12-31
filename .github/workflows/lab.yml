@@ -1,0 +1,24 @@
+name: Quick line lab
+on:
+  push:
+    branches: ["lab/quick-line*"]
+permissions:
+  contents: read
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lab:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: lab-build-${{ github.sha }}
+          restore-keys: lab-build-
+      - name: Run
+        run: bash scripts/lab.sh
