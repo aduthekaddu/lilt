@@ -141,10 +141,12 @@ public struct KeepAwakeLedger: Sendable {
             state = KeepAwakeState()
 
         case .checkClock:
-            wakeUp = nil
             if state.isActive, let endsAt = state.endsAt, endsAt <= now {
                 state = KeepAwakeState()
                 expiredNaturally = true
+            } else {
+                // Clock may have moved while still active: re-arm the wake-up.
+                wakeUp = nil
             }
         }
 

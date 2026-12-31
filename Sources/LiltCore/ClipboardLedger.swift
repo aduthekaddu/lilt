@@ -229,8 +229,11 @@ public enum ClipboardClassifier {
         if (text.contains("const ") || text.contains("function ") || text.contains("export ")) && (text.contains("{") || text.contains("=>")) {
             return "JS"
         }
-        let upper = text.uppercased()
-        if upper.contains("SELECT ") && upper.contains(" FROM ") {
+        let normalizedSQL = text.uppercased()
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+        if normalizedSQL.contains("SELECT ") && normalizedSQL.contains(" FROM ") {
             return "SQL"
         }
         let codeSignals = ["{", "}", "=>", "->", "::", "==", "!=", "();", "</"]
