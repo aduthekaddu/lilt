@@ -4,7 +4,10 @@ import LiltCore
 /// Plays the tune of a turn. The sound is made when the tune is asked for, and nothing of it stays once it is over.
 @MainActor
 final class TunePlayer {
-    var volume: Float = 0.25 { didSet { sound.set(volume: volume) } }
+    /// The volume of Lilt's sounds. Music that someone asked for is louder than a chime that nobody did.
+    var volume: Float = 0.25 { didSet { sound.set(volume: level) } }
+    private var level: Float { min(1, volume * (isAsked ? 2 : 1)) }
+    private var isAsked = false
     /// The first note of the tune with this id is heard then.
     var onStart: (Int, Date) -> Void = { _, _ in }
     /// Its last note has faded, or this Mac cannot play it.
@@ -18,8 +21,8 @@ final class TunePlayer {
 
     func play(_ playback: AgentPlayback) {
         stop()
-        current = playback.id
-        sound.play(playback, volume: volume) { start in
+        (current, isAsked) = (playback.id, playback.isAsked)
+        sound.play(playback, volume: level) { start in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.began(playback, at: start) } }
         }
     }

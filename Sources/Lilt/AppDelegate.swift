@@ -544,12 +544,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             heldPlayer = music.sourceBundleID ?? ""
             nowPlaying.send(.togglePlayPause)
         } else if heldPlayer != nil {
-            // The player's word that it paused can take a moment.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                guard let self, !self.agents.isListening, let held = self.heldPlayer else { return }
-                self.heldPlayer = nil
-                if let music = self.music, !music.isPlaying, music.sourceBundleID ?? "" == held { self.nowPlaying.send(.togglePlayPause) }
-            }
+            releaseMusic(looks: 4)
+        }
+    }
+
+    /// A tune can be over before the player has said that it paused, so this looks more than once.
+    private func releaseMusic(looks: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, !agents.isListening, let held = heldPlayer else { return }
+            if looks > 1, music?.isPlaying == true { return releaseMusic(looks: looks - 1) }
+            heldPlayer = nil
+            if let music, !music.isPlaying, music.sourceBundleID ?? "" == held { nowPlaying.send(.togglePlayPause) }
         }
     }
 

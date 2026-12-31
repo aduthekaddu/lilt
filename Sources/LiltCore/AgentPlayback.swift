@@ -16,11 +16,13 @@ public struct AgentPlayback: Equatable, Sendable {
     public let id: Int
     public let agent: AgentSessionKey
     public let tune: AgentTune
+    /// The user pressed play and listens. Otherwise it stands in for the chime, and is as quiet.
+    public let isAsked: Bool
     /// When its first note sounds. Nil for the moment it takes to make the sound.
     public var startedAt: Date?
 
-    public init(id: Int, agent: AgentSessionKey, tune: AgentTune, startedAt: Date? = nil) {
-        (self.id, self.agent, self.tune, self.startedAt) = (id, agent, tune, startedAt)
+    public init(id: Int, agent: AgentSessionKey, tune: AgentTune, isAsked: Bool = true, startedAt: Date? = nil) {
+        (self.id, self.agent, self.tune, self.isAsked, self.startedAt) = (id, agent, tune, isAsked, startedAt)
     }
 
     /// "38m 12s of work in 14 seconds"
@@ -53,7 +55,7 @@ extension AgentLedger {
         guard playback == nil, board?.showing(key).tuneAction != nil, let session = sessions.first(where: { $0.key == key }), let ending = session.ending,
               let tune = AgentTune(session.run, ending: ending) else { return }
         (focus, isPicked) = (key, true)
-        begin(tune, of: key, &effects)
+        begin(tune, of: key, isAsked: true, &effects)
     }
 
     mutating func stopTune(_ effects: inout [AgentLedgerEffect]) {
@@ -67,7 +69,7 @@ extension AgentLedger {
               let session = sessions.first(where: { $0.key == key }), let tune = AgentTune(session.run, ending: .done) else { return }
         effects.removeAll { $0 == .sound(.agentDone) }
         focus = key
-        begin(tune.lastBars, of: key, &effects)
+        begin(tune.lastBars, of: key, isAsked: false, &effects)
     }
 
     /// A tune goes on while its session is in front with nothing new to do, and nobody asks the user for anything.
@@ -78,9 +80,9 @@ extension AgentLedger {
         effects.removeAll { $0 == .sound(.agentDone) || $0 == .sound(.agentError) }
     }
 
-    private mutating func begin(_ tune: AgentTune, of key: AgentSessionKey, _ effects: inout [AgentLedgerEffect]) {
+    private mutating func begin(_ tune: AgentTune, of key: AgentSessionKey, isAsked: Bool, _ effects: inout [AgentLedgerEffect]) {
         playbacks += 1
-        let new = AgentPlayback(id: playbacks, agent: key, tune: tune)
+        let new = AgentPlayback(id: playbacks, agent: key, tune: tune, isAsked: isAsked)
         playback = new
         effects.append(.play(new))
     }

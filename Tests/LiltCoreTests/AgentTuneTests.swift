@@ -296,6 +296,10 @@ struct AgentPlaybackTests {
             work(&ledger, one)
             let effects = send(&ledger, one, .finished("Done"), after: 30)
             #expect((played(effects) != nil) == wanted && effects.contains(.sound(.agentDone)) == !wanted)
+            // It stands in for the chime, and is no louder.
+            #expect(played(effects)?.isAsked != true)
+            _ = press(&ledger, .hush(one), after: 40)
+            #expect(played(press(&ledger, .play(one)))?.isAsked == true)
         }
     }
 
