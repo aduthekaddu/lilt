@@ -75,6 +75,9 @@ struct GalleryTests {
         page.review = nil
         page.setReadsLimits(true)
         try await sheet("limits")
+        try Data(#"{"model":"opus","env":{"API_KEY":"sk-secret"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#.utf8).write(to: file)
+        page.connect(.claude)
+        try await sheet("one-line")
         page.review = nil
         try await GalleryScene.draw(settings, canvas: CGSize(width: 540, height: 760), to: Self.folder.appendingPathComponent("settings-agents-dark.png"), appearance: NSAppearance(named: .darkAqua))
     }

@@ -190,7 +190,92 @@ struct AgentSettingsChangeTests {
         #expect(home.text == Self.own.replacingOccurrences(of: "\"opus\"", with: "\"haiku\""))
     }
 
+    @Test func aFileWithLinesIsShownAsItIs() throws {
+        let home = try Home()
+        for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .readLimits(false, cliPath: Self.cli), .disconnect] {
+            #expect(try !home.change(edit).isTakenApart)
+            try home.apply(edit)
+        }
+    }
+
+    /// The old text of a minified file is one line, with everything in it.
+    @Test func aKeyOnTheSameLineIsNotShown() throws {
+        let minified = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"1"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"TOKEN=sk-other say done"}]}]}}"#
+        let home = try Home(minified)
+        for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .disconnect] {
+            let change = try home.change(edit)
+            #expect(change.changesSomething && change.isTakenApart && !change.text.contains("sk-"), "\(change.text)")
+            #expect(change.text.contains("lilt"))
+            try home.apply(edit)
+        }
+        try home.write(minified.replacingOccurrences(of: "opus", with: "haiku"))
+        let back = try home.change(.restore(try #require(home.copies.last)))
+        #expect(back.rows.filter { if case .changed = $0 { true } else { false } }.count == 2)
+        #expect(back.text.contains("haiku") && back.text.contains("opus") && !back.text.contains("sk-"))
+        // Half of it on lines, and the hooks on one with a key.
+        try home.write("{\n  \"model\": \"opus\",\n  \"apiKey\": \"sk-secret\", \"hooks\": {\n    \"Stop\": []\n  }\n}\n")
+        #expect(try !home.change(Self.connect).text.contains("sk-"))
+    }
+
+    @Test(arguments: [#"{"hooks": {}}"#, #"{"hooks": {"Stop": []}}"#, #"{"a": 1, "hooks": {"Stop": [], "PreToolUse": []}}"#, "{}", "{\n}\n", ""])
+    func aFileWithEmptyHooksIsConnected(text: String) throws {
+        let home = try Home(text)
+        try home.apply(Self.connect)
+        #expect(AgentHookInstaller.status(.claude, cliPath: Self.cli, home: home.url) == .current)
+        try home.apply(.restore(try #require(home.copies.first)))
+        #expect(home.text == text)
+    }
+
+    @Test func everyAgentTakesAFileWithEmptyHooks() throws {
+        for target in AgentHookTarget.allCases where target != .opencode {
+            for text in [#"{"hooks": {}, "version": 1}"#, #"{"hooks": {"Stop": [], "stop": []}, "lilt": {}}"#] {
+                let home = try Home(nil), file = home.url.appendingPathComponent(target.configPath)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: file)
+                try AgentHookInstaller.apply(AgentHookInstaller.change(target, Self.connect, home: home.url), home: home.url)
+                #expect(AgentHookInstaller.status(target, cliPath: Self.cli, home: home.url) == .current, "\(target)")
+            }
+        }
+    }
+
     // MARK: - When something is in the way
+
+    /// An editor saves in the moment between the last look and the change.
+    @Test func aSaveAtTheLastMomentIsKept() throws {
+        let theirs = Self.own.replacingOccurrences(of: "opus", with: "haiku")
+        func isRefused(_ home: Home, _ change: AgentSettingsChange, _ save: () throws -> Void) throws {
+            let copies = home.copies.count
+            #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) {
+                try AgentHookInstaller.apply(change, home: home.url, now: Date(), atTheLastMoment: save)
+            }
+            #expect(home.copies.count == copies)
+            #expect(try home.leftovers().isEmpty)
+        }
+        // The editor writes a new file, or writes into the old one.
+        for isAtomic in [true, false] {
+            let home = try Home()
+            let save = { try Data(theirs.utf8).write(to: home.file, options: isAtomic ? .atomic : []) }
+            try isRefused(home, home.change(Self.connect), save)
+            #expect(home.text == theirs)
+            try home.write(Self.own)
+            try home.apply(Self.connect)
+            try isRefused(home, home.change(.restore(try #require(home.copies.first))), save)
+            #expect(home.text == theirs)
+        }
+        // There was no file, and now there is one.
+        let none = try Home(nil)
+        try isRefused(none, none.change(Self.connect)) { try none.write(theirs) }
+        #expect(none.text == theirs)
+        // The copy says that there was none, so the file would go.
+        try FileManager.default.removeItem(at: none.file)
+        try none.apply(Self.connect)
+        try isRefused(none, none.change(.restore(try #require(none.copies.first)))) { try none.write(theirs) }
+        #expect(none.text == theirs)
+        // They deleted it.
+        let gone = try Home()
+        try isRefused(gone, gone.change(Self.connect)) { try FileManager.default.removeItem(at: gone.file) }
+        #expect(gone.text == nil)
+    }
 
     /// Something else where Lilt's entries go would be lost.
     @Test(arguments: [#"{"hooks": "mine"}"#, #"{"hooks": ["mine"]}"#, #"{"hooks": {"Stop": "mine"}}"#, #"{"hooks": {"Stop": {"a": 1}}}"#, #"{"a": 1, "a": 2}"#])

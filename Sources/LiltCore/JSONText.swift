@@ -225,5 +225,5 @@ struct JSONText {
         }
     }
 
-    private static func quoted(_ text: String) -> String { written(text, indent: "", unit: "") }
+    static func quoted(_ text: String) -> String { written(text, indent: "", unit: "") }
 }

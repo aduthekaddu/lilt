@@ -111,10 +111,8 @@ public enum AgentHookInstaller {
         case .disconnect where target == .opencode: AgentSettingsFile.missing
         case .connect(let path): try rewritten(before, file) { old in
             let new = installed(target, in: old, command: command(target, cliPath: path))
-            var back = removed(target, from: new)
-            if old["version"] == nil { back["version"] = nil }
             // Taking Lilt out again must give what was there. It does not when something else is where Lilt's entries go.
-            guard JSONText.isSame(back, removed(target, from: old)) else { throw InstallError.uncertain(file.path) }
+            guard JSONText.isSame(withoutLilt(target, in: new), withoutLilt(target, in: old)) else { throw InstallError.uncertain(file.path) }
             return new
         }
         case .readLimits(let reads, let path): try rewritten(before, file) { old in
@@ -136,11 +134,16 @@ public enum AgentHookInstaller {
 
     /// Keeps a copy of the file, and then makes it exactly what `change` says. Either all of it happens or nothing does.
     public static func apply(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws {
+        try apply(change, home: home, now: now, atTheLastMoment: {})
+    }
+
+    /// - Parameter atTheLastMoment: Runs after the last look at the file and before it changes, for tests.
+    static func apply(_ change: AgentSettingsChange, home: URL, now: Date, atTheLastMoment: () throws -> Void) throws {
         guard change.changesSomething else { return }
         let copies = AgentSettingsCopies(change.target, home: home), copy: AgentSettingsCopy
         do { copy = try copies.save(change, at: now) }
         catch { throw InstallError.noCopy(change.file.path, reason: error.localizedDescription) }
-        do { try write(change, at: now) }
+        do { try write(change, at: now, atTheLastMoment) }
         catch {
             // The file is as it was, so this copy would only take the place of another one.
             copies.remove(copy)
@@ -282,6 +285,18 @@ public enum AgentHookInstaller {
     }
 
     /// A list of hooks, or of groups of hooks, without Lilt's. Nil when nothing else was in it.
+    /// What is left without Lilt, where a list of hooks with nothing in it is as good as none.
+    private static func withoutLilt(_ target: AgentHookTarget, in all: [String: Any]) -> [String: Any] {
+        func isEmpty(_ value: Any) -> Bool { (value as? [Any])?.isEmpty == true || (value as? [String: Any])?.isEmpty == true }
+        var root = removed(target, from: all)
+        if let hooks = root["hooks"] as? [String: Any] { root["hooks"] = hooks.filter { !isEmpty($0.value) } }
+        if root["hooks"].map(isEmpty) == true { root["hooks"] = nil }
+        if target == .antigravity { root = root.filter { !isEmpty($0.value) } }
+        // Lilt adds it when there is none.
+        if target == .cursor || target == .copilot, root["version"] as? Int == 1 { root["version"] = nil }
+        return root
+    }
+
     private static func withoutLilt(_ value: Any) -> Any? {
         guard let entries = value as? [[String: Any]] else { return value }
         let rest = entries.compactMap { entry -> [String: Any]? in
@@ -300,6 +315,13 @@ public enum AgentHookInstaller {
     static func isLilt(_ entry: [String: Any]) -> Bool {
         guard let command = entry["command"] as? String ?? entry["bash"] as? String else { return false }
         return command.range(of: #"^\s*('.*/lilt'|"[^"]*/lilt"|([^\s'"]*/)?lilt)\s+hook(\s|$)"#, options: .regularExpression) != nil
+    }
+
+    /// Whether a list of hooks, or one entry of it, has nothing in it but Lilt.
+    static func isOnlyLilt(_ value: Any) -> Bool {
+        if let list = value as? [Any] { return !list.isEmpty && list.allSatisfy(isOnlyLilt) }
+        guard let entry = value as? [String: Any] else { return false }
+        return isLilt(entry) || entry["hooks"].map(isOnlyLilt) == true
     }
 
     static func command(_ target: AgentHookTarget, cliPath: String) -> String { "\(quoted(cliPath)) hook --agent \(target.argument)" }
@@ -380,20 +402,43 @@ public enum AgentHookInstaller {
         return old
     }
 
-    private static func write(_ change: AgentSettingsChange, at now: Date) throws {
+    private static func write(_ change: AgentSettingsChange, at now: Date, _ atTheLastMoment: () throws -> Void) throws {
         let files = FileManager.default, file = change.file, folder = file.deletingLastPathComponent()
         let prefix = ".\(file.lastPathComponent).lilt-"
-        let new = folder.appendingPathComponent(prefix + UUID().uuidString)
-        defer { try? files.removeItem(at: new) }
+        // First the new file, and after the two change places, the old one.
+        let other = folder.appendingPathComponent(prefix + UUID().uuidString)
+        var keepsOther = false
+        defer { if !keepsOther { try? files.removeItem(at: other) } }
+        func failed() -> Error { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         do {
             if case .present(let data, let mode) = change.after {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
-                try PrivateFile.create(data, at: new, mode: mode)
+                try PrivateFile.create(data, at: other, mode: mode)
             }
-            // As late as can be: the agent writes to this file too.
             guard try look(at: file) == change.before else { throw InstallError.changedMeanwhile(file.path) }
-            let isDone = change.after == .missing ? unlink(file.path) == 0 : rename(new.path, file.path) == 0
-            guard isDone else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try atTheLastMoment()
+            // The agent and editors write to this file too, so what the change takes away is looked at once more, and goes back
+            // when someone saved the file just now.
+            switch (change.before, change.after) {
+            case (.missing, _):
+                if renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) == 0 { break }
+                if errno == EEXIST { throw InstallError.changedMeanwhile(file.path) }
+                guard errno == ENOTSUP, rename(other.path, file.path) == 0 else { throw failed() }
+            case (_, .missing):
+                guard rename(file.path, other.path) == 0 else { throw errno == ENOENT ? InstallError.changedMeanwhile(file.path) : failed() }
+                if (try? look(at: other)) == change.before { break }
+                keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) != 0
+                throw InstallError.changedMeanwhile(file.path)
+            default:
+                if renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 {
+                    if (try? look(at: other)) == change.before { break }
+                    keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) != 0
+                    throw InstallError.changedMeanwhile(file.path)
+                }
+                if errno == ENOENT { throw InstallError.changedMeanwhile(file.path) }
+                // Some disks cannot let two files change places.
+                guard errno == ENOTSUP, rename(other.path, file.path) == 0 else { throw failed() }
+            }
         } catch let error as InstallError {
             throw error
         } catch {
