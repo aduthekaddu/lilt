@@ -103,7 +103,8 @@ struct MediaActionTests {
         #expect(abs(try #require(MediaShrinker.facts(small)).facts.duration - 1.5) < 0.15)
         let frames = try #require(CGImageSourceCreateWithURL(gif as CFURL, nil)), last = CGImageSourceGetCount(frames) - 1
         let frame = NSBitmapImageRep(cgImage: try #require(CGImageSourceCreateImageAtIndex(frames, last, nil)))
-        #expect(last == 24 && (try #require(frame.colorAt(x: 5, y: 200)?.usingColorSpace(.sRGB))).blueComponent > 0.4)
+        let colour = try #require(frame.colorAt(x: 5, y: 200)?.usingColorSpace(.sRGB))
+        #expect(last == 24 && colour.blueComponent > 0.4)
     }
 
     @Test func aGIFPlaysAndTheSoundStandsAlone() async throws {
