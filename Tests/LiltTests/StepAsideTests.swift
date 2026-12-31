@@ -97,6 +97,25 @@ struct StepAsideTests {
         #expect(rig.controller.state.presentation.kind == .compact, "the pointer has not rested on it since")
     }
 
+    /// The key is up again before the pointer has rested long enough. That rest was not for the island.
+    @Test func aKeyHeldForAMomentTakesTheRestBack() async throws {
+        let rig = try rig(.option, held: [])
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.2, haptics: false, stepAside: .option)))
+        rig.host.behaviorChanged()
+        rig.jump(to: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        rig.host.heldKeys = { .option }
+        rig.host.lookForKey(at: ProcessInfo.processInfo.systemUptime)
+        #expect(rig.controller.state.presentation == .hidden)
+        rig.host.heldKeys = { [] }
+        rig.host.lookAtStepAsideKey()
+        #expect(rig.host.pendingWorkCount == 0)
+        try await Task.sleep(for: .seconds(0.4))
+        #expect(rig.controller.state.presentation.kind == .compact)
+        rig.moveSlowly(for: 0.3, speed: 5)
+        #expect(rig.controller.model.isExpanded, "it moved and rested")
+    }
+
     /// A pointer that was left on the island for an hour does not wake the Mac.
     @Test func theKeyIsNotWatchedForLongNorWithoutTheSetting() throws {
         let rig = try rig(.option, held: [])
