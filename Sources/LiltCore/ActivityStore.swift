@@ -57,8 +57,8 @@ public struct ActivityStore: Equatable, Sendable {
             switch activity.content {
             case .shelf(let shelf): return !shelf.isEmpty
             case .timer(let timer): return !timer.isStopped
-            // It is there for as long as its setting is on, so it would make a pair with anything.
-            case .clipboard: return false
+            // They are there for as long as their setting is on, so they would make a pair with anything.
+            case .clipboard, .vitals: return false
             case .nowPlaying, .battery, .generic, .agents: return true
             }
         }
