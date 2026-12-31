@@ -247,7 +247,16 @@ struct AgentLedgerTests {
         send(&ledger, one, .toolEnded(run, failed: true))
         send(&ledger, one, .toolEnded(edit, failed: false))
         #expect(ledger.sessions[0].steps.map(\.outcome) == [.done, .failed])
-        #expect(ledger.sessions[0].diff == AgentDiffStats(added: 2, removed: 1, files: ["a.swift"]))
+        #expect(ledger.sessions[0].diff == AgentDiffStats(added: 2, removed: 1, files: [AgentChangedFile("a.swift", added: 2, removed: 1)]))
+    }
+
+    @Test func aFileThatChangesTwiceIsListedOnceInItsPlace() {
+        var stats = AgentDiffStats()
+        for (path, new) in [("/p/a.swift", "1"), ("/p/Sources/b.swift", "2\n3"), ("/p/a.swift", "4\n5\n6")] { stats.record(AgentDiff(path: path, old: "", new: new)) }
+        #expect(stats.files == [AgentChangedFile("/p/a.swift", added: 4), AgentChangedFile("/p/Sources/b.swift", added: 2)])
+        #expect(stats.files.map { $0.place(in: "/p") } == ["", "Sources"])
+        #expect(AgentChangedFile.location(of: "Sources/b.swift", in: "/p") == "/p/Sources/b.swift")
+        #expect(AgentChangedFile.location(of: "Sources/b.swift", in: nil) == nil)
     }
 
     @Test func helpersPlayInTheScoreButKeepQuietOtherwise() {

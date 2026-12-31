@@ -59,6 +59,14 @@ struct AgentHookProtocolTests {
         #expect(edit.work == .edit && edit.subject == "App.swift")
         #expect((diff.added, diff.removed) == (3, 1))
         #expect(diff.lines.map(\.text) == ["keep", "old", "new"])
+        #expect(diff.files == [AgentChangedFile("Sources/App.swift", added: 1, removed: 1), AgentChangedFile("Sources/New.swift", added: 2)])
+    }
+
+    @Test func aGitPatchNamesEachFileAlsoADeletedOne() throws {
+        let patch = "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/two.txt b/two.txt\n--- a/two.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-c\n-d"
+        let diff = try #require(AgentHookProtocol.patch(patch, path: nil))
+        #expect(diff.files == [AgentChangedFile("one.txt", added: 1, removed: 1), AgentChangedFile("two.txt", removed: 2)])
+        #expect((diff.path, diff.added, diff.removed) == ("one.txt", 1, 3))
     }
 
     @Test func aFailedCommandShowsTheEndOfItsOutput() throws {

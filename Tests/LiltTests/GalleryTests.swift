@@ -21,6 +21,7 @@ struct GalleryTests {
                 for scene in GalleryScene.all where scene.name.hasPrefix("agent-open") { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
             }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
+            group.addTask { try await GalleryScene.draw(GalleryScene.cardTools, canvas: CGSize(width: 516, height: 272), to: Self.folder.appendingPathComponent("agent-card-tools.png")) }
             try await group.waitForAll()
         }
     }

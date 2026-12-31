@@ -131,9 +131,9 @@ public enum AgentHookProtocol {
                 || payload.object("tool_response", "tool_result")?.string("error") != nil
                 || payload.object("tool_result")?.string("result_type") == "failure"
                 || call.work == .run && payload.string("result").map { report($0).failed } == true
-            return .toolEnded(ended(call, payload, failed: failed), failed: failed)
+            return .toolEnded(ended(call, payload, failed: failed, folder: folder), failed: failed)
         case "posttoolusefailure", "toolfailed", "toolerror":
-            return payload.flag("is_interrupt") ? .interrupted : .toolEnded(ended(call, payload, failed: true), failed: true)
+            return payload.flag("is_interrupt") ? .interrupted : .toolEnded(ended(call, payload, failed: true, folder: folder), failed: true)
 
         case "subagentstart": return .helpers(1)
         case "subagentstop": return .helpers(-1)
@@ -378,7 +378,7 @@ public enum AgentHookProtocol {
 
         switch work {
         case .edit:
-            let diff = diff(input, path: path, isWholeFile: raw.lowercased().contains("write") || raw.lowercased().contains("create"))
+            let diff = located(diff(input, path: path, isWholeFile: raw.lowercased().contains("write") || raw.lowercased().contains("create")), in: folder)
             subject = AgentText.fileName(diff?.path ?? path ?? "")
             stage = diff.map(AgentStage.diff)
         case .run:
@@ -398,15 +398,15 @@ public enum AgentHookProtocol {
     }
 
     /// The call as it looks once its result is known.
-    private static func ended(_ call: AgentToolCall, _ payload: AgentFields, failed: Bool) -> AgentToolCall {
+    private static func ended(_ call: AgentToolCall, _ payload: AgentFields, failed: Bool, folder: String?) -> AgentToolCall {
         var call = call
         switch call.stage {
         case .command(let command):
             call.stage = .command(AgentCommand(command.text, output: output(payload), outcome: failed ? .failed : .succeeded))
         case .diff(let diff):
-            if let exact = patch(payload, path: diff.path) { call.stage = .diff(exact) }
+            if let exact = located(patch(payload, path: diff.path), in: folder) { call.stage = .diff(exact) }
         case .tool where call.work == .edit:
-            if let diff = patch(payload, path: call.subject) { call.stage = .diff(diff) }
+            if let diff = located(patch(payload, path: call.subject), in: folder) { call.stage = .diff(diff) }
         default: break
         }
         return call
@@ -468,6 +468,13 @@ public enum AgentHookProtocol {
         }
     }
 
+    /// The files with their places on the disk, because the folder an agent works in can change.
+    private static func located(_ diff: AgentDiff?, in folder: String?) -> AgentDiff? {
+        guard var diff else { return nil }
+        for index in diff.files.indices { diff.files[index].path = AgentChangedFile.location(of: diff.files[index].path, in: folder) ?? diff.files[index].path }
+        return diff
+    }
+
     static func diff(_ input: AgentFields, path: String?, isWholeFile: Bool) -> AgentDiff? {
         if let text = patchText(input) { return patch(text, path: path) }
         guard let path else { return nil }
@@ -500,7 +507,8 @@ public enum AgentHookProtocol {
         var file = path
         var isFirst = true
         var hunk: [String] = [], shown: [AgentDiffLine] = []
-        var (old, new, added, removed) = (0, 0, 0, 0)
+        var (old, new) = (0, 0)
+        var files: [AgentChangedFile] = [], oldName = ""
         func close() {
             if isFirst { shown += numbered(hunk, old: old, new: new) }
             hunk = []
@@ -508,8 +516,11 @@ public enum AgentHookProtocol {
         for line in text.components(separatedBy: "\n") {
             if let mark = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "+++ b/", "+++ "].first(where: line.hasPrefix) {
                 close()
-                let name = String(line.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
+                var name = String(line.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
+                // A file that is deleted has a name only in the line before.
+                if name == "/dev/null" { name = oldName }
                 if shown.isEmpty { if file == nil || mark.hasPrefix("***") { file = name } } else { isFirst = false }
+                files.append(AgentChangedFile(isFirst ? file ?? name : name))
                 (old, new) = mark.contains("Add") ? (1, 1) : (0, 0)
             } else if line.hasPrefix("@@") {
                 close()
@@ -517,16 +528,20 @@ public enum AgentHookProtocol {
                 let ranges = line.split(separator: " ").dropFirst().prefix(2)
                 func start(_ mark: String) -> Int { ranges.first { $0.hasPrefix(mark) }.flatMap { Int($0.dropFirst().prefix(while: \.isNumber)) } ?? 0 }
                 (old, new) = (start("-"), start("+"))
-            } else if line.hasPrefix("--- ") || line.hasPrefix("***") || line.hasPrefix("Index:") || line.hasPrefix("===") || line.hasPrefix("diff ") || line.hasPrefix("\\") {
+            } else if line.hasPrefix("--- ") {
+                oldName = String(line.dropFirst(line.hasPrefix("--- a/") ? 6 : 4)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("***") || line.hasPrefix("Index:") || line.hasPrefix("===") || line.hasPrefix("diff ") || line.hasPrefix("\\") {
                 continue
             } else if let mark = line.first, "+- ".contains(mark) {
                 hunk.append(line)
-                if mark == "+" { added += 1 } else if mark == "-" { removed += 1 }
+                if files.isEmpty { files.append(AgentChangedFile(file ?? "")) }
+                if mark == "+" { files[files.count - 1].added += 1 } else if mark == "-" { files[files.count - 1].removed += 1 }
             }
         }
         close()
+        let added = files.reduce(0) { $0 + $1.added }, removed = files.reduce(0) { $0 + $1.removed }
         guard added + removed > 0, let file else { return nil }
-        return AgentDiff(path: file, added: added, removed: removed, lines: AgentDiff.near(shown, context: 2))
+        return AgentDiff(path: file, added: added, removed: removed, lines: AgentDiff.near(shown, context: 2), files: files)
     }
 
     /// `old` and `new` are the line numbers the lines start at, or 0 when unknown.

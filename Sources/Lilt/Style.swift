@@ -63,6 +63,10 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    /// Opens a file in the user's editor, at a line when it is known, for an agent that runs in this place.
+    var openFile: (String, Int?, AgentPlace?) -> Void = { _, _, _ in }
+    var showFile: (String) -> Void = { _ in }
+    var copyText: (String) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
     var togglePinClipboardItem: (UUID) -> Void = { _ in }
     var removeClipboardItem: (UUID) -> Void = { _ in }

@@ -724,6 +724,7 @@ struct IslandEnvironment: View {
             .environment(\.islandOpenSize, state.openSize)
             .environment(\.islandPinned, state.isPinned)
             .environment(\.islandKeepAwake, state.isKeepAwakeActive)
+            .environment(\.agentDesk, state.agentDesk)
     }
 }
 
