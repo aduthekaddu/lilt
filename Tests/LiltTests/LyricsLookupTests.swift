@@ -99,6 +99,20 @@ struct LyricsLookupTests {
         }
     }
 
+    /// A search it does not take says nothing about the song, so it can be tried again.
+    @Test func aRefusedSearchIsNoAnswer() async throws {
+        try await withLibrary(["get": (404, "{}"), "search": (400, "{}")]) { library, server in
+            #expect(await library.look(song) == .failed)
+            await server.set("search", 200, "[\(Self.synced)]")
+            guard case .synced = await library.look(song) else { Issue.record("not asked again"); return }
+        }
+        try await withLibrary(["get": (200, Self.plain), "search": (400, "{}")]) { library, server in
+            guard case .plain = await library.look(song) else { Issue.record("no words"); return }
+            await server.set("search", 200, "[\(Self.synced)]")
+            guard case .synced = await library.look(song) else { Issue.record("the words without times were kept"); return }
+        }
+    }
+
     @Test func withoutANetworkItFails() async throws {
         try await withLibrary([:]) { library, _ in #expect(await library.look(song) == .failed) }
     }

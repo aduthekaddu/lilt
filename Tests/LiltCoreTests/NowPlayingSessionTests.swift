@@ -180,6 +180,20 @@ struct NowPlayingSessionTests {
         #expect(h.session.health == .working)
     }
 
+    /// The next helper hangs instead. That is no refusal, so it is tried again as soon as any other.
+    @Test func aRefusalCountsForItsOwnHelper() {
+        var h = Harness()
+        h.send(.helperRefused, at: at(0.1))
+        h.send(.helperDied, at: at(0.2))
+        h.fire(.restart, at: at(1000))
+        h.send(.launched, at: at(1000))
+        h.send(.asked, at: at(1000))
+        h.send(.helperSpoke, at: at(1000.1))
+        h.fire(.answer, at: at(1003))
+        #expect(h.session.health == .restarting(failures: 2))
+        #expect(h.timers[.restart].map { $0 <= at(1063) } == true)
+    }
+
     @Test func withoutItsFileNothingIsTried() {
         var h = Harness()
         h.send(.helperMissing, at: at(0))
