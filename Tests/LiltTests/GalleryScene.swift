@@ -287,7 +287,7 @@ extension GalleryScene {
             forms.map { GalleryScene(name: "piece-\(name)-\($0.rawValue)", look: .piece(id, $0, pointer: pointer), feed: feed) }
         }
         func tea(_ phase: TimerContent.Phase) -> @MainActor (Rig) -> Void { { timer($0, TimerContent(label: "Tea", duration: 240, phase: phase)) } }
-        func write(_ rig: Rig) { timer(rig, TimerContent(label: "Write the chapter about the harbour", duration: 7200, endsAt: rig.clock + 4210)) }
+        @MainActor func write(_ rig: Rig) { timer(rig, TimerContent(label: "Write the chapter about the harbour", duration: 7200, endsAt: rig.clock + 4210)) }
         return each("music", "nowplaying") { music($0) }
             + each("music-pointer", "nowplaying", [.card, .full], pointer: true) { music($0, isPlaying: false, title: long, hue: 0.6) }
             + each("music-bare", "nowplaying") { rig in

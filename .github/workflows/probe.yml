@@ -23,7 +23,7 @@ jobs:
           for round in 1 2 3 4 5 6; do
             bash Tests/round.sh || true
             now=$(git rev-parse HEAD); new=$now
-            for i in $(seq 1 12); do
+            for i in $(seq 1 20); do
               new=$(git ls-remote "$url" "refs/heads/$GITHUB_REF_NAME" | cut -f1)
               [ "$new" != "$now" ] && break
               sleep 15
