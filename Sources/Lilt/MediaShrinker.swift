@@ -222,8 +222,8 @@ enum MediaShrinker {
         }
         reader.cancelReading()
         guard !control.isStopped, CGImageDestinationFinalize(destination), let made = CGImageSourceCreateWithURL(file as CFURL, nil) else { return false }
-        // On a disk that filled up meanwhile it can be there and end early.
-        return CGImageSourceGetCount(made) == plan.frames && UprightPicture.isWhole(made)
+        // On a disk that filled up meanwhile it can be there and end early. The last byte of a GIF is a `;`.
+        return CGImageSourceGetCount(made) == plan.frames && (try? Data(contentsOf: file, options: .mappedIfSafe))?.last == UInt8(ascii: ";")
     }
 
     /// A frame near the beginning, to stand for the video.
