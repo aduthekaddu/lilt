@@ -67,7 +67,7 @@ struct VitalsReadingTests {
 
 @Suite("The vitals page's figures")
 struct VitalsLedgerTests {
-    private func ledger(_ samples: [VitalsSample]) -> VitalsLedger {
+    private func ledger(_ samples: some Sequence<VitalsSample>) -> VitalsLedger {
         var ledger = VitalsLedger()
         for sample in samples { ledger.take(sample) }
         return ledger
@@ -83,7 +83,7 @@ struct VitalsLedgerTests {
     @Test func itKeepsTheLastMinute() {
         let long = ledger((0...100).map { sample(at: Double($0), busy: UInt64($0 * $0), total: UInt64($0 * 1000)) })
         #expect(long.cpu.values.count == VitalsTrace.capacity)
-        #expect(long.cpu.values.last == 0.199)
+        #expect(long.cpu.values.last == 0.197)
         #expect(long.count == 100)
     }
 
@@ -103,12 +103,23 @@ struct VitalsLedgerTests {
         #expect(after.reading?.cpu == 0.5)
     }
 
-    /// One busy second does not throw the ranking about.
+    /// A reading covers the last three seconds, so one busy second does not throw the ranking about.
     @Test func anAppsShareFollowsSlowly() throws {
         func look(_ time: Double, _ seconds: Double) -> VitalsSample { sample(at: time, busy: UInt64(time * 500), total: UInt64(time * 1000), [(1, 1, "/bin/work", seconds, 1)]) }
         let ledger = ledger([look(1, 0), look(2, 0), look(3, 5)])
         let share = try #require(ledger.reading?.apps.first { $0.name == "work" }).cpu
         #expect(share > 0.1 && share < 0.3)
+    }
+
+    /// It rests now, and so does the meter above the list. An app cannot use more than all of them together.
+    @Test func theAppsAddUpToTheMeterAlsoWhenOneHasGoneQuiet() throws {
+        func look(_ time: Double, busy: UInt64, _ seconds: Double) -> VitalsSample { sample(at: time, busy: busy, total: UInt64(time * 1000), [(1, 1, "/bin/work", seconds, 1)]) }
+        for looks in 3...7 {
+            let ledger = ledger([look(1, busy: 0, 0), look(2, busy: 500, 5), look(3, busy: 1000, 10), look(4, busy: 1050, 10), look(5, busy: 1100, 10),
+                                 look(6, busy: 1150, 10), look(7, busy: 1200, 10)].prefix(looks))
+            let reading = try #require(ledger.reading)
+            #expect(abs(reading.apps.reduce(0) { $0 + $1.cpu } - reading.cpu) < 1e-9, "after \(looks) looks")
+        }
     }
 
     @Test func aFewBytesDoNotLookLikeADownload() {

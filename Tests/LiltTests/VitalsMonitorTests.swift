@@ -30,6 +30,19 @@ struct VitalsMonitorTests {
         #expect(monitor.ledger.count == count)
     }
 
+    /// What happened while the page was closed is not known, however short that was.
+    @Test func aPageThatOpensAgainStartsEmpty() async {
+        let mac = FakeMac()
+        let monitor = VitalsMonitor(first: .milliseconds(1), interval: .milliseconds(5)) { await mac.look() }
+        monitor.setWatching(true)
+        #expect(await until { monitor.ledger.count > 3 })
+        monitor.setWatching(false)
+        #expect(monitor.ledger.count > 3)
+        monitor.setWatching(true)
+        #expect(monitor.ledger == VitalsLedger())
+        monitor.setWatching(false)
+    }
+
     @Test func sayingItTwiceStartsOneWatch() async throws {
         let mac = FakeMac()
         let monitor = VitalsMonitor(first: .milliseconds(1), interval: .seconds(60)) { await mac.look() }

@@ -48,12 +48,15 @@ final class NowPlayingSource: ActivitySource {
     private(set) var reportingHelper: pid_t?
     /// How the helper is, for Settings.
     let status = MediaBridgeStatus()
-    /// Called once the helper has answered, or it is clear that it will not.
+    /// Called once the helper has answered, or it is clear that it will not, or it has had its time.
     private var answered: [() -> Void] = []
+    /// The program that reads what plays. Tests give their own.
+    private let helper: URL
 
-    init(artwork: ArtworkProvider, lyrics: LyricsSource? = nil) {
+    init(artwork: ArtworkProvider, lyrics: LyricsSource? = nil, helper: URL = NowPlayingSource.bundledHelper) {
         self.artwork = artwork
         self.lyrics = lyrics
+        self.helper = helper
         lyrics?.onChange = { [weak self] _ in self?.showCurrent() }
         status.restart = { [weak self] in self.map { $0.perform($0.session.handle(.restart, at: Date())) } }
         status.check = { [weak self] in self?.check {} }
@@ -78,6 +81,19 @@ final class NowPlayingSource: ActivitySource {
     func check(_ done: @escaping () -> Void) {
         answered.append(done)
         ask(nil)
+        // A new helper may take longer for its first answer than whoever asks here waits.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.checkWithin) { [weak self] in
+            MainActor.assumeIsolated { self?.tellThoseWhoAsked() }
+        }
+    }
+
+    /// A little more than a helper that works has for its answer, so that the verdict on one that hangs comes first.
+    static let checkWithin = NowPlayingSession.answerWithin + 0.25
+
+    private func tellThoseWhoAsked() {
+        let waiting = answered
+        answered = []
+        waiting.forEach { $0() }
     }
 
     func send(_ command: MediaCommand) {
@@ -114,11 +130,7 @@ final class NowPlayingSource: ActivitySource {
     private func perform(_ actions: [NowPlayingSession.Action]) {
         defer {
             if status.health != session.health { status.health = session.health }
-            if session.deadlines[.answer] == nil, !answered.isEmpty {
-                let waiting = answered
-                answered = []
-                waiting.forEach { $0() }
-            }
+            if session.deadlines[.answer] == nil { tellThoseWhoAsked() }
         }
         for action in actions {
             switch action {
@@ -178,19 +190,19 @@ final class NowPlayingSource: ActivitySource {
 
     // MARK: - Helper process
 
-    private var bridgeURL: URL {
+    nonisolated static var bundledHelper: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge")
     }
 
     private func launch() {
         guard session.isRunning else { return }
         endHelper()
-        guard FileManager.default.isExecutableFile(atPath: bridgeURL.path) else {
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             return perform(session.handle(.helperMissing, at: Date()))
         }
         let generation = self.generation
         let process = Process()
-        process.executableURL = bridgeURL
+        process.executableURL = helper
         let stdout = Pipe()
         let stdin = Pipe()
         process.standardOutput = stdout
@@ -201,12 +213,12 @@ final class NowPlayingSource: ActivitySource {
             // At EOF the handler keeps firing with empty data; detach it or it spins.
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                // The end of what it says is the end of the helper. News of the process itself can overtake its
+                // last line, which may be the reason why it ended.
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeEnded(generation) } }
                 return
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data, from: generation) } }
-        }
-        process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeExited(generation) } }
         }
         do {
             try process.run()
@@ -218,6 +230,7 @@ final class NowPlayingSource: ActivitySource {
             ask(nil)
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
+            retireHelper()
             perform(session.handle(.launchFailed, at: Date()))
         }
     }
@@ -238,9 +251,9 @@ final class NowPlayingSource: ActivitySource {
         buffer.removeAll()
     }
 
-    private func bridgeExited(_ generation: UInt64) {
+    private func bridgeEnded(_ generation: UInt64) {
         guard generation == self.generation, session.isRunning else { return }
-        retireHelper()
+        endHelper()
         perform(session.handle(.helperDied, at: Date()))
     }
 
