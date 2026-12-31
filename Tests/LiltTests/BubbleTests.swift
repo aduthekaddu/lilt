@@ -245,6 +245,13 @@ final class DrawnIsland {
         }
 
         func alpha(x: Double, y: Double) -> Int { pixel(x: x, y: y).alpha }
+        /// One row of it, to compare with another at once.
+        func row(_ y: Double, _ columns: Range<Double>) -> Data {
+            let start = rep.pixelsWide / 2 + Int(columns.lowerBound * scale)
+            return Data(bytes: rep.bitmapData! + Int(y * scale) * rep.bytesPerRow + start * 4, count: Int((columns.upperBound - columns.lowerBound) * scale) * 4)
+        }
+        /// How bright it is there, from 0 to 255.
+        func light(x: Double, y: Double) -> Int { let at = pixel(x: x, y: y); return (at.red + at.green + at.blue) / 3 }
         func isGreen(x: Double, y: Double) -> Bool { green(x: x, y: y) > 100 }
         /// How much greener than any other colour it is there.
         func green(x: Double, y: Double) -> Int { let at = pixel(x: x, y: y); return at.green - max(at.red, at.blue) }

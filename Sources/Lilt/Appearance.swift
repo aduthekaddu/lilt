@@ -26,6 +26,10 @@ private struct OpenSizeKey: EnvironmentKey {
     static let defaultValue = OpenSize.standard
 }
 
+private struct AgentSlideKey: EnvironmentKey {
+    static let defaultValue: AgentSlide? = nil
+}
+
 extension EnvironmentValues {
     /// The user's fixed accent, or nil to follow the artwork and each element's own colour.
     var islandAccent: Color? {
@@ -36,6 +40,12 @@ extension EnvironmentValues {
     var islandOpenSize: OpenSize {
         get { self[OpenSizeKey.self] }
         set { self[OpenSizeKey.self] = newValue }
+    }
+
+    /// The agents sliding through their page, or nil at rest.
+    var agentSlide: AgentSlide? {
+        get { self[AgentSlideKey.self] }
+        set { self[AgentSlideKey.self] = newValue }
     }
 }
 

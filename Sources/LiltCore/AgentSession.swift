@@ -119,6 +119,8 @@ public struct AgentBoard: Equatable, Sendable {
 
     /// Never empty: a board without sessions is not published.
     public var front: AgentSession { sessions.first { $0.key == focus } ?? sessions[0] }
+    /// The same board with another session in front.
+    public func showing(_ key: AgentSessionKey) -> AgentBoard { AgentBoard(sessions: sessions, focus: key, limits: limits) }
     public var showsWhenClosed: Bool { sessions.contains { !$0.isQuiet } }
     public var waiting: Int { sessions.reduce(0) { $0 + $1.requests.count } }
     public var busy: Int { sessions.count { $0.phase.isBusy } }

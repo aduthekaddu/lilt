@@ -125,7 +125,7 @@ public enum TimerSlot: Hashable, Sendable {
     case header
     case peek
     /// Two fingers holding the open page have been silent for long, or the page has settled.
-    case pageSwipe
+    case pageSwipe, agentSwipe
     case expiry(ActivityID)
 }
 
@@ -182,6 +182,9 @@ public enum IslandEvent: Equatable, Sendable {
     case swipe(SwipeDirection)
     /// Two fingers on the open island, moving in any direction.
     case pageSwipe(PageSwipe.Touch)
+    case agentSwipe(AgentSwipe.Touch)
+    /// The user chose an agent on the agents' page, whose card is drawn `drawn` places below its own.
+    case showAgent(AgentSessionKey, drawn: Double)
     case escape
     case upsert(Activity, alert: Bool)
     case end(ActivityID)
@@ -282,6 +285,10 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var isHeldAfterMenu = false
     /// The sideways gesture on the open island, and the pages it slides.
     public private(set) var pageSwipe = PageSwipe.idle
+    /// The upright gesture on the agents' page, and the agents it slides.
+    public private(set) var agentSwipe = AgentSwipe.idle
+    /// The agent the user went to while the island is open. The closed island shows the one `AgentLedger` puts in front.
+    private var viewedAgent: AgentSessionKey?
     /// The page the user is typing on.
     private var editedPage: ExpandedPage?
     /// When resting on the island opened it, until it closes.
@@ -352,7 +359,7 @@ public struct IslandModel: Equatable, Sendable {
     public var pageSlide: PageSlide? {
         pageSwipe.view.map { view in
             PageSlide(offset: view.offset, beside: view.beside.sorted { $0.key < $1.key }.map { place, page in
-                let activity: Activity? = if case .activity(let id) = page { activities[id] } else { nil }
+                let activity: Activity? = if case .activity(let id) = page { shown(id) } else { nil }
                 return PageSlide.Page(page: page, activity: activity, place: place)
             })
         }
@@ -363,7 +370,7 @@ public struct IslandModel: Equatable, Sendable {
         let wasExpanded = isExpanded
         let page = expansion.page
         let hadKeyboardFocus = takesKeyboardFocus
-        let oldSwipe = pageSwipe
+        let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldAgent = openAgents?.focus
 
         switch event {
         case .pointerEntered:
@@ -444,7 +451,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .swipe(let direction):
             // Fingers that drift while they slide a page do not also close the island.
-            if behavior.swipeGestures, !pageSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
+            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
 
         case .pageSwipe(let touch):
             if case .began = touch, !pagesCanSwipe { break }
@@ -452,10 +459,24 @@ public struct IslandModel: Equatable, Sendable {
             pageSwipe.take(touch, front: front, pages: pages, now: now)
             if let page = pageSwipe.page, page != front { view(page, origin: origin) }
 
+        case .agentSwipe(let touch):
+            guard let board = openAgents else { break }
+            if case .began = touch, !agentsCanSwipe { break }
+            agentSwipe.take(touch, front: board.focus, pages: board.sessions.map(\.key), now: now)
+            if let agent = agentSwipe.page, agent != board.focus { view(agent, &effects) }
+            // The ledger may put another in front at any time, such as when this one is done.
+            if agentSwipe.isSliding { viewedAgent = agentSwipe.page }
+
+        case .showAgent(let agent, let drawn):
+            guard let board = openAgents, board.focus != agent, board.sessions.contains(where: { $0.key == agent }) else { break }
+            agentSwipe.turn(to: agent, from: board.focus, drawn: drawn, pages: board.sessions.map(\.key))
+            view(agent, &effects)
+
         case .upsert(let activity, let alert):
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
+            if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
             if previous == nil { openPages?.append(.activity(stored.id)) }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
@@ -520,6 +541,8 @@ public struct IslandModel: Equatable, Sendable {
                 peek = nil
             case .pageSwipe:
                 if let wait = pageSwipe.timeRanOut(now: now) { schedule(.pageSwipe, after: wait, &effects) }
+            case .agentSwipe:
+                if let wait = agentSwipe.timeRanOut(now: now) { schedule(.agentSwipe, after: wait, &effects) }
             case .expiry(let id):
                 removeActivity(id, &effects)
             }
@@ -611,7 +634,7 @@ public struct IslandModel: Equatable, Sendable {
             if case .expanded(_, let origin) = expansion {
                 view(shelfPage, origin: origin == .drag ? .drop : origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
-                if pointer == .outside, !isMenuOpen, !isEditing { schedule(.collapse, after: behavior.peekDuration, &effects) }
+                if pointer == .outside, closesWithoutPointer { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
 
         case .setBehavior(let newBehavior):
@@ -619,6 +642,7 @@ public struct IslandModel: Equatable, Sendable {
         }
 
         if wasExpanded != isExpanded { openPages = isExpanded ? pages : nil }
+        if !isExpanded { viewedAgent = nil }
         if let headerID, !isExpanded || isDragging || expansion.page == .activity(headerID) || activities[headerID] == nil {
             self.headerID = nil
             cancel(.header, &effects)
@@ -632,7 +656,8 @@ public struct IslandModel: Equatable, Sendable {
             peek = waiting
         }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
-        followPageSwipe(from: oldSwipe, now: now, &effects)
+        followSwipes(from: oldSwipe, oldAgentSwipe, now: now, &effects)
+        if expansion.page == page, openAgents?.focus != oldAgent { selectedAction = nil }
         if expansion.page != page {
             selectedAction = nil
             shelfSelection = ShelfSelection()
@@ -675,10 +700,28 @@ public struct IslandModel: Equatable, Sendable {
         activities.primary.map { .activity($0.id) }
     }
 
+    /// The activity as the island shows it: on the open agents' page, with the agent the user went to in front.
+    public func shown(_ id: ActivityID) -> Activity? {
+        guard var activity = activities[id] else { return nil }
+        if isExpanded, let viewedAgent, case .agents(let board) = activity.content, board.sessions.contains(where: { $0.key == viewedAgent }) {
+            activity.content = .agents(board.showing(viewedAgent))
+        }
+        return activity
+    }
+
+    /// The agents on the open page.
+    private var openAgents: AgentBoard? {
+        guard case .activity(let id)? = expansion.page, case .agents(let board)? = shown(id)?.content else { return nil }
+        return board
+    }
+
+    /// The agents sliding through their page, or nil when the one in view is in its place.
+    public var agentSlide: AgentSlide? { agentSwipe.view.map { AgentSlide(offset: $0.offset, beside: $0.beside) } }
+
     /// The action buttons of the open page.
     public var pageActions: [ActivityAction] {
         guard case .activity(let id)? = expansion.page else { return [] }
-        return activities[id]?.actions ?? []
+        return shown(id)?.actions ?? []
     }
 
     /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
@@ -702,40 +745,75 @@ public struct IslandModel: Equatable, Sendable {
         behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen && !isEditing
     }
 
-    /// Keeps the swipe in step with everything else that happened: pages slide only on the island and
-    /// the page they started on, and a hold or a glide always has a timer that ends it.
-    private mutating func followPageSwipe(from old: PageSwipe, now: Date, _ effects: inout [IslandEffect]) {
-        if let front = expansion.page, front == pageSwipe.page {
-            if !pagesCanSwipe { pageSwipe.take(.cancelled, front: front, pages: pages, now: now) }
-            pageSwipe.keep(only: pages)
-        } else {
-            pageSwipe = .idle
+    /// Whether two fingers may go from agent to agent. With only one, a swipe up closes the island as on every page.
+    public var agentsCanSwipe: Bool { pagesCanSwipe && (openAgents?.sessions.count ?? 0) > 1 }
+
+    /// Puts another agent in view. The ledger hears of it too, and keeps it in front on the closed island unless one waits.
+    private mutating func view(_ agent: AgentSessionKey, _ effects: inout [IslandEffect]) {
+        viewedAgent = agent
+        if case .activity(let id)? = expansion.page { effects.append(.performAction(id, AgentAction.focus(agent).id)) }
+    }
+
+    /// A new request comes to the front, but not in place of one the user may be about to answer. Once that one is
+    /// answered, the next that waits comes.
+    private mutating func keepViewedAgent(from old: AgentBoard, to new: AgentBoard) {
+        guard let viewed = viewedAgent else { return }
+        func asks(_ key: AgentSessionKey, in board: AgentBoard) -> String? { board.sessions.first { $0.key == key }?.request?.asks }
+        guard new.sessions.contains(where: { $0.key == viewed }) else {
+            viewedAgent = nil
+            return
         }
-        var landed: TimeInterval = 0
-        switch (old.isHeld, pageSwipe) {
-        case (_, .idle):
-            cancel(.pageSwipe, &effects)
-        case (false, .held):
-            schedule(.pageSwipe, after: PageSwipe.patience, &effects)
-            cancel(.collapse, &effects)
-        case (true, .settling(let settle)):
-            // It is drawn from its first frame on, a moment after this.
-            landed = settle.glide.duration + PageSwipe.landing
-            schedule(.pageSwipe, after: landed, &effects)
-        case (true, .held), (false, .settling):
-            break
+        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else { return }
+        if asks(viewed, in: old) != nil || next != old.front.request?.asks {
+            viewedAgent = nil
+        } else if let asking = new.sessions.first(where: { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }) {
+            // The ledger keeps the one that has waited longest in front, and the user has just gone from that one.
+            viewedAgent = asking.key
         }
-        if old.isHeld, pointer == .outside, closesWithoutPointer {
+    }
+
+    /// Keeps the swipes in step with everything else that happened: pages slide only on the island and
+    /// the page they started on, and agents only on theirs.
+    private mutating func followSwipes(from oldPages: PageSwipe, _ oldAgents: AgentSwipe, now: Date, _ effects: inout [IslandEffect]) {
+        let agents = openAgents
+        if !pagesCanSwipe {
+            if let front = expansion.page { pageSwipe.take(.cancelled, front: front, pages: pages, now: now) }
+            if let agents { agentSwipe.take(.cancelled, front: agents.focus, pages: agents.sessions.map(\.key), now: now) }
+        }
+        pageSwipe.keep(only: pages, front: expansion.page)
+        agentSwipe.keep(only: agents?.sessions.map(\.key) ?? [], front: agents?.focus)
+        let landed = max(follow(pageSwipe, from: oldPages, .pageSwipe, &effects), follow(agentSwipe, from: oldAgents, .agentSwipe, &effects))
+        if oldPages.isHeld || oldAgents.isHeld, pointer == .outside, closesWithoutPointer {
             // The pointer left while the fingers held the page. That counts from when it is in its place.
             schedule(.collapse, after: landed + behavior.collapseDelay, &effects)
         }
+    }
+
+    /// Gives a hold or a glide the timer that ends it. Returns how long it takes the page to land.
+    private mutating func follow<Page>(_ swipe: Swipe<Page>, from old: Swipe<Page>, _ slot: TimerSlot, _ effects: inout [IslandEffect]) -> TimeInterval {
+        switch swipe {
+        case .idle:
+            cancel(slot, &effects)
+        case .held where !old.isHeld:
+            schedule(slot, after: Swipe<Page>.patience, &effects)
+            cancel(.collapse, &effects)
+        case .settling(let settle) where swipe != old && (old.isHeld || old.page != settle.page):
+            // It is drawn from its first frame on, a moment after this.
+            let landed = settle.glide.duration + Swipe<Page>.landing
+            schedule(slot, after: landed, &effects)
+            return landed
+        case .held, .settling:
+            break
+        }
+        return 0
     }
 
     /// Whether the open island closes once the pointer has been away for long enough. A drop zone
     /// stays open until the drag itself ends, and the island until its menu closes and the pointer has
     /// come back since, until the user has finished typing, or until the fingers let go of the page.
     private var closesWithoutPointer: Bool {
-        isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing && !pageSwipe.isHeld
+        isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing
+            && !pageSwipe.isHeld && !agentSwipe.isHeld
     }
 
     /// A peek or HUD stays on screen while the pointer is on the closed island.

@@ -31,8 +31,7 @@ struct WelcomeSourceTests {
 
     /// As the app hands on a press on Skip.
     private func pressSkip() {
-        guard let target = ActivityActionRouting.resolve(activity: WelcomeStep.activityID, action: WelcomeStep.skip.id,
-                                                         in: controller.model.activities) else { return }
+        guard let target = ActivityActionRouting.resolve(controller.model.shown(WelcomeStep.activityID), action: WelcomeStep.skip.id) else { return }
         welcome.perform(target.action.id, on: target.activity)
     }
 

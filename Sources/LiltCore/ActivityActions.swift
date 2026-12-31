@@ -61,14 +61,13 @@ public struct ActionTarget: Equatable, Sendable {
 }
 
 public enum ActivityActionRouting {
-    /// The target of a press on `actionID` of `activityID`, if that activity is still on the
+    /// The target of a press on `actionID` of an activity as it is now (`IslandModel.shown`), if it is still on the
     /// island and still offers that action. A press on a button that faded out a moment ago, or
     /// any press addressed to an external activity, goes nowhere.
-    public static func resolve(activity activityID: ActivityID, action actionID: String,
-                               in activities: ActivityStore) -> ActionTarget? {
-        guard let activity = activities[activityID],
+    public static func resolve(_ activity: Activity?, action actionID: String) -> ActionTarget? {
+        guard let activity,
               let action = (activity.actions + activity.sideActions).first(where: { $0.id == actionID }) else { return nil }
-        return ActionTarget(source: activity.source, activity: activityID, action: action)
+        return ActionTarget(source: activity.source, activity: activity.id, action: action)
     }
 }
 

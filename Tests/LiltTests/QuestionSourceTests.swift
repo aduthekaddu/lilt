@@ -56,7 +56,7 @@ struct QuestionSourceTests {
 
     /// As the app hands on a press on a button of `id`.
     private func press(_ index: Int, on id: ActivityID) {
-        guard let target = ActivityActionRouting.resolve(activity: id, action: "\(index)", in: controller.model.activities) else { return }
+        guard let target = ActivityActionRouting.resolve(controller.model.shown(id), action: "\(index)") else { return }
         source.perform(target.action.id, on: target.activity)
     }
 

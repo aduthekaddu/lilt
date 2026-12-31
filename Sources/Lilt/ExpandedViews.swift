@@ -63,7 +63,7 @@ struct ExpandedView: View {
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .agents(let board): AgentExpanded(activity: activity, board: board)
+                case .agents(let board): AgentExpanded(activity: activity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 }
             } else {

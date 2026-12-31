@@ -579,10 +579,12 @@ struct EventStormTests {
         var hasKeyboard = false
         var now = t0
         let ids: [ActivityID] = ["a", "b", "c"]
-        for _ in 0..<4_000 {
+        let agents = ["1", "2", "3", "4"].map { AgentSessionKey(agent: .claude, id: $0) }
+        var slides = 0
+        for _ in 0..<20_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
-            switch rng.next() % 34 {
+            switch rng.next() % 45 {
             case 0: event = .pointerEntered
             case 1: event = .pointerExited
             case 2: event = .clicked
@@ -611,12 +613,26 @@ struct EventStormTests {
             case 20: event = .pointerEnteredBubble
             case 21: event = .clickedBubble
             case 22: event = .dismissPeek
-            case 23, 24: event = .pageSwipe(.began(drawn: Double(rng.next() % 200) / 100 - 1, pageWidth: 430, at: now.timeIntervalSince(t0)))
+            case 23, 24: event = .pageSwipe(.began(drawn: Double(rng.next() % 200) / 100 - 1, distance: 430, at: now.timeIntervalSince(t0)))
             case 25, 26, 27:
                 event = .pageSwipe(.moved(x: Double(rng.next() % 600) - 300, y: Double(rng.next() % 40) - 20, at: now.timeIntervalSince(t0)))
             case 28: event = .pageSwipe(.lifted(at: now.timeIntervalSince(t0)))
             // Only fingers that hold a page can lose it, and the host finds a foothold only after they let go.
             case 29: event = model.pageSwipe.isHeld ? .pageSwipe(.cancelled) : .pointerOnFoothold(Foothold(x: 0, y: 160))
+            case 30, 31:
+                let sessions = agents.filter { _ in rng.next() % 4 != 0 }.map { key in
+                    var session = AgentSession(key: key, project: key.id, startedAt: t0)
+                    if rng.next() % 3 == 0 { session.requests = [AgentRequest(id: "\(key.id)\(rng.next() % 3)", subject: .plan("Go"))] }
+                    return session
+                }
+                guard let front = sessions.randomElement(using: &rng) else { continue }
+                event = .upsert(Activity(id: "agents", source: "agents", priority: .active, content: .agents(AgentBoard(sessions: sessions, focus: front.key)), startedAt: t0), alert: false)
+            case 32: event = .agentSwipe(.began(drawn: Double(rng.next() % 200) / 100 - 1, distance: 200, at: now.timeIntervalSince(t0)))
+            case 33, 34, 35:
+                event = .agentSwipe(.moved(x: Double(rng.next() % 40) - 20, y: Double(rng.next() % 400) - 200, at: now.timeIntervalSince(t0)))
+            case 36: event = .agentSwipe(.lifted(at: now.timeIntervalSince(t0)))
+            case 37: event = .showAgent(agents[Int(rng.next() % 4)], drawn: model.agentSlide?.offset ?? 0)
+            case 38, 39: event = .selectPage(.activity("agents"))
             default:
                 guard !issued.isEmpty else { continue }
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
@@ -672,7 +688,17 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld || model.agentSwipe.isHeld { #expect(model.timers[.collapse] == nil) }
+            // Agents slide only on their page, and the one the gesture has is the one in view.
+            if model.agentSwipe == .idle {
+                #expect(model.agentSlide == nil && model.timers[.agentSwipe] == nil)
+            } else {
+                guard case .expanded(_, let page?) = model.presentation, case .agents(let board) = page.content else { Issue.record("no agents are open"); return }
+                slides += 1
+                #expect(model.agentSwipe.page == board.focus && model.timers[.agentSwipe] != nil)
+                let shown = (model.agentSlide.map { Array($0.beside.values) } ?? []) + [board.focus]
+                #expect(Set(shown).count == shown.count && shown.allSatisfy(board.sessions.map(\.key).contains))
+            }
             // Pages slide only on the open page the fingers have, and something always ends it.
             if model.pageSwipe == .idle {
                 #expect(model.pageSlide == nil && model.timers[.pageSwipe] == nil)
@@ -694,6 +720,7 @@ struct EventStormTests {
                 #expect(!model.isSuppressed)
             }
         }
+        #expect(slides > 20, "the agents slid \(slides) times")
     }
 }
 

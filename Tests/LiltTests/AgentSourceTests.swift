@@ -89,6 +89,27 @@ struct AgentSourceTests {
         for waiting in [first, second] { #expect(AgentHookProtocol.decode(try #require(await answer(waiting))) == .allow) }
     }
 
+    /// The agent in view can be another than the one that has waited longest.
+    @Test func aPressMeantForTheAgentBeforeDoesNotAnswerTheOneThatCameIntoView() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let first = try rig.hook(Self.asks)
+        defer { close(first) }
+        #expect(await until(looks: 200) { rig.board?.waiting == 1 })
+        let second = try rig.hook(Self.asks.merging(["session_id": "t", "tool_input": ["command": "git push"]]) { $1 })
+        #expect(await until(looks: 200) { rig.board?.waiting == 2 })
+        let other = AgentSessionKey(agent: .claude, id: "t")
+        rig.controller.send(.command(.expand))
+        rig.now += 5
+        rig.controller.send(.showAgent(other, drawn: 0))
+        let request = try #require(rig.board?.sessions.first { $0.key == other }?.request?.id)
+        rig.act(.allow(request), after: 0.2)
+        #expect(rig.board?.waiting == 2)
+        rig.act(.allow(request), after: 0.4)
+        #expect(rig.board?.waiting == 1)
+        #expect(AgentHookProtocol.decode(try #require(await answer(second))) == .allow)
+    }
+
     @Test func anAgentThatStopsWaitingTakesItsRequestAway() async throws {
         let rig = Rig()
         defer { rig.close() }
