@@ -103,10 +103,13 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             if case .wifi(_, let password?) = code.content { put(password, isSecret: true) } else { put(code.payload) }
             send(.copied(work.number))
         } else if let path = work.made.first {
-            // The picture itself too, for apps that take no files.
+            // A cutout itself too, for apps that take no files.
             Task {
-                let url = URL(fileURLWithPath: path)
-                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url, options: .mappedIfSafe) }.value
+                let url = URL(fileURLWithPath: path), isPicture = work.kind == .removeBackground
+                let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                    guard isPicture else { return nil }
+                    return try? Data(contentsOf: url, options: .mappedIfSafe)
+                }.value
                 let item = NSPasteboardItem()
                 item.setString(url.absoluteString, forType: .fileURL)
                 if let data { item.setData(data, forType: .png) }
