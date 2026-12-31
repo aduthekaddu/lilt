@@ -118,6 +118,9 @@ public struct ReadCode: Equatable, Sendable {
         content = Self.content(of: payload)
     }
 
+    /// What may stand on the screen of it: everything but the password of a network.
+    var shown: String { if case .wifi(let name, _) = content { "Wi-Fi: \(AgentText.visible(name))" } else { AgentText.visible(payload) } }
+
     private static func content(of payload: String) -> Content {
         let text = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         // Foundation writes an address in other letters as its `xn--` form, so a look-alike is told apart by its host.
@@ -194,21 +197,21 @@ public struct FileReading: Equatable, Sendable {
         guard let code else { return codes.isEmpty ? copiedWords : "\(codes.count) codes" }
         return switch code.content {
         case .link(_, let host): AgentText.visible(host)
-        case .wifi(let name, _): "Wi-Fi: \(AgentText.visible(name))"
+        case .wifi: code.shown
         case .words: code.isQR ? "QR code" : "Barcode"
         }
     }
 
     public var detail: String {
         guard let code else {
-            return codes.isEmpty ? preview : codes.map { AgentText.visible($0.payload) }.joined(separator: ", ")
+            return codes.isEmpty ? preview : codes.map(\.shown).joined(separator: ", ")
         }
         if case .wifi(_, let password) = code.content { return password == nil ? "No password" : "The code holds its password" }
-        return AgentText.visible(code.payload)
+        return code.shown
     }
 
-    /// What is on the clipboard, where `title` and `detail` speak of the code.
-    public var note: String? { code == nil || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
+    /// What is on the clipboard, where `title` and `detail` speak of the codes.
+    public var note: String? { codes.isEmpty || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
 
     private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }
