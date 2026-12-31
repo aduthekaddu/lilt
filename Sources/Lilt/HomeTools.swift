@@ -79,7 +79,7 @@ private struct ToolLabel: View {
         if let symbol {
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: openSize.scale(10.5), weight: .semibold))
-            width += openSize.scale(4) + ceil(image?.size.width ?? openSize.scale(14))
+            width += openSize.scale(4) + ceil(image.map { Double($0.size.width) } ?? openSize.scale(14))
         }
         measured[key] = width
         return width
