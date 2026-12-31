@@ -36,15 +36,13 @@ struct AppearanceSettings: View {
                 ColorPicker("Color", selection: accentColor, supportsOpacity: false)
                     .disabled(preferences.accentMode != AccentMode.fixed.rawValue)
                 Toggle("Ambient rim glow", isOn: $preferences.ambientGlow)
-                Toggle("Bottom progress hairline", isOn: $preferences.ambientProgress)
             } footer: {
-                Text("The accent colors the music bars, progress bars, timer ring, rim glow, and closed-notch progress hairline.")
+                Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow.")
                     .foregroundStyle(.secondary)
             }
             Section("Preview") {
                 AppearancePreview(surface: preferences.surface, accent: preferences.fixedAccent.map { LiltStyle.accent($0) },
-                                  ambientGlow: preferences.ambientGlow, ambientProgress: preferences.ambientProgress,
-                                  openSize: preferences.openSize)
+                                  ambientGlow: preferences.ambientGlow, openSize: preferences.openSize)
                     .frame(height: 124)
                     .padding(.vertical, 4)
             }
@@ -70,7 +68,6 @@ private struct AppearancePreview: View {
     /// The fixed accent, or nil to show a tint as if taken from the cover.
     let accent: Color?
     let ambientGlow: Bool
-    let ambientProgress: Bool
     let openSize: OpenSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -85,12 +82,6 @@ private struct AppearancePreview: View {
             IslandSurface(geometry: geometry, notchHeight: notch.height, glass: surface == .glass && !reduceTransparency,
                           glassMounted: true, open: true, dormant: false, highContrast: false,
                           ambientTint: ambientGlow ? tint : nil)
-            if ambientProgress {
-                IslandBottomEdge(geometry, inset: 1.0)
-                    .trim(from: 0, to: 0.62)
-                    .stroke(tint.opacity(0.9), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .mask(IslandShape(geometry))
-            }
             content(tint: tint)
                 .padding(.top, notch.height + 6)
                 .padding(.horizontal, 14)

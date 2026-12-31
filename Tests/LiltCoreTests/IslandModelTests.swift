@@ -689,7 +689,7 @@ struct EventStormTests {
                 #expect(opened.expansion.page.map(opened.pages.contains) == true)
                 if let peek = model.peek { #expect(opened.expansion.page == .activity(peek)) }
             }
-            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld || model.agentSwipe.isHeld || model.verticalPull.isHeld { #expect(model.timers[.collapse] == nil) }
+            if model.isMenuOpen || model.isEditing || model.pageSwipe.isHeld || model.agentSwipe.isHeld { #expect(model.timers[.collapse] == nil) }
             // Agents slide only on their page, and the one the gesture has is the one in view.
             if model.agentSwipe == .idle {
                 #expect(model.agentSlide == nil && model.timers[.agentSwipe] == nil)

@@ -13,7 +13,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, ambientProgress, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
@@ -68,8 +68,6 @@ final class Preferences {
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
-    /// Minimal progress hairline along the bottom rim of the closed island.
-    var ambientProgress: Bool { didSet { save(.ambientProgress, ambientProgress) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
@@ -123,7 +121,6 @@ final class Preferences {
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
-            Key.ambientProgress.rawValue: true,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
@@ -166,7 +163,6 @@ final class Preferences {
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
-        ambientProgress = defaults.bool(forKey: Key.ambientProgress.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)

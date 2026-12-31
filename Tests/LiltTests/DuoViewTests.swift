@@ -6,8 +6,8 @@ import Testing
 private let t0 = Date(timeIntervalSinceReferenceDate: 840_000_000)
 
 @MainActor
-@Suite("Vertical pull, dual bubbles, Duo view, and ambient hairline")
-struct VerticalPullAndDuoViewTests {
+@Suite("Dual bubbles and Duo view")
+struct DuoViewTests {
     private static let music = Activity(
         id: "music", source: "nowplaying", priority: .active,
         content: .nowPlaying(NowPlayingContent(title: "Drift", artist: "Artist", isPlaying: false, duration: 240, elapsed: 120, elapsedAnchor: t0)),
@@ -26,57 +26,6 @@ struct VerticalPullAndDuoViewTests {
                                          accent: ActivityColor(red: 0.25, green: 0.55, blue: 1.0))),
         startedAt: t0.addingTimeInterval(10)
     )
-
-    @Test(arguments: [true, false])
-    func pullingDownOpensAndPushingUpClosesWithLiveHeightTracking(naturalScrolling: Bool) async throws {
-        let rig = try PointerRig()
-        defer { rig.close() }
-        rig.controller.watchClicks = { _ in nil }
-        rig.host.pressedButtons = { 0 }
-        rig.controller.send(.upsert(Self.music, alert: false))
-
-        let closedHeight = rig.controller.state.geometry.height
-        var trackpad = Trackpad(naturalScrolling: naturalScrolling)
-        let downStep: Int32 = naturalScrolling ? 14 : -14
-        let downEvents = try trackpad.gesture(x: 0, y: downStep, steps: 8)
-        for event in downEvents.dropLast() { rig.host.scrolled(event) }
-
-        #expect(rig.controller.model.verticalPull.isSliding)
-        #expect(rig.controller.state.verticalPull != nil)
-        #expect(rig.controller.state.geometry.height > closedHeight + 20)
-        #expect(!rig.controller.model.isExpanded)
-
-        rig.host.scrolled(try #require(downEvents.last))
-        #expect(rig.controller.model.isExpanded)
-        #expect(await until { rig.controller.model.verticalPull == .idle && rig.controller.pendingWork == 0 })
-        #expect(rig.controller.state.verticalPull == nil)
-
-        // Push back up to close.
-        let openHeight = rig.controller.state.geometry.height
-        let upStep: Int32 = naturalScrolling ? -14 : 14
-        let upEvents = try trackpad.gesture(x: 0, y: upStep, steps: 8)
-        for event in upEvents.dropLast() { rig.host.scrolled(event) }
-        #expect(rig.controller.state.geometry.height < openHeight - 20)
-        rig.host.scrolled(try #require(upEvents.last))
-        #expect(!rig.controller.model.isExpanded)
-        #expect(await until { rig.controller.model.verticalPull == .idle && rig.controller.pendingWork == 0 })
-    }
-
-    @Test func reduceMotionSkipsContinuousPullFramesWhileStillOpening() throws {
-        let rig = try PointerRig()
-        defer { rig.close() }
-        rig.controller.watchClicks = { _ in nil }
-        rig.host.pressedButtons = { 0 }
-        rig.controller.updateMotion(MotionSystem(reduceMotion: true))
-        rig.controller.send(.upsert(Self.music, alert: false))
-
-        var trackpad = Trackpad(naturalScrolling: true)
-        let events = try trackpad.gesture(x: 0, y: 14, steps: 8)
-        for event in events.dropLast() { rig.host.scrolled(event) }
-        #expect(rig.controller.state.verticalPull == nil)
-        rig.host.scrolled(try #require(events.last))
-        #expect(rig.controller.model.isExpanded)
-    }
 
     @Test func leftBubbleCanBeHoveredAndClickedThroughHostView() throws {
         let rig = try PointerRig()
@@ -121,39 +70,18 @@ struct VerticalPullAndDuoViewTests {
         }
     }
 
-    @Test func ambientProgressHairlineDrawsOnlyWhenEnabledAndStaysZeroHzWhenPaused() async throws {
-        let island = DrawnIsland(MotionSystem())
-        defer { island.close() }
-        island.controller.updateAppearance(surface: .black, accent: ActivityColor(red: 0.2, green: 0.85, blue: 0.4),
-                                           ambientGlow: false, ambientProgress: true)
-        island.controller.send(.upsert(Self.build, alert: false))
-        try await island.settle()
-        let withHairline = try island.picture().pixels
-
-        island.controller.updateAppearance(surface: .black, accent: ActivityColor(red: 0.2, green: 0.85, blue: 0.4),
-                                           ambientGlow: false, ambientProgress: false)
-        try await island.settle()
-        let withoutHairline = try island.picture().pixels
-
-        #expect(withHairline != withoutHairline)
-        #expect(island.controller.pendingWork == 0)
-    }
-
     @Test func newPreferencesPersistAndPropagateToBehavior() {
         let defaults = MemoryDefaults()
         let prefs = Preferences(defaults: defaults)
-        #expect(prefs.ambientProgress)
         #expect(prefs.dualBubbles)
         #expect(!prefs.autoDuo)
         #expect(prefs.behavior.dualBubbles)
         #expect(!prefs.behavior.autoDuo)
 
-        prefs.ambientProgress = false
         prefs.dualBubbles = false
         prefs.autoDuo = true
 
         let reloaded = Preferences(defaults: defaults)
-        #expect(!reloaded.ambientProgress)
         #expect(!reloaded.dualBubbles)
         #expect(reloaded.autoDuo)
         #expect(!reloaded.behavior.dualBubbles)

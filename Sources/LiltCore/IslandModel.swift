@@ -141,7 +141,7 @@ public enum TimerSlot: Hashable, Sendable {
     case header
     case peek
     /// Two fingers holding the open page have been silent for long, or the page has settled.
-    case pageSwipe, agentSwipe, verticalPull
+    case pageSwipe, agentSwipe
     case expiry(ActivityID)
 }
 
@@ -203,8 +203,6 @@ public enum IslandEvent: Equatable, Sendable {
     /// Two fingers on the open island, moving in any direction.
     case pageSwipe(PageSwipe.Touch)
     case agentSwipe(AgentSwipe.Touch)
-    /// Two fingers vertically pulling the island open or pushing it closed.
-    case verticalPull(VerticalPullTouch)
     /// Toggle Duo split view for the top two live activities.
     case toggleDuo
     /// The user chose an agent on the agents' page, whose card is drawn `drawn` places below its own.
@@ -311,8 +309,6 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var pageSwipe = PageSwipe.idle
     /// The upright gesture on the agents' page, and the agents it slides.
     public private(set) var agentSwipe = AgentSwipe.idle
-    /// The vertical gesture pulling the island open or pushing it closed.
-    public private(set) var verticalPull = VerticalPull.idle
     /// The agent the user went to while the island is open. The closed island shows the one `AgentLedger` puts in front.
     private var viewedAgent: AgentSessionKey?
     /// The page the user is typing on.
@@ -346,41 +342,6 @@ public struct IslandModel: Equatable, Sendable {
     public var isDuo: Bool {
         if case .duo? = expansion.page { return true }
         return false
-    }
-
-    /// Whether a two-finger vertical pull can begin or continue.
-    public var verticalPullCanStart: Bool {
-        behavior.swipeGestures && !isSuppressed && !isDragging && !isMenuOpen && !isEditing
-            && !pageSwipe.isSliding && !agentSwipe.isSliding
-    }
-
-    /// The page a vertical pull-down will reveal, or the currently open page on push-up.
-    public func verticalPullTargetPage(now: Date) -> ExpandedPage {
-        if case .expanded(let page, _) = expansion { return page }
-        return pointedPage ?? openingPage(now: now) ?? .home
-    }
-
-    /// Active vertical pull view state at `elapsed` seconds into settling, or nil at rest.
-    public func verticalPullView(at elapsed: TimeInterval = 0) -> VerticalPullView? {
-        guard let state = verticalPull.view(at: elapsed) else { return nil }
-        let activity: Activity?
-        let secondary: Activity?
-        switch state.targetPage {
-        case .activity(let id):
-            activity = shown(id)
-            secondary = nil
-        case .duo(let first, let second):
-            activity = shown(first)
-            secondary = shown(second)
-        case .dropZone:
-            activity = activities[Self.shelfID]
-            secondary = nil
-        case .home:
-            activity = nil
-            secondary = nil
-        }
-        return VerticalPullView(progress: state.progress, targetPage: state.targetPage,
-                                targetActivity: activity, targetSecondary: secondary)
     }
 
     /// Whether the user is typing on the open page.
@@ -438,7 +399,7 @@ public struct IslandModel: Equatable, Sendable {
         let wasExpanded = isExpanded
         let page = expansion.page
         let hadKeyboardFocus = takesKeyboardFocus
-        let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldPull = verticalPull, oldAgent = openAgents?.focus
+        let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldAgent = openAgents?.focus
 
         switch event {
         case .pointerEntered:
@@ -526,9 +487,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .swipe(let direction):
             // Fingers that drift while they slide a page do not also close the island.
-            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding, !verticalPull.isSliding {
-                handleSwipe(direction, now: now, &effects)
-            }
+            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
 
         case .pageSwipe(let touch):
             if case .began = touch, !pagesCanSwipe { break }
@@ -543,30 +502,6 @@ public struct IslandModel: Equatable, Sendable {
             if let agent = agentSwipe.page, agent != board.focus { view(agent, &effects) }
             // The ledger may put another in front at any time, such as when this one is done.
             if agentSwipe.isSliding { viewedAgent = agentSwipe.page }
-
-        case .verticalPull(let touch):
-            if case .began = touch, !verticalPullCanStart { break }
-            guard !pageSwipe.isSliding, !agentSwipe.isSliding else {
-                verticalPull = .idle
-                break
-            }
-            let targetPage = verticalPullTargetPage(now: now)
-            let hasTransient = !isExpanded && (hud != nil || peek != nil)
-            if let outcome = verticalPull.take(touch, isExpanded: isExpanded, page: targetPage, hasTransient: hasTransient, now: now) {
-                switch outcome {
-                case .open(let revealed):
-                    if !isExpanded, !isSuppressed { expand(origin: .swipe, now: now, showing: revealed, &effects) }
-                case .close:
-                    if isExpanded { collapse(now: now, &effects) }
-                case .dismissTransient:
-                    if hud != nil {
-                        hud = nil
-                        cancel(.hud, &effects)
-                    } else {
-                        dismissPeek(&effects)
-                    }
-                }
-            }
 
         case .toggleDuo:
             guard !isDragging, !isSuppressed else { break }
@@ -659,8 +594,6 @@ public struct IslandModel: Equatable, Sendable {
                 if let wait = pageSwipe.timeRanOut(now: now) { schedule(.pageSwipe, after: wait, &effects) }
             case .agentSwipe:
                 if let wait = agentSwipe.timeRanOut(now: now) { schedule(.agentSwipe, after: wait, &effects) }
-            case .verticalPull:
-                if let wait = verticalPull.timeRanOut(now: now) { schedule(.verticalPull, after: wait, &effects) }
             case .expiry(let id):
                 removeActivity(id, &effects)
             }
@@ -776,7 +709,6 @@ public struct IslandModel: Equatable, Sendable {
         }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followSwipes(from: oldSwipe, oldAgentSwipe, now: now, &effects)
-        followVerticalPull(from: oldPull, event: event, wasExpanded: wasExpanded, oldPage: page, now: now, &effects)
         if expansion.page == page, openAgents?.focus != oldAgent { selectedAction = nil }
         if expansion.page != page {
             selectedAction = nil
@@ -928,56 +860,16 @@ public struct IslandModel: Equatable, Sendable {
         return 0
     }
 
-    private mutating func followVerticalPull(from oldPull: VerticalPull, event: IslandEvent, wasExpanded: Bool,
-                                             oldPage: ExpandedPage?, now: Date, _ effects: inout [IslandEffect]) {
-        let isVerticalEvent: Bool
-        switch event {
-        case .verticalPull:
-            isVerticalEvent = true
-        case .timerFired(let token) where token.slot == .verticalPull:
-            isVerticalEvent = true
-        default:
-            isVerticalEvent = false
-        }
-        let targetRemoved: Bool
-        if case .end(let id) = event, let target = verticalPull.targetPage, target.contains(id) {
-            targetRemoved = true
-        } else {
-            targetRemoved = false
-        }
-        let disrupted = isSuppressed || isDragging || isMenuOpen || isEditing || !behavior.swipeGestures
-            || pageSwipe.isSliding || agentSwipe.isSliding || targetRemoved
-            || (!isVerticalEvent && (wasExpanded != isExpanded || expansion.page != oldPage))
-        if disrupted, verticalPull != .idle {
-            verticalPull = .idle
-        }
-        switch verticalPull {
-        case .idle:
-            cancel(.verticalPull, &effects)
-        case .held where !oldPull.isHeld:
-            schedule(.verticalPull, after: VerticalPull.patience, &effects)
-            cancel(.collapse, &effects)
-        case .settling(let settle) where verticalPull != oldPull:
-            let landed = settle.glide.duration + VerticalPull.landing
-            schedule(.verticalPull, after: landed, &effects)
-            if oldPull.isHeld, pointer == .outside, closesWithoutPointer {
-                schedule(.collapse, after: landed + behavior.collapseDelay, &effects)
-            }
-        case .held, .settling:
-            break
-        }
-    }
-
     /// Whether the open island closes once the pointer has been away for long enough. A drop zone
     /// stays open until the drag itself ends, and the island until its menu closes and the pointer has
     /// come back since, until the user has finished typing, or until the fingers let go of the page.
     private var closesWithoutPointer: Bool {
         isExpanded && !isDragging && !isMenuOpen && !isHeldAfterMenu && !isEditing
-            && !pageSwipe.isHeld && !agentSwipe.isHeld && !verticalPull.isHeld
+            && !pageSwipe.isHeld && !agentSwipe.isHeld
     }
 
-    /// A peek or HUD stays on screen while the pointer is on the closed island or fingers pull vertically.
-    private var holdsTransients: Bool { isBreathing || verticalPull.isHeld }
+    /// A peek or HUD stays on screen while the pointer is on the closed island.
+    private var holdsTransients: Bool { isBreathing }
 
     /// The peek on screen waits for the user, so no timer ends it.
     private var peekIsHeld: Bool { peek.map(heldPeeks.contains) ?? false }

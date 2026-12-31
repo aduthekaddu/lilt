@@ -62,13 +62,10 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   ActivityStore                  ordered by priority, then recency; picks the primary, right-bubble, left-bubble, and Duo pair
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded (single or Duo)
-  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, right/left bubbles, foothold, pull)
+  IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubbles, foothold)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
-  VerticalPull                   two fingers pulling the island open or pushing it closed continuously with rubber-band overscroll
-                                 and catchable velocity-preserving SwipeGlide settling
-  AmbientProgress                derives closed-notch bottom hairline progress (0 Hz when paused, static, or dormant)
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
@@ -86,9 +83,9 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
 
 Lilt (app)
-  IslandController               owns the model, runs effects, feeds events in, drives 120 Hz CADisplayLink glides
+  IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, both bubbles and the pointer's foothold
-  Views                          SwiftUI: IslandShape + IslandBottomEdge, AmbientProgressView, compact wings, dual bubbles, peek, HUD, expanded pages, DuoExpandedView, Pip, AgentScore, AgentExpanded
+  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, DuoExpandedView, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
@@ -125,7 +122,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - which activities are new since the island last closed;
 - whether a file drag is over the island and whether a menu opened from it is open;
 - the page the user is typing on, if any;
-- the two-finger gestures on the island: sideways between pages (`PageSwipe`), upright between agents (`AgentSwipe`), and vertical pull to open or close (`VerticalPull`), plus the agent the user went to;
+- the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
 - suppressions (fullscreen, user-hidden, no display);
 - the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo and the like) and whether VoiceOver is on;
 - the live timer tokens.

@@ -145,16 +145,6 @@ extension IslandModel {
             }
             return .expanded(page: .home, activity: nil)
         }
-        return closedPresentation
-    }
-
-    /// What the island shows while closed (ignoring current expansion), used to interpolate
-    /// vertical pull-down and push-up transitions without visual jumps.
-    public var closedPresentation: Presentation {
-        if isSuppressed {
-            if let hud, behavior.hudsInFullscreen, suppressions == [.fullscreen] { return .hud(hud) }
-            return .hidden
-        }
         if let hud { return .hud(hud) }
         if let peek, let activity = alertActivity(peek) {
             let secondary = activities.next(to: peek)

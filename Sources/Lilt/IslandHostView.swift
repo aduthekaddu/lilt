@@ -1,6 +1,5 @@
 import AppKit
 import LiltCore
-import QuartzCore
 import SwiftUI
 
 /// Hosting view that takes the first click. A click on the island acts even when the panel
@@ -29,6 +28,7 @@ final class IslandHostView: NSView {
     private var viewMenu: NSMenu?
     /// The window whose click or key opened a menu; nil when VoiceOver opened it. Tests replace it.
     var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
+    private var swipe = SwipeAccumulator()
     private var scrollsText = false
     /// The fingers of this gesture go from agent to agent.
     private var slidesAgents = false
@@ -105,19 +105,16 @@ final class IslandHostView: NSView {
         }
     }
 
-    /// Draws along with the screen the island is on, requesting 120 Hz on ProMotion while gliding.
+    /// Draws along with the screen the island is on, for as long as a page glides.
     private func everyFrame(_ draw: @escaping (TimeInterval) -> Void) -> () -> Void {
         let frames = FrameClock(draw)
         let link = displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
-        if !controller.state.motion.reduceMotion {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        }
         link.add(to: .main, forMode: .common)
         return { link.invalidate() }
     }
 
     /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages, go from agent to
-    /// agent, or pull the island open and push it closed. Returns whether the views below must not hear of it.
+    /// agent, or open and close the island. Returns whether the views below must not hear of it.
     @discardableResult
     func scrolled(_ event: NSEvent, at point: NSPoint? = nil) -> Bool {
         if startsSlide(event), controller.model.isExpanded { controller.pageSwipeBegan(at: event.timestamp) }
@@ -136,12 +133,7 @@ final class IslandHostView: NSView {
             return event.hasPreciseScrollingDeltas
         }
         guard !scrollsText else { return false }
-        if startsSlide(event), controller.model.verticalPullCanStart {
-            controller.verticalPullBegan(at: event.timestamp)
-        }
-        if controller.model.verticalPull.isHeld {
-            slideVerticalPull(event)
-        }
+        if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
         return false
     }
 
@@ -182,22 +174,6 @@ final class IslandHostView: NSView {
             controller.send(touch(.lifted(at: event.timestamp)))
         } else if event.phase.contains(.cancelled) {
             controller.send(touch(.cancelled))
-        }
-    }
-
-    /// Hands physical finger motion to `VerticalPull`, normalized regardless of natural scrolling.
-    private func slideVerticalPull(_ event: NSEvent) {
-        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
-        let sign = event.isDirectionInvertedFromDevice ? 1.0 : -1.0
-        let dx = Double(event.scrollingDeltaX) * sign
-        let dy = Double(event.scrollingDeltaY) * sign
-        if dx != 0 || dy != 0 {
-            controller.send(.verticalPull(.moved(x: dx, y: dy, at: event.timestamp)))
-        }
-        if event.phase.contains(.ended) {
-            controller.send(.verticalPull(.lifted(at: event.timestamp)))
-        } else if event.phase.contains(.cancelled) {
-            controller.send(.verticalPull(.cancelled))
         }
     }
 

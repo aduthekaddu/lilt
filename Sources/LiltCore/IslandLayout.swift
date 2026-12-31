@@ -294,53 +294,6 @@ public struct IslandLayout: Equatable, Sendable {
         return geometry
     }
 
-    /// Vertical finger travel in points corresponding to full open/close pull progress (`0...1`).
-    public func verticalPullDistance(from closed: IslandGeometry, to open: IslandGeometry) -> Double {
-        max(72, open.height - closed.height)
-    }
-
-    /// Continuous island shape while fingers pull the island open or push it closed.
-    public func geometry(pulling pull: VerticalPullView, closed: IslandGeometry, open: IslandGeometry) -> IslandGeometry {
-        let p = pull.progress
-        var result: IslandGeometry
-        if p < 0 {
-            let under = -p
-            let minHeight = notch.hasNotch ? notch.height : 6
-            result = IslandGeometry(
-                width: max(notch.width, closed.width - (closed.width - notch.width) * under * 0.35),
-                height: max(minHeight, closed.height - under * 8),
-                topRadius: closed.topRadius,
-                bottomRadius: max(6, closed.bottomRadius - under * 6),
-                shadow: closed.shadow,
-                opacity: closed.opacity
-            )
-        } else if p > 1 {
-            let over = p - 1
-            result = IslandGeometry(
-                width: open.width + (open.width - closed.width) * over * 0.22,
-                height: open.height + max(24, open.height - closed.height) * over * 0.65,
-                topRadius: open.topRadius,
-                bottomRadius: open.bottomRadius + over * 10,
-                shadow: open.shadow,
-                opacity: open.opacity
-            )
-        } else {
-            result = IslandGeometry(
-                width: closed.width + (open.width - closed.width) * p,
-                height: closed.height + (open.height - closed.height) * p,
-                topRadius: closed.topRadius + (open.topRadius - closed.topRadius) * p,
-                bottomRadius: closed.bottomRadius + (open.bottomRadius - closed.bottomRadius) * p,
-                shadow: closed.shadow + (open.shadow - closed.shadow) * p,
-                opacity: 1
-            )
-        }
-        if p <= 0.08 {
-            if closed.bubble != nil { result.bubble = BubbleGeometry(besideWidth: result.width, notch: notch) }
-            if closed.leftBubble != nil { result.leftBubble = BubbleGeometry(besideLeftOfWidth: result.width, notch: notch) }
-        }
-        return result
-    }
-
     /// How far apart the open pages are while they slide, from middle to middle: the widest page's
     /// width, so a page in its place never shows another beside it.
     public static func pageDistance(notch: NotchMetrics, openSize: OpenSize = .standard) -> Double {
