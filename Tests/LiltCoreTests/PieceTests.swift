@@ -212,4 +212,23 @@ struct LooseActivityTests {
         #expect(board(asking: [asker: "Wait"]).stillViewed(worker, since: one) == nil)
         #expect(AgentBoard(sessions: [one.sessions[0]], focus: asker).stillViewed(worker, since: one) == nil)
     }
+
+    /// Two wait, and the piece shows the one that is not in front: its buttons answer that one.
+    @Test func thePieceAnswersTheAgentItShows() {
+        let sessions = ["a", "b"].map { name in
+            var session = AgentSession(key: AgentSessionKey(agent: .claude, id: name), project: name, startedAt: Date(timeIntervalSince1970: 0))
+            session.requests = [AgentRequest(id: name, subject: .plan("Go"))]
+            return session
+        }
+        var model = IslandModel()
+        _ = model.reduce(.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                                          content: .agents(AgentBoard(sessions: sessions, focus: sessions[0].key)), startedAt: .now), alert: false), now: .now)
+        func answer(_ name: String) -> ActionTarget? {
+            let action = AgentAction.deny(name).id
+            return ActivityActionRouting.resolve(model.shown(AgentLedger.activityID, offering: action), action: action)
+        }
+        #expect(answer("a") != nil && answer("b") == nil)
+        _ = model.reduce(.float(AgentLedger.activityID), now: .now)
+        #expect(answer("a") != nil && answer("b") != nil && answer("c") == nil)
+    }
 }

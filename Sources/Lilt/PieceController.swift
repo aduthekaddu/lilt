@@ -60,6 +60,8 @@ final class PieceController {
         self.artwork = artwork
         self.defaults = defaults
         book = PieceBook(data: defaults.data(forKey: Self.key))
+        // So that the first thing they tell is told by a piece. A timer is known only once it is there (`sync`).
+        for entry in book.entries where Activity.standing.contains(ActivityID(entry.key)) { controller.send(.float(ActivityID(entry.key))) }
     }
 
     private var motion: MotionSystem { controller.state.motion }
@@ -154,6 +156,8 @@ final class PieceController {
         show(piece)
         controller.feedback(.pin)
         rest(piece, at: place)
+        // With Reduce Motion it is there already.
+        if !piece.isMoving { settled(piece) }
         reveal(piece)
     }
 
@@ -184,6 +188,7 @@ final class PieceController {
         let live = model.activities.ranked
         // What floated before Lilt was started again, or before it ended, does so again.
         for activity in live where activity.canFloat && !model.activities.loose.contains(activity.id) && book[PieceBook.key(activity)] != nil {
+            if model.peek == activity.id { cutShort = activity.id }
             controller.send(.float(activity.id))
         }
         for piece in pieces {
@@ -199,9 +204,16 @@ final class PieceController {
         setHidden(model)
     }
 
+    /// Its news had begun to show in the island when it was found to float, and its piece shows them instead.
+    private var cutShort: ActivityID?
+
     /// An activity that floats has news.
     func alert(_ id: ActivityID, _ kind: HapticKind?) {
+        // The news comes before the island tells of its change, and may be the first of an activity that floated before.
+        sync(controller.model)
         guard let piece = pieces.first(where: { $0.id == id }), let activity = controller.model.activities[id] else { return }
+        // The news is of something else, and what it asks was put away.
+        if let asks = activity.content.asks, let seen = piece.seen, seen.asks == asks, seen.waiting >= activity.content.waiting { return }
         if let kind, !piece.isHidden { controller.feedback(kind) }
         // An agent asks: there is room for all of it at once, as in the island.
         if activity.content.asks != nil { piece.isAsked = true }
@@ -241,6 +253,10 @@ final class PieceController {
         settled(piece)
         arrange()
         reveal(piece)
+        if cutShort == activity.id {
+            cutShort = nil
+            look(at: piece, for: controller.model.behavior.peekDuration)
+        }
     }
 
     /// The activity is over. One that there is only one of keeps its place for the next time.
@@ -276,6 +292,8 @@ final class PieceController {
                 piece.neckPanel?.orderOut(nil)
                 piece.neckPanel = nil
             } else {
+                // Its answers come up now, perhaps under a finger that is about to press something else.
+                if piece.state.activity.asksSomething { controller.buttonsChanged() }
                 piece.panel.orderFrontRegardless()
             }
         }
@@ -468,6 +486,8 @@ final class PieceController {
         piece.reveals = nil
         // What it asks can still be read here again, and in the island.
         piece.isAsked = false
+        let content = piece.state.activity.content
+        piece.seen = content.asks.map { ($0, content.waiting) }
         save(piece)
         reform(piece)
         arrange()
@@ -560,7 +580,7 @@ final class PieceController {
         let offset = CGSize(width: away.x, height: away.y)
         guard form != state.form || offset != state.offset else { return }
         // Its answers come up now, perhaps under a finger that is about to press something else.
-        if form != state.form { controller.buttonsChanged() }
+        if form != state.form, state.activity.asksSomething { controller.buttonsChanged() }
         let change = { state.form = form; state.offset = offset }
         if animated { withAnimation(controller.state.animation(form > state.form ? .open : .shift), change) } else { change() }
         piece.host.setArea(NSRect(x: offset.width - shape.width / 2, y: -offset.height - shape.height / 2, width: shape.width, height: shape.height), radius: shape.radius)
@@ -704,6 +724,8 @@ final class Piece {
     fileprivate var reveals: PieceForm?
     /// Open to its full size for what an agent asks.
     fileprivate var isAsked = false
+    /// What was asked, and how many answers were waited for, when the user last chose a size.
+    fileprivate var seen: (asks: String, waiting: Int)?
     fileprivate var ignoresPointer = false
     /// Opens it for a pointer that rests on it, or closes it after one that left.
     fileprivate var waiting: DispatchWorkItem?
