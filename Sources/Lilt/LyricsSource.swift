@@ -44,8 +44,8 @@ struct LyricsLibrary: Sendable {
     let load: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     static let defaultServer = "https://lrclib.net"
-    /// Some records have the words several times over; none is near this.
-    private static let maximumBytes = 1 << 20
+    /// A search gives twenty records, and each has the words three times over. The largest seen was 1.7 MB.
+    private static let maximumBytes = 8 << 20
     private static let maximumFiles = 300
 
     init(server: URL, folder: URL = Self.folder, load: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = Self.fetch) {
