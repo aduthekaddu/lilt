@@ -357,7 +357,8 @@ public struct IslandModel: Equatable, Sendable {
         return false
     }
 
-    public var canShowDuo: Bool { activities.duoPair != nil }
+    /// Whether `toggleDuo` does something. A pair stays open while a stopped timer in it can be undone, and always has a way out.
+    public var canShowDuo: Bool { isDuo || activities.duoPair != nil }
 
     public var isDuo: Bool {
         if case .duo? = expansion.page { return true }
@@ -580,7 +581,7 @@ public struct IslandModel: Equatable, Sendable {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
-            if expansion.page?.contains(stored.id) == true { see(stored.id) }
+            if let page = expansion.page, page.contains(stored.id) { see(stored.id, on: page) }
             if !stored.holdsPeek, heldPeeks.contains(stored.id) {
                 // It was answered, here or elsewhere, so it no longer waits on the island.
                 heldPeeks.removeAll { $0 == stored.id }
@@ -1051,11 +1052,17 @@ public struct IslandModel: Equatable, Sendable {
         expansion = .expanded(page: page, origin: origin)
         viewedPage = page
         newActivities = []
-        if case .activity(let id) = page { see(id) }
-        // Half a page does not show all that is asked, so that still has to be seen.
-        if case .duo(let first, let second) = page {
-            for id in [first, second] where activities[id]?.asksSomething == false { see(id) }
+        switch page {
+        case .activity(let id): see(id, on: page)
+        case .duo(let first, let second): for id in [first, second] { see(id, on: page) }
+        case .home, .dropZone: break
         }
+    }
+
+    /// The page shows the activity. Half a page does not show all that is asked, so that still has to be seen.
+    private mutating func see(_ id: ActivityID, on page: ExpandedPage) {
+        if case .duo = page, activities[id]?.asksSomething == true { return }
+        see(id)
     }
 
     /// The user has seen what the activity asks, so its peek need not wait any longer.

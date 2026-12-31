@@ -28,7 +28,7 @@ final class IslandViewState {
     /// The same for the agents on their page.
     var agentSlide: AgentSlide?
     var pages: [PageLabel] = []
-    /// Whether two live activities can be shown side by side in Duo view.
+    /// Whether the header has the split button (`IslandModel.canShowDuo`).
     var canShowDuo = false
     /// The action button the keyboard is on.
     var selectedAction: String?

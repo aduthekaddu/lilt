@@ -199,15 +199,20 @@ struct DualBubbleAndDuoTests {
         try QuestionRequest(title: "Deploy to production?", buttons: ["Now", "Tonight", "Never"], process: 1).activity(for: "q", now: t0)
     }
 
+    private static func agent(asks: Bool) -> Activity {
+        let key = AgentSessionKey(agent: .claude, id: "s")
+        var session = AgentSession(key: key, project: "site", startedAt: t0)
+        session.state = .working
+        if asks { session.requests = [AgentRequest(id: "r", subject: .plan("Go"))] }
+        return Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                        content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: t0, holdsPeek: asks)
+    }
+
     @Test func halfAPageAnswersNothing() throws {
         let question = try Self.question()
         #expect(question.actions.count == 3 && question.halfPageActions.isEmpty)
 
-        let key = AgentSessionKey(agent: .claude, id: "s")
-        var session = AgentSession(key: key, project: "site", startedAt: t0)
-        session.requests = [AgentRequest(id: "r", subject: .plan("Go"))]
-        let asking = Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
-                              content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: t0)
+        let asking = Self.agent(asks: true)
         #expect(!asking.actions.isEmpty && asking.halfPageActions.isEmpty)
     }
 
@@ -227,6 +232,31 @@ struct DualBubbleAndDuoTests {
         _ = model.reduce(.command(.collapse), now: t0)
         guard case .peek(let shown, _, _) = model.presentation else { Issue.record("no pop-up"); return }
         #expect(shown.id == question.id)
+    }
+
+    @Test func anAgentThatStartsToAskBesideAnotherStillPopsUp() {
+        var model = IslandModel()
+        _ = model.reduce(.upsert(music(), alert: false), now: t0)
+        _ = model.reduce(.upsert(Self.agent(asks: false), alert: false), now: t0)
+        _ = model.reduce(.toggleDuo, now: t0)
+        _ = model.reduce(.upsert(Self.agent(asks: true), alert: true), now: t0)
+        #expect(model.isDuo)
+        _ = model.reduce(.command(.collapse), now: t0)
+        guard case .peek(let shown, _, _) = model.presentation else { Issue.record("no pop-up"); return }
+        #expect(shown.id == AgentLedger.activityID)
+    }
+
+    @Test func aStoppedTimerLeavesTheWayOutOfDuo() {
+        var model = IslandModel()
+        _ = model.reduce(.upsert(music(), alert: false), now: t0)
+        _ = model.reduce(.upsert(timer(), alert: false), now: t0)
+        _ = model.reduce(.toggleDuo, now: t0)
+        var stopped = timer()
+        stopped.content = .timer(TimerContent(label: "Tea", duration: 300, phase: .stopped(remaining: 200)))
+        _ = model.reduce(.upsert(stopped, alert: false), now: t0)
+        #expect(model.isDuo && model.canShowDuo)
+        _ = model.reduce(.toggleDuo, now: t0)
+        #expect(model.isExpanded && !model.isDuo && !model.canShowDuo)
     }
 
     @Test func keyboardShortcutRecognizesCommandDOnly() {
