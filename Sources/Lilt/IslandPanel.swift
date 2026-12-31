@@ -100,6 +100,11 @@ final class IslandPanel: NSPanel {
         }
     }
 
+    /// Takes the keys from a text field, which keeps what was typed, and gives them to the island's own view.
+    func endTyping() {
+        if firstResponder is NSText { makeFirstResponder(keyContent) }
+    }
+
     override func becomeKey() {
         super.becomeKey()
         if wantsKey { installKeyMonitor() }
@@ -108,7 +113,7 @@ final class IslandPanel: NSPanel {
     override func resignKey() {
         super.resignKey()
         // Keys go elsewhere now, so a name being typed is finished.
-        if isTyping?() == true { makeFirstResponder(keyContent) }
+        if isTyping?() == true { endTyping() }
         // Another window took focus, or `yieldKey` ordered us out. Do not hide again.
         wantsKey = false
         removeKeyMonitor()
@@ -201,6 +206,7 @@ final class IslandPanel: NSPanel {
         case "c": #selector(NSText.copy(_:))
         case "v": #selector(NSText.paste(_:))
         case "a": #selector(NSText.selectAll(_:))
+        case "z": Selector(("undo:"))
         default: nil
         }
     }

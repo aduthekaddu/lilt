@@ -232,6 +232,9 @@ public enum IslandEffect: Equatable, Sendable {
     case claimKeyboardFocus
     /// Give up key status. The app in front, which stayed active, has the keyboard again.
     case releaseKeyboardFocus
+    /// The page being typed on was left while the island stays open. Its field may still slide out of view,
+    /// so it gives the keys back to the island, and keeps what was typed.
+    case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
     /// A horizontal swipe on the closed Now Playing wings requested next or previous track.
@@ -374,7 +377,7 @@ public struct IslandModel: Equatable, Sendable {
 
     public mutating func reduce(_ event: IslandEvent, now: Date) -> [IslandEffect] {
         var effects: [IslandEffect] = []
-        let wasExpanded = isExpanded
+        let wasExpanded = isExpanded, wasEditing = isEditing
         let wasWatchingOutsideClicks = isExpanded && !isPinned
         let page = expansion.page
         let hadKeyboardFocus = takesKeyboardFocus
@@ -415,7 +418,6 @@ public struct IslandModel: Equatable, Sendable {
             if open || isHeldAfterMenu { cancel(.collapse, &effects) }
 
         case .editing(let editing):
-            let wasEditing = isEditing
             editedPage = editing && !isDragging ? expansion.page : nil
             // The pointer may have left long ago; show the result for a moment.
             if wasEditing, !isEditing, pointer == .outside, closesWithoutPointer {
@@ -689,6 +691,7 @@ public struct IslandModel: Equatable, Sendable {
             else { shelfSelection = ShelfSelection() }
         }
         holdOrReleaseTransients(&effects)
+        if wasEditing, isExpanded, expansion.page != page { effects.append(.endEditing) }
         if takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
         // VoiceOver was turned off. A name being typed keeps the keyboard until the island closes.
         if isExpanded, hadKeyboardFocus, !takesKeyboardFocus, !isEditing { effects.append(.releaseKeyboardFocus) }
@@ -765,10 +768,10 @@ public struct IslandModel: Equatable, Sendable {
         return origin.takesKeyboardFocus(voiceOver: behavior.voiceOver)
     }
 
-    /// Whether two fingers may take hold of the open page. Not while files are over the island, a
-    /// menu is open or a name is being typed: the page they belong to has to stay.
+    /// Whether two fingers may take hold of the open page. Not while files are over the island or a
+    /// menu is open: the page they belong to has to stay. What is being typed is kept, as by a page button.
     private var pagesCanSwipe: Bool {
-        behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen && !isEditing
+        behavior.swipeBetweenPages && isExpanded && !isDragging && !isMenuOpen
     }
 
     /// Whether two fingers may go from agent to agent. With only one, a swipe up closes the island as on every page.

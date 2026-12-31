@@ -404,7 +404,6 @@ struct PageSwipeTests {
 
     @Test(arguments: [
         [IslandEvent.menuTracking(true)],
-        [.editing(true)],
         [.dragEntered],
         [.setBehavior(IslandBehavior(haptics: false, swipeBetweenPages: false))],
     ])
@@ -426,6 +425,30 @@ struct PageSwipeTests {
         fingers.wait(1)
         #expect(fingers.model.expansion.page == page)
         fingers.expectAtRest()
+    }
+
+    /// A page button leaves a page that is being typed on, and keeps what was typed. So do two fingers.
+    @Test func typingDoesNotHoldThePage() {
+        var fingers = Fingers(on: 1)
+        fingers.send(.editing(true))
+        fingers.swipe(-300, in: 0.2)
+        #expect(fingers.index == 2)
+        #expect(!fingers.model.isEditing)
+        fingers.wait(1)
+        fingers.expectAtRest()
+        // Back on it nothing has the cursor until it is clicked again.
+        fingers.swipe(300, in: 0.2)
+        #expect(fingers.index == 1)
+        #expect(!fingers.model.isEditing)
+    }
+
+    /// The cursor stays in the text when the page stays.
+    @Test func aSwipeThatTurnsNoPageLeavesTheTyping() {
+        var fingers = Fingers(on: 1)
+        fingers.send(.editing(true))
+        fingers.swipe(-40, in: 0.6)
+        #expect(fingers.index == 1)
+        #expect(fingers.model.isEditing)
     }
 
     @Test func theVerticalSwipesSettingLeavesThePagesAlone() {

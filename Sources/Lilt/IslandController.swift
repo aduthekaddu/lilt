@@ -105,6 +105,8 @@ final class IslandController {
     var onFollow: ((IslandModel) -> Void)?
     /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
     var onKeyboardFocus: ((Bool) -> Void)?
+    /// The text field that had the keys has to give them back to the island.
+    var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
@@ -477,6 +479,8 @@ final class IslandController {
                 onKeyboardFocus?(true)
             case .releaseKeyboardFocus:
                 onKeyboardFocus?(false)
+            case .endEditing:
+                onEditingEnded?()
             case .performAction(let id, let action):
                 onAction?(id, action)
             case .mediaSkip(let next):
