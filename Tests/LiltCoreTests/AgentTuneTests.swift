@@ -276,12 +276,17 @@ struct AgentPlaybackTests {
 
     /// Listening is no choice of a session: the island follows the work again once the tune is over.
     @Test func afterwardsTheIslandFollowsTheWorkAgain() {
-        for isStopped in [false, true] {
+        let ends: [(inout AgentLedger) -> Void] = [
+            { _ = $0.reduce(.tuneEnded($0.playback?.id ?? 0), now: self.t0 + 50) },
+            { _ = self.press(&$0, .hush(self.one), after: 42) },
+            { _ = $0.reduce(.tuneRules(AgentTuneRules(isOn: false)), now: self.t0 + 42) },
+        ]
+        for end in ends {
             var ledger = finished()
             _ = press(&ledger, .play(one))
             send(&ledger, two, .prompt("Go"), after: 41)
             #expect(ledger.board?.focus == one && ledger.playback != nil)
-            _ = isStopped ? press(&ledger, .hush(one), after: 42) : ledger.reduce(.tuneEnded(ledger.playback?.id ?? 0), now: t0 + 50)
+            end(&ledger)
             #expect(ledger.board?.focus == two && ledger.playback == nil)
         }
         var ledger = finished()

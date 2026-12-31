@@ -59,7 +59,7 @@ extension AgentLedger {
     }
 
     /// The session in front stays there for as long as its tune plays, unless one needs the user.
-    var isListening: Bool { playback != nil && playback?.agent == focus && !sessions.contains(where: \.phase.needsUser) }
+    var isListening: Bool { tunes.isOn && playback != nil && playback?.agent == focus && !sessions.contains(where: \.phase.needsUser) }
 
     mutating func stopTune(_ effects: inout [AgentLedgerEffect]) {
         playback = nil
@@ -78,7 +78,7 @@ extension AgentLedger {
     /// A tune goes on while its session is in front with nothing new to do, and nobody asks the user for anything.
     mutating func keepTune(_ effects: inout [AgentLedgerEffect]) {
         guard let playback else { return }
-        guard tunes.isOn, isListening, sessions.first(where: { $0.key == playback.agent })?.ending != nil else { return stopTune(&effects) }
+        guard isListening, sessions.first(where: { $0.key == playback.agent })?.ending != nil else { return stopTune(&effects) }
         // Another agent's chime would be in another key. The island shows that it is done.
         effects.removeAll { $0 == .sound(.agentDone) || $0 == .sound(.agentError) }
     }
