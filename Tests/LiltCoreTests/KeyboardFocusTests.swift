@@ -34,16 +34,6 @@ private struct FocusHarness {
 
 @Suite("Keyboard focus")
 struct KeyboardFocusTests {
-    @Test func onlyAClickShortcutOrAccessibilityPressTakesFocus() {
-        #expect(ExpansionOrigin.click.takesKeyboardFocus)
-        #expect(ExpansionOrigin.shortcut.takesKeyboardFocus)
-        #expect(ExpansionOrigin.accessibility.takesKeyboardFocus)
-        #expect(!ExpansionOrigin.hover.takesKeyboardFocus)
-        #expect(!ExpansionOrigin.swipe.takesKeyboardFocus)
-        #expect(!ExpansionOrigin.command.takesKeyboardFocus)
-        #expect(!ExpansionOrigin.drag.takesKeyboardFocus)
-    }
-
     @Test func hoverOpenNeverAsksForFocus() {
         var h = FocusHarness()
         h.send(.pointerEntered)
@@ -148,6 +138,7 @@ struct KeyboardFocusTests {
         #expect(!h.effects.contains(.claimKeyboardFocus))
         h.send(.escape)
         h.send(.dragEntered)
+        h.send(.dropped)
         #expect(h.model.isExpanded)
         #expect(!h.effects.contains(.claimKeyboardFocus))
     }
@@ -176,5 +167,130 @@ struct KeyboardFocusTests {
         #expect(!IslandKeyChord(code: IslandKeyChord.escapeCode).forwardsToControls)
         #expect(!IslandKeyChord(code: 0).forwardsToControls)
         #expect(!IslandKeyChord(code: 0, command: true).forwardsToControls)
+    }
+}
+
+@Suite("Keyboard focus with VoiceOver on")
+struct VoiceOverFocusTests {
+    private static let on = IslandBehavior(voiceOver: true)
+    private static let off = IslandBehavior(voiceOver: false)
+
+    private func harness() -> FocusHarness { FocusHarness(model: IslandModel(behavior: Self.on)) }
+
+    /// How each way of opening arrives, and what then closes it.
+    @Test(arguments: [
+        ([.pointerEntered, .pointerRested], .escape),
+        ([.swipe(.down)], .swipe(.up)),
+        ([.command(.expand)], .command(.collapse)),
+        ([.command(.toggle)], .clickedOutside),
+        ([.clicked], .escape),
+        ([.shortcut], .shortcut),
+        ([.accessibilityPress], .suppress(.fullscreen, true)),
+    ] as [([IslandEvent], IslandEvent)])
+    func everyWayOfOpeningTakesTheKeyboardAndClosingGivesItBack(opening: [IslandEvent], closing: IslandEvent) {
+        var h = harness()
+        for event in opening { h.send(event) }
+        #expect(h.model.isExpanded)
+        #expect(h.effects.filter { $0 == .claimKeyboardFocus }.count == 1)
+        #expect(!h.effects.contains(.releaseKeyboardFocus))
+        h.effects.removeAll()
+        h.send(closing)
+        #expect(!h.model.isExpanded)
+        #expect(h.effects.filter { $0 == .releaseKeyboardFocus }.count == 1)
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+    }
+
+    @Test func whatComesByItselfLeavesTheKeyboardAlone() {
+        var h = harness()
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        h.send(.upsert(activity("track", holdsPeek: false), alert: true))
+        #expect(h.model.peek == "track")
+        h.send(.upsert(activity("question", holdsPeek: true), alert: true))
+        h.fire(.hud)
+        #expect(h.model.peek == "question")
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+        // Opening the island is what brings VoiceOver to the question.
+        h.send(.command(.expand))
+        #expect(h.model.expansion.page == .activity("question"))
+        #expect(h.effects.contains(.claimKeyboardFocus))
+    }
+
+    @Test func aDragTakesTheKeyboardOnlyOnceItsFilesLand() {
+        var h = harness()
+        h.send(.dragEntered)
+        #expect(h.model.expansion.page == .dropZone)
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+        h.send(.dropped)
+        #expect(h.effects.contains(.claimKeyboardFocus))
+        h.send(.dragEnded)
+        h.fire(.collapse)
+        #expect(h.effects.contains(.releaseKeyboardFocus))
+    }
+
+    @Test func aDragThatOnlyPassesNeverTakesTheKeyboard() {
+        var h = harness()
+        h.send(.dragEntered)
+        h.send(.dragExited)
+        h.fire(.collapse)
+        #expect(!h.model.isExpanded)
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+    }
+
+    @Test func aDragOverAnOpenIslandLeavesItTheKeyboard() {
+        var h = harness()
+        h.send(.command(.expand))
+        h.effects.removeAll()
+        h.send(.dragEntered)
+        h.send(.dropped)
+        h.send(.dragEnded)
+        #expect(!h.effects.contains(.releaseKeyboardFocus))
+    }
+
+    @Test func turnedOnWhileTheIslandIsOpenTakesTheKeyboard() {
+        var h = FocusHarness()
+        h.send(.command(.expand))
+        #expect(!h.effects.contains(.claimKeyboardFocus))
+        h.send(.setBehavior(Self.on))
+        #expect(h.effects.last == .claimKeyboardFocus)
+        h.effects.removeAll()
+        // Any other setting changed later says the same again.
+        h.send(.setBehavior(Self.on))
+        #expect(h.effects.isEmpty)
+    }
+
+    @Test func turnedOnWhileTheIslandIsClosedLeavesTheKeyboardAlone() {
+        var h = FocusHarness()
+        h.send(.setBehavior(Self.on))
+        #expect(h.effects.isEmpty)
+    }
+
+    @Test func turnedOffWhileTheIslandIsOpenGivesTheKeyboardBack() {
+        var h = harness()
+        h.send(.pointerEntered)
+        h.send(.pointerRested)
+        h.effects.removeAll()
+        h.send(.setBehavior(Self.off))
+        #expect(h.model.isExpanded)
+        #expect(h.effects == [.releaseKeyboardFocus])
+    }
+
+    @Test func turnedOffLeavesTheKeyboardWhereAClickOrTypingTookIt() {
+        var clicked = harness()
+        clicked.send(.clicked)
+        var typing = harness()
+        typing.send(.command(.expand))
+        typing.send(.editing(true))
+        for var h in [clicked, typing] {
+            h.effects.removeAll()
+            h.send(.setBehavior(Self.off))
+            #expect(h.effects.isEmpty)
+            h.send(.command(.collapse))
+            #expect(h.effects.contains(.releaseKeyboardFocus))
+        }
+    }
+
+    private func activity(_ id: ActivityID, holdsPeek: Bool) -> Activity {
+        Activity(id: id, source: "test", priority: .active,
+                 content: .generic(GenericContent(title: "Title", symbol: "bolt")), startedAt: t0, holdsPeek: holdsPeek)
     }
 }
