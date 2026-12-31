@@ -86,7 +86,7 @@ public struct FileWork: Equatable, Sendable {
         switch phase {
         case .working: return [button(.stop, "Stop", "stop.fill")]
         case .made(let files, _):
-            let copy = kind == .removeBackground && files.count == 1 ? [button(.copy, "Copy", "doc.on.doc")] : []
+            let copy = kind.hasPage && files.count == 1 ? [button(.copy, "Copy", "doc.on.doc")] : []
             return copy + [button(.show, "Show", "folder"), button(.undo, "Undo", "arrow.uturn.backward")]
         case .read(let reading):
             switch reading.code?.content {

@@ -460,6 +460,10 @@ struct FileWorkSourceTests {
         try await bench.end(.made([made], summary: "1 KB to 250 bytes"))
         try await bench.until { bench.shown(one.activityID)?.isDone == true }
         #expect(bench.shown(one.activityID)?.saving == FileSaving(before: 1000, after: 250))
+        // Ready to paste into a chat.
+        bench.source.perform("copy", on: one.activityID)
+        try await bench.until { bench.shown(one.activityID)?.isCopied == true }
+        #expect(bench.pasteboard.string(forType: .fileURL) == made.absoluteString && bench.pasteboard.data(forType: .png) == nil)
         try await bench.until { bench.runs == 2 }
         #expect(bench.asked == [[first], [second]] && bench.shown(two.activityID)?.isWaiting == false)
         try await bench.end(.nothing([.failed]))
