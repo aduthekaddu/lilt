@@ -179,6 +179,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    /// In the island, as a drive that did not eject says why.
+    private func sayTransformFailed(_ kind: FileTransformKind, _ urls: [URL], animatedSkipped: Int) {
+        let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
+        let content = GenericContent(title: words.title, subtitle: words.reason, symbol: "exclamationmark.triangle.fill",
+                                     accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
+        host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
+                             startedAt: Date(), expiresAt: Date() + 6), alert: true)
+    }
+
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
     private func pasteToShelf() -> Bool {
         let urls = ClipboardShelf.urlsFromPasteboard()
@@ -296,9 +305,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         actions.transformShelfItems = { [weak self] kind, urls in
             Task { @MainActor [weak self] in
-                guard let self, let result = await FileTransformer.run(kind, on: urls) else { return }
-                if self.keep(result.outputs) {
-                    SoundEngine.shared.play(.drop)
+                let result = await FileTransformer.run(kind, on: urls)
+                guard let self else { return }
+                switch result {
+                case .made(let outputs, _):
+                    if self.keep(outputs) { SoundEngine.shared.play(.drop) }
+                case .nothing(let animatedSkipped):
+                    self.sayTransformFailed(kind, urls, animatedSkipped: animatedSkipped)
                 }
             }
         }

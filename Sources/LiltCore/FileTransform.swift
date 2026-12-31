@@ -75,6 +75,8 @@ public enum FileTransformPlan {
         }
         let allImages = names.allSatisfy(isImage)
         if allImages {
+            // Most move, and carry no camera data. Both would leave only their first frame.
+            if names.allSatisfy({ fileExtension(of: $0) == "gif" }) { return [.convertToJPEG, .convertToPNG, .mergePDF, .compress] }
             return [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
         }
         let allPDFOrImage = names.allSatisfy { isPDF($0) || isImage($0) }
@@ -112,6 +114,29 @@ public enum FileTransformPlan {
         case .extractArchive:
             return base
         }
+    }
+
+    /// Whether the transform writes the picture again in its own place, where one frame cannot stand for all.
+    public static func keepsEveryFrame(_ kind: FileTransformKind) -> Bool { kind == .optimizeImage || kind == .stripMetadata }
+
+    /// The result with the files that were left as they are: "Saved 40%, 1 animated skipped".
+    public static func summary(_ made: String, animatedSkipped: Int) -> String {
+        animatedSkipped == 0 ? made : "\(made), \(animatedSkipped) animated skipped"
+    }
+
+    /// What the island says when a transform made nothing.
+    public static func refusal(_ kind: FileTransformKind, of names: [String], animatedSkipped: Int) -> (title: String, reason: String) {
+        let what = names.count == 1 ? names[0] : "\(names.count) files"
+        let title = switch kind {
+        case .optimizeImage: "Couldn't optimize \(what)"
+        case .convertToJPEG, .convertToPNG: "Couldn't convert \(what)"
+        case .stripMetadata: "Couldn't clean \(what)"
+        case .mergePDF: "Couldn't make a PDF"
+        case .compress: "Couldn't zip \(what)"
+        case .extractArchive: "Couldn't unzip \(what)"
+        }
+        if animatedSkipped > 0 { return (title, "It moves, and only its first frame would be left.") }
+        return (title, kind == .extractArchive ? "The archive is damaged or needs a password." : "The file can't be read, or its folder can't be written to.")
     }
 
     /// Short tile badge describing size savings after an image optimize or compression pass.

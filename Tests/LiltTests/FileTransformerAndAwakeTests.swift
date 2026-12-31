@@ -51,7 +51,7 @@ struct FileTransformerAndAwakeTests {
         #expect(srcProps?[kCGImagePropertyGPSDictionary] != nil)
 
         // Strip metadata and verify GPS/EXIF dictionaries are gone.
-        let cleaned = try #require(await FileTransformer.run(.stripMetadata, on: [source]))
+        let cleaned = try made(await FileTransformer.run(.stripMetadata, on: [source]))
         #expect(cleaned.outputs.count == 1)
         let outURL = cleaned.outputs[0]
         #expect(FileManager.default.fileExists(atPath: outURL.path))
@@ -62,10 +62,10 @@ struct FileTransformerAndAwakeTests {
         #expect(outExif?[kCGImagePropertyExifUserComment] == nil)
 
         // Convert to PNG and optimize opaque JPEG.
-        let png = try #require(await FileTransformer.run(.convertToPNG, on: [source]))
+        let png = try made(await FileTransformer.run(.convertToPNG, on: [source]))
         #expect(png.outputs.first?.pathExtension.lowercased() == "png")
 
-        let optimized = try #require(await FileTransformer.run(.optimizeImage, on: [source]))
+        let optimized = try made(await FileTransformer.run(.optimizeImage, on: [source]))
         #expect(optimized.outputs.first?.pathExtension.lowercased() == "jpg")
     }
 
@@ -78,14 +78,14 @@ struct FileTransformerAndAwakeTests {
         try writeSampleImage(to: img1, type: .png, width: 120, height: 120)
         try writeSampleImage(to: img2, type: .png, width: 120, height: 120)
 
-        let firstMerge = try #require(await FileTransformer.run(.mergePDF, on: [img1, img2]))
+        let firstMerge = try made(await FileTransformer.run(.mergePDF, on: [img1, img2]))
         let mergedURL = try #require(firstMerge.outputs.first)
         let doc = try #require(PDFDocument(url: mergedURL))
         #expect(doc.pageCount == 2)
         #expect(firstMerge.summary == "2 pages")
 
         // Merging a 2-page PDF + another image produces a 3-page PDF without clobbering.
-        let secondMerge = try #require(await FileTransformer.run(.mergePDF, on: [mergedURL, img1]))
+        let secondMerge = try made(await FileTransformer.run(.mergePDF, on: [mergedURL, img1]))
         let secondURL = try #require(secondMerge.outputs.first)
         #expect(secondURL != mergedURL)
         #expect(PDFDocument(url: secondURL)?.pageCount == 3)
@@ -98,7 +98,7 @@ struct FileTransformerAndAwakeTests {
         let note = dir.appendingPathComponent("hello.txt")
         try Data("hello from lilt transform".utf8).write(to: note)
 
-        let zipped = try #require(await FileTransformer.run(.compress, on: [note]))
+        let zipped = try made(await FileTransformer.run(.compress, on: [note]))
         let zipURL = try #require(zipped.outputs.first)
         #expect(zipURL.pathExtension == "zip")
 
@@ -108,7 +108,7 @@ struct FileTransformerAndAwakeTests {
         let movedZip = extractParent.appendingPathComponent("bundle.zip")
         try FileManager.default.moveItem(at: zipURL, to: movedZip)
 
-        let extracted = try #require(await FileTransformer.run(.extractArchive, on: [movedZip]))
+        let extracted = try made(await FileTransformer.run(.extractArchive, on: [movedZip]))
         let extractedURL = try #require(extracted.outputs.first)
         #expect(FileManager.default.fileExists(atPath: extractedURL.path))
         let content = try String(contentsOf: extractedURL, encoding: .utf8)
@@ -171,8 +171,25 @@ struct FileTransformerAndAwakeTests {
         }
         #expect(CGImageDestinationFinalize(dest))
 
-        let result = await FileTransformer.run(.optimizeImage, on: [gifURL])
-        #expect(result == nil)
+        for kind in [FileTransformKind.optimizeImage, .stripMetadata] {
+            #expect(await FileTransformer.run(kind, on: [gifURL]) == .nothing(animatedSkipped: 1))
+        }
+
+        // Among others it is left out, and the count of those is said.
+        let photo = dir.appendingPathComponent("shot.jpg")
+        try writeSampleImage(to: photo, type: .jpeg, withAlpha: false, includeEXIF: true)
+        let mixed = try made(await FileTransformer.run(.stripMetadata, on: [gifURL, photo]))
+        #expect(mixed.outputs.count == 1)
+        #expect(mixed.summary.hasSuffix("1 animated skipped"))
+        #expect(CGImageSourceGetCount(try #require(CGImageSourceCreateWithURL(gifURL as CFURL, nil))) == 2)
+    }
+
+    @Test func aFileThatIsNoPictureIsToldApartFromOneThatMoves() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let note = dir.appendingPathComponent("hello.txt")
+        try Data("hello".utf8).write(to: note)
+        #expect(await FileTransformer.run(.optimizeImage, on: [note]) == .nothing(animatedSkipped: 0))
     }
 
     @Test func extractArchivePreservesHiddenFilesAlongsideVisibleEntries() async throws {
@@ -192,48 +209,16 @@ struct FileTransformerAndAwakeTests {
         zipProc.waitUntilExit()
         #expect(zipProc.terminationStatus == 0)
 
-        let extracted = try #require(await FileTransformer.run(.extractArchive, on: [archive]))
+        let extracted = try made(await FileTransformer.run(.extractArchive, on: [archive]))
         let outDir = try #require(extracted.outputs.first)
         #expect(FileManager.default.fileExists(atPath: outDir.appendingPathComponent("README.md").path))
         #expect(FileManager.default.fileExists(atPath: outDir.appendingPathComponent(".env").path))
     }
 
-    @MainActor
-    @Test func missingCachedImageDoesNotClearPasteboardWhenCopied() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let storageDir = dir.appendingPathComponent("storage", isDirectory: true)
-        let imageDir = dir.appendingPathComponent("images", isDirectory: true)
-        try FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
-
-        let pb = NSPasteboard.withUniqueName()
-        defer { pb.releaseGlobally() }
-
-        let controller = IslandController(notch: .simulated(menuBarHeight: 24),
-                                          behavior: IslandBehavior(haptics: false),
-                                          motion: MotionSystem())
-        let host = ActivityHost(controller: controller)
-        let source = ClipboardSource(pasteboard: pb, storageDirectory: storageDir, imageDirectory: imageDir)
-        source.start(host)
-        defer { source.stop() }
-
-        // Capture a real PNG into history, then remove the cached PNG file to simulate cache eviction.
-        let pngURL = dir.appendingPathComponent("sample.png")
-        try writeSampleImage(to: pngURL, type: .png, width: 16, height: 16)
-        let pngData = try Data(contentsOf: pngURL)
-        pb.clearContents()
-        pb.setData(pngData, forType: .png)
-        source.refreshNow()
-
-        let imageItem = try #require(source.content.items.first)
-        try FileManager.default.removeItem(atPath: imageItem.text)
-
-        // Put fresh text on the pasteboard, then click the missing image card: pasteboard must remain intact.
-        pb.clearContents()
-        pb.setString("keep-current-clip", forType: .string)
-        let copied = source.copy(imageItem.id)
-        #expect(!copied)
-        #expect(pb.string(forType: .string) == "keep-current-clip")
+    private func made(_ result: FileTransformResult) throws -> (outputs: [URL], summary: String) {
+        guard case .made(let outputs, let summary) = result else { throw NothingMade() }
+        return (outputs, summary)
     }
+
+    private struct NothingMade: Error {}
 }

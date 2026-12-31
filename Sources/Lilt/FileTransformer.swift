@@ -6,9 +6,10 @@ import PDFKit
 import UniformTypeIdentifiers
 
 /// Outcome of a local file transform run from the Floating Tray or Shelf.
-struct FileTransformResult: Equatable, Sendable {
-    let outputs: [URL]
-    let summary: String
+enum FileTransformResult: Equatable, Sendable {
+    case made([URL], summary: String)
+    /// Nothing was written. Pictures that move are counted apart, as they are the only ones left out on purpose.
+    case nothing(animatedSkipped: Int)
 }
 
 /// Native macOS local file transform engine using ImageIO, PDFKit, and ditto.
@@ -16,8 +17,8 @@ struct FileTransformResult: Equatable, Sendable {
 /// Runs off the main thread in a private 0700 staging folder and publishes outputs beside the
 /// source files without overwriting existing files.
 enum FileTransformer {
-    static func run(_ kind: FileTransformKind, on urls: [URL]) async -> FileTransformResult? {
-        guard !urls.isEmpty else { return nil }
+    static func run(_ kind: FileTransformKind, on urls: [URL]) async -> FileTransformResult {
+        guard !urls.isEmpty else { return .nothing(animatedSkipped: 0) }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: runSync(kind, on: urls))
@@ -25,37 +26,38 @@ enum FileTransformer {
         }
     }
 
-    private static func runSync(_ kind: FileTransformKind, on urls: [URL]) -> FileTransformResult? {
+    private static func runSync(_ kind: FileTransformKind, on urls: [URL]) -> FileTransformResult {
         switch kind {
         case .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata:
             return transformImages(kind, urls: urls)
         case .mergePDF:
-            return mergeToPDF(urls)
+            return mergeToPDF(urls) ?? .nothing(animatedSkipped: 0)
         case .compress:
-            guard let archive = FileCompressor.zipReturningURL(urls) else { return nil }
+            guard let archive = FileCompressor.zipReturningURL(urls) else { return .nothing(animatedSkipped: 0) }
             let original = urls.reduce(Int64(0)) { $0 + fileSize($1) }
             let compressed = fileSize(archive)
             let summary = FileTransformPlan.savingsSummary(originalBytes: original, outputBytes: compressed)
-            return FileTransformResult(outputs: [archive], summary: summary == "Optimized" ? "Zipped" : summary)
+            return .made([archive], summary: summary == "Optimized" ? "Zipped" : summary)
         case .extractArchive:
-            return extractArchive(urls)
+            return extractArchive(urls) ?? .nothing(animatedSkipped: 0)
         }
     }
 
     // MARK: - ImageIO Transforms
 
-    private static func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult? {
+    private static func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
         let imageURLs = urls.filter { FileTransformPlan.isImage($0.lastPathComponent) }
-        guard !imageURLs.isEmpty else { return nil }
 
         var outputs: [URL] = []
+        var animatedSkipped = 0
         var totalOriginal: Int64 = 0
         var totalOutput: Int64 = 0
 
         for url in imageURLs {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { continue }
             // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
-            if (kind == .optimizeImage || kind == .stripMetadata), CGImageSourceGetCount(source) > 1 {
+            if FileTransformPlan.keepsEveryFrame(kind), CGImageSourceGetCount(source) > 1 {
+                animatedSkipped += 1
                 continue
             }
             guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
@@ -117,7 +119,7 @@ enum FileTransformer {
             outputs.append(published)
         }
 
-        guard !outputs.isEmpty else { return nil }
+        guard !outputs.isEmpty else { return .nothing(animatedSkipped: animatedSkipped) }
         let summary: String
         switch kind {
         case .optimizeImage:
@@ -131,7 +133,7 @@ enum FileTransformer {
         default:
             summary = "Done"
         }
-        return FileTransformResult(outputs: outputs, summary: summary)
+        return .made(outputs, summary: FileTransformPlan.summary(summary, animatedSkipped: animatedSkipped))
     }
 
     // MARK: - PDF Merge & Image-to-PDF
@@ -163,7 +165,7 @@ enum FileTransformer {
         guard let published = FileCompressor.placeURL(staged, in: folder, as: outputName) else { return nil }
         let pages = merged.pageCount
         let summary = pages == 1 ? "1 page PDF" : "\(pages) pages"
-        return FileTransformResult(outputs: [published], summary: summary)
+        return .made([published], summary: summary)
     }
 
     // MARK: - Archive Extraction
@@ -211,7 +213,7 @@ enum FileTransformer {
         }
 
         guard let published = FileCompressor.placeURL(sourceToPublish, in: folder, as: targetName) else { return nil }
-        return FileTransformResult(outputs: [published], summary: "Extracted")
+        return .made([published], summary: "Extracted")
     }
 
     private static func fileSize(_ url: URL) -> Int64 {

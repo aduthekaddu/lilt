@@ -257,37 +257,24 @@ final class FloatingTray {
             service.perform(withItems: urls)
             finish(action, ticket, ok: true)
         case .optimize:
-            Task {
-                if let result = await FileTransformer.run(.optimizeImage, on: urls) {
-                    _ = self.keep(result.outputs)
-                    SoundEngine.shared.play(.drop)
-                    self.finish(action, ticket, ok: true, note: result.summary)
-                } else {
-                    self.finish(action, ticket, ok: false, reason: "Images only")
-                }
-            }
+            transform(.optimizeImage, urls, for: action, ticket, refusal: "Images only")
         case .toPDF:
-            Task {
-                if let result = await FileTransformer.run(.mergePDF, on: urls) {
-                    _ = self.keep(result.outputs)
-                    SoundEngine.shared.play(.drop)
-                    self.finish(action, ticket, ok: true, note: result.summary)
-                } else {
-                    self.finish(action, ticket, ok: false, reason: "PDFs or images")
-                }
-            }
+            transform(.mergePDF, urls, for: action, ticket, refusal: "PDFs or images")
         case .compress:
-            let kind: FileTransformKind = FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
-                ? .extractArchive
-                : .compress
-            Task {
-                if let result = await FileTransformer.run(kind, on: urls) {
-                    _ = self.keep(result.outputs)
-                    SoundEngine.shared.play(.drop)
-                    self.finish(action, ticket, ok: true, note: result.summary)
-                } else {
-                    self.finish(action, ticket, ok: false)
-                }
+            let unzips = FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
+            transform(unzips ? .extractArchive : .compress, urls, for: action, ticket, refusal: nil)
+        }
+    }
+
+    private func transform(_ kind: FileTransformKind, _ urls: [URL], for action: TrayAction, _ ticket: TrayDrops.Ticket, refusal: String?) {
+        Task {
+            switch await FileTransformer.run(kind, on: urls) {
+            case .made(let outputs, let summary):
+                _ = self.keep(outputs)
+                SoundEngine.shared.play(.drop)
+                self.finish(action, ticket, ok: true, note: summary)
+            case .nothing(let animatedSkipped):
+                self.finish(action, ticket, ok: false, reason: animatedSkipped > 0 ? "Can't be animated" : refusal)
             }
         }
     }
