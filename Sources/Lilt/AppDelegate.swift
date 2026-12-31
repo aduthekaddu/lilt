@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKey = GlobalHotKey()
+    private let sleep = SleepWatcher()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -157,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        sleep.onRest = { [weak self] in self?.rest() }
+        sleep.onRecover = { [weak self] in self?.recover() }
+        sleep.start()
         if preferences.showMenuBarIcon { installStatusItem() }
         wireDragWatcher()
         hotKey.onPress = { [weak self] in
@@ -575,7 +579,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
     }
 
+    /// Nobody can see the island. Hidden, it draws nothing, so its clocks and frames stop with it.
+    private func rest() {
+        controller.send(.suppress(.asleep, true))
+        dragWatcher.stop()
+        tray.hide()
+        clipboard.setResting(true)
+    }
+
+    /// Everything that a sleep can have moved or broken, looked at once.
+    private func recover() {
+        placeIsland()
+        window.show()
+        fullscreen.lookAgain()
+        hudReplacement.refresh()
+        nowPlaying.refresh()
+        clipboard.setResting(false)
+        dragWatcher.start()
+        controller.send(.suppress(.asleep, false))
+    }
+
     @objc private func screensChanged() {
+        placeIsland()
+        sleep.screensChanged()
+    }
+
+    private func placeIsland() {
         brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))

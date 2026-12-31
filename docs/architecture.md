@@ -67,6 +67,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
+  WakeCycle                      whether anybody can see the island, and when to look at the displays again after a wake
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   MagneticField                  hover 3D tilt, pull, spotlight, and live swipe-indicator track math
   ClipboardLedger                local clipboard history, classification, privacy filter, Copy Stack, and scratchpad
@@ -92,6 +93,7 @@ Lilt (app)
   Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
+  SleepWatcher                   feeds macOS's sleep, wake and session notifications to WakeCycle
   FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
   AppJump                        brings an app, a terminal's tab or a tmux pane in front
@@ -129,7 +131,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - the page the user is typing on, if any;
 - how far two fingers have pulled the island down or pushed it up (`pull`), 0 at rest;
 - the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
-- suppressions (fullscreen, user-hidden, no display);
+- suppressions (fullscreen, user-hidden, no display, asleep);
 - the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo and the like) and whether VoiceOver is on;
 - the live timer tokens.
 
@@ -261,6 +263,14 @@ On the agents' page two fingers that go up or down take the agent's card with th
 - Keys reach the action buttons of the open page too, while the island has the keyboard. SwiftUI gives focus only in the active app, which Lilt never is, so the panel offers each key press to `IslandKeyChord.actionEvent` first: Tab and the arrows move `IslandModel.selectedAction`, Return and Space press it. No button is selected at first, so a Return typed out of habit answers nothing. Keys press no button while the island has the keyboard only because VoiceOver is on (opened by the resting pointer, a swipe, a drop or `lilt open`): a `1` typed for the app in front would allow what an agent asks. VoiceOver's own press works there.
 - Pages change with buttons in the header's right wing, or with a two-finger sideways swipe over the open island ([Sliding between pages](#sliding-between-pages)). A vertical swipe opens (down) and dismisses (up), except where it [changes the agent](#sliding-between-agents). Each kind of swipe has its own setting. Pages differ in width, so the buttons are placed from the island's middle: they keep their place when the page changes, inside the narrowest page. [Opening the island](#opening-the-island) says which page it opens on.
 - Lilt is never the active app while the island is used, and AppKit shows an inactive app's tooltips only in a window that asks for it (`allowsToolTipsWhenApplicationIsInactive`). `IslandPanel` does.
+
+### Sleep and wake
+
+Nobody sees the island while the Mac or its displays sleep, or while another user's session is on screen. `WakeCycle` keeps track of those three parts, since macOS reports them one by one and in no fixed order.
+
+- **Rest.** The first part that sleeps suppresses the island (`Suppression.asleep`). Hidden, it draws nothing, so its clocks and display links stop with it. A pointer, a swipe or a menu that was on it is forgotten, because no report says that it ended. An open island closes, and one pinned open is there again after the wake. The clipboard is not polled and drags are not watched.
+- **Recover.** Once all parts are awake and the displays have reported nothing for half a second (three seconds at most), Lilt looks at everything once: where the notch is, whether an app is fullscreen, the key tap, the player and the clipboard. Then the island comes back.
+- **A report that never comes.** After a wake and after each change of the displays, Lilt also asks the main display whether it is lit. So a missing notification cannot keep the island away.
 
 ### Extensibility
 

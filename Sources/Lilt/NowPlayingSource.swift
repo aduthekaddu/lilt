@@ -61,6 +61,9 @@ final class NowPlayingSource: ActivitySource {
         perform(session.handle(.stop, at: Date()))
     }
 
+    /// Asks the helper to read the player again. News during a sleep can have been lost.
+    func refresh() { write(["cmd": "refresh"]) }
+
     func send(_ command: MediaCommand) {
         let object: [String: Any]
         switch command {
@@ -69,6 +72,10 @@ final class NowPlayingSource: ActivitySource {
         case .previous: object = ["cmd": "previous"]
         case .seek(let position): object = ["cmd": "seek", "position": position]
         }
+        write(object)
+    }
+
+    private func write(_ object: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
         // The throwing API reports a dead helper as an error instead of raising an exception.
         do {

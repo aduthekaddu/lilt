@@ -46,6 +46,8 @@ public struct IslandBehavior: Equatable, Sendable {
 
 public enum Suppression: String, Sendable, CaseIterable, Codable {
     case fullscreen, userHidden, noDisplay
+    /// Nobody can see the island (`WakeCycle.isResting`).
+    case asleep
 }
 
 /// Where the pointer is: off the island, on it, or on a bubble beside its right or left wing.
@@ -645,7 +647,14 @@ public struct IslandModel: Equatable, Sendable {
             if on {
                 suppressions.insert(reason)
                 isDragging = false
-                if isExpanded { collapse(now: now, &effects) }
+                if reason == .asleep {
+                    // What was under way is over, and no report says so. An island pinned open is there after the wake.
+                    pointer = .outside
+                    isMenuOpen = false
+                    pageSwipe = .idle
+                    agentSwipe = .idle
+                }
+                if isExpanded, !(reason == .asleep && isPinned) { collapse(now: now, &effects) }
                 clearPeek(&effects)
             } else {
                 suppressions.remove(reason)
