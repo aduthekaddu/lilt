@@ -1,1 +1,1 @@
-PictureAction|FileWorkSource|ProbeTests
+PictureAction|ProbeTests
