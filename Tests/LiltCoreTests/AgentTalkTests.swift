@@ -394,6 +394,16 @@ struct AgentTalkTests {
         #expect(talk.session.remarks.map(\.words) == ["My answer to “Which?”: Neither", "My answer to “And?”: D"])
     }
 
+    /// Half of the answers were given here, and then all of them in the agent's own window. Those are the ones that count.
+    @Test func anAnswerInTheAgentsOwnWindowReplacesHalfOfOneHere() {
+        let questions = [AgentQuestion(text: "Which?", options: [.init("A")]), AgentQuestion(text: "And?", options: [.init("C")])]
+        var talk = working(claude)
+        hook(&talk, claude, .asked(.questions(questions, picks: [[], []], position: 0), allow: .once), "ask")
+        talk.send(.say(claude, AgentRemark("Neither"), answering: "ask#0"), at: t0)
+        talk.send(.requestGone("ask"), at: t0)
+        #expect(talk.session.requests.isEmpty && talk.session.remarks.isEmpty && talk.held.isEmpty)
+    }
+
     /// A request shows the whole patch, so a line can be from any of its files.
     @Test func aLineOfAPatchBelongsToItsFile() throws {
         let codexForm = "*** Begin Patch\n*** Update File: a.swift\n@@\n-one\n+two\n*** Update File: src/b.swift\n@@\n-three\n+four\n+++ b/c.swift\n*** End Patch"
