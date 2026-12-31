@@ -39,6 +39,8 @@ final class IslandViewState {
     var accent: ActivityColor?
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow = false
+    /// Whether the closed island draws how far a song or a timer has come along its lower edge.
+    var showsProgressLine = false
     /// Whether Pip is shown on the open Home page.
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
@@ -168,7 +170,7 @@ final class IslandController {
 
     func updateNotch(_ notch: NotchMetrics) {
         guard notch != layout.notch else { return }
-        layout = IslandLayout(notch: notch, openSize: layout.openSize)
+        layout.notch = notch
         state.notch = notch
         render(force: true)
     }
@@ -177,8 +179,16 @@ final class IslandController {
     /// island springs to its new size, a closed one is untouched.
     func updateOpenSize(_ openSize: OpenSize) {
         guard openSize != layout.openSize else { return }
-        layout = IslandLayout(notch: layout.notch, openSize: openSize)
+        layout.openSize = openSize
         state.openSize = openSize
+        render(force: true)
+    }
+
+    /// The closed island is a little taller with the line, and springs to it.
+    func updateProgressLine(_ shows: Bool) {
+        guard shows != layout.showsProgressLine else { return }
+        layout.showsProgressLine = shows
+        state.showsProgressLine = shows
         render(force: true)
     }
 

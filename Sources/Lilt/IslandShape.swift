@@ -67,6 +67,23 @@ struct IslandShape: Shape {
         return p
     }
 
+    /// The open path from the left side round both lower corners to the right side, `inset` inside the outline.
+    func lowerEdge(in rect: CGRect, inset: Double) -> Path {
+        let x0 = rect.midX - max(0, width) / 2 + inset
+        let x1 = rect.midX + max(0, width) / 2 - inset
+        let bottom = rect.minY + max(0, height) - inset
+        let br = max(0, min(bottomRadius, width / 2, height) - inset)
+        let k = Self.corner
+        var p = Path()
+        p.move(to: CGPoint(x: x0, y: bottom - br))
+        p.addCurve(to: CGPoint(x: x0 + br, y: bottom),
+                   control1: CGPoint(x: x0, y: bottom - br + br * k), control2: CGPoint(x: x0 + br - br * k, y: bottom))
+        p.addLine(to: CGPoint(x: x1 - br, y: bottom))
+        p.addCurve(to: CGPoint(x: x1, y: bottom - br),
+                   control1: CGPoint(x: x1 - br + br * k, y: bottom), control2: CGPoint(x: x1, y: bottom - br + br * k))
+        return p
+    }
+
     /// Whether a point is on the island, in points from its horizontal centre and top edge.
     func reaches(x: Double, y: Double) -> Bool { path(in: .zero).contains(CGPoint(x: x, y: y)) }
 

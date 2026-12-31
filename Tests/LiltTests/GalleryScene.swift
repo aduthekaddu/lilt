@@ -265,6 +265,23 @@ extension GalleryScene {
         GalleryScene(name: "music-compact", look: .compact) { music($0) },
         GalleryScene(name: "timer", look: .open("tea")) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
         GalleryScene(name: "timer-compact", look: .compact) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "line-music", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            music(rig)
+        },
+        GalleryScene(name: "line-timer", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            timer(rig, TimerContent(label: "Tea", duration: 240, endsAt: rig.clock + 97))
+        },
+        GalleryScene(name: "line-paused", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            timer(rig, TimerContent(label: "Tea", duration: 240, phase: .paused(remaining: 236)))
+        },
+        GalleryScene(name: "line-battery", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            rig.host.upsert(Activity(id: "battery", source: "battery", priority: .active, content: .battery(BatteryContent(
+                level: 0.68, isCharging: true, isPluggedIn: true, minutesRemaining: 47, event: .chargingStarted)), startedAt: rig.clock), alert: false)
+        },
         GalleryScene(name: "focus", look: .open("tea")) {
             timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
         },
