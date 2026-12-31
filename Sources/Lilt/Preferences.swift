@@ -140,7 +140,7 @@ final class Preferences {
             Key.timerSound.rawValue: true,
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
-            Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.accentColor.rawValue: Preferences.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
             Key.progressLine.rawValue: false,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
