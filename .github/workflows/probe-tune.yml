@@ -1,0 +1,23 @@
+name: Probe tune
+on:
+  push:
+    branches: [probe/tune]
+permissions:
+  contents: write
+concurrency:
+  group: probe-tune
+  cancel-in-progress: true
+jobs:
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swift build --build-tests > build.log 2>&1 || { grep -E "error" build.log | sort -u | head -60; exit 1; }
+          grep -E "warning" build.log | sort -u | head -40 || true
+          scripts/gallery.sh out 2>&1 | tail -8
+          mkdir keep && cp out/*tune* out/agent-open-done* out/agent-compact-*.png keep/
+      - run: |
+          cd keep && git init -q -b probe/tune-out && git add . && git -c user.name=probe -c user.email=probe@localhost commit -qm "pictures"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" probe/tune-out
