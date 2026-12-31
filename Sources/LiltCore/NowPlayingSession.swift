@@ -70,6 +70,8 @@ public struct NowPlayingSession: Equatable, Sendable {
 
     public private(set) var presence: NowPlayingPresence
     public private(set) var current: NowPlayingContent?
+    /// What the player said last, also when it does not show: an ignored app's track, or one that is paused for long.
+    public private(set) var reported: NowPlayingContent?
     public private(set) var rules = NowPlayingRules()
     /// What an ignored app plays. It shows if the user takes the app back.
     private var ignored: NowPlayingContent?
@@ -126,6 +128,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             }
 
         case .state(let content):
+            reported = content
             reportedEmpty = false
             set(.stale, nil, &actions)
             ignored = rules.ignores(content) ? content : nil
@@ -145,7 +148,7 @@ public struct NowPlayingSession: Equatable, Sendable {
         case .empty:
             // Players report no item for a moment between tracks; only a lasting gap ends the activity.
             set(.stale, nil, &actions)
-            ignored = nil
+            (ignored, reported) = (nil, nil)
             if current != nil { reportedEmpty = true }
             actions.append(.endArtworkHold)
             presence.receivedEmpty(at: now)
@@ -155,7 +158,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
             if let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { restartDelay = 1 }
             launchedAt = nil
-            ignored = nil
+            (ignored, reported) = (nil, nil)
             // The first death sets the stale deadline; later deaths must not push it back.
             if deadlines[.stale] == nil { set(.stale, now.addingTimeInterval(Self.staleAfter), &actions) }
             scheduleRestart(at: now, &actions)
@@ -182,7 +185,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             for deadline in Deadline.allCases { set(deadline, nil, &actions) }
             isRunning = false
             launchedAt = nil
-            ignored = nil
+            (ignored, reported) = (nil, nil)
         }
         return actions
     }

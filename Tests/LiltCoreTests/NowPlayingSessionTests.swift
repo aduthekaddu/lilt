@@ -68,6 +68,19 @@ struct NowPlayingSessionTests {
         #expect(h.session.current == nil && h.ends == 1)
     }
 
+    /// Whoever pauses the music has to find it again, also when the island has let it go.
+    @Test func whatAPlayerSaidLastOutlivesItsPlaceOnTheIsland() {
+        var h = Harness()
+        h.send(.state(track("A", playing: false)), at: at(1))
+        h.fire(.presence, at: at(1 + NowPlayingRules().pausedLinger))
+        #expect(h.session.current == nil && h.session.reported?.title == "A")
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(30))
+        h.send(.state(track("B", from: "browser")), at: at(31))
+        #expect(h.session.current == nil && h.session.reported?.title == "B")
+        h.send(.empty, at: at(32))
+        #expect(h.session.reported == nil)
+    }
+
     @Test func ignoringTheAppThatPlaysHidesItAtOnceAndTakingItBackShowsIt() {
         var h = Harness()
         h.send(.state(track("Video", from: "browser")), at: at(1))

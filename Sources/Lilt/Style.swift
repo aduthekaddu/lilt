@@ -83,7 +83,7 @@ final class IslandActions {
 }
 
 enum MediaCommand: Equatable {
-    case togglePlayPause, next, previous, seek(TimeInterval)
+    case play, pause, togglePlayPause, next, previous, seek(TimeInterval)
 }
 
 private struct IslandActionsKey: EnvironmentKey {

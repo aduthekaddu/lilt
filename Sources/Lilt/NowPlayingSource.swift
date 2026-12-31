@@ -37,6 +37,8 @@ final class NowPlayingSource: ActivitySource {
             if shown == nil, let current = session.current { artwork.want(current.artworkID, holdPrevious: false) }
         }
     }
+    /// What the player said last, whether it shows or not.
+    var reported: NowPlayingContent? { session.reported }
     /// The app whose track is on the island.
     var player: (bundleID: String, name: String)? {
         session.current?.sourceBundleID.flatMap { id in appName(id).map { (id, $0) } }
@@ -64,6 +66,8 @@ final class NowPlayingSource: ActivitySource {
     func send(_ command: MediaCommand) {
         let object: [String: Any]
         switch command {
+        case .play: object = ["cmd": "play"]
+        case .pause: object = ["cmd": "pause"]
         case .togglePlayPause: object = ["cmd": "toggle"]
         case .next: object = ["cmd": "next"]
         case .previous: object = ["cmd": "previous"]

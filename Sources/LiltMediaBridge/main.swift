@@ -253,7 +253,10 @@ private var commands = LineSplitter(limit: 64 * 1024)
 input.readabilityHandler = { handle in
     let chunk = handle.availableData
     if chunk.isEmpty {
-        exit(0)
+        // A command that Lilt sent as it quit takes a moment to reach the player.
+        handle.readabilityHandler = nil
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { exit(0) }
+        return
     }
     commands.append(chunk).forEach(bridge.handle)
 }
