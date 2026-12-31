@@ -72,6 +72,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         var remarks: [AgentRemark]
         /// The turn was to go on with them instead of ending. Without them it ended.
         var end: End?
+        /// The session before the words were to start a turn. An array, because a session cannot hold one of its own kind.
+        var before: [AgentSession] = []
 
         struct End: Equatable, Sendable {
             var words: String?

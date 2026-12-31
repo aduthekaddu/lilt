@@ -81,7 +81,10 @@ public struct AgentLedger: Equatable, Sendable {
                 // The hook went away before the words came.
                 guard let handed = sessions[index].handed, handed.request == id else { continue }
                 var session = sessions[index]
-                (session.remarks, session.handed) = (handed.remarks + session.remarks, nil)
+                let remarks = handed.remarks + session.remarks
+                // No turn started, unless the agent did something since.
+                if let before = handed.before.first, session.state == .thinking, session.steps.isEmpty { session = before }
+                (session.remarks, session.handed) = (remarks, nil)
                 if let end = handed.end {
                     if session.ear == nil { alert = finish(&session, with: end.words, isInFront: end.isInFront, now: now, &effects) } else { wake(&session, now: now, &effects) }
                 }
@@ -314,8 +317,9 @@ public struct AgentLedger: Equatable, Sendable {
     private func wake(_ session: inout AgentSession, now: Date, _ effects: inout [AgentLedgerEffect]) {
         guard let ear = session.ear else { return }
         effects.append(.reply(requestID: ear, .say(AgentRemark.told(session.remarks))))
-        let words = session.remarks.map(\.words).joined(separator: "\n")
-        (session.handed, session.ear, session.remarks) = (.init(request: ear, remarks: session.remarks), nil, [])
+        let words = session.remarks.map(\.words).joined(separator: "\n"), remarks = session.remarks
+        (session.handed, session.ear, session.remarks) = (nil, nil, [])
+        session.handed = .init(request: ear, remarks: remarks, before: [session])
         begin(&session, with: AgentText.prose(words), now: now, &effects)
     }
 

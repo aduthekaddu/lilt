@@ -156,6 +156,26 @@ struct AgentTalkTests {
         }
     }
 
+    /// The hook that listens ended in the very moment the user pressed Return. Claude sleeps on, and the page says so.
+    @Test func aWakeUpNobodyHeardLeavesTheTurnEnded() {
+        var talk = working(claude)
+        hook(&talk, claude, .finished("All done"))
+        hook(&talk, claude, .listens, "ear")
+        let ended = talk.session
+        talk.send(.say(claude, AgentRemark("Now the docs"), answering: nil), at: t0 + 60)
+        #expect(talk.session.phase == .thinking && talk.session.stage == .prompt("Now the docs"))
+        talk.send(.requestGone("ear"), at: t0 + 61)
+        #expect(talk.session.phase == .finished && talk.session.stage == .message("All done") && talk.session.steps == ended.steps && talk.session.turnEndedAt == ended.turnEndedAt)
+        #expect(talk.session.remarks == [AgentRemark("Now the docs")] && talk.session.reach == nil)
+        // The next time it is there it hears them.
+        hook(&talk, claude, .listens, "next")
+        #expect(talk.replies["next"] == .say("Now the docs") && talk.session.phase == .thinking)
+        // Once the agent works, a connection that goes changes nothing.
+        hook(&talk, claude, .toolStarted(read))
+        talk.send(.requestGone("next"), at: t0 + 62)
+        #expect(talk.session.phase != .finished)
+    }
+
     @Test func theListeningHookIsLetGoWhenItIsNotNeeded() {
         let ends: [(String, (inout Talk) -> Void)] = [
             ("a new prompt", { self.hook(&$0, self.claude, .prompt("In the terminal")) }),
