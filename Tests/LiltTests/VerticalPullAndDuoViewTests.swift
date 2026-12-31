@@ -10,7 +10,7 @@ private let t0 = Date(timeIntervalSinceReferenceDate: 840_000_000)
 struct VerticalPullAndDuoViewTests {
     private static let music = Activity(
         id: "music", source: "nowplaying", priority: .active,
-        content: .nowPlaying(NowPlayingContent(title: "Drift", artist: "Artist", duration: 240, elapsed: 120, isPlaying: false, elapsedAnchor: t0)),
+        content: .nowPlaying(NowPlayingContent(title: "Drift", artist: "Artist", isPlaying: false, duration: 240, elapsed: 120, elapsedAnchor: t0)),
         startedAt: t0
     )
 
@@ -22,7 +22,8 @@ struct VerticalPullAndDuoViewTests {
 
     private static let build = Activity(
         id: "build", source: "external:cli", priority: .active,
-        content: .generic(GenericContent(title: "Build", subtitle: "Compiling", symbol: "hammer.fill", progress: 0.6, accent: .blue)),
+        content: .generic(GenericContent(title: "Build", subtitle: "Compiling", symbol: "hammer.fill", progress: 0.6,
+                                         accent: ActivityColor(red: 0.25, green: 0.55, blue: 1.0))),
         startedAt: t0.addingTimeInterval(10)
     )
 

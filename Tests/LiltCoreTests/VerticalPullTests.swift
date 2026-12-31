@@ -6,7 +6,7 @@ private let t0 = Date(timeIntervalSinceReferenceDate: 810_000_000)
 
 private func track(_ id: ActivityID = "music", duration: TimeInterval = 200) -> Activity {
     Activity(id: id, source: "nowplaying", priority: .active,
-             content: .nowPlaying(NowPlayingContent(title: "Drift", artist: "B", duration: duration, elapsed: 40, isPlaying: true, elapsedAnchor: t0)),
+             content: .nowPlaying(NowPlayingContent(title: "Drift", artist: "B", isPlaying: true, duration: duration, elapsed: 40, elapsedAnchor: t0)),
              startedAt: t0)
 }
 

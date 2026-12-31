@@ -8,7 +8,7 @@ private let t0 = Date(timeIntervalSinceReferenceDate: 830_000_000)
 struct AmbientProgressTests {
     @Test func nowPlayingProgressTicksOnlyWhilePlayingWithPositiveDuration() {
         let playing = Activity(id: "music", source: "nowplaying", priority: .active,
-                               content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", duration: 200, elapsed: 50, isPlaying: true, elapsedAnchor: t0)),
+                               content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", isPlaying: true, duration: 200, elapsed: 50, elapsedAnchor: t0)),
                                startedAt: t0)
         let compact = Presentation.compact(primary: playing, secondary: nil)
         let progress = AmbientProgress.from(compact)
@@ -18,7 +18,7 @@ struct AmbientProgressTests {
         #expect(abs((progress?.fraction(at: t0.addingTimeInterval(50)) ?? 0) - 0.5) < 0.001)
 
         let paused = Activity(id: "music", source: "nowplaying", priority: .active,
-                              content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", duration: 200, elapsed: 50, isPlaying: false, elapsedAnchor: t0)),
+                              content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", isPlaying: false, duration: 200, elapsed: 50, elapsedAnchor: t0)),
                               startedAt: t0)
         let pausedProgress = AmbientProgress.from(.compact(primary: paused, secondary: nil))
         #expect(pausedProgress != nil)
@@ -26,7 +26,7 @@ struct AmbientProgressTests {
         #expect(abs((pausedProgress?.fraction(at: t0.addingTimeInterval(50)) ?? 0) - 0.25) < 0.001)
 
         let stream = Activity(id: "radio", source: "nowplaying", priority: .active,
-                              content: .nowPlaying(NowPlayingContent(title: "Live", artist: "Radio", duration: nil, elapsed: 12, isPlaying: true, elapsedAnchor: t0)),
+                              content: .nowPlaying(NowPlayingContent(title: "Live", artist: "Radio", isPlaying: true, duration: nil, elapsed: 12, elapsedAnchor: t0)),
                               startedAt: t0)
         #expect(AmbientProgress.from(.compact(primary: stream, secondary: nil)) == nil)
     }
@@ -61,8 +61,9 @@ struct AmbientProgressTests {
     }
 
     @Test func genericDeterminateProgressClampsAndNeverTicks() {
+        let blue = ActivityColor(red: 0.25, green: 0.55, blue: 1.0)
         let copy = Activity(id: "copy", source: "external:cli", priority: .active,
-                            content: .generic(GenericContent(title: "Backup", symbol: "externaldrive", progress: 0.65, accent: .blue)),
+                            content: .generic(GenericContent(title: "Backup", symbol: "externaldrive", progress: 0.65, accent: blue)),
                             startedAt: t0)
         let progress = AmbientProgress.from(.compact(primary: copy, secondary: nil))
         #expect(progress != nil)
@@ -87,10 +88,10 @@ struct AmbientProgressTests {
 
     @Test func dormantHiddenHudExpandedAndNonProgressTemplatesProduceNil() {
         let music = Activity(id: "music", source: "nowplaying", priority: .active,
-                             content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", duration: 120, elapsed: 30, isPlaying: true, elapsedAnchor: t0)),
+                             content: .nowPlaying(NowPlayingContent(title: "Track", artist: "A", isPlaying: true, duration: 120, elapsed: 30, elapsedAnchor: t0)),
                              startedAt: t0)
         let battery = Activity(id: "battery", source: "battery", priority: .ambient,
-                               content: .battery(BatteryContent(level: 0.8, isCharging: true, isPluggedIn: true)),
+                               content: .battery(BatteryContent(level: 0.8, isCharging: true, isPluggedIn: true, event: .chargingStarted)),
                                startedAt: t0)
 
         #expect(AmbientProgress.from(.hidden) == nil)
