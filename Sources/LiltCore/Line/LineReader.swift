@@ -239,13 +239,16 @@ private struct LineWords {
                 let isWord = words.count > 1 && ["sat", "sun"].contains(words[0]) && !links.contains(words[1])
                 return isWord ? nil : (1...6).reversed().first { $0 <= words.count && there.day(words.prefix($0)) != nil }
             }
-            /// Words that are written like a day and are none. "on 5th" may go on, as in "on 5th avenue".
+            /// Words that are written like a day and are none.
             func isUnclear(_ words: [String]) -> Bool {
-                (1...6).contains { $0 <= words.count && LineMoment.isLikeDay(words.prefix($0), isWhole: $0 == words.count || links.contains(words[$0])) }
+                (1...6).contains { $0 <= words.count && LineMoment.isLikeDay(words.prefix($0), before: $0 < words.count ? words[$0] : nil) }
+            }
+            /// "in the sun at 5pm" and "get some sun" are about no Sunday.
+            func isSunshine(_ words: [String]) -> Bool {
+                words.last == "sun" && words.count > 1 && ["the", "some", "more", "any", "enough", "much", "of", "no", "morning", "evening", "afternoon"].contains(words[words.count - 2])
             }
             for _ in 0..<2 {
-                // "in the sun at 5pm" is about no Sunday.
-                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }), before.suffix(2) != ["the", "sun"] {
+                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }), !isSunshine(before) {
                     take(there.day(before.suffix(count))!)
                     before.removeLast(count)
                     beforeNames.removeLast(count)
@@ -263,7 +266,7 @@ private struct LineWords {
             }
             // A day that is there and cannot be placed is asked about. It would ring today instead.
             if day.date != nil && ["after", "from", "before"].contains(before.last) || isUnclear(after) || isUnclear(before)
-                || (1...6).contains(where: { LineMoment.isLikeDay(before.suffix($0), isWhole: true) }) {
+                || (1...6).contains(where: { LineMoment.isLikeDay(before.suffix($0)) }) {
                 return refused("Which day is that?", "For example tomorrow, or 5 Jan")
             }
             guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { return nil }

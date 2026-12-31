@@ -315,14 +315,18 @@ struct LineMoment {
     func next(_ clock: Clock, on day: Date? = nil, half: Half? = nil) -> Date? {
         guard let minutes = clock.minutes else { return day == nil ? now : nil }
         let both = isTwice(clock) ? [minutes % 720, minutes % 720 + 720] : [minutes]
-        let isLate = both.count == 2 && half == .night && minutes % 720 < 5 * 60
+        // A night goes on into the next day.
+        let isLate = half == .night && (both.count == 2 ? minutes % 720 : minutes) < 5 * 60
         let times = both.count == 1 || half == nil ? both : [both[half == .morning || isLate ? 0 : 1]]
-        guard let day = isLate ? day.flatMap({ calendar.date(byAdding: .day, value: 1, to: $0) }) : day else {
+        guard let day else {
             return times.compactMap { calendar.nextDate(after: now, matching: DateComponents(hour: $0 / 60, minute: $0 % 60), matchingPolicy: .nextTime) }.min()
         }
         let isToday = calendar.isDate(day, inSameDayAs: now)
-        let dates = (times.count == 1 || isToday ? times : [Self.daytime(minutes)])
-            .compactMap { calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: day) }
+        // After midnight the night that began yesterday is still tonight.
+        let days = isLate ? (isToday ? [day] : []) + [calendar.date(byAdding: .day, value: 1, to: day)].compactMap(\.self) : [day]
+        let dates = days.flatMap { day in
+            (times.count == 1 || isToday ? times : [Self.daytime(minutes)]).compactMap { calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: day) }
+        }
         return dates.filter { $0 > now }.min()
     }
 
@@ -367,6 +371,8 @@ struct LineMoment {
         if words.count == 1 {
             if ["daily", "weekly", "monthly", "everyday", "weekday", "weekdays", "weekend", "weekends"].contains(words[0]) { return Day(isUnsure: true) }
             words[0] = Self.shortWeekdays[words[0]] ?? words[0]
+            // "this thursday at 5pm", said on a Thursday.
+            if Self.weekdays.firstIndex(of: words[0]) == calendar.component(.weekday, from: now) - 1 { return Day(date: calendar.startOfDay(for: now)) }
         }
         return date(words).map { Day(date: $0) }
     }
@@ -375,22 +381,23 @@ struct LineMoment {
                                         "thur": "thursday", "thurs": "thursday", "fri": "friday", "sat": "saturday"]
 
     /// Words that are written like a day, also where there is no such day or it cannot be told which: "30 feb", "on the 5th", "on 5/1",
-    /// "2027-02-30" and "in march". With `isWhole` nothing follows them: "on 5th" is one then, and "on 5th avenue" is not.
-    static func isLikeDay(_ words: some Collection<String>, isWhole: Bool) -> Bool {
+    /// "2027-02-30" and "in march". `next` is the word after them: "on 5th avenue" is a place.
+    static func isLikeDay(_ words: some Collection<String>, before next: String? = nil) -> Bool {
         var words = words.filter { $0 != "the" && $0 != "of" }
         let link = words.first == "on" || words.first == "in" ? words.removeFirst() : ""
         let isNumber = { (word: String) in word.first?.isNumber == true && ["", "st", "nd", "rd", "th"].contains(word.drop { $0.isNumber }) }
         if words.count(where: { month($0) != nil }) == 1 {
-            return words.count == 1 ? isWhole && !link.isEmpty : words.count < 4 && words.allSatisfy { month($0) != nil || isNumber($0) }
+            return words.count == 1 ? !link.isEmpty : words.count < 4 && words.allSatisfy { month($0) != nil || isNumber($0) }
         }
         guard words.count == 1 else { return false }
-        if link == "on", isNumber(words[0]) { return isWhole }
+        let places: Set<String> = ["avenue", "ave", "street", "st", "road", "floor", "level", "row", "page", "line", "place", "hole", "grade"]
+        if link == "on", isNumber(words[0]) { return next.map { !places.contains($0) } ?? true }
         // Not a phone number, and 1.2.3 is a version unless "on" is before it.
         let parts = words[0].split(omittingEmptySubsequences: false) { "/-.".contains($0) }
         guard parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return false }
         let short = parts.count { $0.count < 3 }
         if parts.count == 3, short == 2 { return parts[0].count == 4 || parts[2].count == 4 }
-        return short == parts.count && (isWhole && link == "on" && parts.count == 2 || parts.count == 3 && (link == "on" || !words[0].contains(".")))
+        return short == parts.count && (link == "on" && parts.count == 2 || parts.count == 3 && (link == "on" || !words[0].contains(".")))
     }
 
     private static let dayHalves: [String: Half] = ["morning": .morning, "afternoon": .later, "evening": .later, "night": .night]

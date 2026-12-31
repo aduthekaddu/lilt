@@ -61,8 +61,11 @@ import Testing
         ("remind me at 9am pst standup", 30_600, "Standup"), ("remind me at 9am utc+1 tomorrow", 84_600, "1:30 PM"),
         ("remind me on fri at 9am to ship", 68_400, "Ship"), ("remind me on the 1st of january at 9am", 68_400, "9:00 AM"),
         ("remind me at 8am on the 1st of january in London to call", 84_600, "Call"),
+        // On the same day, and in the same night.
+        ("remind me this thursday at 5pm", 10_800, "5:00 PM"), ("remind me thu at 5pm to call", 10_800, "Call"), ("remind me on thursday at 9pm", 25_200, "9:00 PM"),
+        ("remind me tonight at 2am", 43_200, "2:00 AM"), ("remind me tonight at midnight", 36_000, "12:00 AM"), ("remind me tonight at 2", 43_200, "2:00 AM"),
         // These are about the thing to do.
-        ("remind me sat prep at 5pm", 10_800, "Sat prep"), ("remind me at 5pm sat prep", 10_800, "Sat prep"), ("remind me at 6pm on 5th avenue", 14_400, "On 5th avenue"),
+        ("remind me sat prep at 5pm", 10_800, "Sat prep"), ("remind me at 5pm sat prep", 10_800, "Sat prep"), ("remind me at 6pm on 5th avenue", 14_400, "On 5th avenue"), ("remind me to get some sun at 5pm", 10_800, "Get some sun"),
         ("remind me to ship 1.2.3 at 5pm", 10_800, "Ship 1.2.3"), ("remind me to sit in the sun at 5pm", 10_800, "Sit in the sun"),
         ("remind me to call 555-123-4567 at 5pm", 10_800, "Call 555-123-4567"), ("remind me at 5pm to read 3/4 of it", 10_800, "Read 3/4 of it"),
         ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"), ("remind me at 6pm PT session", 14_400, "PT session"),
@@ -89,8 +92,8 @@ import Testing
         "timer for 25 hours", "remind me daily at 9", "remind me at 9am London tomorrow",
         "remind me at 5pm on 2027-02-30", "remind me at 5pm on 30 feb", "remind me on feb 30 at 5pm to call", "remind me on the 5th at 5pm", "remind me on the 5th of january at 5pm",
         "remind me on fri at 5pm to ship", "remind me sat at 5pm", "remind me next month at 5pm", "remind me this weekend at 5pm", "remind me in march at 5pm to file",
-        "remind me the day after tomorrow at 9am to call", "remind me a week from tomorrow at 9am", "remind me at 5pm on 5/1", "remind me at 5pm on 12/3/27",
-        "remind me every sat at 9", "remind me to call mum sat at 5pm", "remind me sat to call at 5pm", "remind me at 5pm sat to call", "remind me two days after tomorrow at 9am",
+        "remind me the day after tomorrow at 9am to call", "remind me a week from tomorrow at 9am", "remind me at 5pm on 5/1", "remind me at 5pm on 5/1 with Bob", "remind me at 5pm on the 5th with Bob", "remind me at 5pm on 12/3/27",
+        "remind me every sat at 9", "remind me thursday at 9am", "remind me next thursday at 5pm", "remind me tomorrow night at 2am", "remind me to call mum sat at 5pm", "remind me sat to call at 5pm", "remind me at 5pm sat to call", "remind me two days after tomorrow at 9am",
     ])
     func refusedTimers(line: String) {
         let readings = LineReader.read(line, in: Self.context())
@@ -104,6 +107,14 @@ import Testing
     func unfinishedTimers(line: String, answer: String?) {
         guard let answer else { return #expect(first(line)?.state != .refused) }
         #expect(first(line)?.answer == answer && first(line)?.state == .partial && first(line)?.act == LineAct.none)
+    }
+
+    @Test("After midnight, tonight is the night that goes on")
+    func smallHours() {
+        var context = Self.context()
+        context.now += 11 * 3600
+        #expect(first("remind me tonight at 2am", context)?.act == .startTimer(3600, label: "2:00 AM"))
+        #expect(first("remind me tonight at 9pm", context)?.act == .startTimer(72_000, label: "9:00 PM"))
     }
 
     @Test("In a place with 24 hours, 5:30 is in the morning")
