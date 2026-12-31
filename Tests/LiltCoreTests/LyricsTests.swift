@@ -112,17 +112,41 @@ struct LyricsQueryTests {
         guard case .synced = LyricsRecord(plainLyrics: "x", syncedLyrics: "[00:01.00]x").result else { Issue.record("not synced"); return }
     }
 
-    @Test func aSearchFindsTheSongOfTheSameLength() {
-        let cover = LyricsRecord(duration: 260, syncedLyrics: "[00:01.00]cover"), words = LyricsRecord(duration: 200, plainLyrics: "words")
-        let synced = LyricsRecord(duration: 202, syncedLyrics: "[00:01.00]it")
-        #expect(LyricsRecord.best(of: [cover, words, synced], duration: 201) == synced)
-        #expect(LyricsRecord.best(of: [cover, words], duration: 201) == words)
-        #expect(LyricsRecord.best(of: [cover], duration: 201) == nil)
-        #expect(LyricsRecord.best(of: [words, cover], duration: nil) == cover)
+    private func record(_ words: String, _ duration: Double?, synced: Bool = true, title: String? = "Kettle", artist: String? = "Émile") -> LyricsRecord {
+        LyricsRecord(trackName: title, artistName: artist, duration: duration, plainLyrics: words, syncedLyrics: synced ? "[00:01.00]\(words)" : nil)
+    }
+
+    @Test func aSearchFindsTheSongOfTheSameLength() throws {
+        let song = try #require(query("Kettle", artist: "Émile", duration: 201)), unmeasured = try #require(query("Kettle", artist: "Émile"))
+        let cover = record("cover", 260), words = record("words", 200, synced: false), near = record("near", 202)
+        #expect(LyricsRecord.best(of: [cover, words, near], for: song) == near)
+        #expect(LyricsRecord.best(of: [cover, words], for: song) == words)
+        #expect(LyricsRecord.best(of: [cover], for: song) == nil)
+        #expect(LyricsRecord.best(of: [words, cover], for: unmeasured) == cover)
         // The times of a cut that is two seconds longer drift.
-        let exact = LyricsRecord(duration: 201, syncedLyrics: "[00:01.00]exact"), unsaid = LyricsRecord(syncedLyrics: "[00:01.00]unsaid")
-        #expect(LyricsRecord.best(of: [unsaid, synced, exact], duration: 201) == exact)
-        #expect(LyricsRecord.best(of: [unsaid, cover], duration: 201) == unsaid)
+        let exact = record("exact", 201)
+        #expect(LyricsRecord.best(of: [near, exact], for: song) == exact)
+        #expect(LyricsRecord.best(of: [record("unsaid", nil)], for: song) == nil)
+    }
+
+    /// The server finds records by some of the words, so another song of the same length can be among them.
+    @Test(arguments: [
+        ("Kettle", "Emile", true), ("KETTLE!", "émile", true), ("Kettle (Remastered 2011)", "Émile", true), ("Kettle", "Émile & Ada", true),
+        ("Kettle Drum", "Émile", false), ("The Kettle", "Émile", false), ("Kettle (Live)", "Émile", false),
+        ("Kettle", "The Tribute Band", false), ("Kettle", nil, false), (nil, "Émile", false),
+    ] as [(String?, String?, Bool)])
+    func aSearchLeavesOutOtherSongs(title: String?, artist: String?, isIt: Bool) throws {
+        for duration in [201.0, nil] {
+            let song = try #require(query("Kettle", artist: "Émile", duration: duration))
+            #expect((LyricsRecord.best(of: [record("words", 201, title: title, artist: artist)], for: song) != nil) == isIt)
+        }
+    }
+
+    @Test func aNameThatIsAllSignsIsCompared() throws {
+        let song = try #require(query("★", artist: "!!!", duration: 201))
+        #expect(LyricsRecord.best(of: [record("words", 201, title: "★", artist: "!!!")], for: song) != nil)
+        #expect(LyricsRecord.best(of: [record("words", 201, title: "?", artist: "!!!")], for: song) == nil)
+        #expect(LyricsRecord.best(of: [record("words", 201, title: "★", artist: "???")], for: song) == nil)
     }
 }
 
