@@ -400,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(agents, preferences.agentHooksEnabled)
         setRunning(clipboard, preferences.clipboardHistory)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
+        nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound
         keepAwake.playsSound = preferences.timerSound
@@ -502,9 +503,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
+        menu.addItem(withTitle: "", action: #selector(ignorePlayer(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
+    }
+
+    /// Another app may have begun to play while the menu was open, so it is the one the menu named.
+    @objc private func ignorePlayer(_ item: NSMenuItem) {
+        guard let bundleID = item.representedObject as? String, !preferences.ignoredPlayers.contains(bundleID) else { return }
+        preferences.ignoredPlayers.append(bundleID)
     }
 
     @objc func openSettings() {
@@ -597,6 +605,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// follows the island each time a menu opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        if item.action == #selector(ignorePlayer(_:)) {
+            item.isHidden = nowPlaying.player == nil
+            item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""
+            item.representedObject = nowPlaying.player?.bundleID
+        }
         return true
     }
 

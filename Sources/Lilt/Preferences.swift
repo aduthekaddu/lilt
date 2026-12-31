@@ -11,7 +11,7 @@ final class Preferences {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
@@ -47,6 +47,10 @@ final class Preferences {
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    /// Bundle identifiers of the apps whose tracks and videos never show, in the order they were added.
+    var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
+    /// One of `NowPlayingRules.pausedLingers`.
+    var pausedLinger: Double { didSet { save(.pausedLinger, pausedLinger) } }
     var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
     var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
     var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
@@ -106,6 +110,7 @@ final class Preferences {
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
+            Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.batteryMoments.rawValue: true,
             Key.volumeHUD.rawValue: true,
             Key.brightnessHUD.rawValue: true,
@@ -147,6 +152,9 @@ final class Preferences {
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
+        let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
+        pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
         batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
         volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
         brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)

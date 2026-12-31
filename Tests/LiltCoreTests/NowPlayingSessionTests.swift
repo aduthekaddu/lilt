@@ -49,6 +49,68 @@ struct NowPlayingSessionTests {
         }
     }
 
+    // MARK: - What the user wants to hear of
+
+    private func track(_ title: String, from app: String, playing: Bool = true) -> NowPlayingContent {
+        NowPlayingContent(title: title, artist: "Artist", sourceBundleID: app, isPlaying: playing, elapsedAnchor: Self.t0)
+    }
+
+    @Test func anIgnoredAppNeverShows() {
+        var h = Harness()
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(0))
+        h.send(.state(track("Video", from: "browser")), at: at(1))
+        #expect(h.session.current == nil && h.timers.isEmpty)
+        #expect(!h.actions.contains { if case .show = $0 { true } else { false } })
+        h.send(.state(track("Song", from: "music")), at: at(2))
+        #expect(h.session.current?.title == "Song")
+        // The buttons would reach the browser now, so a song that is over is not left there with them.
+        h.send(.state(track("Video", from: "browser")), at: at(3))
+        #expect(h.session.current == nil && h.ends == 1)
+    }
+
+    @Test func ignoringTheAppThatPlaysHidesItAtOnceAndTakingItBackShowsIt() {
+        var h = Harness()
+        h.send(.state(track("Video", from: "browser")), at: at(1))
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(2))
+        #expect(h.ends == 1 && h.session.current == nil)
+        h.send(.state(track("Next video", from: "browser")), at: at(3))
+        h.send(.rules(NowPlayingRules()), at: at(4))
+        #expect(h.session.current?.title == "Next video")
+        // Nothing comes back that has ended in the meantime.
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(5))
+        h.send(.empty, at: at(6))
+        h.send(.rules(NowPlayingRules()), at: at(7))
+        #expect(h.session.current == nil)
+    }
+
+    @Test func ignoringAnotherAppLeavesTheMusicAlone() {
+        var h = Harness()
+        h.send(.state(track("Song", from: "music")), at: at(1))
+        let before = h.actions.count
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(2))
+        #expect(h.actions.count == before && h.session.current?.title == "Song")
+        // A player that has no name cannot be ignored by it.
+        h.send(.state(track("Unnamed")), at: at(3))
+        #expect(h.session.current?.title == "Unnamed")
+    }
+
+    @Test func aPausedTrackStaysAsLongAsTheUserWants() {
+        var h = Harness()
+        h.send(.rules(NowPlayingRules(pausedLinger: 60)), at: at(0))
+        h.send(.state(track("Song", playing: false)), at: at(1))
+        #expect(h.timers[.presence] == at(61))
+        // Changed while it waits, it counts from the change.
+        h.send(.rules(NowPlayingRules(pausedLinger: 300)), at: at(10))
+        #expect(h.timers[.presence] == at(310))
+        // "Right away" still sits out the moment that players pause for between two tracks.
+        h.send(.rules(NowPlayingRules(pausedLinger: 0)), at: at(20))
+        #expect(h.timers[.presence] == at(21.5))
+        h.fire(.presence, at: at(21.5))
+        #expect(h.ends == 1)
+    }
+
+    // MARK: - Presence and the helper
+
     @Test func stateEmptyStateNeverEnds() {
         var h = Harness()
         h.send(.state(track("One")), at: at(1))
