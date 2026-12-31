@@ -166,12 +166,23 @@ struct FocusAwakeTransformTests {
     }
 
     @Test func cliParsesAwakeCommandVariants() throws {
-        #expect(try LiltCommand.parse(positional: ["awake"], options: [:], now: baseTime).object == "awake")
-        #expect(try LiltCommand.parse(positional: ["awake", "off"], options: [:], now: baseTime).object == "awake:off")
-        #expect(try LiltCommand.parse(positional: ["awake", "indefinite"], options: [:], now: baseTime).object == "awake:indefinite")
-        #expect(try LiltCommand.parse(positional: ["awake", "30m"], options: [:], now: baseTime).object == "awake:1800")
+        let lookup: () -> LiltLookup = { .found([101]) }
+        let cases: [([String], String)] = [
+            (["awake"], "awake"),
+            (["awake", "off"], "awake:off"),
+            (["awake", "indefinite"], "awake:indefinite"),
+            (["awake", "30m"], "awake:1800"),
+        ]
+        for (args, expected) in cases {
+            var sent: [LiltCommand.Delivery] = []
+            _ = try LiltCommand.run(positional: args, options: [:], target: nil, lookup: lookup, now: baseTime, usage: "u") { d, _ in
+                sent.append(d)
+                return .accepted()
+            }
+            #expect(sent.first?.object == expected)
+        }
         #expect(throws: LiltCommand.Refusal.self) {
-            _ = try LiltCommand.parse(positional: ["awake", "bogus"], options: [:], now: baseTime)
+            _ = try LiltCommand.run(positional: ["awake", "bogus"], options: [:], target: nil, lookup: lookup, now: baseTime, usage: "u") { _, _ in .accepted() }
         }
     }
 }

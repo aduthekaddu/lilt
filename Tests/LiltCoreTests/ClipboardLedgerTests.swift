@@ -233,10 +233,15 @@ struct ClipboardLedgerTests {
                                        content: .clipboard(scratch), startedAt: baseTime)
         #expect(PageLabel(page: .activity(IslandModel.clipboardID), activity: scratchActivity).title == "Scratchpad")
 
-        let delivery = try LiltCommand.parse(positional: ["clipboard"], options: [:], now: baseTime)
-        #expect(delivery.object == "clipboard")
+        let lookup: () -> LiltLookup = { .found([101]) }
+        var sent: [LiltCommand.Delivery] = []
+        _ = try LiltCommand.run(positional: ["clipboard"], options: [:], target: nil, lookup: lookup, now: baseTime, usage: "u") { d, _ in
+            sent.append(d)
+            return .accepted()
+        }
+        #expect(sent.first?.object == "clipboard")
         #expect(throws: LiltCommand.Refusal.self) {
-            _ = try LiltCommand.parse(positional: ["clipboard", "extra"], options: [:], now: baseTime)
+            _ = try LiltCommand.run(positional: ["clipboard", "extra"], options: [:], target: nil, lookup: lookup, now: baseTime, usage: "u") { _, _ in .accepted() }
         }
     }
 }

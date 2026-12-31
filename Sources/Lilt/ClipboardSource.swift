@@ -21,12 +21,12 @@ final class ClipboardSource: ActivitySource {
     private var isLowPower = false
     private var stopped = true
 
-    static var defaultStorageDirectory: URL {
+    nonisolated static var defaultStorageDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lilt", isDirectory: true)
     }
 
-    static var defaultImageDirectory: URL {
+    nonisolated static var defaultImageDirectory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("dev.lilt.Lilt/ClipboardHistory", isDirectory: true)
     }
