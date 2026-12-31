@@ -49,8 +49,9 @@ final class GlobalHotKey {
     /// Hands the next shortcut pressed in Lilt to `onRecord`. Escape cancels.
     func record(_ onRecord: @escaping (IslandShortcut) -> Void) {
         guard !isRecording else { return }
-        registration = nil
+        // If the other one was being recorded, its end registers both again.
         other?.stopRecording()
+        registration = nil
         other?.registration = nil
         status = .recording(needsModifier: false)
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

@@ -204,6 +204,10 @@ final class QuickLine {
             take(fresh, fresh.act)
         case .copy(_, let words) where whole:
             take(shown, .copy(words, shown: words))
+        case .run, .copySnippet:
+            // Edited in Settings since it was shown. Now the new one is, and the next Return takes that.
+            guard fresh?.act == shown.act else { return refuse() }
+            take(shown, shown.act)
         default:
             take(shown, shown.act)
         }

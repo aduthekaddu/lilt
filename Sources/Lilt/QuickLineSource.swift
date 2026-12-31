@@ -409,6 +409,9 @@ final class LineRun {
     private static let mostOutput = 200_000
     private let mostWritten: Int64
     private let watchEvery: TimeInterval
+    /// Until the next look at the file: short while it grows fast.
+    private var pause = 0.05
+    private var lastSize: Int64 = 0
     /// Tells of writing. A command that writes nothing wakes nobody.
     private var watch: DispatchSourceFileSystemObject?
     /// The command and what it started, as the system knows them.
@@ -442,7 +445,8 @@ final class LineRun {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.isRunning = false
-                    self.readOutput()
+                    // One that wrote too much was read when it did.
+                    if !self.wroteTooMuch { self.readOutput() }
                     if self.hasLeft { Self.left.append(self) }
                     onEnd(self, end, duration)
                 }
@@ -463,9 +467,12 @@ final class LineRun {
             MainActor.assumeIsolated {
                 guard let self, let watch = self.watch else { return }
                 self.checkSize()
-                // One that writes all the time is looked at now and then.
+                // One that writes a little all the time is looked at now and then, and one that pours it out at once again.
+                let size = self.size
+                self.pause = size - self.lastSize > self.mostWritten / 20 ? 0.05 : min(self.pause * 2, self.watchEvery)
+                self.lastSize = size
                 watch.suspend()
-                DispatchQueue.main.asyncAfter(deadline: .now() + self.watchEvery) { watch.resume() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + self.pause) { watch.resume() }
             }
         }
         // The file has to be open for as long as it is watched.
@@ -479,6 +486,7 @@ final class LineRun {
         guard size > mostWritten else { return }
         if isRunning, !wroteTooMuch {
             wroteTooMuch = true
+            readOutput()
             stop()
         } else {
             // A program that was left behind, or a command that does not listen. It goes on, and the disk is free again.
@@ -508,13 +516,17 @@ final class LineRun {
         }
     }
 
+    /// Keeps the end of what was written, and empties the file.
     private func readOutput() {
         defer { try? written.truncate(atOffset: 0) }
-        guard let end = try? written.seekToEnd(), end > 0 else { return }
-        // The end of a long log is the part worth having.
-        try? written.seek(toOffset: end > UInt64(Self.mostOutput) ? end - UInt64(Self.mostOutput) : 0)
-        guard let data = try? written.readToEnd() else { return }
-        let text = LineOutput.plain(String(decoding: data, as: UTF8.self))
+        var found = stat()
+        guard fstat(written.fileDescriptor, &found) == 0, found.st_size > 0 else { return }
+        // The end of a long log is the part worth having. The command may still write, and its place in the file is not moved.
+        let count = min(Int(found.st_size), Self.mostOutput), start = found.st_size - off_t(count)
+        var data = Data(count: count)
+        let read = data.withUnsafeMutableBytes { pread(written.fileDescriptor, $0.baseAddress, count, start) }
+        guard read > 0 else { return }
+        let text = LineOutput.plain(String(decoding: data.prefix(read), as: UTF8.self))
         output = text.isEmpty ? nil : text
     }
 

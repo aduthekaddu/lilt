@@ -100,6 +100,12 @@ struct GlobalHotKeyTests {
         #expect(held.isEmpty)
         #expect(line.pressed(try key(37, "l", [.control, .option])))
         #expect(held.count == 2 && line.status == .active && island.status == .active)
+        // From one recording straight to the other.
+        line.record { line.set($0) }
+        island.record { island.set($0) }
+        #expect(held.isEmpty && island.isRecording && !line.isRecording)
+        island.stopRecording()
+        #expect(held.count == 2 && line.status == .active && island.status == .active)
         island.set(nil)
         line.set(nil)
         #expect(held.isEmpty)

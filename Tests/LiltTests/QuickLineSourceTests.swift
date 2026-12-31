@@ -384,6 +384,21 @@ struct QuickLineSourceTests {
         #expect(desk.copied == "k3y-16C7e42F292c6912E7710c838347")
     }
 
+    @Test func aCommandThatWasEditedMeanwhileIsShownBeforeItRuns() async {
+        let desk = desk("greet", "echo old")
+        defer { desk.close() }
+        desk.controller.send(.openLine)
+        for key in "greet" { desk.line.type(desk.line.text + String(key)) }
+        desk.source.change { $0.commands[0].script = "echo new" }
+        desk.line.accept()
+        #expect(desk.host.activity("line.run.1") == nil)
+        #expect(desk.line.chosen?.reading == "echo new")
+        desk.line.accept()
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Done") == true })
+        desk.source.perform("copy", on: "line.run.1")
+        #expect(desk.copied == "new")
+    }
+
     @Test func aCommandOfPastedTextDoesNotRunHoweverItIsAskedFor() {
         let desk = desk("greet", "echo hello")
         defer { desk.close() }
