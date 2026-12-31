@@ -16,7 +16,7 @@ struct AutomationSettings: View {
             Section {
                 CommandRow(line: ShellLine.install(cliPath: cliPath))
             } header: {
-                Text("Install the command")
+                Text("Install the command").item("command")
             } footer: {
                 Text("Paste it into Terminal; it asks for your password. The link points to Lilt where it is now, so move Lilt to Applications first.")
                     .foregroundStyle(.secondary)

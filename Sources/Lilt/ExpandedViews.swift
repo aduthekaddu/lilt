@@ -315,7 +315,7 @@ struct PageButtons: View {
                 var drag = held?.page == label.page ? held!.drag : RowDrag(row: index, of: direct.count, rowHeight: width)
                 if held == nil { actions?.tick() }
                 let slot = drag.slot
-                drag.move(by: pointer?.translation.width ?? 0)
+                drag.move(by: Double(pointer?.translation.width ?? 0))
                 var change = Transaction()
                 change.tracksVelocity = true
                 withTransaction(change) { held = (label.page, drag) }

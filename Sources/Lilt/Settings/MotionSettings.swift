@@ -15,7 +15,8 @@ struct MotionSettings: View {
                     ForEach(MotionPreset.all, id: \.name) { preset in Text(preset.name).tag(preset.name) }
                 }
                 .pickerStyle(.segmented)
-                Toggle("Reduce motion", isOn: $preferences.reduceMotion)
+                .item(.motionPreset)
+                Toggle("Reduce motion", isOn: $preferences.reduceMotion).item(.reduceMotion)
             } footer: {
                 Text("Gentle settles softly, Snappy responds fast, Playful adds expressive bounce. Closing never bounces.")
                     .foregroundStyle(.secondary)

@@ -42,4 +42,4 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: swift test --no-parallel --filter 'PartSources|StoredToolbox|Toolbox|HomeTool|HomeTimer|PageButton|SettingsWindow|BatterySource|PowerMonitor|WelcomeSource'
+      - run: swift test --no-parallel --filter 'PartSources|StoredToolbox|Toolbox|HomeTool|HomeTimer|PageButton|SettingsWindow|BatterySource|PowerMonitor|WelcomeSource|EverySetting|SettingsNavigation|SettingsFile|GlobalHotKey'

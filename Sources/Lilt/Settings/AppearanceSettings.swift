@@ -15,6 +15,7 @@ struct AppearanceSettings: View {
                         Text("Glass").tag(SurfaceStyle.glass.rawValue)
                     }
                     .pickerStyle(.segmented)
+                    .item(.surfaceStyle)
                 }
                 Picker("Open size", selection: $preferences.openSizeName) {
                     Text("Compact").tag(OpenSize.compact.rawValue)
@@ -22,6 +23,7 @@ struct AppearanceSettings: View {
                     Text("Large").tag(OpenSize.large.rawValue)
                 }
                 .pickerStyle(.segmented)
+                .item(.openSize)
             } footer: {
                 if SurfaceStyle.glassAvailable {
                     Text("Glass shows only while the island is open. Beside the notch it stays black, and so does the closed island.")
@@ -33,10 +35,12 @@ struct AppearanceSettings: View {
                     Text("Match the artwork").tag(AccentMode.artwork.rawValue)
                     Text("Fixed color").tag(AccentMode.fixed.rawValue)
                 }
+                .item(.accentMode)
                 ColorPicker("Color", selection: accentColor, supportsOpacity: false)
                     .disabled(preferences.accentMode != AccentMode.fixed.rawValue)
-                Toggle("Ambient rim glow", isOn: $preferences.ambientGlow)
-                Toggle("Progress line on the closed island", isOn: $preferences.progressLine)
+                    .item(.accentColor)
+                Toggle("Ambient rim glow", isOn: $preferences.ambientGlow).item(.ambientGlow)
+                Toggle("Progress line on the closed island", isOn: $preferences.progressLine).item(.progressLine)
             } footer: {
                 Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow. The progress line shows how far a song or a timer has come. It rests in Low Power Mode.")
                     .foregroundStyle(.secondary)

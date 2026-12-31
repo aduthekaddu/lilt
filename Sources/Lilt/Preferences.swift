@@ -7,16 +7,19 @@ import Observation
 /// object; the app delegate turns changes into reducer behaviour and motion.
 @MainActor @Observable
 final class Preferences {
-    enum Key: String {
+    enum Key: String, CaseIterable {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case dualBubbles, autoDuo
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, ignoredPlayers, pausedLinger, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
+
+        /// What Lilt remembers for itself on this Mac. It is no setting, so it is in no backup.
+        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface].contains(self) }
     }
 
     private let defaults: UserDefaults
@@ -30,7 +33,7 @@ final class Preferences {
             guard !keys.isEmpty else { return }
             let stored = toolbox.stored
             for key in keys { defaults.set(stored[key], forKey: key) }
-            onChange?()
+            changed()
         }
     }
 
@@ -85,8 +88,17 @@ final class Preferences {
     var progressLine: Bool { didSet { save(.progressLine, progressLine) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
-    /// Opens and closes the island from any app; nil for none.
-    var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
+    /// What the user can do with the keyboard from any app.
+    var shortcuts: Shortcuts {
+        didSet {
+            guard shortcuts != oldValue else { return }
+            for action in ShortcutAction.allCases where shortcuts[action] != oldValue[action] {
+                defaults.set(shortcuts[action]?.stored ?? Self.noShortcut, forKey: action.key)
+            }
+            changed()
+        }
+    }
+    private static let noShortcut = "none"
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
@@ -99,13 +111,9 @@ final class Preferences {
         if !ignoredPlayers.contains(bundleID) { ignoredPlayers.append(bundleID) }
     }
 
-    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
-        self.defaults = defaults
-        self.macReducesMotion = macReducesMotion
-        // The stored values alone, without the fallbacks below and what the command line sets.
-        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
-        isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
-        defaults.register(defaults: [
+    /// What every setting is until the user changes it. One that is not here is an empty list, or no shortcut.
+    static let firstValues: [String: Any] = {
+        var values: [String: Any] = [
             Key.expandOnHover.rawValue: true,
             Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
             Key.collapseDelay.rawValue: 0.3,
@@ -140,8 +148,18 @@ final class Preferences {
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
             Key.debugInterface.rawValue: false,
-        ])
-        defaults.register(defaults: Dictionary(uniqueKeysWithValues: LiltPart.allCases.map { ($0.key, $0.isOnAtFirst) }))
+        ]
+        for part in LiltPart.allCases { values[part.key] = part.isOnAtFirst }
+        return values
+    }()
+
+    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+        self.defaults = defaults
+        self.macReducesMotion = macReducesMotion
+        // The stored values alone, without the fallbacks below and what the command line sets.
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
+        defaults.register(defaults: Self.firstValues)
         toolbox = Toolbox(isOn: { defaults.bool(forKey: $0.key) }, order: defaults.stringArray(forKey: Toolbox.orderKey) ?? [],
                           hidden: defaults.stringArray(forKey: Toolbox.hiddenKey) ?? [], tools: defaults.stringArray(forKey: Toolbox.toolsKey))
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -178,7 +196,9 @@ final class Preferences {
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
-        shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
+        var recorded = Shortcuts()
+        for action in ShortcutAction.allCases { recorded[action] = defaults.string(forKey: action.key).flatMap(IslandShortcut.init(stored:)) }
+        shortcuts = recorded
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
@@ -239,6 +259,20 @@ final class Preferences {
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)
-        onChange?()
+        changed()
+    }
+
+    /// Several changes the app hears of as one.
+    @ObservationIgnored private var isChangingMany = false
+
+    func applyingOnce(_ change: () -> Void) {
+        isChangingMany = true
+        change()
+        isChangingMany = false
+        changed()
+    }
+
+    private func changed() {
+        if !isChangingMany { onChange?() }
     }
 }

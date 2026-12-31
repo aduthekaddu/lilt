@@ -226,6 +226,8 @@ public enum IslandEvent: Equatable, Sendable {
     case command(IslandCommand)
     /// The optional keyboard shortcut. Opens and closes like a command, but opening takes the keyboard.
     case shortcut
+    /// The keyboard shortcut of one page. Goes there from anywhere, and closes the island that is already there.
+    case pageShortcut(ExpandedPage)
     /// An accessibility client pressed the closed island. Opens it and takes the keyboard.
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
@@ -679,6 +681,18 @@ public struct IslandModel: Equatable, Sendable {
                 collapse(now: now, &effects)
             } else if !isSuppressed {
                 expand(origin: .shortcut, now: now, &effects)
+            }
+
+        case .pageShortcut(let page):
+            guard !isSuppressed, !isDragging, pageExists(page) else { break }
+            if case .expanded(let current, let origin) = expansion {
+                // The keys that brought the page also send it away.
+                if current == page { collapse(now: now, &effects) } else {
+                    view(page, origin: origin)
+                    effects.append(.feedback(.pageTurn))
+                }
+            } else {
+                expand(origin: .shortcut, now: now, showing: page, &effects)
             }
 
         case .accessibilityPress:

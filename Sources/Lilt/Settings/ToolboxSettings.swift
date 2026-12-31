@@ -25,7 +25,7 @@ struct ToolboxSettings: View {
     private func pages(_ scroll: ScrollViewProxy) -> some View {
         Section {
             ReorderableRows(items: preferences.toolbox.pageList, movable: PageKind.all.count, motion: preferences.motion,
-                            haptics: preferences.haptics, scroll: scroll, title: \.title) { page, index in
+                            haptics: preferences.haptics, scroll: scroll, title: \.title, searchID: { if case .part(let part) = $0 { part.key } else { nil } }) { page, index in
                 preferences.toolbox.move(page, to: index)
             } content: { page in
                 let isOn = isOn(page), isHidden = preferences.toolbox.hidden.contains(page)
@@ -48,12 +48,13 @@ struct ToolboxSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } header: {
-            header("Pages", reset: preferences.toolbox.order.isEmpty ? nil : "Use Automatic Order") { preferences.toolbox.forgetOrder() }
+            header("Pages", id: Toolbox.orderKey, reset: preferences.toolbox.order.isEmpty ? nil : "Use Automatic Order") { preferences.toolbox.forgetOrder() }
         } footer: {
             note(preferences.toolbox.order.isEmpty
                 ? "The busiest page comes first and Home last. Drag a page to give every one its own place, here or by its button in the open island: hold it, then move it."
                 : "Lilt opens on the first page unless something new came up. You can also move a page by its button in the open island: hold it, then drag.",
                  "The eye hides a page's button and leaves the rest of it alone. The switch turns all of it off, and nothing of it runs until you turn it on again.")
+                .item(Toolbox.hiddenKey)
         }
     }
 
@@ -70,7 +71,7 @@ struct ToolboxSettings: View {
                     .disabled(!canUse)
             }
         } header: {
-            header("Home", reset: preferences.toolbox.chosenTools == HomeTool.atFirst ? nil : "Reset") {
+            header("Home", id: Toolbox.toolsKey, reset: preferences.toolbox.chosenTools == HomeTool.atFirst ? nil : "Reset") {
                 preferences.toolbox.forgetTools()
             }
         } footer: {
@@ -85,6 +86,7 @@ struct ToolboxSettings: View {
                     PartLabel(title: part.title, detail: part.detail, symbol: part.symbol, color: part.color, isOn: preferences[part])
                     PartSwitch(title: part.title, isOn: $preferences[part])
                 }
+                .item(part.key)
             }
         } header: {
             Text("Pop-ups")
@@ -102,9 +104,9 @@ struct ToolboxSettings: View {
         if case .part(let part) = page { $preferences[part] } else { nil }
     }
 
-    private func header(_ title: String, reset: String?, action: @escaping () -> Void) -> some View {
+    private func header(_ title: String, id: String, reset: String?, action: @escaping () -> Void) -> some View {
         HStack {
-            Text(title)
+            Text(title).item(id)
             Spacer()
             if let reset { Button(reset, action: action).buttonStyle(.link).font(.callout) }
         }

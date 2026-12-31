@@ -50,10 +50,31 @@ extension GalleryScene {
                     group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), isDark: isDark, to: file) }
                 }
             }
+            for page in SettingsPage.allCases where page != .toolbox {
+                let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false), state = SettingsState(), keys = HotKeys { _, _ in NSObject() } isTaken: { $0.keyCode == 49 }
+                state.page = page
+                arrangements[1].1(preferences)
+                preferences.shortcuts[.island] = IslandShortcut(keyCode: 37, modifiers: [.control, .option])
+                preferences.shortcuts[.shelf] = IslandShortcut(keyCode: 37, modifiers: [.control, .option])
+                preferences.shortcuts[.notes] = IslandShortcut(keyCode: 49, modifiers: .command)
+                preferences.shortcuts[.agents] = IslandShortcut(keyCode: 0, modifiers: [.option, .command])
+                keys.set(preferences.shortcuts)
+                let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: keys, state: state, loginItems: .live(debugInterface: false))
+                    .environment(\.foundItem, page == .island ? "haptics" : nil)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), isDark: false, to: folder.appendingPathComponent("settings-page-\(page).png")) }
+            }
+            for query in ["glass", "sound", "xyzzy"] {
+                let found = SettingsState()
+                found.query = query
+                let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
+                                          hotKeys: HotKeys(), state: found, loginItems: .live(debugInterface: false))
+                group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-search-\(query).png")) }
+            }
             let state = SettingsState()
             state.page = .toolbox
             let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
-                                      hotKey: GlobalHotKey(), state: state, loginItems: .live(debugInterface: false))
+                                      hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
             group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-window.png")) }
             try await group.waitForAll()
         }

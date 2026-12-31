@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var upcomingEventsApplied = false
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
-    private let hotKey = GlobalHotKey()
+    private let hotKeys = HotKeys()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
-                                                             hotKey: hotKey)
+                                                             hotKeys: hotKeys)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         host = ActivityHost(controller: controller)
         wireActions()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
-        welcome.shortcut = { [preferences] in preferences.shortcut?.title }
+        welcome.shortcut = { [preferences] in preferences.shortcuts[.island]?.title }
         welcome.takesFiles = { [preferences] in preferences[.shelf] }
         let landingFolders = [.downloadsDirectory, .desktopDirectory].flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) }
         if let place = InstallPlace.toLeave(app: Bundle.main.bundleURL, landingFolders: landingFolders) {
@@ -153,12 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if preferences.showMenuBarIcon { installStatusItem() }
         wireDragWatcher()
-        hotKey.onPress = { [weak self] in
-            guard let self, !self.controller.model.isSuppressed else { return }
-            self.controller.send(.shortcut)
-            self.welcome.send(.shortcutPressed)
-        }
-        hotKey.set(preferences.shortcut)
+        hotKeys.onPress = { [weak self] in self?.pressed($0) }
+        hotKeys.set(preferences.shortcuts)
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
@@ -182,11 +178,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// In the island, as a drive that did not eject says why.
-    private func warn(_ title: String, _ reason: String) {
+    private func warn(_ title: String, _ reason: String, source: String = "transform") {
         let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
-        host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
+        host.upsert(Activity(id: ActivityID(source), source: source, priority: .active, content: .generic(content),
                              startedAt: Date(), expiresAt: Date() + 6), alert: true)
+    }
+
+    /// The keys of one of the user's shortcuts, in any app. They say why when there is nothing to go to.
+    private func pressed(_ action: ShortcutAction) {
+        guard !controller.model.isSuppressed else { return }
+        if let part = action.part, !preferences[part] {
+            return warn("\(part.title) is off", "Turn it on in Settings › Toolbox.", source: Self.noticeSource)
+        }
+        switch action {
+        case .island:
+            controller.send(.shortcut)
+            welcome.send(.shortcutPressed)
+        case .nowPlaying: go(to: NowPlayingSource.activityID, orSay: "Nothing is playing", "Its page is there as soon as something does.")
+        case .agents: go(to: AgentLedger.activityID, orSay: "No agent is at work", "Its page is there as soon as one starts.")
+        case .shelf: go(to: IslandModel.shelfID, orSay: "The shelf is empty", "Drag a file to the island to keep it there.")
+        case .clipboard: showClipboard(.history)
+        case .notes: showClipboard(.scratchpad)
+        case .stayAwake: keepAwake.toggle()
+        }
+    }
+
+    /// It belongs to no part, as it is about one that is off or has nothing to show.
+    private static let noticeSource = "notice"
+
+    private func go(to activity: ActivityID, orSay title: String, _ reason: String) {
+        guard controller.model.activities[activity] != nil else { return warn(title, reason, source: Self.noticeSource) }
+        controller.send(.pageShortcut(.activity(activity)))
+    }
+
+    /// The history and the notes share a page. The keys of the one lead there from the other.
+    private func showClipboard(_ mode: ClipboardViewMode) {
+        clipboard.refreshNow()
+        let isOther = clipboard.content.mode != mode
+        if isOther { clipboard.setMode(mode) }
+        guard !isOther || controller.model.expansion.page != .activity(IslandModel.clipboardID) else { return }
+        controller.send(.pageShortcut(.activity(IslandModel.clipboardID)))
     }
 
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
@@ -491,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()
-        hotKey.set(preferences.shortcut)
+        hotKeys.set(preferences.shortcuts)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
     }

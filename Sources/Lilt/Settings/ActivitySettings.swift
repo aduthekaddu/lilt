@@ -9,7 +9,7 @@ struct MediaSettings: View {
         Form {
             Section {
                 Toggle("Show what is playing", isOn: $preferences[.nowPlaying])
-                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks).item(.nowPlayingPeeks)
                     .disabled(!preferences[.nowPlaying])
             }
             Section {
@@ -20,6 +20,7 @@ struct MediaSettings: View {
                     Text("Still").tag("still")
                 }
                 .disabled(!preferences[.nowPlaying])
+                .item(.visualizer)
             } footer: {
                 Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
@@ -29,6 +30,7 @@ struct MediaSettings: View {
                     ForEach(NowPlayingRules.pausedLingers, id: \.self) { Text(Self.name(ofLinger: $0)).tag($0) }
                 }
                 .disabled(!preferences[.nowPlaying])
+                .item(.pausedLinger)
             }
             Section {
                 ForEach(preferences.ignoredPlayers, id: \.self) { bundleID in
@@ -36,7 +38,7 @@ struct MediaSettings: View {
                 }
                 Button("Choose an App…", action: chooseApp)
             } header: {
-                Text("Apps that never show")
+                Text("Apps that never show").item(.ignoredPlayers)
             } footer: {
                 Text("What these apps play stays off the island. To add the one that is playing now, right-click the island.")
                     .foregroundStyle(.secondary)
@@ -102,18 +104,18 @@ struct ActivitySettings: View {
     var body: some View {
         Form {
             Section("Timers") {
-                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound).item(.timerSound)
                     .disabled(!preferences[.timers] && !preferences[.stayAwake])
             }
             Section {
-                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
+                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD).item(.replaceSystemHUD)
                 if preferences.replaceSystemHUD {
                     HUDReplacementStatus(replacement: hudReplacement)
                 }
             } header: {
                 Text("Volume and brightness")
             } footer: {
-                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself. macOS asks you to allow that, under “\(PrivacyPane.answeringKeys())” in Privacy & Security. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -148,9 +150,9 @@ private struct HUDReplacementStatus: View {
         switch replacement.status {
         case .needsAccessibility:
             LabeledContent {
-                Button("Open Accessibility Settings") { replacement.openAccessibilitySettings() }
+                Button("Open System Settings") { replacement.openAccessibilitySettings() }
             } label: {
-                Label("Needs Accessibility", systemImage: "exclamationmark.triangle.fill")
+                Label("Needs “\(PrivacyPane.answeringKeys())”", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
         case .unavailable:

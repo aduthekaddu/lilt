@@ -1,11 +1,12 @@
 import LiltCore
 import SwiftUI
 
-/// The pages in a sidebar, and the chosen page's form beside it.
+/// The pages in a sidebar, and the chosen page's form beside it. While something is typed into the search, the sidebar
+/// has what it finds in place of the pages.
 struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
-    let hotKey: GlobalHotKey
+    let hotKeys: HotKeys
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
 
@@ -14,16 +15,40 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsPage.allCases, id: \.self, selection: $state.page) { page in
-                Label { Text(page.title) } icon: { SettingsIcon(symbol: page.symbol, color: page.color) }
-            }
-            .toolbar(removing: .sidebarToggle)
-            .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
+            SettingsSidebar(state: state)
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
         } detail: {
-            page
-                .formStyle(.grouped)
-                .navigationTitle(state.page.title)
+            ScrollViewReader { scroll in
+                SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, hotKeys: hotKeys, state: state, loginItems: loginItems)
+                    .environment(\.foundItem, state.found)
+                    .task(id: state.found) { await lead(to: state.found, in: scroll) }
+            }
+            .navigationTitle(state.page.title)
         }
+    }
+
+    /// Scrolls to what was found, once its page is there, and lets it shine for a moment.
+    private func lead(to found: String?, in scroll: ScrollViewProxy) async {
+        guard let found else { return }
+        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+        withAnimation(preferences.motion.reduceMotion ? nil : .easeInOut(duration: 0.25)) { scroll.scrollTo(found, anchor: .center) }
+        do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+        state.found = nil
+    }
+
+}
+
+/// The chosen page.
+struct SettingsPageContent: View {
+    let preferences: Preferences
+    let hudReplacement: SystemHUDReplacement
+    let hotKeys: HotKeys
+    let state: SettingsState
+    let loginItems: LoginItemActions
+
+    var body: some View {
+        page.formStyle(.grouped)
     }
 
     @ViewBuilder private var page: some View {
@@ -36,7 +61,9 @@ struct SettingsView: View {
         case .agents: AgentSettings(preferences: preferences)
         case .nowPlaying: MediaSettings(preferences: preferences)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
-        case .general: GeneralSettings(preferences: preferences, hotKey: hotKey, state: state, loginItems: loginItems)
+        case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
+        case .general: GeneralSettings(preferences: preferences, state: state, loginItems: loginItems)
+        case .backup: BackupSettings(preferences: preferences, state: state)
         case .automation: AutomationSettings()
         }
     }
@@ -46,16 +73,86 @@ struct SettingsView: View {
 /// opens again on the page it was closed on.
 @MainActor @Observable
 final class SettingsState {
-    var page = SettingsPage.island
+    var page: SettingsPage {
+        get { visits[place] }
+        set {
+            guard newValue != page else { return }
+            // As in a browser: going somewhere else forgets the pages ahead.
+            visits.removeSubrange((place + 1)...)
+            visits.append(newValue)
+            if visits.count > Self.mostVisits { visits.removeFirst() }
+            place = visits.count - 1
+        }
+    }
+    private var visits = [SettingsPage.island]
+    private var place = 0
+    private static let mostVisits = 50
+    /// What is typed into the search.
+    var query = ""
+    /// The control the user was just led to, by its id.
+    var found: String?
     /// Some part of the window can be seen: false while it is closed, minimised or covered.
     var isOnScreen = false
     /// The "Open Lilt at login" switch: the login item's last read, and why its last change failed.
     var login = LaunchAtLogin(status: .notRegistered)
+
+    var canGoBack: Bool { place > 0 }
+    var canGoForward: Bool { place < visits.count - 1 }
+    func goBack() { if canGoBack { place -= 1 } }
+    func goForward() { if canGoForward { place += 1 } }
+
+    /// Goes to a control and lights it up.
+    func show(_ item: String) {
+        guard let page = SettingsItem.withID(item)?.page else { return }
+        self.page = page
+        found = item
+    }
+}
+
+/// The pages, or what the search found.
+private struct SettingsSidebar: View {
+    @Bindable var state: SettingsState
+
+    private enum Entry: Hashable { case page(SettingsPage), item(String) }
+
+    var body: some View {
+        let found = SettingsItem.found(for: state.query)
+        List(selection: Binding<Entry?> { state.query.isEmpty ? .page(state.page) : state.found.map(Entry.item) } set: { entry in
+            switch entry {
+            case .page(let page): state.page = page
+            case .item(let id): state.show(id)
+            case nil: break
+            }
+        }) {
+            if state.query.isEmpty {
+                ForEach(SettingsPage.allCases, id: \.self) { page in
+                    Label { Text(page.title) } icon: { SettingsIcon(symbol: page.symbol, color: page.color) }.tag(Entry.page(page))
+                }
+            } else {
+                ForEach(found) { item in
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title).lineLimit(2)
+                            Text(item.page.title).font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        SettingsIcon(symbol: item.page.symbol, color: item.page.color)
+                    }
+                    .tag(Entry.item(item.id))
+                }
+            }
+        }
+        .overlay {
+            if !state.query.isEmpty, found.isEmpty { Text("No settings for “\(state.query)”").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding() }
+        }
+        .searchable(text: $state.query, placement: .sidebar, prompt: "Search")
+        .onSubmit(of: .search) { if let first = found.first { state.show(first.id) } }
+    }
 }
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, general, automation
+    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, shortcuts, general, backup, automation
 
     var title: String {
         switch self {
@@ -67,7 +164,9 @@ enum SettingsPage: CaseIterable {
         case .agents: "AI Agents"
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
+        case .shortcuts: "Shortcuts"
         case .general: "General"
+        case .backup: "Backup"
         case .automation: "Automation"
         }
     }
@@ -82,7 +181,9 @@ enum SettingsPage: CaseIterable {
         case .agents: "sparkles"
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
+        case .shortcuts: "command"
         case .general: "gearshape.fill"
+        case .backup: "arrow.up.arrow.down"
         case .automation: "terminal"
         }
     }
@@ -97,7 +198,9 @@ enum SettingsPage: CaseIterable {
         case .agents: .orange
         case .nowPlaying: .pink
         case .activities: .yellow
+        case .shortcuts: .brown
         case .general: .gray
+        case .backup: .cyan
         case .automation: .green
         }
     }

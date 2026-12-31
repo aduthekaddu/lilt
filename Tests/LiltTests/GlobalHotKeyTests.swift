@@ -25,24 +25,82 @@ struct GlobalHotKeyTests {
         hotKey.set(nil)
     }
 
-    /// macOS answers a press with an event that carries the registered ID, sent to this process.
-    @Test func aPressOfTheShortcutIsReported() throws {
-        let hotKey = GlobalHotKey()
-        var presses = 0
+    /// macOS answers a press with an event that carries the registered ID, sent to this process. Every key hears of
+    /// it, and only the one it is for answers.
+    @Test func aPressReachesTheKeyItIsFor() throws {
+        let hotKey = GlobalHotKey(), other = GlobalHotKey()
+        var presses = 0, others = 0
         hotKey.onPress = { presses += 1 }
-        hotKey.set(IslandShortcut(keyCode: 90, modifiers: [.control, .option, .shift, .command]))
-        try #require(hotKey.status == .active)
-        var event: EventRef?
-        #expect(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr)
-        var id = EventHotKeyID(signature: 0x4C_49_4C_54, id: 1)
-        #expect(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                                  MemoryLayout<EventHotKeyID>.size, &id) == noErr)
-        SendEventToEventTarget(event, GetApplicationEventTarget())
-        #expect(presses == 1)
+        other.onPress = { others += 1 }
+        let all: IslandShortcut.Modifiers = [.control, .option, .shift, .command]
+        hotKey.set(IslandShortcut(keyCode: 90, modifiers: all))
+        other.set(IslandShortcut(keyCode: 80, modifiers: all))
+        try #require(hotKey.status == .active && other.status == .active)
+        // The keys are counted, and these two are among the first few hundred of this run.
+        try (1...500).forEach(send)
+        #expect(presses == 1 && others == 1)
         hotKey.set(nil)
+        try (1...500).forEach(send)
+        #expect(presses == 1 && others == 2)
+        other.set(nil)
+    }
+
+    private func send(_ number: Int) throws {
+        var event: EventRef?
+        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr)
+        defer { ReleaseEvent(event) }
+        var id = EventHotKeyID(signature: 0x4C_49_4C_54, id: UInt32(number))
+        try #require(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                       MemoryLayout<EventHotKeyID>.size, &id) == noErr)
         SendEventToEventTarget(event, GetApplicationEventTarget())
-        #expect(presses == 1)
-        ReleaseEvent(event)
+    }
+
+    /// Two actions of Lilt's with the same keys: the first keeps them, and the other says whose they are.
+    @Test func aClashIsNamed() {
+        var registered: [IslandShortcut] = []
+        let keys = HotKeys { shortcut, _ in
+            registered.append(shortcut)
+            return NSObject()
+        } isTaken: { $0.keyCode == 49 }
+        var shortcuts = Shortcuts()
+        shortcuts[.island] = controlOptionL
+        shortcuts[.shelf] = controlOptionL
+        shortcuts[.notes] = IslandShortcut(keyCode: 49, modifiers: .command)
+        keys.set(shortcuts)
+        #expect(keys[.island].status == .active)
+        #expect(keys[.shelf].status == .failed(.usedByLilt(.island)))
+        #expect(keys[.notes].status == .failed(.usedByMacOS))
+        #expect(registered == [controlOptionL, IslandShortcut(keyCode: 49, modifiers: .command)])
+        // The island gives them up, so the shelf has them.
+        shortcuts[.island] = nil
+        keys.set(shortcuts)
+        #expect(keys[.shelf].status == .active)
+    }
+
+    /// Recording the keys of another action has to see them, so nothing answers meanwhile.
+    @Test func allKeysRestWhileOneIsRecorded() throws {
+        final class Token { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; deinit { end() } }
+        var held = 0
+        let keys = HotKeys { _, _ in
+            held += 1
+            return Token { held -= 1 }
+        } isTaken: { _ in false }
+        var shortcuts = Shortcuts()
+        shortcuts[.island] = controlOptionL
+        shortcuts[.shelf] = IslandShortcut(keyCode: 1, modifiers: .option)
+        keys.set(shortcuts)
+        #expect(held == 2)
+        keys[.notes].record { shortcuts[.notes] = $0; keys.set(shortcuts) }
+        #expect(held == 0)
+        // Only one is recorded at a time.
+        keys[.clipboard].record { _ in }
+        #expect(!keys[.notes].isRecording && keys[.clipboard].isRecording && held == 0)
+        keys.stopRecording()
+        #expect(held == 2)
+        keys[.notes].record { shortcuts[.notes] = $0; keys.set(shortcuts) }
+        #expect(keys[.notes].pressed(try key(37, "l", [.control, .option])))
+        #expect(keys[.notes].status == .failed(.usedByLilt(.island)))
+        #expect(held == 2)
     }
 
     @Test func aRefusalIsNotBlamedOnAnotherApp() {
@@ -95,13 +153,13 @@ struct GlobalHotKeyTests {
 
     @Test func theShortcutIsKeptInTheOldPlaceAndReadsTheOldValues() {
         let defaults = MemoryDefaults()
-        #expect(Preferences(defaults: defaults).shortcut == nil)
+        #expect(Preferences(defaults: defaults).shortcuts[.island] == nil)
         defaults.set("controlOptionL", forKey: "shortcut")
         let preferences = Preferences(defaults: defaults)
-        #expect(preferences.shortcut == controlOptionL)
-        preferences.shortcut = IslandShortcut(keyCode: 49, modifiers: .command)
-        #expect(Preferences(defaults: defaults).shortcut == IslandShortcut(keyCode: 49, modifiers: .command))
-        preferences.shortcut = nil
+        #expect(preferences.shortcuts[.island] == controlOptionL)
+        preferences.shortcuts[.island] = IslandShortcut(keyCode: 49, modifiers: .command)
+        #expect(Preferences(defaults: defaults).shortcuts[.island] == IslandShortcut(keyCode: 49, modifiers: .command))
+        preferences.shortcuts[.island] = nil
         #expect(defaults.string(forKey: "shortcut") == "none")
     }
 
