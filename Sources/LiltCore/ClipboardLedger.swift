@@ -318,6 +318,8 @@ public enum ClipboardEffect: Equatable, Sendable {
     case saveScratchpad(String)
     case copyToPasteboard(ClipboardItem)
     case expireUndo(number: Int, after: TimeInterval)
+    /// Pictures that nothing here names any more. It comes after `saveItems`: until the saved history has
+    /// let go of them too, a restart would look for them.
     case discardImagePaths([String])
 }
 
@@ -412,9 +414,13 @@ public struct ClipboardLedger: Sendable {
         case .undo:
             guard let restored = undo.take() else { break }
             var merged = items
-            let existingKeys = Set(merged.map(\.dedupeKey))
-            for item in restored where !existingKeys.contains(item.dedupeKey) {
-                merged.append(item)
+            for item in restored {
+                // Copied again meanwhile: that one stays, with the pin of the one that comes back.
+                if let index = merged.firstIndex(where: { $0.dedupeKey == item.dedupeKey }) {
+                    if item.isPinned { merged[index].isPinned = true }
+                } else {
+                    merged.append(item)
+                }
             }
             items = trim(ordered(merged))
 
@@ -459,14 +465,14 @@ public struct ClipboardLedger: Sendable {
             clearedScratchpad = nil
         }
 
-        let discarded = beforeRetained.subtracting(retainedImagePaths)
-        if !discarded.isEmpty {
-            effects.append(.discardImagePaths(discarded.sorted()))
-        }
         let orderedItems = ordered(items)
         if orderedItems != persistedItems {
             persistedItems = orderedItems
             effects.append(.saveItems(orderedItems))
+        }
+        let discarded = beforeRetained.subtracting(retainedImagePaths)
+        if !discarded.isEmpty {
+            effects.append(.discardImagePaths(discarded.sorted()))
         }
         if scratchpad != persistedScratchpad {
             persistedScratchpad = scratchpad

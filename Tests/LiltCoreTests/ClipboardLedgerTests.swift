@@ -188,6 +188,36 @@ struct ClipboardLedgerTests {
         #expect(expiredEffects.contains(.discardImagePaths(["/cache/temp.png"])))
     }
 
+    @Test func undoBringsBackThePinOfAClipThatWasCopiedAgain() {
+        var ledger = ClipboardLedger()
+        _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
+        let clip = ClipboardItem(kind: .text, text: "keep", copiedAt: baseTime)
+        _ = ledger.reduce(.captured(clip), now: baseTime)
+        _ = ledger.reduce(.togglePin(clip.id), now: baseTime)
+        _ = ledger.reduce(.remove(clip.id), now: baseTime.addingTimeInterval(1))
+        _ = ledger.reduce(.captured(ClipboardItem(kind: .text, text: "keep", copiedAt: baseTime)), now: baseTime.addingTimeInterval(2))
+        #expect(ledger.content.items.map(\.isPinned) == [false])
+
+        _ = ledger.reduce(.undo, now: baseTime.addingTimeInterval(3))
+        #expect(ledger.content.items.map(\.text) == ["keep"])
+        #expect(ledger.content.items.map(\.isPinned) == [true])
+    }
+
+    @Test func picturesAreDiscardedOnlyAfterTheHistoryIsSaved() throws {
+        var ledger = ClipboardLedger()
+        _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
+        for name in ["a", "b"] {
+            _ = ledger.reduce(.captured(ClipboardItem(kind: .image(pixelWidth: 1, pixelHeight: 1), text: "/cache/\(name).png",
+                                                      copiedAt: baseTime, contentHash: name)), now: baseTime)
+        }
+        _ = ledger.reduce(.remove(try #require(ledger.items.first { $0.contentHash == "a" }).id), now: baseTime)
+        // A second removal ends the offer for the first.
+        let effects = ledger.reduce(.remove(try #require(ledger.items.first).id), now: baseTime)
+        let saved = try #require(effects.firstIndex { if case .saveItems = $0 { true } else { false } })
+        let discarded = try #require(effects.firstIndex(of: .discardImagePaths(["/cache/a.png"])))
+        #expect(saved < discarded)
+    }
+
     // MARK: - Copy Stack FIFO & Filter
 
     @Test func copyStackPopsInFIFOOrderAndReconcilesRemovedItems() {

@@ -21,22 +21,31 @@ final class ClipboardSource: ActivitySource {
     private var isSleeping = false
     private var isLowPower = false
     private var stopped = true
+    private var isHistorySaved = true
 
-    nonisolated static var defaultStorageDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Lilt", isDirectory: true)
+    /// Pictures are encoded, hashed and written here, one after the other: a large one takes long enough
+    /// to be seen as a stutter on the main thread.
+    private let imageQueue = DispatchQueue(label: "dev.lilt.clipboard-images", qos: .utility)
+
+    /// A copy of the app under another bundle identifier keeps a history of its own, as it does its settings.
+    nonisolated static func storageDirectory(bundleID: String?) -> URL {
+        let name = bundleID.flatMap { $0 == releaseBundleID ? nil : $0 } ?? "Lilt"
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(name, isDirectory: true)
     }
 
-    nonisolated static var defaultImageDirectory: URL {
+    nonisolated static func imageDirectory(bundleID: String?) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("dev.lilt.Lilt/ClipboardHistory", isDirectory: true)
+            .appendingPathComponent("\(bundleID ?? releaseBundleID)/ClipboardHistory", isDirectory: true)
     }
+
+    private nonisolated static let releaseBundleID = "dev.lilt.Lilt"
 
     var content: ClipboardContent { ledger.content }
 
     init(pasteboard: NSPasteboard = .general,
-         storageDirectory: URL = defaultStorageDirectory,
-         imageDirectory: URL = defaultImageDirectory) {
+         storageDirectory: URL = storageDirectory(bundleID: Bundle.main.bundleIdentifier),
+         imageDirectory: URL = imageDirectory(bundleID: Bundle.main.bundleIdentifier)) {
         self.pasteboard = pasteboard
         self.storageDirectory = storageDirectory
         self.imageDirectory = imageDirectory
@@ -48,8 +57,9 @@ final class ClipboardSource: ActivitySource {
         stopped = false
         lastChangeCount = pasteboard.changeCount
         let savedItems = loadItems()
-        let savedScratchpad = loadScratchpad()
-        send(.launch(items: savedItems, scratchpad: savedScratchpad))
+        send(.launch(items: savedItems ?? [], scratchpad: loadScratchpad()))
+        // A history that cannot be read may still name them.
+        if savedItems != nil { sweepImages() }
         installObservers()
         rescheduleTimer()
     }
@@ -81,15 +91,11 @@ final class ClipboardSource: ActivitySource {
 
     // MARK: - User Actions
 
-    @discardableResult
+    /// Whether it is on the pasteboard now.
     func copy(_ id: UUID) -> Bool {
         var copied = false
         for effect in ledger.reduce(.copy(id), now: Date()) {
-            if case .copyToPasteboard(let item) = effect {
-                copied = writeToPasteboard(item)
-            } else {
-                perform(effect)
-            }
+            if case .copyToPasteboard(let item) = effect { copied = writeToPasteboard(item) } else { perform(effect) }
         }
         return copied
     }
@@ -116,10 +122,8 @@ final class ClipboardSource: ActivitySource {
 
     // MARK: - Capture & Effects
 
-    private func send(_ event: ClipboardEvent) {
-        for effect in ledger.reduce(event, now: Date()) {
-            perform(effect)
-        }
+    func send(_ event: ClipboardEvent) {
+        for effect in ledger.reduce(event, now: Date()) { perform(effect) }
     }
 
     private func perform(_ effect: ClipboardEffect) {
@@ -130,10 +134,10 @@ final class ClipboardSource: ActivitySource {
                                   content: .clipboard(content), startedAt: Date()), alert: false)
 
         case .saveItems(let items):
-            saveItems(items)
+            isHistorySaved = saveItems(items)
 
         case .saveScratchpad(let text):
-            saveScratchpad(text)
+            _ = Self.write(Data(text.utf8), to: scratchpadURL)
 
         case .copyToPasteboard(let item):
             _ = writeToPasteboard(item)
@@ -144,10 +148,23 @@ final class ClipboardSource: ActivitySource {
             }
 
         case .discardImagePaths(let paths):
+            // The saved history may still name them. The next launch sweeps up those it does not.
+            guard isHistorySaved else { return }
             for path in paths {
                 let url = URL(fileURLWithPath: path)
                 guard url.deletingLastPathComponent().path == imageDirectory.path else { continue }
                 try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Deletes the pictures that the history does not name, such as those a failed save left behind.
+    private func sweepImages() {
+        let kept = Set(ledger.retainedImagePaths.map { URL(fileURLWithPath: $0).lastPathComponent })
+        imageQueue.async { [imageDirectory] in
+            let files = (try? FileManager.default.contentsOfDirectory(at: imageDirectory, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.lastPathComponent.hasPrefix(Self.imagePrefix) && !kept.contains(file.lastPathComponent) {
+                try? FileManager.default.removeItem(at: file)
             }
         }
     }
@@ -171,10 +188,7 @@ final class ClipboardSource: ActivitySource {
             return
         }
 
-        if let imageItem = captureImage(sourceApp: appName, sourceBundleID: bundleID) {
-            send(.captured(imageItem))
-            return
-        }
+        if captureImage(sourceApp: appName, sourceBundleID: bundleID) { return }
 
         guard let raw = pasteboard.string(forType: .string) else { return }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -186,39 +200,60 @@ final class ClipboardSource: ActivitySource {
         send(.captured(item))
     }
 
-    private func captureImage(sourceApp: String?, sourceBundleID: String?) -> ClipboardItem? {
-        guard let pbItem = pasteboard.pasteboardItems?.first else { return nil }
-        let pngData: Data?
-        if let direct = pbItem.data(forType: .png), !direct.isEmpty {
-            pngData = direct
-        } else if let tiff = pbItem.data(forType: .tiff),
-                  let rep = NSBitmapImageRep(data: tiff) {
-            pngData = rep.representation(using: .png, properties: [:])
-        } else {
-            pngData = nil
+    /// Whether the pasteboard holds a picture. It joins the history once it is stored.
+    private func captureImage(sourceApp: String?, sourceBundleID: String?) -> Bool {
+        guard let copied = pasteboard.pasteboardItems?.first else { return false }
+        let png = copied.data(forType: .png).flatMap { $0.isEmpty ? nil : $0 }
+        guard let data = png ?? copied.data(forType: .tiff), !data.isEmpty else { return false }
+        imageQueue.async { [weak self, imageDirectory] in
+            guard let stored = Self.store(data, isPNG: png != nil, in: imageDirectory) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.stopped else {
+                        // The history was turned off meanwhile.
+                        try? FileManager.default.removeItem(at: stored.file)
+                        return
+                    }
+                    self.send(.captured(ClipboardItem(
+                        kind: .image(pixelWidth: stored.width, pixelHeight: stored.height), text: stored.file.path,
+                        preview: "Image \(stored.width)×\(stored.height)", sourceApp: sourceApp, sourceBundleID: sourceBundleID,
+                        copiedAt: Date(), contentHash: stored.hash)))
+                }
+            }
         }
-        guard let pngData, let rep = NSBitmapImageRep(data: pngData) else { return nil }
-        let digest = SHA256.hash(data: pngData).map { String(format: "%02x", $0) }.joined()
+        return true
+    }
+
+    private struct StoredImage: Sendable {
+        let file: URL
+        let width: Int, height: Int
+        let hash: String
+    }
+
+    private nonisolated static let imagePrefix = "clip-"
+
+    private nonisolated static func store(_ data: Data, isPNG: Bool, in directory: URL) -> StoredImage? {
+        guard let rep = NSBitmapImageRep(data: data),
+              let png = isPNG ? data : rep.representation(using: .png, properties: [:]) else { return nil }
+        let hash = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+        let file = directory.appendingPathComponent("\(imagePrefix)\(UUID().uuidString).png")
+        guard write(png, to: file) else { return nil }
+        return StoredImage(file: file, width: rep.pixelsWide, height: rep.pixelsHigh, hash: hash)
+    }
+
+    /// Only the owner can read the file.
+    private nonisolated static func write(_ data: Data, to file: URL) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: imageDirectory, withIntermediateDirectories: true)
-            let fileURL = imageDirectory.appendingPathComponent("clip-\(UUID().uuidString).png")
-            try pngData.write(to: fileURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            return ClipboardItem(
-                kind: .image(pixelWidth: rep.pixelsWide, pixelHeight: rep.pixelsHigh),
-                text: fileURL.path,
-                preview: "Image \(rep.pixelsWide)×\(rep.pixelsHigh)",
-                sourceApp: sourceApp,
-                sourceBundleID: sourceBundleID,
-                copiedAt: Date(),
-                contentHash: digest
-            )
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: file, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            return true
         } catch {
-            return nil
+            return false
         }
     }
 
-    @discardableResult
     private func writeToPasteboard(_ item: ClipboardItem) -> Bool {
         switch item.kind {
         case .file(_, let isDir):
@@ -293,35 +328,20 @@ final class ClipboardSource: ActivitySource {
     private var itemsURL: URL { storageDirectory.appendingPathComponent("clipboard-history.json") }
     private var scratchpadURL: URL { storageDirectory.appendingPathComponent("scratchpad.txt") }
 
-    private func loadItems() -> [ClipboardItem] {
+    /// Nil when there is a history that cannot be read.
+    private func loadItems() -> [ClipboardItem]? {
+        guard FileManager.default.fileExists(atPath: itemsURL.path) else { return [] }
         guard let data = try? Data(contentsOf: itemsURL),
-              let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else { return [] }
-        return decoded.filter { item in
-            if case .image = item.kind {
-                return FileManager.default.fileExists(atPath: item.text)
-            }
-            return true
-        }
+              let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else { return nil }
+        return decoded.filter { $0.cachedImagePath.map(FileManager.default.fileExists(atPath:)) ?? true }
     }
 
-    private func saveItems(_ items: [ClipboardItem]) {
-        do {
-            try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(items)
-            try data.write(to: itemsURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: itemsURL.path)
-        } catch {}
+    private func saveItems(_ items: [ClipboardItem]) -> Bool {
+        guard let data = try? JSONEncoder().encode(items) else { return false }
+        return Self.write(data, to: itemsURL)
     }
 
     private func loadScratchpad() -> String {
         (try? String(contentsOf: scratchpadURL, encoding: .utf8)) ?? ""
-    }
-
-    private func saveScratchpad(_ text: String) {
-        do {
-            try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: scratchpadURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: scratchpadURL.path)
-        } catch {}
     }
 }
