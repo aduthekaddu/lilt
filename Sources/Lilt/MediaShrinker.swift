@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import LiltCore
+import UniformTypeIdentifiers
 import VideoToolbox
 
 /// Writes a video or a sound again, smaller, with the Mac's own encoders. Whoever calls it is off the main thread
@@ -142,42 +144,49 @@ enum MediaShrinker {
 
     /// Writes the frames of `plan` as one GIF that starts over by itself.
     static func writeGIF(_ asset: AVURLAsset, _ plan: GIFPlan, to file: URL, control: FileWorkControl, progress: @escaping (Double) -> Void) -> Bool {
-        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, "com.compuserve.gif" as CFString, plan.frames, nil) else { return false }
+        guard let video = wait({ try? await asset.loadTracks(withMediaType: .video).first }), let duration = wait({ try? await asset.load(.duration) }),
+              let composition = composition(of: video, MediaPlan(width: plan.width, height: plan.height, frameRate: 1 / plan.step), duration),
+              let reader = try? AVAssetReader(asset: asset),
+              let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.gif.identifier as CFString, plan.frames, nil) else { return false }
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-        let generator = generator(asset, side: plan.side)
-        // Near enough to look even, and far quicker than the very frame.
-        generator.requestedTimeToleranceBefore = CMTime(seconds: plan.step / 3, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
-        let isDrawn = control.step(cancel: { generator.cancelAllCGImageGeneration() }) { () -> Bool in
-            for frame in 0..<plan.frames {
-                let isAdded = autoreleasepool { () -> Bool in
-                    guard !control.isStopped else { return false }
-                    // The very last moments of a video can be without a frame.
-                    guard let picture = try? generator.copyCGImage(at: CMTime(seconds: plan.time(of: frame), preferredTimescale: 600), actualTime: nil) else { return frame > 0 }
-                    CGImageDestinationAddImage(destination, picture, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: plan.step]] as CFDictionary)
-                    return true
-                }
-                guard isAdded else { return false }
-                progress(0.9 * Double(frame + 1) / Double(plan.frames))
-            }
-            return true
-        }
-        return isDrawn && CGImageDestinationFinalize(destination)
-    }
+        // Read from beginning to end, which is many times quicker than asking for one frame after the other.
+        let output = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        output.videoComposition = composition
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return false }
+        reader.add(output)
+        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: plan.duration, preferredTimescale: 600))
+        guard reader.startReading() else { return false }
 
-    /// Its pictures are upright and in the colours of an ordinary display.
-    private static func generator(_ asset: AVURLAsset, side: Int) -> AVAssetImageGenerator {
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: side, height: side)
-        return generator
+        let shown = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: plan.step]] as CFDictionary
+        var last: CGImage?
+        for frame in 0..<plan.frames {
+            guard !control.isStopped else { return false }
+            let isRead = autoreleasepool { () -> Bool in
+                guard let buffer = output.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer) else { return false }
+                var picture: CGImage?
+                VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &picture)
+                last = picture ?? last
+                return true
+            }
+            // A video can end a moment before it says so. The file was promised this many frames.
+            guard let last, isRead || reader.status == .completed else { return false }
+            CGImageDestinationAddImage(destination, last, shown)
+            progress(0.7 * Double(frame + 1) / Double(plan.frames))
+        }
+        reader.cancelReading()
+        return !control.isStopped && CGImageDestinationFinalize(destination)
     }
 
     /// A frame near the beginning, to stand for the video.
     static func poster(_ url: URL, side: Int) -> CGImage? {
         guard let (asset, facts) = facts(url), facts.hasPicture else { return nil }
-        // The first frame of many a video is black.
-        return try? generator(asset, side: side).copyCGImage(at: CMTime(seconds: min(1, facts.duration / 4), preferredTimescale: 600), actualTime: nil)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: side, height: side)
+        // Not one from before that, as the first frame of many a video is black.
+        generator.requestedTimeToleranceBefore = .zero
+        return try? generator.copyCGImage(at: CMTime(seconds: min(1, facts.duration / 4), preferredTimescale: 600), actualTime: nil)
     }
 
     /// AVFoundation answers only a caller that waits in Swift's way. This thread has nothing else to do.

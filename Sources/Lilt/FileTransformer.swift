@@ -269,7 +269,7 @@ private struct Job {
         guard pages > 0 else { return .nothing(refusals) }
 
         let staged = work.appendingPathComponent("merged.pdf")
-        guard merged.write(to: staged) else { return .nothing([reason(in: work, bytes: urls.reduce(0) { $0 + fileSize($1) })]) }
+        guard merged.write(to: staged), isWhole(staged, pages: pages) else { return .nothing([reason(in: work, bytes: urls.reduce(0) { $0 + fileSize($1) })]) }
         guard !control.isStopped else { return .nothing([]) }
         let outputName = FileTransformPlan.outputFilename(for: .mergePDF, inputs: urls.map(\.lastPathComponent))
         guard let published = place(staged, beside: folder, as: outputName) else { return .nothing([reason(in: folder, bytes: 0)]) }
@@ -293,7 +293,8 @@ private struct Job {
                 guard let page = document.page(at: index)?.copy() as? PDFPage else { return false }
                 let single = PDFDocument()
                 single.insert(page, at: 0)
-                return single.write(to: pages.appendingPathComponent(FileTransformPlan.pageName(of: name, page: index + 1, of: document.pageCount)))
+                let file = pages.appendingPathComponent(FileTransformPlan.pageName(of: name, page: index + 1, of: document.pageCount))
+                return single.write(to: file) && isWhole(file, pages: 1)
             }
             guard isWritten else { return .nothing([reason(in: work, bytes: fileSize(url))]) }
             control.report(Double(index + 1) / Double(document.pageCount))
@@ -303,6 +304,12 @@ private struct Job {
             return .nothing([reason(in: folder, bytes: 0)])
         }
         return .made([URL(fileURLWithPath: placed.path, isDirectory: true)], summary: "\(document.pageCount) pages")
+    }
+
+    /// PDFKit does not say so when the disk filled up while it wrote. The end of a PDF is written last.
+    private func isWhole(_ file: URL, pages: Int) -> Bool {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), PDFDocument(data: data)?.pageCount == pages else { return false }
+        return data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil
     }
 
     // MARK: - Archives

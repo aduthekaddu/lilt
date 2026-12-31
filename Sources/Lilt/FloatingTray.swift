@@ -588,10 +588,10 @@ enum FileCompressor {
         return Int64(info.f_bavail) * Int64(info.f_bsize) < max(bytes, 1 << 20)
     }
 
-    /// Moves a finished file into `folder`, or into `fallback` when it finds no place there.
+    /// Moves a finished file or folder into `folder`, or into `fallback` when it finds no place there.
     static func placeURL(_ staged: URL, in folder: URL, as name: String, or fallback: URL?) -> URL? {
         if let url = placeURL(staged, in: folder, as: name) { return url }
-        guard let fallback, (try? staged.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+        guard let fallback, FileManager.default.fileExists(atPath: staged.path),
               (try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)) != nil else { return nil }
         return placeURL(staged, in: fallback, as: name)
     }
