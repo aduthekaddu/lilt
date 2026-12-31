@@ -932,7 +932,9 @@ public struct IslandModel: Equatable, Sendable {
                                              oldPage: ExpandedPage?, now: Date, _ effects: inout [IslandEffect]) {
         let isVerticalEvent: Bool
         switch event {
-        case .verticalPull, .timerFired(let token) where token.slot == .verticalPull:
+        case .verticalPull:
+            isVerticalEvent = true
+        case .timerFired(let token) where token.slot == .verticalPull:
             isVerticalEvent = true
         default:
             isVerticalEvent = false
