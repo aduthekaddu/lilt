@@ -101,14 +101,14 @@ struct LyricsLibrary: Sendable {
         }
     }
 
-    /// Nil when the server does not know the song.
+    /// Nil when the server does not know the song, or cannot look it up with what the player told.
     private func answer(_ url: URL) async throws -> Data? {
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("Lilt/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await load(request)
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200 where data.count <= Self.maximumBytes: return data
-        case 404: return nil
+        case 400, 404: return nil
         default: throw URLError(.badServerResponse)
         }
     }
