@@ -1,0 +1,54 @@
+# Performance
+
+All numbers come from one Mac (Apple M5, macOS 27.0.1, built-in 60 Hz display with a 179 × 32 pt notch) on the night of 21 October 2026, using the tools in `tools/`.
+
+- **Energy and CPU:** `lilt-probe rusage` takes `proc_pid_rusage` deltas per second. Energy is Apple silicon's per-process energy counter (`ri_energy_nj`); wakeups are package-idle and interrupt wakeups.
+- **WindowServer:** its counters are not readable without root, so its cost is the mean of `top`'s CPU column across paused-versus-playing A/B rounds (`tools/ws-ab.sh`). A control run with no notch app showed no difference (+0.2, −0.0, +0.1 points).
+- **Motion:** `lilt-probe scenario` drives real pointer input and records the island's outline at 60 fps with ScreenCaptureKit. `tools/analyze-run.py` fits a spring to each motion; `tools/pacing.py` counts dropped frames during fast motion. Continuously animating content shows a ~4 % capture-jitter floor.
+
+Raw data stays out of git, under `research/raw/<app>/`.
+
+## At rest
+
+| | CPU | Energy | Idle wakeups | Interrupt wakeups | Footprint |
+| --- | --- | --- | --- | --- | --- |
+| **Lilt** (3 × 60 s) | 0.001 % | 0.003 mW (0.009, 0.000, 0.000 per minute) | 0.01/s | 0.01/s | 17.4 MB + 4.6 MB media helper |
+| Alcove 1.7.7 | 0.035–0.062 % | 0.023–0.059 mW | 0.25–0.33/s | ~1.1/s | 47 MB + 4 MB helper |
+| Droppy 16.1.2-beta.1 | 0.22–0.38 % | 0.6–2.2 mW | ~0/s | ~2.3/s | 90 MB + 4 MB helper |
+
+## Moving the mouse elsewhere for 30 s
+
+| | CPU | Energy | Idle wakeups | Interrupt wakeups |
+| --- | --- | --- | --- | --- |
+| **Lilt** | 0.002–0.003 % | 0.002–0.005 mW | 0.03–0.07/s | 0.07–0.20/s |
+| Alcove | 0.038 % | 0.040 mW | 0.20/s | 1.1/s |
+| Droppy | 2.7–3.9 % | 3.1–5.0 mW | 30–53/s | 55–101/s |
+
+Lilt hears the pointer only through a tracking area on the island's own pixels, so pointer movement anywhere else never reaches it. Its debug counters confirm no pointer events arrived during the run.
+
+## While music plays (silent test track)
+
+| | App process | WindowServer (A/B) | Island repaint |
+| --- | --- | --- | --- |
+| **Lilt**, bars at ~15 fps (default) | 0.31 % CPU, 0.37 mW | +2.1 to +2.5 points (mean +2.3) | ~17 frames/s |
+| Lilt, bars in the render server ("Smooth") | 0.000 % | +4.6 to +8.5 points (mean ~6) | 60 frames/s |
+| Lilt, bars still | 0 | 0 | none |
+| Alcove | 0.34 % CPU, 0.29 mW | +0.6 to +2.3 points (mean +1.5) | 60 frames/s |
+| Droppy | 0.36 % CPU, 0.66 mW | +1.6 to +3.2 points (mean +2.4) | 60 frames/s |
+
+- Render-server animation costs Lilt's process nothing but costs WindowServer the most.
+- Removing the content mask, the blur, or the shadow; making the backing opaque; layer-backing the host view; or shrinking the window did not change this (each ±1 point).
+- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. In Low Power Mode the bars stand still.
+- Alcove's WindowServer cost is still lower per update, and why is an open question.
+
+## Motion on screen
+
+Springs are fitted to the island's width; ζ is the damping ratio.
+
+| | Open | Close | Click to first motion | Track change to peek | Dropped frames in fast motion |
+| --- | --- | --- | --- | --- | --- |
+| **Lilt** | 0.39–0.40 s, ζ 0.74–0.76; 2.6–3.5 % overshoot; 98 % at ~217 ms | 0.30–0.33 s, ζ 0.98–1.04; no overshoot | 47–67 ms | 148–174 ms | 5.0 % |
+| Alcove | 0.62–0.71 s, ζ 0.60; 8–9 %; 98 % at 267–300 ms | 0.33–0.40 s, ζ 1.0–1.14 | 52–56 ms | 132 ms | 3.2 % |
+| Droppy | 0.69–0.75 s, ζ 0.60; 8–9 %; 98 % at ~320 ms | 0.47–0.67 s, ζ 0.88–1.0 | 56–83 ms | 986 ms | 10.5 % |
+
+Interruptions keep momentum. Closing Lilt 70 ms into an open lets the shape coast forward 4 % and turn back with velocity passing smoothly through zero: +1080, +480, −780, −1080 px/s on successive frames.
