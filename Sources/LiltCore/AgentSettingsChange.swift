@@ -110,7 +110,8 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
 
     /// Every value that can be read in the preview.
     private static func values(in rows: [Row]) -> Set<String> {
-        rows.reduce(into: []) { all, row in
+        rows.reduce(into: ["command"]) { all, row in
+            // The type of every hook says "command", which gives nothing away.
             let line: String
             switch row {
             case .same: return
@@ -137,8 +138,6 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             [indent + name + open] + parts.enumerated().flatMap { index, part in index == parts.count - 1 ? part : part.dropLast() + [part[part.count - 1] + ","] } + [indent + close]
         }
         switch value {
-        // The status line changes in its command, and the rest of it is short.
-        case is [String: Any] where name == "\"statusLine\": ": return [indent + name + JSONText.written(value, indent: "", unit: "", newline: nil)]
         case let object as [String: Any] where !object.isEmpty && !AgentHookInstaller.isOnlyLilt(object):
             return all(object.keys.sorted().map { apart(object[$0]!, name: JSONText.quoted($0) + ": ", indent: indent + "  ") }, "{", "}")
         case let list as [Any] where !list.isEmpty && !AgentHookInstaller.isOnlyLilt(list):
