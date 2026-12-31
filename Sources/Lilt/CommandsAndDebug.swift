@@ -151,6 +151,8 @@ final class DebugInterface: NSObject {
         case .escape: name = "escape"
         case .upsert: name = "upsert"
         case .end: name = "end"
+        case .float: name = "float"
+        case .dock: name = "dock"
         case .hud: name = "hud"
         case .timerFired: name = "timerFired"
         case .suppress: name = "suppress"

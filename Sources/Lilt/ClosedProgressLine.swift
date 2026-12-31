@@ -17,7 +17,7 @@ struct ClosedProgressLine: View {
         let edge = IslandLowerEdge(geometry, inset: 2)
         ZStack {
             edge.stroke(Color.white.opacity(0.13), style: Self.style)
-            TimelineView(Drawings(line: line, width: geometry.width, pixel: 1 / displayScale)) { done(of: edge, at: $0.date) }
+            TimelineView(ProgressDrawings(line: line, width: geometry.width, pixel: 1 / displayScale)) { done(of: edge, at: $0.date) }
         }
         // A tick moves it by a pixel, at once. Only news, such as a seek or a pause, slides it.
         .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: line)
@@ -35,7 +35,7 @@ struct ClosedProgressLine: View {
 }
 
 /// The moments at which the line has moved by a pixel, until it has arrived.
-private struct Drawings: TimelineSchedule {
+struct ProgressDrawings: TimelineSchedule {
     let line: ProgressLine
     let width: Double
     let pixel: Double

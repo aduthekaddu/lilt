@@ -232,6 +232,9 @@ public struct IslandLayout: Equatable, Sendable {
     /// A generic activity's row of action buttons with the gap above it.
     public static let actionRowHeight = 38.0
 
+    /// The agents' page, which an agent's piece shows whole.
+    static var agentPage: (width: Double, body: Double) { openPage(for: .agents) }
+
     /// How wide a page is, and how tall its body is laid out.
     private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
         switch template {

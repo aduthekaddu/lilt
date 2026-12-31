@@ -1,0 +1,35 @@
+name: Probe
+on:
+  push:
+    branches: ["probe/tear-off"]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          mkdir -p results/gallery results/screen
+          set -o pipefail
+          swift build --build-tests 2>&1 | grep -E "error|warning: (var|unused|imm)|Compiling|Build" | tail -80 | tee results/build.txt
+      - name: Tests
+        if: success()
+        run: |
+          LILT_SCREEN=$PWD/results/screen swift test --skip-build --no-parallel --filter "PieceScreenProbe" 2>&1 | tail -60 > results/screen.txt || true
+          swift test --skip-build --no-parallel --filter "Piece" --skip "PieceScreenProbe" 2>&1 | tail -150 > results/tests.txt || true
+          LILT_GALLERY=$PWD/results/gallery swift test --skip-build --filter GalleryTests 2>&1 | tail -20 > results/gallery.txt || true
+          find results/gallery -name '*.png' ! -name 'piece-*' -delete
+      - name: Send back
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd results
+          git init -q -b out . && git add -A
+          git -c user.name=probe -c user.email=probe@localhost commit -qm "Results of ${{ github.run_id }}"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/${GITHUB_REF_NAME}-out"

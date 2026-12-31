@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
+    private var pieces: PieceController!
     private var host: ActivityHost!
     private var sources: [ActivitySource] = []
     private let timers = TimerSource()
@@ -67,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
+        pieces = PieceController(controller: controller, actions: actions, artwork: artwork)
+        wirePieces()
 
         host = ActivityHost(controller: controller)
         wireActions()
@@ -253,7 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
             $0.brightnessDisplay = brightness.keyDisplay
         }
+        pieces.sync(controller.model)
         controller.onModelChange = { [weak self] model in
+            self?.pieces.sync(model)
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
             if let self {
@@ -299,7 +304,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.controller.send(.selectPage(.activity(id)))
         }
         actions.advanceFocus = { [weak self] id in
-            guard let self, let next = self.timers.advanceFocus(id) else { return }
+            guard let self else { return }
+            let piece = self.pieces.entry(of: id)
+            guard let next = self.timers.advanceFocus(id), !self.pieces.pass(to: next, from: piece) else { return }
             self.controller.send(.selectPage(.activity(next)))
         }
         timers.onFocusCompleted = { [weak self] in
@@ -500,8 +507,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateVisualizerMode()
     }
 
+    private func wirePieces() {
+        pieces.islandFrame = { [weak self] in self.flatMap { $0.placement == nil ? nil : $0.window.panel.frame } }
+        window.host.onPress = { [weak self] id, click in self?.pieces.pressed(id, click: click) }
+        window.onFloat = { [weak self] id in
+            if let id { self?.pieces.float(id) } else { self?.pieces.dockAll() }
+        }
+        controller.onPieceAlert = { [weak self] id in self?.pieces.alert(id) }
+    }
+
+    @objc private func floatActivity(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { pieces.float(ActivityID(id)) }
+    }
+
+    @objc private func dockPieces() { pieces.dockAll() }
+
     private func makeIslandMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(withTitle: "", action: #selector(floatActivity(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Put All Back in the Notch", action: #selector(dockPieces), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
@@ -559,7 +583,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// It would only show the time passing, which is no reason to draw once a second on a low battery.
-    private func updateProgressLine() { controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode) }
+    private func updateProgressLine() {
+        controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode)
+        pieces.showsProgress = !power.isLowPowerMode
+    }
 
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
@@ -585,6 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateNotch(placement.notch)
         window.place(placement, canvas: controller.canvasSize)
         self.placement = placement
+        pieces.screensChanged()
     }
 
     // MARK: - Menu bar
@@ -610,6 +638,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// follows the island each time a menu opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        if item.action == #selector(floatActivity(_:)) {
+            let activity = controller.model.pullable(from: .inside).flatMap { controller.model.activities[$0] }
+            item.isHidden = activity == nil
+            item.title = activity.map { "Float \(PageLabel(page: .activity($0.id), activity: $0).title)" } ?? ""
+            item.representedObject = activity?.id.rawValue
+        }
+        if item.action == #selector(dockPieces) { item.isHidden = pieces.pieces.isEmpty }
         if item.action == #selector(ignorePlayer(_:)) {
             item.isHidden = nowPlaying.player == nil
             item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""
