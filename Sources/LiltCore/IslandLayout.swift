@@ -278,8 +278,13 @@ public struct IslandLayout: Equatable, Sendable {
             geometry.topRadius = max(6, geometry.topRadius)
             geometry.bottomRadius = min(32, geometry.bottomRadius + pull / 2)
             geometry.shadow = max(geometry.shadow, min(1, pull / 50))
-        } else if pull < 0, case .peek = presentation {
-            geometry.height = max(h, geometry.height + pull)
+        } else if pull < 0 {
+            switch presentation {
+            case .peek: geometry.height = max(h, geometry.height + pull)
+            // It is as tall as the notch already.
+            case .hud: geometry.width += pull / 2
+            default: break
+            }
         }
         if presentation.bubble != nil {
             geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)
