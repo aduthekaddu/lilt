@@ -102,7 +102,8 @@ public struct ReadCode: Equatable, Sendable {
     public enum Content: Equatable, Sendable {
         /// Only an address of the web, so that opening it never does anything but show a page.
         case link(URL, host: String)
-        case wifi(name: String, password: String?)
+        /// Without a name when the code does not give one.
+        case wifi(name: String?, password: String?)
         case words(String)
     }
 
@@ -116,6 +117,12 @@ public struct ReadCode: Equatable, Sendable {
         self.isQR = isQR
         self.area = area
         content = Self.content(of: payload)
+    }
+
+    /// What may stand on the screen of it: everything but the password of a network.
+    var shown: String {
+        guard case .wifi(let name, _) = content else { return AgentText.visible(payload) }
+        return name.map { "Wi-Fi: \(AgentText.visible($0))" } ?? "Wi-Fi code"
     }
 
     private static func content(of payload: String) -> Content {
@@ -150,8 +157,10 @@ public struct ReadCode: Equatable, Sendable {
                 value.append(character)
             }
         }
-        guard let name = fields["S"], !name.isEmpty else { return nil }
-        return .wifi(name: name, password: fields["P"].flatMap { $0.isEmpty ? nil : $0 })
+        // The last one can be without its `;`.
+        if let key, fields[key] == nil { fields[key] = value }
+        func field(_ key: String) -> String? { fields[key].flatMap { $0.isEmpty ? nil : $0 } }
+        return .wifi(name: field("S"), password: field("P"))
     }
 }
 
@@ -194,21 +203,21 @@ public struct FileReading: Equatable, Sendable {
         guard let code else { return codes.isEmpty ? copiedWords : "\(codes.count) codes" }
         return switch code.content {
         case .link(_, let host): AgentText.visible(host)
-        case .wifi(let name, _): "Wi-Fi: \(AgentText.visible(name))"
+        case .wifi: code.shown
         case .words: code.isQR ? "QR code" : "Barcode"
         }
     }
 
     public var detail: String {
         guard let code else {
-            return codes.isEmpty ? preview : codes.map { AgentText.visible($0.payload) }.joined(separator: ", ")
+            return codes.isEmpty ? preview : codes.map(\.shown).joined(separator: ", ")
         }
         if case .wifi(_, let password) = code.content { return password == nil ? "No password" : "The code holds its password" }
-        return AgentText.visible(code.payload)
+        return code.shown
     }
 
-    /// What is on the clipboard, where `title` and `detail` speak of the code.
-    public var note: String? { code == nil || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
+    /// What is on the clipboard, where `title` and `detail` speak of the codes.
+    public var note: String? { codes.isEmpty || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
 
     private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }
