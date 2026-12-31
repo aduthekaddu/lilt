@@ -529,7 +529,8 @@ public enum AgentHookProtocol {
             }
             return make(lines, path: path)
         }
-        return response?.string("patch").flatMap { patch($0, path: path) }
+        // A name without its folder may be all the agent told before. The patch has the whole path.
+        return response?.string("patch").flatMap { (path.contains("/") ? nil : patch($0, path: nil)) ?? patch($0, path: path) }
     }
 
     /// Reads a unified diff, or the `*** Begin Patch` form Codex writes. Several files count together, and the first one is shown.

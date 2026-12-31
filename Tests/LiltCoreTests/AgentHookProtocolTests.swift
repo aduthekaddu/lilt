@@ -69,6 +69,14 @@ struct AgentHookProtocolTests {
         #expect((diff.path, diff.added, diff.removed) == ("one.txt", 1, 3))
     }
 
+    /// Some tools say only in their result what they changed. Then the patch knows the folder, and the name before it does not.
+    @Test(arguments: [(["file_path": "Sources/App.swift"], "+++ b/Sources/App.swift", "/p/lilt/Sources/App.swift"), (["file_path": "App.swift"], "+++ b/Sources/App.swift", "/p/lilt/Sources/App.swift"), (["file_path": "App.swift"], "@@", "/p/lilt/App.swift")])
+    func aPatchInTheResultKeepsItsFolder(input: [String: String], header: String, path: String) throws {
+        let payload: [String: Any] = ["hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "Edit", "tool_input": input, "tool_response": ["patch": "\(header)\n@@ -1 +1 @@\n-a\n+b"]]
+        guard case .diff(let diff) = try call(try event("claude", payload, more: ["cwd": "/p/lilt"])).stage else { Issue.record("no diff"); return }
+        #expect(diff.files == [AgentChangedFile(path, added: 1, removed: 1)])
+    }
+
     /// After the change the file is at its new place, and only there.
     @Test func aMovedFileIsListedWhereItIsNow() throws {
         let codex = "*** Begin Patch\n*** Update File: Old.swift\n*** Move to: Sources/New.swift\n@@\n-a\n+b\n*** End Patch"
