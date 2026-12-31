@@ -417,7 +417,7 @@ private struct SizeBar: View {
         let place = sizes?.position(of: wanted ?? size) ?? share, spring = (motion ?? MotionSystem()).spring(.micro)
         GeometryReader { proxy in
             let room = max(1, proxy.size.width - knob)
-            ProgressBar(progress: sizes == nil ? place : (knob / 2 + room * place) / max(1, proxy.size.width), color: color)
+            ProgressBar(progress: sizes == nil ? place : Double((knob / 2 + room * place) / max(1, proxy.size.width)), color: color)
                 .overlay(alignment: .leading) {
                     if sizes != nil {
                         Circle().fill(LiltStyle.primary)
