@@ -178,6 +178,10 @@ struct ToolboxTests {
         #expect(toolbox.pageList.first == .home)
         let timers = ["tea", "eggs"].map { Activity(id: ActivityID($0), source: "timer", priority: .active, content: .generic(GenericContent(title: $0, symbol: "timer")), startedAt: .now) }
         #expect(toolbox.pages(of: timers) == [.home, .activity("tea"), .activity("eggs")])
+        // One timer past the other moves nothing, and does not end the automatic order.
+        var untouched = Toolbox()
+        untouched.move(.part(.timers), behind: .part(.nowPlaying), shown: [.part(.nowPlaying), .part(.timers), .part(.timers), .home])
+        #expect(untouched == Toolbox())
     }
 
     /// The last tools lose their words first, and the timers keep their buttons.

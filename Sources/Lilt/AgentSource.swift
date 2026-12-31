@@ -50,6 +50,8 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     private func take(_ event: AgentHookEvent, request: String?) {
+        // Read before the server stopped, and handed over after.
+        guard host != nil else { return }
         send(.hook(event, requestID: request, isInFront: isInFront(event)))
         switch event.kind {
         case .started, .prompt, .finished: readBranch(event)

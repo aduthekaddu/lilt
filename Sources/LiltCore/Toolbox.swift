@@ -277,9 +277,11 @@ public struct Toolbox: Equatable, Sendable {
     /// one for each timer: without an order of the user's own the others go around them.
     public mutating func move(_ page: PageKind, behind other: PageKind?, shown: [PageKind]) {
         guard page != other else { return }
-        var list = order.isEmpty ? Self.completed(Self.once(shown)) : pageList
-        list.removeAll { $0 == page }
+        let old = order.isEmpty ? Self.completed(Self.once(shown)) : pageList
+        var list = old.filter { $0 != page }
         list.insert(page, at: other.flatMap(list.firstIndex).map { $0 + 1 } ?? 0)
+        // One of several timers past another: nothing moves, so nothing is fixed in its place either.
+        guard list.filter(shown.contains) != old.filter(shown.contains) else { return }
         order = list
     }
 
