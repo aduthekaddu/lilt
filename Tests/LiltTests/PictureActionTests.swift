@@ -436,6 +436,26 @@ struct FileWorkSourceTests {
         #expect(bench.shelf == [made.path])
     }
 
+    /// A folder's own date says nothing of what was done further inside.
+    @Test func undoSeesWhatWasDoneDeepInAFolder() async throws {
+        for isEdited in [false, true] {
+            let bench = try Bench(), work = try #require(bench.source.begin(.extractArchive, [try bench.file("site.zip")]))
+            let made = bench.folder.appendingPathComponent("site", isDirectory: true), page = made.appendingPathComponent("pages/one.html")
+            try FileManager.default.createDirectory(at: page.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("one".utf8).write(to: page)
+            // Long enough to be on the island.
+            try await bench.until { bench.shown(work.activityID) != nil }
+            try await bench.end(.made([made], summary: "Extracted"))
+            try await bench.until { bench.shown(work.activityID)?.isDone == true }
+            // The Finder leaves this behind where it has been.
+            try Data("view".utf8).write(to: made.appendingPathComponent(".DS_Store"))
+            if isEdited { try Data("two".utf8).write(to: page) }
+            bench.source.perform("undo", on: work.activityID)
+            try await bench.until { isEdited ? bench.shown(work.activityID)?.title == "site stays" : !bench.exists(made) }
+            #expect(bench.exists(page) == isEdited)
+        }
+    }
+
     /// Stop can come just as the last file gets its place.
     @Test func stoppingLateTakesAwayWhatWasMadeAllTheSame() async throws {
         let bench = try Bench(), photo = try bench.file("cat.jpg")

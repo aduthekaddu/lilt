@@ -145,10 +145,10 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             files.compactMap { file -> URL? in
                 // One that is gone needs no undoing.
                 guard let now = MadeFile(file.url) else { return nil }
-                guard now == file else { return file.url }
+                guard now.isUntouched(in: file) else { return file.url }
                 if (try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)) != nil { return nil }
-                // Some disks have no Trash. A file is what Lilt itself made a moment ago. What was done inside a
-                // folder since cannot be seen, so a folder stays.
+                // Some disks have no Trash. A file is what Lilt itself made a moment ago. A whole folder is too much to
+                // take away for good.
                 guard now.isFile, (try? FileManager.default.removeItem(at: file.url)) != nil else { return file.url }
                 return nil
             }
