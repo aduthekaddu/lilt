@@ -19,6 +19,10 @@ public struct FileWork: Equatable, Sendable {
     public var phase: Phase
     /// Its Copy button was pressed.
     public var isCopied = false
+    /// Another one has the encoder, and it is next.
+    public var isWaiting = false
+    /// How much smaller it made the files, for one that is there to do that.
+    public var saving: FileSaving?
 
     public init(number: Int, kind: FileTransformKind, files: [String], phase: Phase = .working(nil)) {
         self.number = number
@@ -52,7 +56,7 @@ public struct FileWork: Equatable, Sendable {
 
     public var title: String {
         switch phase {
-        case .working: kind.doing
+        case .working: isWaiting ? "Next in line" : kind.doing
         case .made: kind.done
         case .read(let reading): reading.title
         case .failed(let title, _): title
@@ -99,6 +103,22 @@ public struct FileWork: Equatable, Sendable {
     static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 }
 
+/// What a file took before and takes now.
+public struct FileSaving: Equatable, Sendable {
+    public var before: Int64
+    public var after: Int64
+
+    public init(before: Int64, after: Int64) {
+        self.before = before
+        self.after = after
+    }
+
+    /// What is left of it, as a share.
+    public var share: Double { before > 0 ? min(1, max(0, Double(after) / Double(before))) : 1 }
+    /// In whole percents, and never one hundred.
+    public var percent: Int { min(99, Int(((1 - share) * 100).rounded())) }
+}
+
 /// How a transform ended.
 public enum FileWorkOutcome: Equatable, Sendable {
     case made([String], summary: String)
@@ -109,7 +129,7 @@ public enum FileWorkOutcome: Equatable, Sendable {
 public enum FileWorkEvent: Equatable, Sendable {
     case start(FileTransformKind, files: [String])
     case progressed(Int, Double)
-    case finished(Int, FileWorkOutcome)
+    case finished(Int, FileWorkOutcome, saving: FileSaving? = nil)
     /// It has been running for `FileWorkLedger.patience`.
     case tookLong(Int)
     /// The user called it off, or is done with its result.
@@ -139,6 +159,8 @@ public enum FileWorkEffect: Equatable, Sendable {
 ///
 /// - **What shows.** One whose result is something to look at (`FileTransformKind.hasPage`) is on the island from the
 ///   start. Any other shows only once it takes long, and then with its result, or when it made nothing.
+/// - **One after the other.** Of those that need the video encoder (`FileTransformKind.isHeavy`) one runs, and the others
+///   wait for it in the order they were asked for.
 /// - **Twice.** The same transform of the same files, started again while it runs, is the one that runs.
 /// - **Results** stay for a while, and as long as somebody looks at them.
 public struct FileWorkLedger: Sendable {
@@ -161,6 +183,8 @@ public struct FileWorkLedger: Sendable {
     public init() {}
 
     public func work(_ number: Int) -> FileWork? { entries[number]?.work }
+    /// That of the one that starts next.
+    public var nextNumber: Int { last + 1 }
     public var running: [FileWork] { entries.values.map(\.work).filter(\.isWorking).sorted { $0.number < $1.number } }
 
     /// The one that already does this.
@@ -173,10 +197,11 @@ public struct FileWorkLedger: Sendable {
         switch event {
         case .start(let kind, let files):
             guard !files.isEmpty, running(kind, files) == nil else { return [] }
-            last += 1
-            let work = FileWork(number: last, kind: kind, files: files)
-            entries[last] = Entry(work: work, startedAt: now, isShown: kind.hasPage)
-            return publish(last, alert: false) + [.run(work)] + (kind.hasPage ? [] : [.tellIfLong(last, after: Self.patience)])
+            var work = FileWork(number: nextNumber, kind: kind, files: files)
+            work.isWaiting = kind.isHeavy && running.contains { $0.kind.isHeavy }
+            last = work.number
+            entries[last] = Entry(work: work, startedAt: now, isShown: kind.hasPage || work.isWaiting)
+            return publish(last, alert: false) + (work.isWaiting ? [] : [.run(work)]) + (kind.hasPage || work.isWaiting ? [] : [.tellIfLong(last, after: Self.patience)])
 
         case .progressed(let number, let share):
             // Whole percents, so that a long one does not draw the island more often than it can be seen.
@@ -190,13 +215,14 @@ public struct FileWorkLedger: Sendable {
             entries[number]?.isShown = true
             return publish(number, alert: false)
 
-        case .finished(let number, let outcome):
+        case .finished(let number, let outcome, let saving):
             guard let entry = entries[number], entry.work.isWorking else { return [] }
+            entries[number]?.work.saving = saving
             switch outcome {
             case .made(let files, let summary):
                 guard entry.isShown else {
                     entries[number] = nil
-                    return []
+                    return startNext()
                 }
                 entries[number]?.work.phase = .made(files, summary: summary)
             case .read(let reading):
@@ -206,11 +232,11 @@ public struct FileWorkLedger: Sendable {
                 entries[number]?.work.phase = .failed(title: words.title, reason: words.reason)
                 entries[number]?.isShown = true
             }
-            return publish(number, alert: true) + startDeadline(number)
+            return publish(number, alert: true) + startDeadline(number) + startNext()
 
         case .dismiss(let number):
             guard let entry = entries.removeValue(forKey: number) else { return [] }
-            return (entry.work.isWorking ? [.stop(number)] : []) + (entry.isShown ? [.end(entry.work.activityID)] : [])
+            return (entry.work.isWorking ? [.stop(number)] : []) + (entry.isShown ? [.end(entry.work.activityID)] : []) + startNext()
 
         case .copied(let number):
             guard let work = entries[number]?.work, !work.isCopied else { return [] }
@@ -233,6 +259,14 @@ public struct FileWorkLedger: Sendable {
             entries[number] = nil
             return [.end(entry.work.activityID)]
         }
+    }
+
+    /// The first of those that wait, once nothing keeps the encoder.
+    private mutating func startNext() -> [FileWorkEffect] {
+        let working = running
+        guard !working.contains(where: { $0.kind.isHeavy && !$0.isWaiting }), let next = working.first(where: \.isWaiting) else { return [] }
+        entries[next.number]?.work.isWaiting = false
+        return publish(next.number, alert: false) + (entries[next.number].map { [.run($0.work)] } ?? [])
     }
 
     private func publish(_ number: Int, alert: Bool) -> [FileWorkEffect] {

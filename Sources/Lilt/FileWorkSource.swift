@@ -10,6 +10,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     private struct Job {
         let control: FileWorkControl
+        let urls: [URL]
         var whenDone: [(FileTransformResult) -> Void]
         var made: [MadeFile] = []
     }
@@ -17,8 +18,6 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private var host: ActivityHost?
     private var ledger = FileWorkLedger()
     private var jobs: [Int: Job] = [:]
-    /// What `start` was just asked for, for the job that comes of it.
-    private var asked: (urls: [URL], whenDone: [(FileTransformResult) -> Void]) = ([], [])
     /// Keeps macOS from slowing Lilt down or ending it while it works. The Mac can still go to sleep.
     private var assertion: NSObjectProtocol?
     private let run: Run
@@ -60,9 +59,14 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             jobs[running.number]?.whenDone += whenDone
             return running
         }
-        asked = (urls, whenDone)
+        guard !files.isEmpty else { return nil }
+        let number = ledger.nextNumber
+        let control = FileWorkControl { [weak self] share in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
+        }
+        jobs[number] = Job(control: control, urls: urls, whenDone: whenDone)
         send(.start(kind, files: files))
-        return ledger.running(kind, files)
+        return ledger.work(number)
     }
 
     /// Its page came on screen, or left it.
@@ -176,29 +180,27 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     }
 
     private func start(_ work: FileWork) {
-        let number = work.number, urls = asked.urls
-        let control = FileWorkControl { [weak self] share in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
-        }
-        jobs[number] = Job(control: control, whenDone: asked.whenDone)
-        asked = ([], [])
+        guard let job = jobs[work.number] else { return }
         updateAssertion()
         Task { [weak self, run] in
-            let result = await run(work.kind, urls, control)
+            let result = await run(work.kind, job.urls, job.control)
             await self?.finish(work, result)
         }
     }
 
     private func finish(_ work: FileWork, _ result: FileTransformResult) async {
-        let number = work.number, isWanted = jobs[number] != nil
+        let number = work.number, isWanted = jobs[number] != nil, originals = jobs[number]?.urls ?? []
         // Off the main thread, as the disk may take its time.
-        let made = await Task.detached(priority: .userInitiated) { () -> [MadeFile] in
-            guard case .made(let urls, _) = result else { return [] }
+        let (made, saving) = await Task.detached(priority: .userInitiated) { () -> ([MadeFile], FileSaving?) in
+            guard case .made(let urls, _) = result else { return ([], nil) }
             guard isWanted else {
                 urls.forEach { try? FileManager.default.removeItem(at: $0) }
-                return []
+                return ([], nil)
             }
-            return urls.compactMap(MadeFile.init)
+            let made = urls.compactMap(MadeFile.init)
+            guard work.kind.shrinks, made.count == originals.count else { return (made, nil) }
+            func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
+            return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)))
         }.value
         if work.kind.hasPage, let first = made.first { await FilePictures.shared.load(first.url, for: work) }
         guard let job = jobs[number] else {
@@ -212,7 +214,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         switch result {
         case .made(let urls, let summary):
             let isAllKept = keep(urls).count == urls.count
-            send(.finished(number, .made(urls.map(\.path), summary: summary)))
+            send(.finished(number, .made(urls.map(\.path), summary: summary), saving: saving))
             if ledger.work(number) == nil, isAllKept { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }

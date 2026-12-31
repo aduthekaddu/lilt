@@ -70,6 +70,7 @@ final class FilePictures {
         if FileTransformPlan.isImage(name) {
             return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { UprightPicture.read($0, side: side) }
         }
+        if FileTransformPlan.isVideo(name) { return MediaShrinker.poster(url, side: side) }
         guard FileTransformPlan.isPDF(name), let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
         return page.thumbnail(of: CGSize(width: side, height: side), for: .cropBox).cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
@@ -139,7 +140,8 @@ struct FileWorkPicture: View {
             image(picture)
                 .opacity(work.isWorking || work.isDone ? 1 : 0.45)
                 .overlay {
-                    if isOpen, work.isWorking { Sweep() }
+                    if isOpen, work.isWorking, !work.isWaiting { Sweep() }
+                    if isOpen, work.kind == .makeGIF, let made = work.made.first { MovingPicture(path: made) }
                     if isOpen, let reading = work.reading { FoundPlaces(reading: reading, tint: tint, size: size, isShown: isRevealed) }
                 }
         }
@@ -220,6 +222,25 @@ private struct Checker: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: side, style: .continuous))
     }
+}
+
+/// A GIF that plays where it is shown, and rests with Reduce Motion.
+private struct MovingPicture: NSViewRepresentable {
+    let path: String
+    @Environment(\.islandMotion) private var motion
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            view.setContentHuggingPriority(.init(1), for: axis)
+            view.setContentCompressionResistancePriority(.init(1), for: axis)
+        }
+        view.image = NSImage(contentsOfFile: path)
+        return view
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) { view.animates = motion?.reduceMotion != true }
 }
 
 /// Where words and codes were found: the words are marked line after line, as one reads them, and a code gets corners.
@@ -337,12 +358,13 @@ struct FileWorkExpanded: View {
                     Text(note).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.tertiary).lineLimit(1)
                 }
                 Spacer(minLength: openSize.scale(4))
-                if let share = work.progress {
+                // Once a file is smaller, the bar that was full goes back to what is left of it.
+                if let share = work.progress ?? work.saving?.share {
                     HStack(spacing: openSize.scale(8)) {
                         ProgressBar(progress: share, color: accent ?? LiltStyle.defaultAccent)
                             .frame(height: openSize.scale(5))
-                            .accessibilityRepresentation { ProgressView(value: share) }
-                        Text("\(Int((share * 100).rounded()))%")
+                            .accessibilityRepresentation { if work.isWorking { ProgressView(value: share) } }
+                        Text(work.saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
                             .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(LiltStyle.secondary)
                             .frame(width: openSize.scale(32), alignment: .trailing)

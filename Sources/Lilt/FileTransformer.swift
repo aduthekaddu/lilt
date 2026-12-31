@@ -44,6 +44,8 @@ private struct Job {
         case .copyText: TextReader.read(urls, control: control)
         case .removeBackground, .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata: transformImages(kind, urls: urls)
         case .mergePDF: mergeToPDF(urls)
+        case .makeSmaller, .fit25MB, .fit8MB, .makeGIF, .saveSound: transformMedia(kind, urls)
+        case .splitPDF: splitPDF(urls[0])
         case .compress: compress(urls)
         case .extractArchive: extractArchive(urls)
         }
@@ -70,14 +72,15 @@ private struct Job {
         let originalBytes: Int64
     }
 
-    /// Every picture is finished before the first gets its place, so stopping halfway leaves none.
-    private func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
-        let pictures = urls.filter { FileTransformPlan.isImage($0.lastPathComponent) }
-        var staged: [Staged] = [], refusals = Array(repeating: FileTransformRefusal.failed, count: urls.count - pictures.count)
+    /// Makes one file of each, and every one of them is finished before the first gets its place, so stopping halfway
+    /// leaves none. `make` writes the file it is given a place for, with no extension yet.
+    private func transform(_ urls: [URL], _ make: (_ index: Int, _ url: URL, _ file: URL) -> Result<Staged, FileTransformRefusal>,
+                           summary: (_ outputs: [URL], _ originalBytes: Int64) -> String) -> FileTransformResult {
+        var staged: [Staged] = [], refusals: [FileTransformRefusal] = []
         var staging: [URL: URL] = [:]
         defer { staging.values.forEach(StagingFolders.shared.remove) }
 
-        for (index, url) in pictures.enumerated() {
+        for (index, url) in urls.enumerated() {
             guard !control.isStopped else { return .nothing([]) }
             let folder = url.deletingLastPathComponent()
             guard let work = staging[folder] ?? FileCompressor.privateDirectory(near: folder) else {
@@ -85,37 +88,95 @@ private struct Job {
                 continue
             }
             staging[folder] = work
-            switch autoreleasepool(invoking: { stage(kind, url, as: work.appendingPathComponent("\(index)")) }) {
-            case .success(let picture): staged.append(picture)
+            switch autoreleasepool(invoking: { make(index, url, work.appendingPathComponent("\(index)")) }) {
+            case .success(let file): staged.append(file)
             // The rest would only fail for the same reason, one after the other.
-            case .failure(.noSpace): return .nothing([.noSpace])
+            case .failure(.noSpace): return .nothing(control.isStopped ? [] : [.noSpace])
             case .failure(let refusal): refusals.append(refusal)
             }
-            // One picture alone says no more than that it is being worked on.
-            if pictures.count > 1 { control.report(Double(index + 1) / Double(pictures.count)) }
         }
         guard !control.isStopped else { return .nothing([]) }
 
         var outputs: [URL] = [], originalBytes: Int64 = 0
-        for picture in staged {
-            guard let url = place(picture.file, beside: picture.folder, as: picture.name) else {
+        for file in staged {
+            guard let url = place(file.file, beside: file.folder, as: file.name) else {
                 refusals.append(.failed)
                 continue
             }
             outputs.append(url)
-            originalBytes += picture.originalBytes
+            originalBytes += file.originalBytes
         }
         guard !outputs.isEmpty else { return .nothing(refusals) }
-        let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
-        let summary = switch kind {
-        case .removeBackground: outputs.count == 1 ? bytes.formatted(.byteCount(style: .file)) : "\(outputs.count) cutouts"
-        case .optimizeImage: FileTransformPlan.savingsSummary(originalBytes: originalBytes, outputBytes: bytes)
-        case .convertToJPEG: outputs.count == 1 ? "Saved JPEG" : "\(outputs.count) JPEGs"
-        case .convertToPNG: outputs.count == 1 ? "Saved PNG" : "\(outputs.count) PNGs"
-        case .stripMetadata: "Cleaned EXIF"
-        case .copyText, .mergePDF, .compress, .extractArchive: "Done"
+        return .made(outputs, summary: FileTransformPlan.summary(summary(outputs, originalBytes), leaving: refusals))
+    }
+
+    private func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
+        transform(urls) { index, url, file in
+            // One picture alone says no more than that it is being worked on.
+            defer { if urls.count > 1 { control.report(Double(index + 1) / Double(urls.count)) } }
+            return FileTransformPlan.isImage(url.lastPathComponent) ? stage(kind, url, as: file) : .failure(.failed)
+        } summary: { outputs, originalBytes in
+            let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
+            return switch kind {
+            case .removeBackground: outputs.count == 1 ? size(bytes) : "\(outputs.count) cutouts"
+            case .optimizeImage: FileTransformPlan.savingsSummary(originalBytes: originalBytes, outputBytes: bytes)
+            case .convertToJPEG: outputs.count == 1 ? "Saved JPEG" : "\(outputs.count) JPEGs"
+            case .convertToPNG: outputs.count == 1 ? "Saved PNG" : "\(outputs.count) PNGs"
+            case .stripMetadata: "Cleaned EXIF"
+            default: "Done"
+            }
         }
-        return .made(outputs, summary: FileTransformPlan.summary(summary, leaving: refusals))
+    }
+
+    private func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
+
+    // MARK: - Videos and sounds
+
+    private func transformMedia(_ kind: FileTransformKind, _ urls: [URL]) -> FileTransformResult {
+        transform(urls) { index, url, file in
+            stageMedia(kind, url, as: file) { control.report((Double(index) + $0) / Double(urls.count)) }
+        } summary: { outputs, originalBytes in
+            let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
+            guard kind.shrinks else { return outputs.count == 1 ? size(bytes) : "\(outputs.count) files, \(size(bytes))" }
+            return "\(size(originalBytes)) to \(size(bytes))"
+        }
+    }
+
+    private func stageMedia(_ kind: FileTransformKind, _ url: URL, as file: URL, progress: @escaping (Double) -> Void) -> Result<Staged, FileTransformRefusal> {
+        guard let (asset, facts) = MediaShrinker.facts(url) else { return .failure(.failed) }
+        let work = file.deletingLastPathComponent(), name = FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
+        let file = file.appendingPathExtension((name as NSString).pathExtension)
+        func write(_ plan: MediaPlan, _ progress: @escaping (Double) -> Void) -> Bool { MediaShrinker.write(asset, plan, to: file, control: control, progress: progress) }
+
+        var isMade = false
+        switch kind {
+        case .makeGIF:
+            guard let plan = GIFPlan(facts) else { return .failure(.failed) }
+            isMade = MediaShrinker.writeGIF(asset, plan, to: file, control: control, progress: progress)
+        case .saveSound:
+            guard facts.hasSound else { return .failure(.noSound) }
+            isMade = write(MediaPlan(width: 0, height: 0, frameRate: 0, videoRate: 0, audioRate: facts.channels > 1 ? 192_000 : 96_000, channels: min(2, facts.channels)), progress)
+        default:
+            guard facts.hasPicture || kind == .makeSmaller else { return .failure(.failed) }
+            if let limit = kind.limit {
+                guard facts.bytes > limit else { return .failure(.small) }
+                guard var plan = MediaPlan.fitting(facts, in: limit) else { return .failure(.tooLong) }
+                // The encoder keeps to a rate only on the whole, so a file can come out a little over. The bar leaves room for a second try.
+                for attempt in 0..<3 where !isMade {
+                    let begin = [0, 0.85, 0.95][attempt], end = [0.85, 0.95, 1][attempt]
+                    guard write(plan, { progress(begin + (end - begin) * $0) }) else { break }
+                    let bytes = fileSize(file)
+                    isMade = bytes <= limit
+                    if !isMade { plan = plan.tighter(bytes, for: limit) }
+                }
+            } else {
+                guard let plan = MediaPlan.smaller(facts) else { return .failure(.small) }
+                isMade = write(plan, progress)
+                if isMade, Double(fileSize(file)) > Double(facts.bytes) * 0.95 { return .failure(.small) }
+            }
+        }
+        guard isMade else { return .failure(reason(in: work, bytes: kind.limit ?? facts.bytes / 4)) }
+        return .success(Staged(file: file, folder: url.deletingLastPathComponent(), name: name, originalBytes: facts.bytes))
     }
 
     private func stage(_ kind: FileTransformKind, _ url: URL, as file: URL) -> Result<Staged, FileTransformRefusal> {
@@ -205,6 +266,35 @@ private struct Job {
         let outputName = FileTransformPlan.outputFilename(for: .mergePDF, inputs: urls.map(\.lastPathComponent))
         guard let published = place(staged, beside: folder, as: outputName) else { return .nothing([reason(in: folder, bytes: 0)]) }
         return .made([published], summary: FileTransformPlan.summary(pages == 1 ? "1 page PDF" : "\(pages) pages", leaving: refusals))
+    }
+
+    /// A folder with one PDF for each page, as many files at once would bury the shelf.
+    private func splitPDF(_ url: URL) -> FileTransformResult {
+        guard let document = PDFDocument(url: url) else { return .nothing([.failed]) }
+        guard !document.isLocked, document.allowsDocumentAssembly else { return .nothing([.needsPassword]) }
+        guard document.pageCount > 1 else { return .nothing([document.pageCount == 1 ? .onePage : .failed]) }
+        let folder = url.deletingLastPathComponent(), name = url.lastPathComponent
+        guard let work = FileCompressor.privateDirectory(near: folder) else { return .nothing([reason(in: folder, bytes: 0)]) }
+        defer { StagingFolders.shared.remove(work) }
+        let pages = work.appendingPathComponent("pages", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: pages, withIntermediateDirectories: false)) != nil else { return .nothing([reason(in: work, bytes: 0)]) }
+
+        for index in 0..<document.pageCount {
+            guard !control.isStopped else { return .nothing([]) }
+            let isWritten = autoreleasepool { () -> Bool in
+                guard let page = document.page(at: index)?.copy() as? PDFPage else { return false }
+                let single = PDFDocument()
+                single.insert(page, at: 0)
+                return single.write(to: pages.appendingPathComponent(FileTransformPlan.pageName(of: name, page: index + 1, of: document.pageCount)))
+            }
+            guard isWritten else { return .nothing([reason(in: work, bytes: fileSize(url))]) }
+            control.report(Double(index + 1) / Double(document.pageCount))
+        }
+        guard !control.isStopped else { return .nothing([]) }
+        guard let placed = place(pages, beside: folder, as: FileTransformPlan.outputFilename(for: .splitPDF, inputs: [name])) else {
+            return .nothing([reason(in: folder, bytes: 0)])
+        }
+        return .made([URL(fileURLWithPath: placed.path, isDirectory: true)], summary: "\(document.pageCount) pages")
     }
 
     // MARK: - Archives

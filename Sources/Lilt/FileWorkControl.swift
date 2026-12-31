@@ -74,7 +74,7 @@ struct MadeFile: Equatable, Sendable {
     let url: URL
     private let device: Int32
     private let inode: UInt64
-    private let size: Int64
+    let size: Int64
     private let modified: [Int]
     let isFile: Bool
 
