@@ -17,10 +17,15 @@ struct IslandRootView: View {
         case .peek(let activity, _): activity
         default: nil
         }
-        if let fixed = state.accent { return LiltStyle.accent(fixed) }
         guard let activity else {
-            return companion.map { LiltStyle.accent($0.skin.glowColor) } ?? LiltStyle.defaultAccent
+            return state.accent.map { LiltStyle.accent($0) } ?? companion.map { LiltStyle.accent($0.skin.glowColor) } ?? LiltStyle.defaultAccent
         }
+        return tint(of: activity)
+    }
+
+    /// The user's accent, or the colour the activity has of its own.
+    private func tint(of activity: Activity) -> Color {
+        if let fixed = state.accent { return LiltStyle.accent(fixed) }
         switch activity.content {
         case .nowPlaying:
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
@@ -47,6 +52,10 @@ struct IslandRootView: View {
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
                           glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant,
                           highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
+            if state.showsProgressLine, case .compact(let activity, _) = state.presentation, let line = activity.content.progressLine {
+                ClosedProgressLine(line: line, geometry: geometry, tint: tint(of: activity))
+                    .transition(.asymmetric(insertion: .identity, removal: .islandFade(state.motion)))
+            }
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)

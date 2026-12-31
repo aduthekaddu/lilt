@@ -37,7 +37,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
 - **Settings that take effect at once.** Five kinds of motion (Gentle, Balanced, Snappy, Lively, Playful) with a preview you can click. Settings > General shows how much memory and CPU Lilt uses while the window is open.
-- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, optional activity-tinted ambient rim glow, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
+- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, optional activity-tinted ambient rim glow, an optional line along the closed island that shows how far a song or a timer has come, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
 
 ## Install
 

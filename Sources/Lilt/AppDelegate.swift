@@ -91,10 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         power.onLowPowerModeChange = { [weak self] in
             self?.updateVisualizerMode()
             self?.updateCompanionContext()
+            self?.updateProgressLine()
             if let self { self.clipboard.setLowPowerMode(self.power.isLowPowerMode) }
         }
         power.start()
         clipboard.setLowPowerMode(power.isLowPowerMode)
+        updateProgressLine()
         updateVisualizerMode()
         updateCompanionContext()
         wireHUDReplacement()
@@ -477,6 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !preferences.shakeForTray { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
+        updateProgressLine()
         hotKey.set(preferences.shortcut)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
@@ -554,6 +557,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             isLowPowerMode: power.isLowPowerMode
         ))
     }
+
+    /// It would only show the time passing, which is no reason to draw once a second on a low battery.
+    private func updateProgressLine() { controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode) }
 
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.

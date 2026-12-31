@@ -106,10 +106,20 @@ public struct IslandGeometry: Equatable, Sendable {
 public struct IslandLayout: Equatable, Sendable {
     public var notch: NotchMetrics
     public var openSize: OpenSize
+    public var showsProgressLine: Bool
 
-    public init(notch: NotchMetrics, openSize: OpenSize = .standard) {
+    public init(notch: NotchMetrics, openSize: OpenSize = .standard, showsProgressLine: Bool = false) {
         self.notch = notch
         self.openSize = openSize
+        self.showsProgressLine = showsProgressLine
+    }
+
+    /// How much taller the closed island is with a progress line: under the notch, which would cover the line.
+    public static let progressLineRoom = 4.0
+
+    /// Whether the closed island draws a line for this activity.
+    public func progressLine(for activity: Activity) -> ProgressLine? {
+        showsProgressLine ? activity.content.progressLine : nil
     }
 
     /// Wing width beside the notch for each compact template. Wings are symmetric so the
@@ -237,7 +247,8 @@ public struct IslandLayout: Equatable, Sendable {
             geometry = dormant
         case .compact(let primary, _):
             let wing = Self.wing(for: primary.content.template)
-            geometry = IslandGeometry(width: notch.width + 2 * wing, height: h, topRadius: 6, bottomRadius: compactRadius)
+            let line = progressLine(for: primary) == nil ? 0 : Self.progressLineRoom
+            geometry = IslandGeometry(width: notch.width + 2 * wing, height: h + line, topRadius: 6, bottomRadius: compactRadius + line / 2)
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek(let activity, _):

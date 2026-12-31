@@ -12,7 +12,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
@@ -69,6 +69,7 @@ final class Preferences {
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
+    var progressLine: Bool { didSet { save(.progressLine, progressLine) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
@@ -126,6 +127,7 @@ final class Preferences {
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
+            Key.progressLine.rawValue: false,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
@@ -170,6 +172,7 @@ final class Preferences {
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
+        progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)

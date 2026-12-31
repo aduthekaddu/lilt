@@ -36,8 +36,9 @@ struct AppearanceSettings: View {
                 ColorPicker("Color", selection: accentColor, supportsOpacity: false)
                     .disabled(preferences.accentMode != AccentMode.fixed.rawValue)
                 Toggle("Ambient rim glow", isOn: $preferences.ambientGlow)
+                Toggle("Progress line on the closed island", isOn: $preferences.progressLine)
             } footer: {
-                Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow.")
+                Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow. The progress line shows how far a song or a timer has come. It rests in Low Power Mode.")
                     .foregroundStyle(.secondary)
             }
             Section("Preview") {
