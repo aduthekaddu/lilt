@@ -51,6 +51,8 @@ final class CoverLightView: SeenView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ cover: NSImage?, id: String?, drifts: Bool) {
+        // A picture that is still on its way has no name yet.
+        let id = cover == nil ? nil : id
         if id != self.id {
             self.id = id
             let light = cover.flatMap(Self.light)

@@ -48,24 +48,41 @@ struct SetLine: Equatable {
         var from = 0, run: CGFloat = 0
         while from < end {
             let count = max(1, CTTypesetterSuggestLineBreak(typesetter, from, Double(width)))
-            let line = CTTypesetterCreateLine(typesetter, CFRange(location: from, length: count))
-            let room = CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
-            let inset = isRightToLeft ? width - room : 0
-            for range in Self.words(in: text, from: from, to: from + count) {
-                let place = NSRange(range, in: text)
-                let edges = [place.location, NSMaxRange(place)].map { CTLineGetOffsetForStringIndex(line, $0, nil) }
-                let left = edges.min()!, wide = edges.max()! - left
-                let first = text.distance(from: text.startIndex, to: range.lowerBound)
-                words.append(Word(text: String(text[range]), x: inset + left, row: rows.count, width: wide,
-                                  characters: first..<(first + text.distance(from: range.lowerBound, to: range.upperBound)),
-                                  start: run + (isRightToLeft ? room - left - wide : left)))
+            let glyphs = Self.glyphs(CTTypesetterCreateLine(typesetter, CFRange(location: from, length: count)))
+            let found = Self.words(in: text, from: from, to: from + count).compactMap { range -> (range: Range<String.Index>, left: CGFloat, right: CGFloat)? in
+                let place = NSRange(range, in: text), mine = glyphs.filter { place.contains($0.index) }
+                guard let left = mine.map(\.left).min(), let right = mine.map(\.right).max() else { return nil }
+                return (range, left, right)
             }
-            rows.append(Row(x: inset, width: room, start: run))
-            run += room
+            // The space at the end of a row is no part of it.
+            let left = found.map(\.left).min() ?? 0, right = found.map(\.right).max() ?? 0
+            let inset = isRightToLeft ? width - right : -left
+            var character = found.first.map { text.distance(from: text.startIndex, to: $0.range.lowerBound) } ?? 0
+            // In the order in which the light comes to them. A name in another script may be read in another.
+            for word in isRightToLeft ? found.sorted(by: { $0.right > $1.right }) : found.sorted(by: { $0.left < $1.left }) {
+                let length = text.distance(from: word.range.lowerBound, to: word.range.upperBound)
+                words.append(Word(text: String(text[word.range]), x: inset + word.left, row: rows.count, width: word.right - word.left,
+                                  characters: character..<(character + length), start: run + (isRightToLeft ? right - word.right : word.left - left)))
+                character += length + 1
+            }
+            rows.append(Row(x: inset + left, width: right - left, start: run))
+            run += right - left
             from += count
         }
         length = run
         height = CGFloat(rows.count) * rowHeight
+    }
+
+    /// The place in the text that each glyph stands for, and its two ends in the row.
+    private static func glyphs(_ line: CTLine) -> [(index: Int, left: CGFloat, right: CGFloat)] {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
+            let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: 0)
+            var indices = [CFIndex](repeating: 0, count: count), places = [CGPoint](repeating: .zero, count: count), sizes = [CGSize](repeating: .zero, count: count)
+            CTRunGetStringIndices(run, all, &indices)
+            CTRunGetPositions(run, all, &places)
+            CTRunGetAdvances(run, all, &sizes)
+            return (0..<count).map { (indices[$0], places[$0].x, places[$0].x + sizes[$0].width) }
+        }
     }
 
     private static func words(in text: String, from: Int, to: Int) -> [Range<String.Index>] {

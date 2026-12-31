@@ -54,17 +54,20 @@ The bars and the pulse now stop whenever macOS says that the island's window can
 
 ## While lyrics are open
 
-Measured on 1 January 2027 on the same Mac (macOS 27.3) in a release build, with `proc_pid_rusage` over 6 to 12 s for each row. The island was in a window beyond the edge of the screen, so these are the figures of the app process alone. Two runs:
+Measured on 1 January 2027 on the same Mac (macOS 27.3) in a release build, with `proc_pid_rusage` over 4 to 12 s for each row. The island was in a window beyond the edge of the screen, in a process that runs the application's own loop. These are the figures of the app process alone. Five runs, and two of the first version:
 
 | | CPU | Energy | First version, in SwiftUI |
 | --- | --- | --- | --- |
-| Song plays, drawer closed | 0.27–0.35 % | 0.4–0.5 mW | the same |
-| Lines with one time each | 2.0 % | 25–27 mW | 84 %, 4,100 mW |
-| Lines with a time for each word | 3.2–4.0 % | 126–141 mW | 95 %, 4,500 mW |
-| A pause, with the three dots | 0.6 % | 1.2–1.4 mW | 88–96 %, 4,400–4,700 mW |
-| Song paused | 0.02 % | 0.02 mW | 0.02 % |
+| Song plays, drawer closed | 0.3–0.4 % | 0.4 mW | the same |
+| Lines with one time each, a new one every 3 s | 1.4–1.6 % | 3.7–4.1 mW | 22 %, 38–49 mW |
+| Lines with a time for each word | 0.8–1.0 % | 1.3–1.7 mW | 19 %, 28–33 mW |
+| A pause, with the three dots | 0.3–0.4 % | 0.3–0.5 mW | 10 %, 11–12 mW |
+| Scrolling at 60 steps a second | 3.4–4.1 % | 4.6–6.2 mW | 20 %, 34–51 mW |
+| Song paused | 0.02 % | 0.02 mW | 0.05–0.08 % |
 
-A sample of the word-timed song shows that Lilt's own drawing takes 3 ms in 8 s. The rest is SwiftUI laying out the page when a line's turn comes.
+The footprint grows from 26 MB to 44–53 MB while the drawer is open: the words of a song are kept as pictures.
+
+A window in a plain test process is no place to measure this. Without the application's loop SwiftUI does not wait for the display, and draws again as soon as it is done. The same scenes then took 50 to 100 times the energy.
 
 ## Memory
 

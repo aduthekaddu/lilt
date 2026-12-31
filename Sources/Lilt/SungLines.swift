@@ -7,21 +7,29 @@ import SwiftUI
 struct SungLines: View {
     let content: NowPlayingContent
     let lyrics: SyncedLyrics
+    /// When the last line had its turn. A sleep may end a moment early, and the line is due all the same.
+    @LocalState private var turn = Date.distantPast
     @Environment(\.renderMeter) private var meter
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
+        let _ = meter?.clockTick()
         GeometryReader { room in
-            TimelineView(.explicit([.distantPast] + lyrics.turns(of: content))) { context in
-                let _ = meter?.clockTick()
-                LineStack(content: content, lyrics: lyrics, set: LineSetter.set(lyrics, width: room.size.width, openSize: openSize),
-                          moment: lyrics.moment(of: content, at: max(context.date, Date())), room: room.size.height)
+            LineStack(content: content, lyrics: lyrics, set: LineSetter.set(lyrics, width: room.size.width, openSize: openSize),
+                      moment: lyrics.moment(of: content, at: max(turn, Date())), room: room.size.height)
+        }
+        // Not a `TimelineView`: once its last moment has passed, SwiftUI draws every frame until something else changes.
+        // Many songs go on for a while after their last line.
+        .task(id: content) {
+            for date in lyrics.turns(of: content) where date > Date() {
+                do { try await Task.sleep(for: .seconds(date.timeIntervalSinceNow), tolerance: .milliseconds(5)) } catch { return }
+                turn = date
             }
         }
     }
 }
 
-/// Decides where the lines stand, and has a clear button over each. `LinesView` draws them.
+/// Decides where the lines stand, and takes the clicks on them. `LinesView` draws them.
 private struct LineStack: View {
     /// Who says where the words stand. The song has them back a moment after the user did something with them.
     private enum Hold: Equatable {
@@ -38,12 +46,16 @@ private struct LineStack: View {
     let moment: LyricsStage.Moment
     let room: CGFloat
     @LocalState private var hold = Hold.song
+    /// Where the pointer is, from the upper edge. Not a state: a move along a line changes nothing.
+    @LocalState private var pointer = Pointer()
     @LocalState private var hovered: Int?
     @LocalState private var pressed: Int?
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.colorSchemeContrast) private var contrast
+
+    private final class Pointer { var height: CGFloat? }
 
     /// Where the line in focus stands. More of what comes shows than of what was.
     private var place: CGFloat { openSize.scale(38) }
@@ -58,6 +70,19 @@ private struct LineStack: View {
         }
     }
 
+    private func top(_ index: Int) -> CGFloat { set.stage.top(of: index, at: moment) - shift + place }
+
+    /// The line at this height. One area for all of them: a button for each would be laid out again with every turn.
+    private func line(at height: CGFloat?) -> Int? {
+        guard let height else { return nil }
+        return set.lines.indices.first { set.lines[$0].height > 0 && (top($0)...(top($0) + set.lines[$0].height)).contains(height) }
+    }
+
+    private func go(to index: Int) {
+        hold = .choice(index)
+        actions?.media(.seek(lyrics.lines[index].time))
+    }
+
     var body: some View {
         let shift = shift
         ZStack(alignment: .topLeading) {
@@ -65,27 +90,19 @@ private struct LineStack: View {
                                     reducesMotion: motion?.reduceMotion == true, hasMoreContrast: contrast == .increased, point: openSize.scale(1)))
                 // What glows, swells or is under the pointer reaches past the words.
                 .padding(.horizontal, -LinesView.margin)
-            ForEach(set.stage.lines(from: shift - place - room, to: shift - place + 2 * room, at: moment), id: \.self) { index in
-                let line = lyrics.lines[index], top = set.stage.top(of: index, at: moment) - shift + place
-                Button {
-                    hold = .choice(index)
-                    actions?.media(.seek(line.time))
-                } label: { Color.clear.contentShape(Rectangle()) }
-                    .buttonStyle(TellsPress { pressed = $0 ? index : pressed == index ? nil : pressed })
-                    .frame(height: set.lines[index].height)
-                    .onHover { hovered = $0 ? index : hovered == index ? nil : hovered }
-                    .accessibilityLabel(Text(line.text))
-                    .accessibilityHint(Text("Plays from here"))
-                    .accessibilityAddTraits(index == moment.line ? .isSelected : [])
-                    .offset(y: top)
-                    // VoiceOver goes on to those above and below the drawer. They must not take a click there.
-                    .allowsHitTesting(top > -set.lines[index].height * 0.7 && top < room - openSize.scale(12))
-            }
-            if moment.isResting {
-                Color.clear.frame(width: openSize.scale(39), height: openSize.scale(18)).offset(y: set.stage.dotsTop(at: moment) - shift + place)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("Music"))
-            }
+            Color.clear
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let place) = phase { pointer.height = place.y } else { pointer.height = nil }
+                    point()
+                }
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { pressed = Self.isClick($0) ? line(at: $0.startLocation.y) : nil }
+                    .onEnded { click in
+                        pressed = nil
+                        if Self.isClick(click), let index = line(at: click.startLocation.y) { go(to: index) }
+                    })
+                .accessibilityRepresentation { spoken }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay { ScrollReader(place: shift, end: set.stage.end) { hold = .reader($0) } }
@@ -95,18 +112,37 @@ private struct LineStack: View {
             hold = .song
         }
         .onChange(of: moment) { if !isRead { hold = .song } }
+        // The lines moved on under a pointer that stands still.
+        .onChange(of: shift) { point() }
         .accessibilityScrollAction { edge in
             guard edge == .top || edge == .bottom else { return }
             hold = .reader(min(set.stage.end, max(0, shift + (edge == .bottom ? 0.7 : -0.7) * room)))
         }
     }
-}
 
-private struct TellsPress: ButtonStyle {
-    let isPressed: (Bool) -> Void
+    /// The hand did not go on to somewhere else.
+    private static func isClick(_ drag: DragGesture.Value) -> Bool { hypot(drag.translation.width, drag.translation.height) < 8 }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.onChange(of: configuration.isPressed) { isPressed($1) }
+    private func point() {
+        let index = line(at: pointer.height)
+        if index != hovered { hovered = index }
+    }
+
+    /// Every line of the song as a button, for VoiceOver, and the dots. Made only when something asks for it.
+    private var spoken: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(set.lines.indices.filter { set.lines[$0].height > 0 }, id: \.self) { index in
+                Button(lyrics.lines[index].text) { go(to: index) }
+                    .frame(maxWidth: .infinity, minHeight: set.lines[index].height, maxHeight: set.lines[index].height)
+                    .accessibilityHint(Text("Plays from here"))
+                    .accessibilityAddTraits(index == moment.line ? .isSelected : [])
+                    .offset(y: top(index))
+            }
+            if moment.isResting {
+                Text("Music").frame(height: openSize.scale(18)).offset(y: set.stage.dotsTop(at: moment) - shift + place)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -178,7 +214,7 @@ final class LinesView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The buttons over it are for the pointer and for VoiceOver.
+    /// The area over it is for the pointer and for VoiceOver.
     override func isAccessibilityElement() -> Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -216,10 +252,11 @@ final class LinesView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let before, before.set != new.set { clear() }
+        if let before, before.set != new.set || before.reducesMotion != new.reducesMotion { clear() }
 
         let isFirst = lines.isEmpty, first = new.moment.line ?? (new.moment.isResting ? -1 : 0)
-        let wanted = new.set.stage.lines(from: new.shift - bounds.height, to: new.shift + 2 * bounds.height, at: new.moment)
+        // A little more than what shows, for those on their way in and out.
+        let spare = 90 * new.point, wanted = new.set.stage.lines(from: new.shift - spare, to: new.shift + bounds.height + spare, at: new.moment)
         for (index, line) in lines where !wanted.contains(index) {
             leave(line.root)
             lines[index] = nil

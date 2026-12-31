@@ -9,11 +9,11 @@ enum LayerMove {
     case spring(response: Double, damping: Double, delay: TimeInterval = 0)
 
     /// Puts `value` into the layer. The window server draws the way there, from where the layer is on the screen now. A
-    /// value that is already on its way there is left alone.
+    /// value that is already on its way there is left alone, but not one that plays something else before it ends there.
     @MainActor
     func set(_ layer: CALayer, _ key: String, to value: CGFloat) {
         let old = layer.value(forKeyPath: key) as? CGFloat ?? 0
-        guard abs(old - value) > 0.0001 else { return }
+        guard abs(old - value) > 0.0001 || layer.animation(forKey: key) is CAKeyframeAnimation else { return }
         let from = (layer.presentation() ?? layer).value(forKeyPath: key) as? CGFloat ?? old
         layer.setValue(value, forKeyPath: key)
         layer.removeAnimation(forKey: key)
@@ -241,7 +241,8 @@ final class DrawnLine {
         let looks = lit.looks(perSecond: 24).map { (time: $0.time, front: line.front(lit: $0.value, edge: edge)) }
         for (row, light) in zip(line.rows, lights) {
             light.play("position.x", looks.map { look in
-                let into = look.front - row.start
+                // Not past either end: beyond its edges the light is dark, and the row has to stay lit.
+                let into = min(row.width + edge / 2, max(-edge / 2, look.front - row.start))
                 return (look.time, row.x + (line.isRightToLeft ? row.width - into : into))
             })
         }

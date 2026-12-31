@@ -13,7 +13,7 @@ struct LyricsPane: View {
         case .closed: "closed"
         case .asking: "asking"
         case .loading: "loading"
-        case .showing(.synced): "synced \(content.title)"
+        case .showing(.synced(let lyrics)): "synced \(content.title) \(content.artist) \(lyrics.lines.count)"
         case .showing(.plain): "plain \(content.title)"
         case .showing(.instrumental): "instrumental"
         case .showing(.unknown): "unknown"
