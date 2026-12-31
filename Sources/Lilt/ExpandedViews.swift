@@ -21,6 +21,7 @@ struct ExpandedView: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandPinned) private var isPinned
+    @LocalState private var isLabelHovered = false
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
@@ -117,8 +118,7 @@ struct ExpandedView: View {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
                     InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
                         HStack(spacing: openSize.scale(5)) {
-                            Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
-                                .accessibilityHidden(true)
+                            PageSymbolPin(symbol: label.symbol, canPin: page != .dropZone, isPinned: isPinned, isLabelHovered: isLabelHovered) { send(.togglePin) }
                             Text(label.title)
                                 .font(.system(size: openSize.scale(11), weight: .semibold))
                                 .lineLimit(1)
@@ -132,18 +132,14 @@ struct ExpandedView: View {
                     }
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
-                    .frame(width: labelWidth, alignment: .leading)
-                    .clipped()
+                    .frame(width: labelWidth, height: notch.height, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onHover { isLabelHovered = $0 }
                     .transition(fade)
                 }
             }
             .padding(.leading, inset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if page != .dropZone && hud == nil && alert == nil {
-                PinHeaderButton(isPinned: isPinned) { send(.togglePin) }
-                    .padding(.leading, openSize.scale(4))
-                    .transition(fade)
-            }
             Group {
                 if page != .dropZone {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {
@@ -157,35 +153,45 @@ struct ExpandedView: View {
     }
 }
 
-/// Compact pin toggle in the open island's header so the island can stay open while working elsewhere.
-private struct PinHeaderButton: View {
+/// The page's symbol in front of its name, which is also the pin. It turns into one while the pointer is
+/// on the name or the island is pinned, so nothing more stands in the header.
+private struct PageSymbolPin: View {
+    let symbol: String
+    let canPin: Bool
     let isPinned: Bool
+    let isLabelHovered: Bool
     let toggle: () -> Void
-    @LocalState private var hovering = false
+    @LocalState private var isHovering = false
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandAccent) private var accent
 
     var body: some View {
-        let side = openSize.scale(16)
-        let activeColor = accent ?? LiltStyle.defaultAccent
+        let showsPin = canPin && (isPinned || isLabelHovered || isHovering)
+        let reach = openSize.scale(6)
         Button(action: toggle) {
-            Image(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.system(size: openSize.scale(9), weight: .semibold))
-                .foregroundStyle(isPinned ? activeColor : (hovering ? LiltStyle.primary : LiltStyle.tertiary))
-                .frame(width: side, height: side)
-                .background(
-                    Circle().fill(isPinned ? activeColor.opacity(0.20) : Color.white.opacity(hovering ? 0.10 : 0))
-                )
-                .contentShape(Circle())
+            ZStack {
+                Image(systemName: symbol).opacity(showsPin ? 0 : 1).scaleEffect(showsPin ? 0.6 : 1)
+                Image(systemName: isPinned ? "pin.fill" : "pin").opacity(showsPin ? 1 : 0).scaleEffect(showsPin ? 1 : 0.6)
+                    .foregroundStyle(isPinned ? accent ?? LiltStyle.defaultAccent : isHovering ? LiltStyle.primary : LiltStyle.secondary)
+            }
+            .font(.system(size: openSize.scale(10), weight: .semibold))
+            // Easier to hit than the symbol is large, and no wider in the row.
+            .padding(reach)
+            .background(Circle().fill(Color.white.opacity(isHovering && canPin ? 0.12 : 0)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
-        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isPinned)
-        .onHover { hovering = $0 }
-        .help(isPinned ? "Unpin island (⌘P)" : "Pin island open (⌘P)")
-        .accessibilityLabel(Text(isPinned ? "Unpin island" : "Pin open"))
+        .padding(-reach)
+        .disabled(!canPin)
+        .jumpsWithReduceMotion()
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration * 1.5), value: showsPin)
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isHovering)
+        .onHover { isHovering = $0 }
+        .help(isPinned ? "Let the island close by itself (⌘P)" : "Keep the island open (⌘P)")
+        .accessibilityLabel(Text(isPinned ? "Unpin island" : "Keep island open"))
         .accessibilityAddTraits(isPinned ? .isSelected : [])
+        .accessibilityHidden(!canPin)
     }
 }
 
@@ -445,19 +451,7 @@ struct HomeExpanded: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: openSize.scale(10))
-                HStack(spacing: openSize.scale(6)) {
-                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                        .accessibilityHidden(true)
-                    ForEach([5, 10, 25], id: \.self) { minutes in
-                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                            .buttonStyle(PillButtonStyle())
-                            .fixedSize()
-                            .help("Start a timer for \(minutes) minutes")
-                            .accessibilityLabel("\(minutes) minute timer")
-                    }
-                }
-                .layoutPriority(1)
+                Spacer(minLength: 0)
             }
             .frame(height: openSize.scale(50))
 
@@ -467,12 +461,12 @@ struct HomeExpanded: View {
                         Image(systemName: "flame.fill")
                             .font(.system(size: openSize.scale(10.5), weight: .semibold))
                             .accessibilityHidden(true)
-                        Text("Focus 25m")
+                        Text("Focus")
                     }
                 }
                 .buttonStyle(PillButtonStyle())
                 .fixedSize()
-                .help("Start a 25 minute Focus Studio cycle with automatic breaks")
+                .help("Focus for 25 minutes, then a break of 5. The fourth break is longer.")
                 .accessibilityLabel("Start focus session")
 
                 Button { actions?.toggleKeepAwake() } label: {
@@ -497,6 +491,8 @@ struct HomeExpanded: View {
                     }
                 }
 
+                Spacer(minLength: 0)
+
                 if isTypingCustomTimer {
                     CustomTimerField { typed in
                         isTypingCustomTimer = false
@@ -505,29 +501,29 @@ struct HomeExpanded: View {
                             actions?.startTimer(parsed.duration, parsed.label)
                         }
                     }
-                    .frame(width: openSize.scale(140), height: openSize.scale(26))
-                    .padding(.horizontal, openSize.scale(10))
+                    .frame(width: openSize.scale(150), height: openSize.scale(16))
+                    .padding(.horizontal, openSize.scale(11))
+                    .frame(height: openSize.scale(26))
                     .background(Capsule().fill(Color.white.opacity(0.14)))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
                 } else {
+                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                        .accessibilityHidden(true)
+                    ForEach([5, 10, 25], id: \.self) { minutes in
+                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                            .help("Start a timer for \(minutes) minutes")
+                            .accessibilityLabel("\(minutes) minute timer")
+                    }
                     Button {
                         isTypingCustomTimer = true
                         send(.editing(true))
-                    } label: {
-                        HStack(spacing: openSize.scale(4)) {
-                            Image(systemName: "plus")
-                                .font(.system(size: openSize.scale(10.5), weight: .bold))
-                                .accessibilityHidden(true)
-                            Text("Timer")
-                        }
-                    }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .help("Type a custom timer like 15m tea or 45m")
-                    .accessibilityLabel("Custom timer")
+                    } label: { Image(systemName: "plus") }
+                        .buttonStyle(IslandButtonStyle(size: 26))
+                        .help("Type a timer: 45m, 1h30m or 15m tea")
+                        .accessibilityLabel("Another timer")
                 }
-
-                Spacer(minLength: 0)
             }
             .frame(height: openSize.scale(26))
         }
@@ -803,37 +799,43 @@ struct TimerExpanded: View {
                         Text(name)
                     }
                     InPlaceSwap(key: state) { Text(state).fixedSize() }
+                    if let focus = timer.focus, showsRound {
+                        FocusRound(focus: focus, isDone: timer.isFinished).padding(.leading, openSize.scale(7))
+                    }
                 }
                 .font(.system(size: openSize.scale(12), weight: .medium))
                 .foregroundStyle(LiltStyle.secondary)
                 .lineLimit(1)
             }
-            Spacer(minLength: 0)
-            switch timer.phase {
-            case .running:
-                adjusting(name, isRunning: true)
-            case .paused:
-                adjusting(name, isRunning: false)
-            case .finished:
-                if let focus = timer.focus {
-                    Button(focus.nextActionTitle) { actions?.advanceFocus(activity.id) }
-                        .buttonStyle(PillButtonStyle(tint: LiltStyle.timer))
+            // The buttons keep their width. A long name is cut.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: openSize.scale(10)) {
+                switch timer.phase {
+                case .running:
+                    adjusting(name, isRunning: true)
+                case .paused:
+                    adjusting(name, isRunning: false)
+                case .finished:
+                    if let focus = timer.focus {
+                        Button(focus.nextActionTitle) { actions?.advanceFocus(activity.id) }
+                            .buttonStyle(PillButtonStyle(tint: LiltStyle.tint(for: timer)))
+                            .fixedSize()
+                    }
+                case .stopped:
+                    Button("Undo") { actions?.undoTimer() }
+                        .buttonStyle(PillButtonStyle())
                         .fixedSize()
+                        .accessibilityLabel("Undo stopping \(name)")
                 }
-            case .stopped:
-                Button("Undo") { actions?.undoTimer() }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .accessibilityLabel("Undo stopping \(name)")
+                // It keeps its place on a stopped timer, dimmed, and takes a second press, which
+                // changes nothing: without it that press would reach the island and close it.
+                Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(IslandButtonStyle(size: 32))
+                    .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                    .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                    .opacity(timer.isStopped ? 0.4 : 1)
+                    .accessibilityHidden(timer.isStopped)
             }
-            // It keeps its place on a stopped timer, dimmed, and takes a second press, which
-            // changes nothing: without it that press would reach the island and close it.
-            Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(IslandButtonStyle(size: 32))
-                .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-                .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-                .opacity(timer.isStopped ? 0.4 : 1)
-                .accessibilityHidden(timer.isStopped)
         }
         // The half of the ring's line that is drawn outside its frame.
         .padding(.bottom, MorphMetrics.ringLineWidth(.expanded, openSize) / 2)
@@ -853,16 +855,43 @@ struct TimerExpanded: View {
 
     /// What follows the name, unless the timer simply runs.
     private var state: String {
-        let phaseSuffix: String = switch timer.phase {
+        switch timer.phase {
         case .running: ""
         case .paused: " · Paused"
-        case .finished: " · Finished"
+        case .finished: showsRound ? "" : " · Finished"
         case .stopped: " · Stopped"
         }
-        if let focus = timer.focus {
-            return " · \(focus.cycleBadge)\(phaseSuffix)"
+    }
+
+    /// There is room beside the name for the round or for a word about the timer. "Done" stands above both.
+    private var showsRound: Bool {
+        switch timer.phase {
+        case .running, .finished: timer.focus != nil
+        case .paused, .stopped: false
         }
-        return phaseSuffix
+    }
+}
+
+/// A dot for each focus block of the round: filled when done, an open ring while it runs.
+private struct FocusRound: View {
+    let focus: FocusSession
+    /// The block that runs has ended, and nothing has been started since.
+    let isDone: Bool
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let round = focus.round
+        HStack(spacing: openSize.scale(4)) {
+            ForEach(0..<focus.blocksBeforeLongBreak, id: \.self) { block in
+                let isFilled = block < round.done || (isDone && block == round.running)
+                Circle()
+                    .fill(isFilled ? LiltStyle.timer : (block == round.running ? .clear : LiltStyle.track))
+                    .overlay { if block == round.running { Circle().strokeBorder(LiltStyle.timer, lineWidth: openSize.scale(1.5)) } }
+                    .frame(width: openSize.scale(7), height: openSize.scale(7))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(focus.cycleBadge)
     }
 }
 

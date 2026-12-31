@@ -24,8 +24,8 @@ struct IslandRootView: View {
         switch activity.content {
         case .nowPlaying:
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
-        case .timer:
-            return LiltStyle.timer
+        case .timer(let timer):
+            return LiltStyle.tint(for: timer)
         case .battery(let battery):
             return BatteryGlyph.color(for: battery)
         case .generic(let generic):

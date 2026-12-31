@@ -287,7 +287,7 @@ struct TimerRing: View {
 
     var body: some View {
         let glyph = MorphMetrics.ringGlyph(.expanded, openSize)
-        let color = accent ?? LiltStyle.timer
+        let color = accent ?? LiltStyle.tint(for: timer)
         // Ticks once a second only while a running timer is on screen, on the same beat as the time
         // left. Paused or finished, the ring draws its position once and schedules nothing. A tick
         // moves the arc by a fraction of a pixel, so it moves at once; only a change to the timer
@@ -327,7 +327,7 @@ private struct TimerRemaining: View {
         ZStack {
             // In the wings the time takes the ring's colour.
             TimerText(timer: timer, font: MorphMetrics.timerFont(.expanded, openSize))
-                .foregroundStyle(expanded ? LiltStyle.primary : accent ?? LiltStyle.timer)
+                .foregroundStyle(expanded ? LiltStyle.primary : accent ?? LiltStyle.tint(for: timer))
                 .id(expanded)
                 .transition(.opacity)
         }

@@ -197,13 +197,13 @@ struct OpenPageVoiceOverTests {
         defer { island.close() }
         let spoken = await island.spoken()
         let expected = switch page {
-        case .home: ["Pin open", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Custom timer"]
-        case .nowPlaying: ["Pin open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
-        case .timer: ["Pin open", "Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
-        case .battery: ["Pin open", "Battery", "Home"]
-        case .generic: ["Pin open", "Backup", "Home", "Dismiss Backup", "Eject"]
-        case .shelf: ["Pin open", "Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
-        case .clipboard: ["Pin open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
+        case .home: ["Keep island open", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Another timer"]
+        case .nowPlaying: ["Keep island open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
+        case .timer: ["Keep island open", "Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
+        case .battery: ["Keep island open", "Battery", "Home"]
+        case .generic: ["Keep island open", "Backup", "Home", "Dismiss Backup", "Eject"]
+        case .shelf: ["Keep island open", "Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
+        case .clipboard: ["Keep island open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
                           "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "#5C9EFF, #5C9EFF"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
@@ -301,7 +301,7 @@ struct OpenPageReduceMotionTests {
 
     @Test func theMarkOfTheCurrentPageJumps() async throws {
         try await expectJump(.battery, above: 12) { island in
-            let buttons = await island.spoken().filter { $0.role == .button && $0.words != "Pin open" }.map(island.pointer.area)
+            let buttons = await island.spoken().filter { $0.role == .button && $0.words != "Keep island open" }.map(island.pointer.area)
             let row = try #require(buttons.first).union(try #require(buttons.last))
             // Above the symbols, where only the mark is drawn.
             return CGRect(x: row.minX, y: row.minY + 1, width: row.width, height: 2)

@@ -84,6 +84,7 @@ public struct KeepAwakeLedger: Sendable {
     public static let activityID: ActivityID = "keepawake"
     public static let source = "keepawake"
     public static let extendActionID = "extend"
+    public static let noLimitActionID = "nolimit"
     public static let stopActionID = "stop"
     public static let defaultDuration: TimeInterval = 60 * 60
     public static let maximumDuration: TimeInterval = 24 * 60 * 60
@@ -181,10 +182,11 @@ public struct KeepAwakeLedger: Sendable {
     }
 
     private func makeActivity(startedAt: Date) -> Activity {
-        let subtitle = state.endsAt == nil ? "Display stays on until turned off" : "Display stays on"
+        let subtitle = state.endsAt == nil ? "The display stays on until you turn this off" : "The display stays on"
         var actions: [ActivityAction] = []
         if state.endsAt != nil {
-            actions.append(ActivityAction(id: Self.extendActionID, title: "+30m", symbol: "plus.circle"))
+            actions.append(ActivityAction(id: Self.extendActionID, title: "+30 min", symbol: nil))
+            actions.append(ActivityAction(id: Self.noLimitActionID, title: "No Limit", symbol: "infinity"))
         }
         actions.append(ActivityAction(id: Self.stopActionID, title: "Turn Off", symbol: "power"))
         return Activity(

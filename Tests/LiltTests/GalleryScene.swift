@@ -84,7 +84,7 @@ struct GalleryScene {
         window.contentView = hosting
         window.alphaValue = 0
         window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(900))
+        try await Task.sleep(for: .milliseconds(2000))
         hosting.layoutSubtreeIfNeeded()
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * scale), pixelsHigh: Int(canvas.height * scale), bitsPerSample: 8,
@@ -250,8 +250,9 @@ extension GalleryScene {
             (.file(name: "Quarterly report.pdf", isDirectory: false), "/tmp/gallery/Quarterly report.pdf", "Finder"),
             (.image(pixelWidth: 600, pixelHeight: 1200), pictureFile("tall.png", 0.9, size: NSSize(width: 600, height: 1200)), "Photos"),
         ]
+        let apps = ["Safari": "com.apple.Safari", "Preview": "com.apple.Preview", "Notes": "com.apple.Notes", "Finder": "com.apple.finder", "Photos": "com.apple.Photos", "Xcode": "com.apple.dt.Xcode"]
         let items = clips.dropFirst(first).enumerated().map { index, clip in
-            ClipboardItem(kind: clip.0, text: clip.1, preview: ClipboardClassifier.makePreview(clip.1), sourceApp: clip.2, copiedAt: rig.clock - Double(index) * 340,
+            ClipboardItem(kind: clip.0, text: clip.1, preview: ClipboardClassifier.makePreview(clip.1), sourceApp: clip.2, sourceBundleID: apps[clip.2], copiedAt: rig.clock - Double(index) * 340,
                           isPinned: index == 0)
         }
         rig.host.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background, content: .clipboard(ClipboardContent(
@@ -273,11 +274,22 @@ extension GalleryScene {
         GalleryScene(name: "focus-done", look: .open("tea")) {
             timer($0, TimerContent(label: "Focus", duration: 1500, phase: .finished, focus: FocusSession(completedFocusBlocks: 3)))
         },
+        GalleryScene(name: "break", look: .open("tea")) {
+            timer($0, TimerContent(label: "Short Break", duration: 300, endsAt: $0.clock + 190, focus: FocusSession(kind: .shortBreak, completedFocusBlocks: 1)))
+        },
+        GalleryScene(name: "timer-long", look: .open("tea")) {
+            timer($0, TimerContent(label: "Bread in the oven, second loaf", duration: 7200, phase: .paused(remaining: 5025)))
+        },
+        GalleryScene(name: "timer-long-compact", look: .compact) { timer($0, TimerContent(label: "Bread", duration: 7200, endsAt: $0.clock + 5025)) },
         GalleryScene(name: "focus-compact", look: .compact) {
             timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
         },
         GalleryScene(name: "clipboard", look: .open(IslandModel.clipboardID)) { clipboard($0) },
         GalleryScene(name: "clipboard-more", look: .open(IslandModel.clipboardID)) { clipboard($0, first: 3) },
+        GalleryScene(name: "clipboard-pinned", look: .open(IslandModel.clipboardID)) { rig in
+            clipboard(rig, first: 2)
+            rig.controller.send(.setPinned(true))
+        },
         GalleryScene(name: "clipboard-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, isEmpty: true) },
         GalleryScene(name: "notes", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster\nPaint: warm white, two litres\nAsk Sam for the river photos") },
         GalleryScene(name: "notes-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad) },

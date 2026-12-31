@@ -70,6 +70,8 @@ final class KeepAwakeSource: ActivitySource, ActionHandling {
         switch action {
         case KeepAwakeLedger.extendActionID:
             extend(by: 30 * 60)
+        case KeepAwakeLedger.noLimitActionID:
+            send(.start(duration: nil))
         case KeepAwakeLedger.stopActionID:
             stopAwake()
         default:

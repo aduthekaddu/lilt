@@ -280,6 +280,16 @@ public struct FocusSession: Equatable, Hashable, Sendable, Codable {
         }
     }
 
+    /// The blocks of this round: how many are done, and which one runs now. A long break ends a full round.
+    public var round: (done: Int, running: Int?) {
+        let done = completedFocusBlocks % blocksBeforeLongBreak
+        switch kind {
+        case .focus: return (done, done)
+        case .shortBreak: return (done, nil)
+        case .longBreak: return (blocksBeforeLongBreak, nil)
+        }
+    }
+
     /// Advances to the next Pomodoro phase when this timer finishes.
     public func next() -> FocusSession {
         switch kind {
@@ -479,6 +489,12 @@ public struct ActivityColor: Equatable, Hashable, Sendable, Codable {
     public var red: Double
     public var green: Double
     public var blue: Double
+
+    /// Whether words on it are black rather than white, by the luminance of WCAG 2.
+    public var isLight: Bool {
+        func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.3
+    }
 
     public init(red: Double, green: Double, blue: Double) {
         self.red = red

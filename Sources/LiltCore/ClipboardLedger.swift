@@ -154,6 +154,21 @@ public enum ClipboardClassifier {
         return .text
     }
 
+    /// What follows the site in a link: "/design/typography". The link itself when nothing does.
+    public static func linkPath(_ link: String) -> String {
+        guard let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)) else { return link }
+        let path = parts.path + (parts.query.map { "?" + $0 } ?? "")
+        return path.isEmpty || path == "/" ? link : path
+    }
+
+    /// The first lines of a piece of code that have anything on them, moved left by what they all begin with.
+    public static func codeLines(_ text: String, limit: Int) -> [String] {
+        let lines = text.replacingOccurrences(of: "\t", with: "    ").split(whereSeparator: \.isNewline)
+            .filter { !$0.allSatisfy(\.isWhitespace) }.prefix(limit)
+        let indent = lines.map { $0.prefix { $0 == " " }.count }.min() ?? 0
+        return lines.map { String($0.dropFirst(indent).prefix(80)) }
+    }
+
     public static func makePreview(_ text: String, maxLength: Int = 120) -> String {
         let collapsed = text
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -274,6 +289,19 @@ public enum ClipboardFilter {
         if !pasteboardTypes.isDisjoint(with: concealedPasteboardTypes) { return true }
         if let bundle = sourceBundleID, ignoredBundleIDs.contains(bundle) { return true }
         return false
+    }
+}
+
+/// How long ago a clip was copied, in as few letters as a card has room for.
+public enum ClipAge {
+    public static func words(from copied: Date, to now: Date) -> String {
+        let minutes = Int(max(0, now.timeIntervalSince(copied)) / 60)
+        return switch minutes {
+        case 0: "now"
+        case ..<60: "\(minutes) min"
+        case ..<(24 * 60): "\(minutes / 60) h"
+        default: "\(minutes / (24 * 60)) d"
+        }
     }
 }
 

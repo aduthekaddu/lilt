@@ -230,15 +230,26 @@ struct CompactTrailing: View {
                 ProgressRing(progress: progress, color: accent ?? LiltStyle.accent(generic.accent), lineWidth: 2.5)
                     .frame(width: 16, height: 16)
             } else if let target = generic.countdownTo {
-                Text(timerInterval: .countdown(to: target), countsDown: true)
-                    .font(LiltStyle.monoDigits)
-                    .foregroundStyle(LiltStyle.accent(generic.accent))
+                TimelineView(ShortCountdownSchedule(end: target)) { context in
+                    Text(ShortCountdown.words(left: target.timeIntervalSince(context.date)))
+                }
+                .font(LiltStyle.monoDigits)
+                .foregroundStyle(LiltStyle.accent(generic.accent))
+                .lineLimit(1)
             } else {
                 Circle().fill(LiltStyle.accent(generic.accent)).frame(width: 6, height: 6)
             }
         case .agents(let board):
             AgentCompactTrailing(board: board)
         }
+    }
+}
+
+private struct ShortCountdownSchedule: TimelineSchedule {
+    let end: Date
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> UnfoldSequence<Date, (Date?, Bool)> {
+        ShortCountdown.changes(from: start, to: end)
     }
 }
 

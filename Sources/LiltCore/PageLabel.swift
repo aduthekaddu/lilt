@@ -43,7 +43,7 @@ public struct PageLabel: Equatable, Sendable {
             title = "Shelf"
             symbol = "tray.full.fill"
         case .clipboard(let clip):
-            title = clip.mode == .scratchpad ? "Scratchpad" : "Clipboard"
+            title = clip.mode == .scratchpad ? "Notes" : "Clipboard"
             symbol = clip.mode == .scratchpad ? "note.text" : "doc.on.clipboard.fill"
         }
     }

@@ -17,6 +17,16 @@ enum LiltStyle {
     /// The tint of a cover without colour, as bright as the darkest tint a coloured one gives.
     static let neutralTint = Color(red: 0.82, green: 0.82, blue: 0.82)
 
+    static let rest = Color(red: 0.36, green: 0.84, blue: 0.74)
+
+    /// Orange, and calmer in a break between two focus blocks.
+    static func tint(for timer: TimerContent) -> Color {
+        switch timer.focus?.kind {
+        case .shortBreak, .longBreak: rest
+        case .focus, nil: LiltStyle.timer
+        }
+    }
+
     static func accent(_ rgb: ActivityColor?) -> Color {
         guard let rgb else { return defaultAccent }
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)

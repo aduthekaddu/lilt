@@ -2,8 +2,7 @@ import AppKit
 import LiltCore
 import SwiftUI
 
-/// Open Clipboard History & Quick Scratchpad page. Fits `IslandLayout.openPage(for: .clipboard)`
-/// (`460 × 142` at Standard) so every OpenSize scale preserves exact `14 * factor` bottom padding.
+/// The open clipboard page: the clips as cards, three at a time, or one note.
 struct ClipboardExpanded: View {
     let content: ClipboardContent
     let width: Double
@@ -12,410 +11,568 @@ struct ClipboardExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandAccent) private var accent
-    @LocalState private var searchQuery = ""
+    @LocalState private var query = ""
     @LocalState private var isSearching = false
-    @LocalState private var pageIndex = 0
-    @LocalState private var copiedID: UUID? = nil
+    @LocalState private var page = 0
+    @LocalState private var copied: Copied?
 
-    private var activeAccent: Color { accent ?? LiltStyle.defaultAccent }
-    private var cardsPerPage: Int { 3 }
-    private var cardHeight: CGFloat { openSize.scale(108) }
+    /// What was just put on the clipboard, for as long as the page says so.
+    private enum Copied: Equatable {
+        case clip(UUID), note
+    }
+
+    private static let cardsPerPage = 3
+    private var bodyHeight: CGFloat { openSize.scale(108) }
+    private var gap: CGFloat { openSize.scale(7) }
 
     var body: some View {
-        let filtered = content.filtered(query: searchQuery)
-        let pageCount = max(1, Int((Double(filtered.count) / Double(cardsPerPage)).rounded(.up)))
-        let clampedPage = min(max(0, pageIndex), pageCount - 1)
-        let sliceStart = clampedPage * cardsPerPage
-        let sliceEnd = min(filtered.count, sliceStart + cardsPerPage)
-        let visibleItems = sliceStart < sliceEnd ? Array(filtered[sliceStart..<sliceEnd]) : []
-
+        let clips = content.filtered(query: query)
+        let pages = max(1, (clips.count + Self.cardsPerPage - 1) / Self.cardsPerPage)
+        let shown = min(page, pages - 1)
         VStack(alignment: .leading, spacing: openSize.scale(8)) {
-            topBar(filteredCount: filtered.count)
-                .frame(height: openSize.scale(26))
-
-            Group {
-                if content.mode == .history {
-                    historyBody(items: visibleItems, total: filtered.count, page: clampedPage, pageCount: pageCount)
-                } else {
-                    scratchpadBody
+            HStack(spacing: openSize.scale(6)) {
+                modeSwitch
+                switch content.mode {
+                case .history: historyBar(clips, page: shown, pages: pages)
+                case .scratchpad: notesBar
                 }
             }
-            .frame(height: cardHeight)
+            .frame(height: openSize.scale(26))
+            Group {
+                switch content.mode {
+                case .history where clips.isEmpty: emptyHistory
+                case .history: cards(clips, page: shown)
+                case .scratchpad: note
+                }
+            }
+            .frame(width: width, height: bodyHeight)
             .jumpsWithReduceMotion()
         }
-        .onChange(of: searchQuery) { _, _ in pageIndex = 0 }
-        .onChange(of: content.mode) { _, newMode in
-            if newMode != .history, isSearching {
-                isSearching = false
-                searchQuery = ""
-                send(.editing(false))
-            }
-        }
+        .onChange(of: query) { page = 0 }
+        .onChange(of: content.mode) { endSearch() }
     }
 
     // MARK: - Top bar
 
-    @ViewBuilder
-    private func topBar(filteredCount: Int) -> some View {
-        HStack(spacing: openSize.scale(6)) {
-            modeSwitch
-            if content.mode == .history {
-                if isSearching {
-                    ClipboardSearchField(text: $searchQuery) {
-                        isSearching = false
-                        searchQuery = ""
-                        send(.editing(false))
-                    }
-                    .frame(maxWidth: openSize.scale(140), maxHeight: openSize.scale(22))
-                    .padding(.horizontal, openSize.scale(8))
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
-                } else {
-                    Button {
-                        isSearching = true
-                        send(.editing(true))
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .buttonStyle(IslandButtonStyle(size: 24))
-                    .help("Search clipboard history")
-                    .accessibilityLabel("Search clipboard")
-                }
-                Spacer(minLength: 0)
-                if !content.copyStack.isEmpty {
-                    Button {
-                        actions?.popClipboardStack()
-                    } label: {
-                        Label("Pop \(content.copyStack.count)", systemImage: "text.line.first.and.arrowtriangle.forward")
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .buttonStyle(PillButtonStyle(tint: activeAccent))
-                    .fixedSize()
-                    .help("Copy the next item from your Copy Stack queue")
-                    .accessibilityLabel("Pop next item from Copy Stack")
-                }
-                if content.removed > 0 {
-                    Button("Undo") { actions?.undoClipboard() }
-                        .buttonStyle(PillButtonStyle())
-                        .fixedSize()
-                }
-                Button("Clear") { actions?.clearClipboard() }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .help("Clear unpinned clipboard items")
-                    .opacity(content.items.contains(where: { !$0.isPinned }) ? 1 : 0.4)
-                    .accessibilityHidden(!content.items.contains(where: { !$0.isPinned }))
-            } else {
-                Text(ScratchpadStats.summary(for: content.scratchpad))
-                    .font(.system(size: openSize.scale(11), weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if content.scratchpadUndoAvailable {
-                    Button("Undo") { actions?.undoScratchpad() }
-                        .buttonStyle(PillButtonStyle())
-                        .fixedSize()
-                }
-                Button("Copy") { actions?.copyScratchpad() }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .opacity(content.scratchpad.isEmpty ? 0.4 : 1)
-                    .accessibilityLabel("Copy scratchpad")
-                Button("Clear") { actions?.clearScratchpad() }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .opacity(content.scratchpad.isEmpty ? 0.4 : 1)
-                    .accessibilityLabel("Clear scratchpad")
-            }
-        }
-    }
-
     private var modeSwitch: some View {
         HStack(spacing: openSize.scale(2)) {
-            modePill("History", mode: .history)
-            modePill("Notes", mode: .scratchpad)
+            modePill("History", .history)
+            modePill("Notes", .scratchpad)
+        }
+        .background(alignment: content.mode == .history ? .leading : .trailing) {
+            GeometryReader { proxy in
+                Capsule().fill(Color.white.opacity(0.18))
+                    .frame(width: proxy.size.width / 2)
+                    .frame(maxWidth: .infinity, alignment: content.mode == .history ? .leading : .trailing)
+            }
         }
         .padding(openSize.scale(2))
         .background(Capsule().fill(Color.white.opacity(0.08)))
+        .jumpsWithReduceMotion()
+        .animation(spring(.shift), value: content.mode)
+        .fixedSize()
     }
 
-    private func modePill(_ title: String, mode: ClipboardViewMode) -> some View {
-        let selected = content.mode == mode
-        return Button {
-            actions?.setClipboardMode(mode)
-        } label: {
+    private func modePill(_ title: String, _ mode: ClipboardViewMode) -> some View {
+        let isSelected = content.mode == mode
+        return Button { actions?.setClipboardMode(mode) } label: {
             Text(title)
                 .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded))
-                .foregroundStyle(selected ? LiltStyle.primary : LiltStyle.secondary)
-                .padding(.horizontal, openSize.scale(9))
-                .frame(height: openSize.scale(22))
-                .background(Capsule().fill(Color.white.opacity(selected ? 0.18 : 0)))
+                .foregroundStyle(isSelected ? LiltStyle.primary : LiltStyle.secondary)
+                .frame(width: openSize.scale(56), height: openSize.scale(22))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: - History body
-
-    @ViewBuilder
-    private func historyBody(items: [ClipboardItem], total: Int, page: Int, pageCount: Int) -> some View {
-        if items.isEmpty {
-            HStack(spacing: openSize.scale(10)) {
-                Image(systemName: searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
-                    .font(.system(size: openSize.scale(18), weight: .medium))
-                    .foregroundStyle(LiltStyle.tertiary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    Text(searchQuery.isEmpty ? "Your clipboard history lives here" : "No matching clips")
-                        .font(.system(size: openSize.scale(13), weight: .semibold))
-                        .foregroundStyle(LiltStyle.primary)
-                    Text(searchQuery.isEmpty ? "Copy text, links, colors, code, or images. Passwords are skipped automatically." : "Try a shorter search term.")
-                        .font(.system(size: openSize.scale(11), weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
-                        .lineLimit(1)
+    @ViewBuilder private func historyBar(_ clips: [ClipboardItem], page: Int, pages: Int) -> some View {
+        if isSearching {
+            ClipboardSearchField(text: $query, onSubmit: { clips.first.map(copy) }, onCancel: endSearch)
+                .frame(maxWidth: .infinity, maxHeight: openSize.scale(16))
+                .padding(.leading, openSize.scale(10))
+                .overlay(alignment: .trailing) {
+                    Button(action: endSearch) {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(11))).foregroundStyle(LiltStyle.secondary)
+                            .frame(width: openSize.scale(24), height: openSize.scale(24))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("End search")
                 }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, openSize.scale(14))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(0.06)))
+                .frame(height: openSize.scale(24))
+                .background(Capsule().fill(Color.white.opacity(0.12)))
         } else {
-            let hasLeft = page > 0
-            let hasRight = page + 1 < pageCount
-            let pagerWidth = openSize.scale(24)
-            let gap = openSize.scale(7)
-            let reserved = (hasLeft ? pagerWidth + gap : 0) + (hasRight ? pagerWidth + gap : 0)
-            let cardWidth = max(openSize.scale(80), (CGFloat(width) - reserved - gap * CGFloat(cardsPerPage - 1)) / CGFloat(cardsPerPage))
-            HStack(spacing: gap) {
-                if hasLeft {
-                    clipPager("chevron.left", label: "Newer clips", width: pagerWidth) { pageIndex = max(0, page - 1) }
-                }
-                ForEach(items) { item in
-                    ClipboardCard(
-                        item: item,
-                        stackPosition: content.stackPosition(of: item.id),
-                        isCopied: copiedID == item.id,
-                        width: cardWidth,
-                        height: cardHeight,
-                        accent: activeAccent,
-                        onCopy: {
-                            guard actions?.copyClipboardItem(item.id) == true else { return }
-                            copiedID = item.id
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                                MainActor.assumeIsolated {
-                                    if copiedID == item.id { copiedID = nil }
-                                }
-                            }
-                        }
-                    )
-                }
-                if hasRight {
-                    clipPager("chevron.right", label: "Older clips", width: pagerWidth) { pageIndex = min(pageCount - 1, page + 1) }
-                }
-                Spacer(minLength: 0)
+            Button {
+                isSearching = true
+                send(.editing(true))
+            } label: { Image(systemName: "magnifyingglass") }
+                .buttonStyle(IslandButtonStyle(size: 24))
+                .help("Search your clips")
+                .accessibilityLabel("Search clipboard")
+                .opacity(content.items.isEmpty ? 0 : 1)
+                .accessibilityHidden(content.items.isEmpty)
+            Spacer(minLength: 0)
+            if !content.copyStack.isEmpty {
+                Button("Copy next") { actions?.popClipboardStack() }
+                    .buttonStyle(PillButtonStyle(tint: accent ?? LiltStyle.defaultAccent))
+                    .fixedSize()
+                    .help(content.copyStack.count == 1 ? "Copy the clip in your queue" : "Copy the next of \(content.copyStack.count) clips in your queue")
+            }
+            if content.removed > 0 {
+                Button("Undo") { actions?.undoClipboard() }
+                    .buttonStyle(PillButtonStyle())
+                    .fixedSize()
             }
         }
-    }
-
-    private func clipPager(_ symbol: String, label: String, width: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: openSize.scale(11), weight: .semibold))
-                .foregroundStyle(LiltStyle.secondary)
-                .frame(width: width, height: cardHeight)
-                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(0.06)))
-                .contentShape(Rectangle())
+        if pages > 1 {
+            HStack(spacing: openSize.scale(4)) {
+                turnButton("chevron.left", "Newer clips", to: page - 1, of: pages)
+                turnButton("chevron.right", "Older clips", to: page + 1, of: pages)
+            }
         }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(Text(label))
+        if !isSearching {
+            let hasClips = content.items.contains { !$0.isPinned }
+            Button("Clear") { actions?.clearClipboard() }
+                .buttonStyle(PillButtonStyle())
+                .fixedSize()
+                .help("Remove every clip that is not pinned")
+                .opacity(hasClips ? 1 : 0.4)
+                .accessibilityHidden(!hasClips)
+        }
     }
 
-    // MARK: - Scratchpad body
+    private func turnButton(_ symbol: String, _ label: String, to page: Int, of pages: Int) -> some View {
+        let isThere = (0..<pages).contains(page)
+        // Past the ends it takes the press and does nothing: one that no control takes closes the island.
+        return Button { if isThere { self.page = page } } label: { Image(systemName: symbol) }
+            .buttonStyle(IslandButtonStyle(size: 24))
+            .opacity(isThere ? 1 : 0.4)
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityHidden(!isThere)
+    }
 
-    private var scratchpadBody: some View {
-        ScratchpadTextView(
-            text: content.scratchpad,
-            fontSize: openSize.scale(12.5),
-            onChange: { actions?.updateScratchpad($0) },
-            onEditingChanged: { send(.editing($0)) }
-        )
-        .padding(.horizontal, openSize.scale(10))
-        .padding(.vertical, openSize.scale(8))
+    @ViewBuilder private var notesBar: some View {
+        if !content.scratchpad.isEmpty {
+            Text(ScratchpadStats.summary(for: content.scratchpad))
+                .font(.system(size: openSize.scale(11), weight: .medium)).monospacedDigit()
+                .foregroundStyle(LiltStyle.tertiary)
+                .lineLimit(1)
+                .padding(.leading, openSize.scale(4))
+        }
+        Spacer(minLength: 0)
+        if content.scratchpadUndoAvailable {
+            Button("Undo") { actions?.undoScratchpad() }
+                .buttonStyle(PillButtonStyle())
+                .fixedSize()
+        }
+        Group {
+            Button(copied == .note ? "Copied" : "Copy") {
+                actions?.copyScratchpad()
+                if !content.scratchpad.isEmpty { say(.note) }
+            }
+            .buttonStyle(PillButtonStyle(tint: copied == .note ? LiltStyle.charging : nil))
+            .accessibilityLabel("Copy note")
+            Button("Clear") { actions?.clearScratchpad() }
+                .buttonStyle(PillButtonStyle())
+                .accessibilityLabel("Clear note")
+        }
+        .fixedSize()
+        .opacity(content.scratchpad.isEmpty ? 0.4 : 1)
+        .accessibilityHidden(content.scratchpad.isEmpty)
+    }
+
+    // MARK: - History
+
+    private var emptyHistory: some View {
+        let isSearch = !query.isEmpty
+        return VStack(spacing: openSize.scale(4)) {
+            Image(systemName: isSearch ? "magnifyingglass" : "doc.on.clipboard")
+                .font(.system(size: openSize.scale(18), weight: .medium))
+                .foregroundStyle(LiltStyle.tertiary)
+                .frame(height: openSize.scale(26))
+                .accessibilityHidden(true)
+            Text(isSearch ? "No clip matches" : "What you copy shows up here")
+                .font(.system(size: openSize.scale(13), weight: .semibold))
+                .foregroundStyle(LiltStyle.primary)
+            Text(isSearch ? "Try fewer letters." : "Text, links, colours, code, files and pictures. Never passwords.")
+                .font(.system(size: openSize.scale(11), weight: .medium))
+                .foregroundStyle(LiltStyle.secondary)
+        }
+        .lineLimit(1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+        .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+
+    /// One row of cards that slides under the page. Only the cards of the page and its two neighbours are
+    /// there. Each has its place by its number, so a new clip pushes the others along.
+    private func cards(_ clips: [ClipboardItem], page: Int) -> some View {
+        let count = Self.cardsPerPage
+        let cardWidth = (width - gap * CGFloat(count - 1)) / CGFloat(count)
+        let first = page * count
+        let near = max(0, first - count)..<min(clips.count, first + 2 * count)
+        let bleed = openSize.scale(4)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(zip(near, clips[near])), id: \.1.id) { index, clip in
+                let isOnPage = (first..<first + count).contains(index)
+                ClipboardCard(item: clip, stackPosition: content.stackPosition(of: clip.id), isCopied: copied == .clip(clip.id),
+                              size: CGSize(width: cardWidth, height: bodyHeight), onCopy: { copy(clip) })
+                    .offset(x: CGFloat(index - first) * (cardWidth + gap))
+                    .allowsHitTesting(isOnPage)
+                    .accessibilityHidden(!isOnPage)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .frame(width: width, height: bodyHeight, alignment: .topLeading)
+        // A card tilts and lifts a little past its place.
+        .padding(bleed)
+        .clipped()
+        .padding(-bleed)
+        .animation(spring(.content), value: first)
+        .animation(spring(.content), value: clips.map(\.id))
+    }
+
+    private func copy(_ clip: ClipboardItem) {
+        guard actions?.copyClipboardItem(clip.id) == true else { return }
+        say(.clip(clip.id))
+    }
+
+    private func say(_ what: Copied) {
+        copied = what
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            MainActor.assumeIsolated { if copied == what { copied = nil } }
+        }
+    }
+
+    private func endSearch() {
+        guard isSearching else { return }
+        isSearching = false
+        query = ""
+        send(.editing(false))
+    }
+
+    private func spring(_ token: MotionToken) -> Animation {
+        let spring = (motion ?? MotionSystem()).spring(token)
+        return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
+    }
+
+    // MARK: - Note
+
+    private var note: some View {
+        NoteEditor(text: content.scratchpad, fontSize: openSize.scale(12.5),
+                   onChange: { actions?.updateScratchpad($0) }, onEditingChanged: { send(.editing($0)) })
     }
 }
 
-/// One rich clipboard history tile with smart color swatch, link host, code styling, Pin, and Copy Stack.
+/// The note with its frame, which lights up while it is written.
+private struct NoteEditor: View {
+    let text: String
+    let fontSize: CGFloat
+    let onChange: (String) -> Void
+    let onEditingChanged: (Bool) -> Void
+    @LocalState private var isEditing = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
+        ScratchpadTextView(text: text, fontSize: fontSize, onChange: onChange) { editing in
+            isEditing = editing
+            onEditingChanged(editing)
+        }
+        .overlay(alignment: .topLeading) {
+            if text.isEmpty {
+                Text("Jot something down. It is saved as you type.")
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(LiltStyle.tertiary)
+                    // Where the first letter goes: the text view's inset and its line padding.
+                    .padding(.leading, 7)
+                    .padding(.top, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, openSize.scale(7))
+        .padding(.vertical, openSize.scale(8))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(Color.white.opacity(isEditing ? 0.09 : 0.06)))
+        .overlay(shape.strokeBorder(Color.white.opacity(isEditing ? 0.22 : 0.07), lineWidth: 0.75))
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isEditing)
+    }
+}
+
+/// One clip, drawn as what it is: a colour fills its card, a picture too, a link leads with its site. A click copies it.
 private struct ClipboardCard: View {
     let item: ClipboardItem
     let stackPosition: Int?
     let isCopied: Bool
-    let width: CGFloat
-    let height: CGFloat
-    let accent: Color
+    let size: CGSize
     let onCopy: () -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
-    @LocalState private var hovering = false
+    @Environment(\.islandAccent) private var accent
+    @LocalState private var isHovering = false
+
+    /// What the words on the card stand on.
+    private var ink: Color {
+        if case .color(_, let rgb) = item.kind, rgb.isLight { return .black }
+        return .white
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
-        VStack(alignment: .leading, spacing: openSize.scale(6)) {
-            HStack(spacing: openSize.scale(5)) {
-                kindBadge
-                Text(item.sourceApp ?? item.kind.label)
-                    .font(.system(size: openSize.scale(10), weight: .semibold))
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let stackPosition {
-                    Text("#\(stackPosition)")
-                        .font(.system(size: openSize.scale(9), weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, openSize.scale(4))
-                        .padding(.vertical, openSize.scale(1))
-                        .background(Capsule().fill(accent.opacity(0.18)))
-                }
-                if item.isPinned || hovering {
-                    Button { actions?.togglePinClipboardItem(item.id) } label: {
-                        Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: openSize.scale(9), weight: .semibold))
-                            .foregroundStyle(item.isPinned ? LiltStyle.timer : LiltStyle.tertiary)
-                            .frame(width: openSize.scale(16), height: openSize.scale(16))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(item.isPinned ? "Unpin clip" : "Pin clip")
-                    .accessibilityLabel(item.isPinned ? "Unpin clip" : "Pin clip")
-                }
-            }
-
-            cardPreview
-            Spacer(minLength: 0)
-
-            HStack {
-                Text(isCopied ? "Copied" : item.kind.label)
-                    .font(.system(size: openSize.scale(9.5), weight: .semibold))
-                    .foregroundStyle(isCopied ? LiltStyle.charging : LiltStyle.tertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if hovering {
-                    Button { actions?.toggleClipboardStack(item.id) } label: {
-                        Image(systemName: stackPosition != nil ? "minus.circle.fill" : "plus.circle")
-                            .font(.system(size: openSize.scale(11)))
-                            .foregroundStyle(stackPosition != nil ? accent : LiltStyle.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(stackPosition != nil ? "Remove from Copy Stack" : "Queue in Copy Stack")
-                    .accessibilityLabel(stackPosition != nil ? "Remove from Copy Stack" : "Add to Copy Stack")
-                }
-            }
+        VStack(alignment: .leading, spacing: openSize.scale(4)) {
+            preview.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            footer
         }
-        .padding(openSize.scale(9))
-        .frame(width: width, height: height, alignment: .topLeading)
-        .background(shape.fill(Color.white.opacity(hovering ? 0.13 : 0.07)))
-        .overlay(
-            shape.strokeBorder(
-                isCopied ? LiltStyle.charging.opacity(0.75) : (item.isPinned ? LiltStyle.timer.opacity(0.35) : Color.white.opacity(hovering ? 0.18 : 0.06)),
-                lineWidth: isCopied ? 1.25 : 0.75
-            )
-        )
+        .padding(openSize.scale(10))
+        .frame(width: size.width, height: size.height)
+        .background { ground.clipShape(shape) }
+        .overlay { shape.strokeBorder(Color.white.opacity(isHovering ? 0.22 : 0.07), lineWidth: 0.75) }
+        .overlay { if isCopied { confirmation(shape) } }
         .magneticSurface(maxTilt: 5, maxShift: 1.5, cornerRadius: openSize.scale(12), spotlightOpacity: 0.12)
         .contentShape(shape)
         .onTapGesture(perform: onCopy)
-        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
-        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isHovering)
+        .animation(.easeOut(duration: 0.14), value: isCopied)
+        .onHover { isHovering = $0 }
         .contextMenu {
-            Button("Copy") { onCopy() }
-            Button(item.isPinned ? "Unpin" : "Pin") { actions?.togglePinClipboardItem(item.id) }
-            Button(stackPosition != nil ? "Remove from Copy Stack" : "Add to Copy Stack") { actions?.toggleClipboardStack(item.id) }
+            Button("Copy", action: onCopy)
+            Button(item.isPinned ? "Unpin" : "Pin", action: togglePin)
+            Button(stackPosition != nil ? "Remove from Queue" : "Add to Queue", action: toggleStack)
             if case .link = item.kind, let url = URL(string: item.text) {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
             }
+            if case .file = item.kind {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.text)]) }
+            }
             Divider()
-            Button("Delete") { actions?.removeClipboardItem(item.id) }
+            Button("Delete", action: delete)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(item.kind.label), \(item.preview)"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: Text("Copy"), onCopy)
-        .accessibilityAction(named: Text(item.isPinned ? "Unpin" : "Pin")) { actions?.togglePinClipboardItem(item.id) }
-        .accessibilityAction(named: Text("Delete")) { actions?.removeClipboardItem(item.id) }
+        .accessibilityAction(.default, onCopy)
+        .accessibilityAction(named: Text(item.isPinned ? "Unpin" : "Pin"), togglePin)
+        .accessibilityAction(named: Text(stackPosition != nil ? "Remove from queue" : "Add to queue"), toggleStack)
+        .accessibilityAction(named: Text("Delete"), delete)
     }
 
-    @ViewBuilder
-    private var kindBadge: some View {
-        if case .color(_, let rgb) = item.kind {
-            Circle()
-                .fill(LiltStyle.accent(rgb))
-                .frame(width: openSize.scale(11), height: openSize.scale(11))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.75))
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: item.kind.symbol)
-                .font(.system(size: openSize.scale(10), weight: .semibold))
-                .foregroundStyle(accent)
-                .accessibilityHidden(true)
+    private func togglePin() { actions?.togglePinClipboardItem(item.id) }
+    private func toggleStack() { actions?.toggleClipboardStack(item.id) }
+    private func delete() { actions?.removeClipboardItem(item.id) }
+
+    // MARK: - What it is
+
+    @ViewBuilder private var ground: some View {
+        switch item.kind {
+        case .color(_, let rgb):
+            LiltStyle.accent(rgb).overlay(LinearGradient(colors: [.white.opacity(0.14), .clear, .black.opacity(0.14)], startPoint: .top, endPoint: .bottom))
+        case .image:
+            Color.white.opacity(0.08)
+                .overlay { ClipPicture(path: item.text, side: size.width * 1.3) }
+                .overlay(LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black.opacity(0.65), location: 1)], startPoint: .top, endPoint: .bottom))
+        case .text, .link, .code, .file:
+            Color.white.opacity(isHovering ? 0.13 : 0.08)
         }
     }
 
-    @ViewBuilder
-    private var cardPreview: some View {
+    @ViewBuilder private var preview: some View {
         switch item.kind {
-        case .color(let hex, let rgb):
-            HStack(spacing: openSize.scale(8)) {
-                RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
-                    .fill(LiltStyle.accent(rgb))
-                    .frame(width: openSize.scale(26), height: openSize.scale(26))
-                    .overlay(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75))
-                Text(hex)
-                    .font(.system(size: openSize.scale(12), weight: .semibold, design: .monospaced))
+        case .color(let hex, _):
+            Text(hex)
+                .font(.system(size: openSize.scale(15), weight: .bold, design: .monospaced))
+                .foregroundStyle(ink.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        case .image:
+            Color.clear
+        case .link(let host):
+            VStack(alignment: .leading, spacing: openSize.scale(3)) {
+                Text(host)
+                    .font(.system(size: openSize.scale(12.5), weight: .semibold))
                     .foregroundStyle(LiltStyle.primary)
                     .lineLimit(1)
-            }
-        case .image:
-            if let img = NSImage(contentsOfFile: item.text) {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: openSize.scale(48), alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: openSize.scale(5), style: .continuous))
-            } else {
-                Text(item.preview)
-                    .font(.system(size: openSize.scale(11), weight: .medium))
+                    .minimumScaleFactor(0.8)
+                Text(ClipboardClassifier.linkPath(item.text))
+                    .font(.system(size: openSize.scale(10.5), weight: .medium))
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(3)
             }
         case .code:
+            Text(ClipboardClassifier.codeLines(item.text, limit: 5).joined(separator: "\n"))
+                .font(.system(size: openSize.scale(9.5), weight: .medium, design: .monospaced))
+                .foregroundStyle(LiltStyle.primary.opacity(0.88))
+                // Each line is cut where the card ends, as in an editor, and none is broken.
+                .fixedSize()
+                .frame(width: size.width - openSize.scale(20), alignment: .topLeading)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        case .file(let name, _):
+            VStack(alignment: .leading, spacing: openSize.scale(5)) {
+                PathIcon(path: item.text, side: openSize.scale(32))
+                Text(name)
+                    .font(.system(size: openSize.scale(11), weight: .medium))
+                    .foregroundStyle(LiltStyle.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+        case .text:
             Text(item.preview)
-                .font(.system(size: openSize.scale(10.5), weight: .medium, design: .monospaced))
+                .font(.system(size: openSize.scale(11.5), weight: .medium))
                 .foregroundStyle(LiltStyle.primary.opacity(0.92))
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-        case .link, .text, .file:
-            Text(item.preview)
-                .font(.system(size: openSize.scale(11), weight: .medium))
-                .foregroundStyle(LiltStyle.primary.opacity(0.92))
-                .lineLimit(3)
+                .lineLimit(4)
                 .multilineTextAlignment(.leading)
         }
+    }
+
+    // MARK: - Where it came from, and what can be done with it
+
+    private var footer: some View {
+        HStack(spacing: openSize.scale(5)) {
+            if let bundleID = item.sourceBundleID {
+                AppIcon(bundleID: bundleID, side: openSize.scale(14))
+            }
+            Text(ClipAge.words(from: item.copiedAt, to: .now))
+                .font(.system(size: openSize.scale(10), weight: .medium)).monospacedDigit()
+                .foregroundStyle(ink.opacity(0.6))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if isHovering {
+                HStack(spacing: 0) {
+                    footerButton(stackPosition != nil ? "text.badge.minus" : "text.badge.plus",
+                                 stackPosition != nil ? "Remove from the queue" : "Queue it: Copy next goes through the queue in order", toggleStack)
+                    footerButton(item.isPinned ? "pin.slash.fill" : "pin.fill", item.isPinned ? "Unpin" : "Pin it: Clear leaves it", togglePin)
+                    footerButton("trash.fill", "Delete", delete)
+                }
+                .padding(.trailing, openSize.scale(-4))
+            } else {
+                if let stackPosition {
+                    Text("\(stackPosition)")
+                        .font(.system(size: openSize.scale(9.5), weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(minWidth: openSize.scale(15), minHeight: openSize.scale(15))
+                        .background(Capsule().fill(accent ?? LiltStyle.defaultAccent))
+                }
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: openSize.scale(9.5), weight: .semibold))
+                        .foregroundStyle(ink.opacity(0.7))
+                }
+            }
+        }
+        .frame(height: openSize.scale(15))
+    }
+
+    private func footerButton(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(CardButtonStyle(ink: ink))
+            .help(help)
+    }
+
+    private func confirmation(_ shape: RoundedRectangle) -> some View {
+        shape.fill(Color.black.opacity(0.72))
+            .overlay {
+                Label("Copied", systemImage: "checkmark")
+                    .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
+                    .foregroundStyle(LiltStyle.charging)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+}
+
+/// A small symbol on a card that brightens under the pointer.
+private struct CardButtonStyle: ButtonStyle {
+    let ink: Color
+
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, ink: ink) }
+
+    private struct Styled: View {
+        let configuration: ButtonStyleConfiguration
+        let ink: Color
+        @LocalState private var isHovering = false
+        @Environment(\.islandOpenSize) private var openSize
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: openSize.scale(10), weight: .semibold))
+                .foregroundStyle(ink.opacity(isHovering ? 1 : 0.6))
+                .frame(width: openSize.scale(21), height: openSize.scale(21))
+                .background(Circle().fill(ink.opacity(isHovering ? 0.16 : 0)))
+                .contentShape(Rectangle())
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.85))
+                .onHover { isHovering = $0 }
+        }
+    }
+}
+
+/// A copied picture, filling the card.
+private struct ClipPicture: View {
+    let path: String
+    let side: CGFloat
+    @LocalState private var picture: NSImage?
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let key = ThumbnailKey(path: path, side: side, scale: displayScale)
+        Color.clear
+            .overlay {
+                if let picture = picture ?? ShelfThumbnails.shared.peek(key) {
+                    Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+                }
+            }
+            .clipped()
+            .animation(.easeOut(duration: 0.15), value: picture == nil)
+            .task(id: key) { picture = await ShelfThumbnails.shared.thumbnail(for: key, side: side, scale: displayScale) ?? picture }
+    }
+}
+
+/// The icon Finder shows for a path.
+private struct PathIcon: View {
+    let path: String
+    let side: CGFloat
+    @LocalState private var icon: NSImage?
+
+    var body: some View {
+        Group {
+            if let icon = icon ?? FileIconCache.shared.cached(path) {
+                Image(nsImage: icon).resizable().interpolation(.high)
+            } else {
+                // The file is gone, or its icon is still read.
+                Image(systemName: "doc.fill").resizable().aspectRatio(contentMode: .fit).foregroundStyle(LiltStyle.tertiary).padding(side * 0.1)
+            }
+        }
+        .frame(width: side, height: side)
+        .task(id: path) { icon = await FileIconCache.shared.icon(for: path) }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AppIcon: View {
+    let bundleID: String
+    let side: CGFloat
+    @LocalState private var path: String?
+
+    var body: some View {
+        Color.clear.frame(width: side, height: side)
+            .overlay { if let path { PathIcon(path: path, side: side) } }
+            .task(id: bundleID) { path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path }
     }
 }
 
 /// Non-activating single-line search field for clipboard history.
 private struct ClipboardSearchField: NSViewRepresentable {
     @Binding var text: String
+    let onSubmit: () -> Void
     let onCancel: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text, onCancel: onCancel) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> FocusField {
         let field = FocusField()
-        field.placeholderString = "Filter clips…"
+        field.placeholderString = "Search your clips"
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -425,11 +582,13 @@ private struct ClipboardSearchField: NSViewRepresentable {
         field.textColor = NSColor(LiltStyle.primary)
         field.stringValue = text
         field.delegate = context.coordinator
-        field.setAccessibilityLabel("Filter clips")
+        field.setAccessibilityLabel("Search your clips")
         return field
     }
 
     func updateNSView(_ field: FocusField, context: Context) {
+        context.coordinator.onSubmit = onSubmit
+        context.coordinator.onCancel = onCancel
         if field.stringValue != text { field.stringValue = text }
     }
 
@@ -443,11 +602,11 @@ private struct ClipboardSearchField: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         @Binding var text: String
-        let onCancel: () -> Void
+        var onSubmit: () -> Void = {}
+        var onCancel: () -> Void = {}
 
-        init(text: Binding<String>, onCancel: @escaping () -> Void) {
+        init(text: Binding<String>) {
             _text = text
-            self.onCancel = onCancel
         }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -457,11 +616,13 @@ private struct ClipboardSearchField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            if selector == #selector(NSResponder.cancelOperation(_:)) {
-                onCancel()
-                return true
+            switch selector {
+            case #selector(NSResponder.cancelOperation(_:)): onCancel()
+            // The first match, and the field keeps the keyboard.
+            case #selector(NSResponder.insertNewline(_:)): onSubmit()
+            default: return false
             }
-            return false
+            return true
         }
     }
 }
@@ -482,6 +643,7 @@ private struct ScratchpadTextView: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
+        scroll.horizontalScrollElasticity = .none
 
         let textView = NonActivatingTextView()
         textView.drawsBackground = false
@@ -499,7 +661,7 @@ private struct ScratchpadTextView: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 2, height: 2)
-        textView.setAccessibilityLabel("Quick scratchpad")
+        textView.setAccessibilityLabel("Note")
         textView.onFocusChanged = { focused in context.coordinator.setEditing(focused) }
         textView.onEscape = {
             scroll.window?.makeFirstResponder(nil)

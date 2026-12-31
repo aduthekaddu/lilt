@@ -300,7 +300,7 @@ struct ClipboardLedgerTests {
         scratch.mode = .scratchpad
         let scratchActivity = Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
                                        content: .clipboard(scratch), startedAt: baseTime)
-        #expect(PageLabel(page: .activity(IslandModel.clipboardID), activity: scratchActivity).title == "Scratchpad")
+        #expect(PageLabel(page: .activity(IslandModel.clipboardID), activity: scratchActivity).title == "Notes")
 
         let lookup: () -> LiltLookup = { .known([101]) }
         var sent: [LiltCommand.Delivery] = []
