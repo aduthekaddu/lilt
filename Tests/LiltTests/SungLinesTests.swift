@@ -99,6 +99,16 @@ extension PointerTests {
             #expect(marked() == [2])
         }
 
+        /// The room between two lines belongs to the nearer one, so the pointer is never on nothing.
+        @Test func thereIsNoGapBetweenTwoLines() async throws {
+            let (island, sent) = await open(at: 1)
+            defer { island.close() }
+            let second = try #require(await area(of: "Line number 2", on: island)), third = try #require(await area(of: "Line number 3", on: island))
+            #expect(third.minY - second.maxY > 6)
+            await island.pointer.click(CGPoint(x: third.midX, y: third.minY - 3))
+            #expect(sent() == [.seek(10)])
+        }
+
         /// Lines are drawn a little beyond their room, for the way in and out. The buttons above take their own clicks.
         @Test func aLineOutOfSightTakesNoClick() async throws {
             let (island, sent) = await open(at: 41)

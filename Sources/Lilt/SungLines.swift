@@ -72,10 +72,12 @@ private struct LineStack: View {
 
     private func top(_ index: Int) -> CGFloat { set.stage.top(of: index, at: moment) - shift + place }
 
-    /// The line at this height. One area for all of them: a button for each would be laid out again with every turn.
+    /// The line at this height, and half of the gaps beside it. One area for all of them: a button for each would be
+    /// laid out again with every turn.
     private func line(at height: CGFloat?) -> Int? {
         guard let height else { return nil }
-        return set.lines.indices.first { set.lines[$0].height > 0 && (top($0)...(top($0) + set.lines[$0].height)).contains(height) }
+        let reach = set.stage.gap / 2
+        return set.lines.indices.first { set.lines[$0].height > 0 && (top($0) - reach ..< top($0) + set.lines[$0].height + reach).contains(height) }
     }
 
     private func go(to index: Int) {
