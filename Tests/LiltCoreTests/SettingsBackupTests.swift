@@ -26,6 +26,13 @@ struct SettingsBackupTests {
         }
     }
 
+    @Test func aFileFarTooLargeIsNotLilts() throws {
+        var large = backup
+        large.settings["ignoredPlayers"] = .list(Array(repeating: "com.example.player", count: 10_000))
+        let data = try large.data()
+        #expect(throws: SettingsBackup.Problem.notLilt) { try SettingsBackup(data: data) }
+    }
+
     /// Whatever its settings look like by then.
     @Test func aFileOfALaterLiltSaysSo() {
         #expect(throws: SettingsBackup.Problem.tooNew) {
