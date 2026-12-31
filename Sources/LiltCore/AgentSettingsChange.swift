@@ -92,7 +92,7 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         guard plain.contains(where: { $0.text.map(staying.isSeen) == true }) else { return shown(plain) }
         func apart(_ file: AgentSettingsFile) -> [String] { file.data.flatMap(JSONText.value).map { Self.apart($0) } ?? [] }
         let single = Self.rows(from: apart(before), to: apart(after)), hidden = single.map { $0.with(staying.hidden) }
-        return shown(hidden, "One value to a line here. " + (hidden == single ? "The file keeps its own lines." : "A value that only moved is “…”."))
+        return shown(hidden, "One value to a line here. " + (hidden == single ? "The file keeps its own lines." : "A value that stays is “…”."))
     }
 
     private static func rows(from before: [String], to after: [String]) -> [Row] {
