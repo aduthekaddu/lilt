@@ -475,7 +475,7 @@ public struct BatteryContent: Equatable, Sendable {
     }
 }
 
-public struct ActivityColor: Equatable, Sendable, Codable {
+public struct ActivityColor: Equatable, Hashable, Sendable, Codable {
     public var red: Double
     public var green: Double
     public var blue: Double
