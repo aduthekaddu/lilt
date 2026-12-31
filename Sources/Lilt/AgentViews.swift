@@ -11,6 +11,11 @@ struct AgentCompactTrailing: View {
         let session = board.front
         ZStack(alignment: .trailing) {
             switch session.phase {
+            case _ where board.playback != nil:
+                // The turn once more: its bars come in as their notes sound.
+                if let playback = board.playback {
+                    TimelineView(.explicit(playback.changes)) { AgentScore(steps: playback.score(at: $0.date), isLive: false, places: 8, height: 16) }
+                }
             case .waiting, .calling:
                 AgentMark(symbol: board.waiting > 1 ? "\(min(board.waiting, 50)).circle.fill" : session.phase == .calling ? "bell.fill" : "hand.raised.fill",
                           color: LiltStyle.lowPower)
@@ -38,9 +43,15 @@ struct AgentPip: View {
     let session: AgentSession
     let size: CGFloat
     var isTiny = false
+    /// Its last turn plays as a tune, and Pip dances to it.
+    var playback: AgentPlayback?
 
     var body: some View {
-        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: session.steps.last?.id ?? 0)
+        TimelineView(.explicit(playback?.changes ?? [.distantPast])) { context in
+            let heard = playback?.score(at: context.date).last, isHome = playback.map { $0.time(at: context.date) >= $0.tune.home } ?? true
+            PipView(mood: isHome ? session.phase.mood : heard?.outcome == .failed ? .startled : .dancing, tint: session.key.agent.tint, size: size, isTiny: isTiny,
+                    beat: heard?.id ?? session.steps.last?.id ?? 0)
+        }
     }
 }
 
@@ -123,7 +134,7 @@ private struct AgentCard: View {
             if let request = session.request, let question = request.question {
                 AgentQuestionCard(activity: activity, board: board, question: question)
             } else {
-                AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                AgentStageCard(stage: session.stage, request: session.request?.subject, playback: board.playback, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
                     .frame(maxHeight: .infinity)
                 AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
             }
@@ -245,11 +256,18 @@ private struct AgentFooter: View {
     var body: some View {
         let session = board.front
         HStack(spacing: openSize.scale(12)) {
-            GeometryReader { proxy in
-                let bar = openSize.scale(4), gap = openSize.scale(3)
-                AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
-                           height: proxy.size.height * 0.86)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            if let tune = board.tuneAction { AgentTuneButton(activity: activity.id, action: tune) }
+            if let playback = board.playback {
+                // What it plays is on the card above.
+                Text(playback.words(for: session.turnLength(at: Date()))).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                GeometryReader { proxy in
+                    let bar = openSize.scale(4), gap = openSize.scale(3)
+                    AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
+                               height: proxy.size.height * 0.86)
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+                }
             }
             if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12)) }
             if let tasks = session.tasks, session.request == nil { AgentTaskCount(tasks: tasks) }
@@ -261,6 +279,26 @@ private struct AgentFooter: View {
                 }
             }
         }
+    }
+}
+
+/// Plays the turn as a tune, or stops it.
+private struct AgentTuneButton: View {
+    let activity: ActivityID
+    let action: ActivityAction
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandActions) private var actions
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        Button { actions?.performAction(activity, action.id) } label: {
+            Image(systemName: action.symbol ?? "play.fill").font(.system(size: openSize.scale(11), weight: .bold))
+                .contentTransition(motion?.reduceMotion == true ? .identity : .symbolEffect(.replace))
+                .animation(.snappy(duration: 0.25), value: action.symbol)
+        }
+        .buttonStyle(AgentButtonStyle(isMain: false, isDanger: false, height: openSize.scale(28), size: openSize.scale(12), fills: false, isRound: true))
+        .help(action.title)
+        .accessibilityLabel(Text(action.title))
     }
 }
 
@@ -374,6 +412,8 @@ struct AgentStageCard: View {
     let stage: AgentStage
     /// Comes before what the agent did last.
     var request: AgentRequest.Subject?
+    /// The tune of the turn, while it plays.
+    var playback: AgentPlayback?
     /// The page shows all of a request, however long. The pop-up shows all of it or its beginning.
     var scrolls = false
     let scale: (Double) -> Double
@@ -386,7 +426,9 @@ struct AgentStageCard: View {
             RoundedRectangle(cornerRadius: scale(11), style: .continuous).fill(Color.white.opacity(0.055))
                 .overlay { RoundedRectangle(cornerRadius: scale(11), style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1) }
             Group {
-                if let request {
+                if let playback {
+                    TuneStage(playback: playback, scale: scale)
+                } else if let request {
                     if scrolls { AgentReview(request: request, scale: scale) } else {
                         // A pop-up that shows only the beginning does not lay out the rest.
                         Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
@@ -439,6 +481,7 @@ struct AgentStageCard: View {
 
     /// The same work going on keeps its place, and other work replaces it.
     private var identity: String {
+        if let playback { return "tune \(playback.id)" }
         switch request {
         case .permission(let call, _): return "asks \(call.name) \(call.subject)"
         case .plan: return "plan"

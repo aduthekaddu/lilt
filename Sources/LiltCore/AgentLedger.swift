@@ -13,6 +13,9 @@ public enum AgentLedgerEvent: Equatable, Sendable {
     case context(AgentSessionKey, Double)
     case sweep
     case releaseAll
+    case tuneRules(AgentTuneRules)
+    /// The first note of the tune with this id sounds then, and its last one has faded.
+    case tuneStarted(Int, at: Date), tuneEnded(Int)
 }
 
 public enum AgentLedgerEffect: Equatable, Sendable {
@@ -26,6 +29,7 @@ public enum AgentLedgerEffect: Equatable, Sendable {
     case watch(Int32)
     /// Send `.sweep` once, after this long. Replaces an earlier one.
     case sweep(after: TimeInterval?)
+    case play(AgentPlayback), hush
 }
 
 /// Every coding-agent session: what each does, what each waits for, and which one is in front.
@@ -47,12 +51,15 @@ public struct AgentLedger: Equatable, Sendable {
     /// The user chose the session in front.
     private var isPicked = false
     private var watched: Set<Int32> = []
+    private var tunes = AgentTuneRules()
+    public private(set) var playback: AgentPlayback?
+    private var playbacks = 0
 
     public init() {}
 
     public var board: AgentBoard? {
         guard let front = focus ?? sessions.first?.key else { return nil }
-        return AgentBoard(sessions: sessions, focus: front, limits: limits)
+        return AgentBoard(sessions: sessions, focus: front, limits: limits, tunes: tunes, playback: playback)
     }
 
     public mutating func reduce(_ event: AgentLedgerEvent, now: Date) -> [AgentLedgerEffect] {
@@ -62,6 +69,7 @@ public struct AgentLedger: Equatable, Sendable {
         switch event {
         case .hook(let hook, let requestID, let isInFront):
             alert = take(hook, requestID: requestID, isInFront: isInFront, now: now, &effects)
+            if alert, case .finished = hook.kind { playEnding(of: hook.key, &effects) }
         case .action(let id):
             guard let action = AgentAction(id: id, sessions: sessions) else { return [] }
             perform(action, now: now, &effects)
@@ -85,8 +93,15 @@ public struct AgentLedger: Equatable, Sendable {
         case .releaseAll:
             for session in sessions { remove(session.key, &effects) }
             watched = []
+        case .tuneRules(let rules):
+            tunes = rules
+        case .tuneStarted(let id, let date):
+            if playback?.id == id { playback?.startedAt = date }
+        case .tuneEnded(let id):
+            if playback?.id == id { playback = nil }
         }
         chooseFocus()
+        keepTune(&effects)
         guard self != before || alert else { return effects }
         if let board {
             effects.append(.publish(activity(of: board), alert: alert))
@@ -143,12 +158,9 @@ public struct AgentLedger: Equatable, Sendable {
             session.headline = "Thinking…"
             // The last turn is over, so none of it is shown as if it were this one's.
             session.stage = words.map { .prompt($0) } ?? .idle
-            session.steps = []
-            session.diff = AgentDiffStats()
+            session.startTurn(at: now)
             if session.tasks?.isDone == true { session.tasks = nil }
             session.helpers = 0
-            session.turnStartedAt = now
-            session.turnEndedAt = nil
             session.isQuiet = false
 
         case .toolStarted(let call):
@@ -170,7 +182,7 @@ public struct AgentLedger: Equatable, Sendable {
                 // The user allowed it in the agent's own window.
                 effects.append(.reply(requestID: session.requests.remove(at: index).id, .elsewhere))
             }
-            session.finish(call, failed: failed)
+            session.finish(call, failed: failed, isHelper: hook.isHelper, at: now)
             if !hook.isHelper {
                 session.state = .thinking
                 session.headline = "Thinking…"
@@ -206,7 +218,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.turnEndedAt = now
             session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
             if let words { session.stage = .message(words) }
-            session.settle()
+            session.settle(at: now)
             session.helpers = 0
             session.isQuiet = false
             effects.append(.companion(.agentFinished))
@@ -220,7 +232,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.turnEndedAt = now
             session.headline = "Stopped early"
             session.stage = .failure(words)
-            session.settle()
+            session.settle(at: now)
             session.isQuiet = false
             effects.append(.companion(.agentFailed))
             guard !isInFront else { return false }
@@ -232,7 +244,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.state = .ready
             session.turnEndedAt = now
             session.headline = "Stopped"
-            session.settle()
+            session.settle(at: now)
             session.helpers = 0
             // The user did it, so there is nothing to tell.
             session.isQuiet = true
@@ -254,10 +266,7 @@ public struct AgentLedger: Equatable, Sendable {
     private func resume(_ session: inout AgentSession, now: Date) {
         session.isQuiet = false
         guard session.turnEndedAt != nil else { return }
-        session.turnEndedAt = nil
-        session.turnStartedAt = now
-        session.steps = []
-        session.diff = AgentDiffStats()
+        session.startTurn(at: now)
     }
 
     // MARK: - The user
@@ -306,7 +315,48 @@ public struct AgentLedger: Equatable, Sendable {
 
         case .dismiss(let key):
             remove(key, &effects)
+
+        case .play(let key):
+            guard board?.showing(key).tuneAction != nil, playback == nil, let session = sessions.first(where: { $0.key == key }), let ending = session.ending,
+                  let tune = AgentTune(session.run, ending: ending) else { return }
+            (focus, isPicked) = (key, true)
+            begin(tune, of: key, &effects)
+
+        case .hush(let key):
+            if playback?.agent == key { stopTune(&effects) }
         }
+    }
+
+    // MARK: - Tunes
+
+    private mutating func begin(_ tune: AgentTune, of key: AgentSessionKey, _ effects: inout [AgentLedgerEffect]) {
+        playbacks += 1
+        let new = AgentPlayback(id: playbacks, agent: key, tune: tune)
+        playback = new
+        effects.append(.play(new))
+    }
+
+    private mutating func stopTune(_ effects: inout [AgentLedgerEffect]) {
+        playback = nil
+        effects.append(.hush)
+    }
+
+    /// The last bars of a turn in place of the chime, when the user wants that and nothing else goes on.
+    private mutating func playEnding(of key: AgentSessionKey, _ effects: inout [AgentLedgerEffect]) {
+        guard tunes.isOn, tunes.playsWhenDone, playback == nil, focus == key || !isPicked, !sessions.contains(where: { $0.phase.isBusy || $0.phase.needsUser }),
+              let session = sessions.first(where: { $0.key == key }), let tune = AgentTune(session.run, ending: .done) else { return }
+        effects.removeAll { $0 == .sound(.agentDone) }
+        focus = key
+        begin(tune.lastBars, of: key, &effects)
+    }
+
+    /// A tune goes on while its session is in front with nothing new to do, and nobody asks the user for anything.
+    private mutating func keepTune(_ effects: inout [AgentLedgerEffect]) {
+        guard let playback else { return }
+        let front = sessions.first { $0.key == focus }
+        guard tunes.isOn, playback.agent == focus, front?.ending != nil, !sessions.contains(where: \.phase.needsUser) else { return stopTune(&effects) }
+        // Another agent's chime would be in another key. The island shows that it is done.
+        effects.removeAll { $0 == .sound(.agentDone) || $0 == .sound(.agentError) }
     }
 
     /// The request whose question on screen is this one.
@@ -334,7 +384,7 @@ public struct AgentLedger: Equatable, Sendable {
                 session.stage = call.stage.shortened
                 if answer == .deny {
                     // It never runs, so no hook reports its end.
-                    session.finish(call, failed: true)
+                    session.finish(call, failed: true, at: now)
                 } else {
                     session.state = .working
                     session.headline = call.sentence

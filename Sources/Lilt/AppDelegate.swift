@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
     private let agents = AgentSource()
+    /// The player whose music waits for a tune to end.
+    private var heldPlayer: String?
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
@@ -371,6 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             AppJump.activate(bundleID)
         }
         agents.onSound = { SoundEngine.shared.play($0) }
+        agents.isMusicPlaying = { [weak self] in self?.music?.isPlaying == true }
+        agents.onListening = { [weak self] in self?.holdMusic($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
@@ -525,6 +529,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+        agents.tunes.volume = Float(preferences.soundVolume)
+        agents.tuneRules = AgentTuneRules(isOn: preferences.soundsEnabled, playsWhenDone: preferences.playsTurns)
+    }
+
+    private var music: NowPlayingContent? {
+        if case .nowPlaying(let music)? = controller.model.activities[NowPlayingSource.activityID]?.content { music } else { nil }
+    }
+
+    /// Two pieces of music at once are none. The user's own waits while a tune plays, and goes on after it.
+    private func holdMusic(_ isListening: Bool) {
+        if isListening {
+            guard heldPlayer == nil, let music, music.isPlaying else { return }
+            heldPlayer = music.sourceBundleID ?? ""
+            nowPlaying.send(.togglePlayPause)
+        } else if heldPlayer != nil {
+            // The player's word that it paused can take a moment.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, !self.agents.isListening, let held = self.heldPlayer else { return }
+                self.heldPlayer = nil
+                if let music = self.music, !music.isPlaying, music.sourceBundleID ?? "" == held { self.nowPlaying.send(.togglePlayPause) }
+            }
+        }
     }
 
     private func syncCompanion() {
