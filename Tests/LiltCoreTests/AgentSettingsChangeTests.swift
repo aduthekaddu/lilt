@@ -241,6 +241,19 @@ struct AgentSettingsChangeTests {
         }
     }
 
+    /// Neither the status line nor a hook of Lilt that someone added to is an exception.
+    @Test(arguments: [
+        #"{"type": "command", "command": "TOKEN=sk-secret mine", "padding": 0}"#,
+        #"{"hooks": [{"type": "command", "command": "/Applications/Lilt.app/Contents/Helpers/lilt hook --agent claude", "env": "sk-secret", "timeout": 0}]}"#,
+    ])
+    func aChangeBesideACommandDoesNotShowIt(value: String) throws {
+        for name in ["statusLine", "other"] {
+            func file(_ value: String) -> AgentSettingsFile { .present(Data("{\n  \"\(name)\": \(value)\n}\n".utf8), mode: 0o600) }
+            let text = AgentSettingsChange(target: .claude, edit: .disconnect, file: URL(fileURLWithPath: "/x"), before: file(value), after: file(value.replacingOccurrences(of: "0}", with: "2}"))).text
+            #expect(!text.contains("sk-") && text.contains("+ ") && text.contains("2"), "\(text)")
+        }
+    }
+
     /// A file that is no JSON can only be put back, and what the two have in common stays hidden as well.
     @Test func aBrokenFileShowsNoKeyEither() throws {
         let own = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"1"},"list":["sk-one","sk-two"]}"#
