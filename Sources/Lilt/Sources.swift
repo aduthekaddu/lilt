@@ -79,6 +79,12 @@ final class TimerSource: ActivitySource {
     var playsSound = true
     /// Fires when a Focus Studio focus block finishes so Pip can celebrate.
     var onFocusCompleted: (() -> Void)?
+    /// Counts the starts, so that the deadline of an earlier one's Undo does not end the Undo of this one.
+    private var run = 0
+    /// Does something after a length of time on screen, which pauses while the Mac sleeps.
+    var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -86,6 +92,7 @@ final class TimerSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        run += 1
         clockObserver = NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.send(.checkClock) }
         }
@@ -177,9 +184,9 @@ final class TimerSource: ActivitySource {
                 }
             }
         case .expireUndo(let number, let delay):
-            // A length of time on screen, so it pauses while the Mac sleeps.
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            after(delay) { [weak self, run] in
+                guard let self, self.run == run, self.host != nil else { return }
+                self.send(.undoExpired(number: number))
             }
         case .wake(let date):
             wake(at: date)
