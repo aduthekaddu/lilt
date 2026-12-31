@@ -309,17 +309,19 @@ struct FileWorkSourceTests {
         var opened: [URL] = []
         var runs = 0
         var asked: [[URL]] = []
+        var limits: [Int64?] = []
         /// Waits here until the test lets it end.
         var answer: CheckedContinuation<FileTransformResult, Never>?
         var control: FileWorkControl?
 
         init() throws {
             weak var bench: Bench?
-            source = FileWorkSource(pasteboard: pasteboard) { _, urls, control in
+            source = FileWorkSource(pasteboard: pasteboard) { work, urls, control in
                 await withCheckedContinuation { continuation in
                     Task { @MainActor in
                         bench?.runs += 1
                         bench?.asked.append(urls)
+                        bench?.limits.append(work.limit)
                         bench?.control = control
                         bench?.answer = continuation
                     }
@@ -428,6 +430,34 @@ struct FileWorkSourceTests {
         #expect(bench.asked == [[first], [second]] && bench.shown(two.activityID)?.isWaiting == false)
         try await bench.end(.nothing([.failed]))
         try await bench.until { bench.shown(two.activityID)?.isWorking == false }
+    }
+
+    /// Dragged to another size, the new copy takes the place of the one before, unless that was worked on since.
+    @Test func anotherSizeReplacesTheCopy() async throws {
+        let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
+        let work = try #require(bench.source.begin(.makeSmaller, [clip])), id = work.activityID
+        let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
+        try await bench.end(.made([first], summary: ""))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        let sizes = try #require(bench.shown(id)?.sizes)
+        #expect(sizes.facts.width == 1920)
+
+        bench.source.resize(id, to: 600_000)
+        #expect(bench.shown(id)?.isWorking == true && bench.exists(first))
+        // Called off, the first copy is as it was.
+        try await bench.until { bench.answer != nil }
+        bench.source.perform("stop", on: id)
+        #expect(bench.control?.isStopped == true && bench.shown(id)?.made == [first.path])
+        try await bench.end(.nothing([]))
+
+        bench.source.resize(id, to: 600_000)
+        try await bench.end(.made([second], summary: ""))
+        try await bench.until { !bench.exists(first) }
+        #expect(bench.limits == [nil, 600_000, 600_000])
+        #expect(bench.shown(id)?.made == [second.path] && bench.shelf == [second.path] && bench.exists(clip))
+        bench.source.perform("undo", on: id)
+        try await bench.until { !bench.exists(second) }
+        #expect(bench.exists(clip) && bench.shelf.isEmpty)
     }
 
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {

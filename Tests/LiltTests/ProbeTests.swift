@@ -22,6 +22,7 @@ struct ProbeTests {
         source.start(rig.host)
         var actions = IslandActions()
         actions.viewFileWork = { source.viewed($0, $1) }
+        actions.resizeFile = { source.resize($0, to: $1) }
         let canvas = rig.controller.canvasSize
         let view = IslandEnvironment(state: rig.controller.state, actions: actions, artwork: rig.artwork, companion: rig.companion) { _ in }
             .frame(width: canvas.width, height: canvas.height).background(Color(red: 0.4, green: 0.4, blue: 0.5))
@@ -64,6 +65,35 @@ struct ProbeTests {
             for _ in 0..<8 {
                 try snap(film)
                 try await Task.sleep(for: .milliseconds(120))
+            }
+            if film == "a", case .files(let done)? = rig.controller.model.activities[work.activityID]?.content, let sizes = done.sizes {
+                // The knob, then along the bar with it.
+                let left = canvas.width / 2 - 52 + 6, room = 230.0 - 12 - 40, y = canvas.height - 104
+                func press(_ type: NSEvent.EventType, _ share: Double) {
+                    if let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: left + room * share, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(event) }
+                }
+                let from = sizes.position(of: done.saving?.after ?? 0)
+                print("PROBE sizes", sizes, "knob", from, "words", [0.0, 0.25, 0.5, 0.75, 1].map { "\(sizes.bytes(at: $0)) \(sizes.words(for: sizes.bytes(at: $0)))" })
+                count = 0
+                press(.leftMouseDown, from)
+                for step in 1...6 {
+                    press(.leftMouseDragged, from + (0.25 - from) * Double(step) / 6)
+                    try await Task.sleep(for: .milliseconds(60))
+                    if step % 2 == 0 { try snap("d") }
+                }
+                press(.leftMouseUp, 0.25)
+                try await Task.sleep(for: .milliseconds(200))
+                try snap("d")
+                let again = Date()
+                func now() -> FileWork? { if case .files(let work)? = rig.controller.model.activities[work.activityID]?.content { work } else { nil } }
+                print("PROBE dragged", now()?.title as Any, now()?.limit as Any)
+                while now()?.isWorking == true, Date().timeIntervalSince(again) < 60 { try await Task.sleep(for: .milliseconds(100)) }
+                for _ in 0..<4 {
+                    try snap("d")
+                    try await Task.sleep(for: .milliseconds(150))
+                }
+                print("PROBE resized", now()?.title as Any, now()?.detail as Any, now()?.saving as Any, Date().timeIntervalSince(again), (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) as Any)
             }
             source.dismiss(work.activityID)
             rig.controller.send(.command(.collapse))

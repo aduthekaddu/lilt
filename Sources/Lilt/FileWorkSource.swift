@@ -6,10 +6,11 @@ import LiltCore
 /// they read on the clipboard, and does what their buttons say. With nothing to do it holds nothing and runs nothing.
 @MainActor
 final class FileWorkSource: ActivitySource, ActionHandling {
-    typealias Run = (FileTransformKind, [URL], FileWorkControl) async -> FileTransformResult
+    typealias Run = (FileWork, [URL], FileWorkControl) async -> FileTransformResult
 
     private struct Job {
-        let control: FileWorkControl
+        /// Of what runs now. Nil before that and once it is over.
+        var control: FileWorkControl?
         let urls: [URL]
         var whenDone: [(FileTransformResult) -> Void]
         var made: [MadeFile] = []
@@ -35,7 +36,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var show: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
-    init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0, on: $1, control: $2) }) {
+    init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0.kind, on: $1, limit: $0.limit, control: $2) }) {
         self.pasteboard = pasteboard
         self.run = run
     }
@@ -44,7 +45,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     /// Lilt quits. What is not finished leaves nothing behind.
     func stop() {
-        jobs.values.forEach { $0.control.stop() }
+        jobs.values.forEach { $0.control?.stop() }
         jobs = [:]
         updateAssertion()
         StagingFolders.shared.removeAll()
@@ -61,10 +62,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         }
         guard !files.isEmpty else { return nil }
         let number = ledger.nextNumber
-        let control = FileWorkControl { [weak self] share in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
-        }
-        jobs[number] = Job(control: control, urls: urls, whenDone: whenDone)
+        jobs[number] = Job(urls: urls, whenDone: whenDone)
         send(.start(kind, files: files))
         return ledger.work(number)
     }
@@ -72,6 +70,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     /// Its page came on screen, or left it.
     func viewed(_ id: ActivityID, _ isViewed: Bool) {
         if let number = FileWork.number(of: id) { send(.viewed(number, isViewed)) }
+    }
+
+    /// Makes a finished video once more, in so many bytes.
+    func resize(_ id: ActivityID, to bytes: Int64) {
+        if let number = FileWork.number(of: id) { send(.resize(number, bytes)) }
     }
 
     // MARK: - ActionHandling
@@ -127,22 +130,25 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func undo(_ number: Int) {
         guard let files = jobs[number]?.made, !files.isEmpty else { return }
         jobs[number]?.made = []
-        Task {
-            let changed = await Task.detached(priority: .userInitiated) { () -> [URL] in
-                files.compactMap { file -> URL? in
-                    // One that is gone needs no undoing.
-                    guard let now = MadeFile(file.url) else { return nil }
-                    guard now == file else { return file.url }
-                    if (try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)) != nil { return nil }
-                    // Some disks have no Trash. A file is what Lilt itself made a moment ago. What was done inside a
-                    // folder since cannot be seen, so a folder stays.
-                    guard now.isFile, (try? FileManager.default.removeItem(at: file.url)) != nil else { return file.url }
-                    return nil
-                }
-            }.value
-            takeOffShelf(files.map(\.url.path).filter { path in !changed.contains { $0.path == path } })
-            send(changed.isEmpty ? .dismiss(number) : .keptChanged(number))
-        }
+        Task { send(await takeAway(files) ? .dismiss(number) : .keptChanged(number)) }
+    }
+
+    /// Whether all of them went.
+    private func takeAway(_ files: [MadeFile]) async -> Bool {
+        let changed = await Task.detached(priority: .userInitiated) { () -> [URL] in
+            files.compactMap { file -> URL? in
+                // One that is gone needs no undoing.
+                guard let now = MadeFile(file.url) else { return nil }
+                guard now == file else { return file.url }
+                if (try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)) != nil { return nil }
+                // Some disks have no Trash. A file is what Lilt itself made a moment ago. What was done inside a
+                // folder since cannot be seen, so a folder stays.
+                guard now.isFile, (try? FileManager.default.removeItem(at: file.url)) != nil else { return file.url }
+                return nil
+            }
+        }.value
+        takeOffShelf(files.map(\.url.path).filter { path in !changed.contains { $0.path == path } })
+        return changed.isEmpty
     }
 
     // MARK: - Work
@@ -155,8 +161,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         switch effect {
         case .run(let work): start(work)
         case .stop(let number):
-            let job = jobs.removeValue(forKey: number)
-            job?.control.stop()
+            let job = jobs[number]
+            jobs[number]?.control = nil
+            // One that was only made in another size goes back to the result it had.
+            if ledger.work(number) == nil { jobs[number] = nil }
+            job?.control?.stop()
             job?.whenDone.forEach { $0(.nothing([])) }
             updateAssertion()
         case .publish(let activity, let alert):
@@ -180,41 +189,50 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     }
 
     private func start(_ work: FileWork) {
-        guard let job = jobs[work.number] else { return }
+        let number = work.number
+        guard let job = jobs[number] else { return }
+        let control = FileWorkControl { [weak self] share in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
+        }
+        jobs[number]?.control = control
         updateAssertion()
         Task { [weak self, run] in
-            let result = await run(work.kind, job.urls, job.control)
-            await self?.finish(work, result)
+            let result = await run(work, job.urls, control)
+            await self?.finish(work, job.urls, control, result)
         }
     }
 
-    private func finish(_ work: FileWork, _ result: FileTransformResult) async {
-        let number = work.number, isWanted = jobs[number] != nil, originals = jobs[number]?.urls ?? []
+    private func finish(_ work: FileWork, _ originals: [URL], _ control: FileWorkControl, _ result: FileTransformResult) async {
+        let number = work.number, isWanted = jobs[number]?.control === control
         // Off the main thread, as the disk may take its time.
-        let (made, saving) = await Task.detached(priority: .userInitiated) { () -> ([MadeFile], FileSaving?) in
-            guard case .made(let urls, _) = result else { return ([], nil) }
+        let (made, saving, sizes) = await Task.detached(priority: .userInitiated) { () -> ([MadeFile], FileSaving?, SizeChoice?) in
+            guard case .made(let urls, _) = result else { return ([], nil, nil) }
             guard isWanted else {
                 urls.forEach { try? FileManager.default.removeItem(at: $0) }
-                return ([], nil)
+                return ([], nil, nil)
             }
             let made = urls.compactMap(MadeFile.init)
-            guard work.kind.shrinks, made.count == originals.count else { return (made, nil) }
+            guard work.kind.shrinks, made.count == originals.count else { return (made, nil, nil) }
             func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
-            return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)))
+            let sizes = originals.count == 1 && work.sizes == nil ? MediaShrinker.facts(originals[0]).flatMap { SizeChoice($0.facts) } : nil
+            return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)), sizes)
         }.value
         if work.kind.hasPage, let first = made.first { await FilePictures.shared.load(first.url, for: work) }
-        guard let job = jobs[number] else {
+        guard let job = jobs[number], job.control === control else {
             // Stopped in just this moment.
             if isWanted { made.forEach { try? FileManager.default.removeItem(at: $0.url) } }
             return
         }
         jobs[number]?.made = made
         jobs[number]?.whenDone = []
+        jobs[number]?.control = nil
 
         switch result {
         case .made(let urls, let summary):
             let isAllKept = keep(urls).count == urls.count
-            send(.finished(number, .made(urls.map(\.path), summary: summary), saving: saving))
+            send(.finished(number, .made(urls.map(\.path), summary: summary), saving: saving, sizes: sizes))
+            // The copy in the size it had before.
+            if !job.made.isEmpty { Task { _ = await takeAway(job.made) } }
             if ledger.work(number) == nil, isAllKept { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }

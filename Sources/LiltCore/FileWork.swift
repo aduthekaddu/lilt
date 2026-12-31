@@ -23,6 +23,10 @@ public struct FileWork: Equatable, Sendable {
     public var isWaiting = false
     /// How much smaller it made the files, for one that is there to do that.
     public var saving: FileSaving?
+    /// The sizes it can be given instead, for a video on its own.
+    public var sizes: SizeChoice?
+    /// The one that was chosen on the slider, in bytes.
+    public var limit: Int64?
 
     public init(number: Int, kind: FileTransformKind, files: [String], phase: Phase = .working(nil)) {
         self.number = number
@@ -56,8 +60,8 @@ public struct FileWork: Equatable, Sendable {
 
     public var title: String {
         switch phase {
-        case .working: isWaiting ? "Next in line" : kind.doing
-        case .made: kind.done
+        case .working: isWaiting ? "Next in line" : limit.map { "Fitting it in \(Self.size($0))" } ?? kind.doing
+        case .made: limit.map { "Fits in \(Self.size($0))" } ?? kind.done
         case .read(let reading): reading.title
         case .failed(let title, _): title
         }
@@ -101,6 +105,8 @@ public struct FileWork: Equatable, Sendable {
     }
 
     static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+    /// "3.4 MB"
+    public static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
 }
 
 /// What a file took before and takes now.
@@ -129,7 +135,9 @@ public enum FileWorkOutcome: Equatable, Sendable {
 public enum FileWorkEvent: Equatable, Sendable {
     case start(FileTransformKind, files: [String])
     case progressed(Int, Double)
-    case finished(Int, FileWorkOutcome, saving: FileSaving? = nil)
+    case finished(Int, FileWorkOutcome, saving: FileSaving? = nil, sizes: SizeChoice? = nil)
+    /// The user wants what it made in so many bytes instead.
+    case resize(Int, Int64)
     /// It has been running for `FileWorkLedger.patience`.
     case tookLong(Int)
     /// The user called it off, or is done with its result.
@@ -161,6 +169,8 @@ public enum FileWorkEffect: Equatable, Sendable {
 ///   start. Any other shows only once it takes long, and then with its result, or when it made nothing.
 /// - **One after the other.** Of those that need the video encoder (`FileTransformKind.isHeavy`) one runs, and the others
 ///   wait for it in the order they were asked for.
+/// - **Another size.** A finished video can be made once more in another size (`resize`), on the same page. The copy that is
+///   there stays until the new one is, and stopping goes back to it.
 /// - **Twice.** The same transform of the same files, started again while it runs, is the one that runs.
 /// - **Results** stay for a while, and as long as somebody looks at them.
 public struct FileWorkLedger: Sendable {
@@ -175,6 +185,8 @@ public struct FileWorkLedger: Sendable {
         var isShown: Bool
         var isViewed = false
         var deadline = 0
+        /// The result that is there while it is made in another size.
+        var former: FileWork?
     }
 
     private var entries: [Int: Entry] = [:]
@@ -215,9 +227,11 @@ public struct FileWorkLedger: Sendable {
             entries[number]?.isShown = true
             return publish(number, alert: false)
 
-        case .finished(let number, let outcome, let saving):
+        case .finished(let number, let outcome, let saving, let sizes):
             guard let entry = entries[number], entry.work.isWorking else { return [] }
             entries[number]?.work.saving = saving
+            entries[number]?.work.sizes = sizes ?? entry.work.sizes
+            entries[number]?.former = nil
             switch outcome {
             case .made(let files, let summary):
                 guard entry.isShown else {
@@ -234,7 +248,23 @@ public struct FileWorkLedger: Sendable {
             }
             return publish(number, alert: true) + startDeadline(number) + startNext()
 
+        case .resize(let number, let bytes):
+            guard let entry = entries[number], entry.work.isDone, let sizes = entry.work.sizes, bytes != entry.work.limit ?? entry.work.kind.limit else { return [] }
+            var work = entry.work
+            work.phase = .working(nil)
+            work.saving = nil
+            work.limit = min(sizes.largest, max(sizes.smallest, bytes))
+            work.isWaiting = running.contains { $0.kind.isHeavy }
+            entries[number]?.former = entry.work
+            entries[number]?.work = work
+            return publish(number, alert: false) + (work.isWaiting ? [] : [.run(work)])
+
         case .dismiss(let number):
+            if let former = entries[number]?.former {
+                entries[number]?.former = nil
+                entries[number]?.work = former
+                return [.stop(number)] + publish(number, alert: false) + startDeadline(number) + startNext()
+            }
             guard let entry = entries.removeValue(forKey: number) else { return [] }
             return (entry.work.isWorking ? [.stop(number)] : []) + (entry.isShown ? [.end(entry.work.activityID)] : []) + startNext()
 
