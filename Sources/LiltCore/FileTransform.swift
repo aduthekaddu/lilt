@@ -30,7 +30,7 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
 
     public var symbol: String {
         switch self {
-        case .removeBackground: "person.and.background.dotted"
+        case .removeBackground: "scissors"
         case .copyText: "text.viewfinder"
         case .optimizeImage: "wand.and.stars"
         case .convertToJPEG: "photo"

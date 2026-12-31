@@ -37,13 +37,16 @@ enum PictureCutout {
     /// the subject is not solid, it takes the colours of its solid part nearby.
     private static func withoutBackgroundLight(_ original: CIImage, share: CIImage) -> CIImage {
         let extent = original.extent, side = Double(max(extent.width, extent.height))
-        let solid = original.masked(by: share.ramp(25, from: -23.5))
+        // The outermost pixels hold some of the background even where the mask is sure of them.
+        let inner = share.clampedToExtent().applyingGaussianBlur(sigma: max(0.7, side * 0.0015))
+            .applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: share]).cropped(to: extent)
+        let solid = original.masked(by: inner.ramp(25, from: -23.5))
         // Near the solid part the colour right beside it counts. Further out, along a strand of hair, that of the whole head does.
         let far = solid.applyingGaussianBlur(sigma: side * 0.012).applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.02)])
         let spread = solid.applyingGaussianBlur(sigma: side * 0.003)
             .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: far]).cropped(to: extent)
         // Not at all where it is solid, and more the less of it there is, as far as the colour reaches.
-        let amount = share.ramp(-1 / 0.98, from: 1).applyingFilter("CIGammaAdjust", parameters: ["inputPower": 0.7])
+        let amount = inner.ramp(-1 / 0.6, from: 0.98 / 0.6).applyingFilter("CIGammaAdjust", parameters: ["inputPower": 0.7])
             .applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: spread.ramp(200, of: 3, from: 0)])
         return spread.unpremultiplyingAlpha().settingAlphaOne(in: extent).masked(by: amount.cropped(to: extent), over: original)
     }

@@ -44,9 +44,10 @@ extension GalleryScene {
     }
 
     /// Each has a number of its own, since they are drawn side by side and `FilePictures` is shared.
-    private static func scene(_ number: Int, _ name: String, _ look: Look, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase, _ picture: NSImage? = FilePicture.plant) -> GalleryScene {
+    private static func scene(_ number: Int, _ name: String, _ look: Look, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase,
+                              _ picture: @autoclosure @escaping @MainActor () -> NSImage? = FilePicture.plant) -> GalleryScene {
         let look = if case .open = look { Look.open(FileWork.activityID(number)) } else { look }
-        return GalleryScene(name: name, look: look) { show($0, number, kind, file, phase, picture) }
+        return GalleryScene(name: name, look: look) { show($0, number, kind, file, phase, picture()) }
     }
 
     private static func show(_ rig: Rig, _ number: Int, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase, _ picture: NSImage?) {

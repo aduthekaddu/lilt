@@ -191,7 +191,7 @@ struct PictureActionTests {
         pdf.closePDF()
 
         let reading = try await text([file])
-        #expect(reading.text.contains("with words of its own to copy"))
+        #expect(reading.text.replacingOccurrences(of: "\n", with: " ").contains("with words of its own to copy"))
         #expect(reading.text.contains("captain does not like to wait"))
 
         // A scan that lies on its side is read as it is shown.

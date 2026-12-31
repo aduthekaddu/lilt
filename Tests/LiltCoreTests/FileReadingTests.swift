@@ -64,12 +64,12 @@ struct FileReadingTests {
     @Test func aCodeWithAnAddressOffersToOpenIt() {
         let alone = FileReading(text: "", areas: [], codes: [code("https://example.com/menu?table=4")])
         #expect(alone.title == "example.com" && alone.detail == "https://example.com/menu?table=4")
-        #expect(alone.copied == "https://example.com/menu?table=4")
+        #expect(alone.copied == "https://example.com/menu?table=4" && alone.note == nil)
         let work = FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(alone))
         #expect(work.actions.map(\.id) == ["openLink", "copy"])
         // With words around it, those are what was asked for.
         let poster = FileReading(text: "Scan me", areas: [], codes: [code("https://example.com")])
-        #expect(poster.copied == "Scan me" && poster.detail == "https://example.com · copied 2 words")
+        #expect(poster.copied == "Scan me" && poster.detail == "https://example.com" && poster.note == "Copied 2 words")
     }
 
     /// Whoever printed the code chose its words, so the island names the address that would really open.
