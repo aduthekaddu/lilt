@@ -29,6 +29,9 @@ public struct AgentSettingsCopy: Equatable, Sendable, Identifiable {
         var mode: Int?
         /// The mark of what Lilt wrote in its place. Nil when it took the file away.
         var wrote: String?
+
+        /// Whether Lilt can have written it. A damaged date would push out good copies.
+        var isPossible: Bool { (0...0o7777).contains(mode ?? 0) && (1_500_000_000...10_000_000_000).contains(savedAt.timeIntervalSince1970) }
     }
 
     public let folder: URL
@@ -62,7 +65,7 @@ struct AgentSettingsCopies {
         let folders = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         return folders.compactMap { folder in
             guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.aboutName)),
-                  let about = try? JSONDecoder().decode(AgentSettingsCopy.About.self, from: data) else { return nil }
+                  let about = try? JSONDecoder().decode(AgentSettingsCopy.About.self, from: data), about.isPossible else { return nil }
             return AgentSettingsCopy(folder: folder, about: about)
         }
         .sorted { $0.savedAt > $1.savedAt }

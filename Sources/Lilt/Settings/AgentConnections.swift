@@ -163,7 +163,7 @@ private struct AgentChangeLines: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("What changes").font(.system(size: 11, weight: .semibold))
-                if let note = preview.note {
+                if !rows.isEmpty, let note = preview.note {
                     Text(note).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer()
@@ -175,13 +175,17 @@ private struct AgentChangeLines: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(counts.added) lines added, \(counts.removed) removed"))
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in line(row) }
+            if rows.isEmpty, let note = preview.note {
+                Text(note).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(10)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in line(row) }
+                    }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
+                .frame(height: min(260, max(60, CGFloat(rows.count) * 34)))
             }
-            .frame(height: min(260, max(60, CGFloat(rows.count) * 34)))
         }
         .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
