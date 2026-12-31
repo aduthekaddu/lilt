@@ -30,6 +30,21 @@ struct MemoryTrimmerTests {
         #expect(artwork.face == .artwork("now"))
     }
 
+    /// The clock was set back a little, so the timer goes off before its time.
+    @Test func aTimerThatIsEarlyIsSetAgain() async {
+        var clock = Date(timeIntervalSince1970: 1_000), trims = 0
+        let trimmer = MemoryTrimmer(caches: [{ trims += 1 }])
+        trimmer.now = { clock }
+        trimmer.look(at: IslandModel())
+        clock += IdleTrim.delay - 0.02
+        trimmer.timerFired()
+        #expect(trims == 0)
+        clock += 1
+        #expect(await until { trims == 1 })
+        trimmer.timerFired()
+        #expect(trims == 1)
+    }
+
     @Test func aGlideAsksForEveryFrameTheDisplayHasUnlessPowerIsShort() {
         #expect(FramePace.glide.range(isLowPower: false).preferred == 120)
         #expect(FramePace.glide.range(isLowPower: true).preferred == CAFrameRateRange.default.preferred)
