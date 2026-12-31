@@ -15,8 +15,8 @@ jobs:
       - name: Run
         run: |
           mkdir -p small core
-          swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library -emit-module -emit-library -static -module-name LiltCore Sources/LiltCore/*.swift -emit-module-path core/LiltCore.swiftmodule -o core/libLiltCore.a 2>&1 | grep error || true
-          swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 -I core -L core -lLiltCore probe-main/main.swift Sources/Lilt/MediaShrinker.swift Sources/Lilt/FileWorkControl.swift -o probe 2>&1 | grep -E "error|warning:" -A3 | head -40 || true
+          swiftc -j 3 -swift-version 5 -target arm64-apple-macosx14.0 -parse-as-library -emit-module -emit-library -static -module-name LiltCore Sources/LiltCore/*.swift -emit-module-path core/LiltCore.swiftmodule -o core/libLiltCore.a 2>&1 | grep error || true
+          swiftc -j 3 -swift-version 5 -target arm64-apple-macosx14.0 -I core -L core -lLiltCore probe-main/main.swift Sources/Lilt/MediaShrinker.swift Sources/Lilt/FileWorkControl.swift -o probe 2>&1 | grep -E "error|warning:" -A3 | head -40 || true
           perl -e 'alarm 240; exec @ARGV' ./probe small 2>&1 | tee small/log.txt
       - name: Show the results
         if: always()

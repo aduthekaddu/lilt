@@ -22,6 +22,16 @@ extension GalleryScene {
         scene(113, "files-failed", .open(nil), .removeBackground, "letter.png", failed, FilePicture.letter),
         scene(114, "files-failed-peek", .peek, .removeBackground, "letter.png", failed, FilePicture.letter),
         scene(115, "files-zipping", .open(nil), .compress, "Holiday films", .working(nil), nil),
+        scene(118, "files-video-working", .open(nil), .makeSmaller, "Screen Recording at 9.41.mov", .working(0.46), FilePicture.screen),
+        scene(119, "files-video-compact", .compact, .makeSmaller, "Screen Recording at 9.41.mov", .working(0.46), FilePicture.screen),
+        scene(120, "files-video-waiting", .open(nil), .makeGIF, "Screen Recording at 9.52.mov", .working(nil), FilePicture.screen, isWaiting: true),
+        scene(121, "files-video-waiting-compact", .compact, .makeGIF, "Screen Recording at 9.52.mov", .working(nil), FilePicture.screen, isWaiting: true),
+        scene(122, "files-video", .open(nil), .makeSmaller, "Screen Recording at 9.41.mov", smaller, FilePicture.screen, saving: FileSaving(before: 72_400_000, after: 7_600_000)),
+        scene(123, "files-video-peek", .peek, .makeSmaller, "Screen Recording at 9.41.mov", smaller, FilePicture.screen, saving: FileSaving(before: 72_400_000, after: 7_600_000)),
+        scene(124, "files-gif", .open(nil), .makeGIF, "clip.mov", .made(["/tmp/gallery/clip.gif"], summary: "3.1 MB"), FilePicture.screen),
+        scene(125, "files-split", .open(nil), .splitPDF, "letter.pdf", .made(["/tmp/gallery/letter pages"], summary: "12 pages"), FilePicture.letter),
+        scene(126, "files-sound", .open(nil), .makeSmaller, "Interview.wav", .working(0.7), nil),
+        scene(127, "files-video-too-long", .open(nil), .fit8MB, "Holiday film.mov", refused(.fit8MB, "Holiday film.mov", .tooLong), FilePicture.screen),
         GalleryScene(name: "files-duo", look: .duo) { rig in
             timer(rig, TimerContent(label: "Tea", duration: 240, endsAt: rig.clock + 97))
             show(rig, 116, .copyText, "letter.pdf", .working(0.4), FilePicture.letter)
@@ -34,8 +44,11 @@ extension GalleryScene {
 
     private static let cutout = FileWork.Phase.made(["/tmp/gallery/plant-cutout.png"], summary: "1.2 MB")
 
-    private static var failed: FileWork.Phase {
-        let words = FileTransformPlan.refusal(.removeBackground, of: ["letter.png"], because: [.noSubject])
+    private static let smaller = FileWork.Phase.made(["/tmp/gallery/Screen Recording at 9.41-small.mp4"], summary: "72.4 MB to 7.6 MB")
+    private static var failed: FileWork.Phase { refused(.removeBackground, "letter.png", .noSubject) }
+
+    private static func refused(_ kind: FileTransformKind, _ file: String, _ reason: FileTransformRefusal) -> FileWork.Phase {
+        let words = FileTransformPlan.refusal(kind, of: [file], because: [reason])
         return .failed(title: words.title, reason: words.reason)
     }
 
@@ -45,13 +58,15 @@ extension GalleryScene {
 
     /// Each has a number of its own, since they are drawn side by side and `FilePictures` is shared.
     private static func scene(_ number: Int, _ name: String, _ look: Look, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase,
-                              _ picture: @autoclosure @escaping @MainActor () -> NSImage? = FilePicture.plant) -> GalleryScene {
+                              _ picture: @autoclosure @escaping @MainActor () -> NSImage? = FilePicture.plant, saving: FileSaving? = nil, isWaiting: Bool = false) -> GalleryScene {
         let look = if case .open = look { Look.open(FileWork.activityID(number)) } else { look }
-        return GalleryScene(name: name, look: look) { show($0, number, kind, file, phase, picture()) }
+        return GalleryScene(name: name, look: look) { show($0, number, kind, file, phase, picture(), saving: saving, isWaiting: isWaiting) }
     }
 
-    private static func show(_ rig: Rig, _ number: Int, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase, _ picture: NSImage?) {
-        let work = FileWork(number: number, kind: kind, files: ["/tmp/gallery/\(file)"], phase: phase)
+    private static func show(_ rig: Rig, _ number: Int, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase, _ picture: NSImage?,
+                             saving: FileSaving? = nil, isWaiting: Bool = false) {
+        var work = FileWork(number: number, kind: kind, files: ["/tmp/gallery/\(file)"], phase: phase)
+        (work.saving, work.isWaiting) = (saving, isWaiting)
         if let picture { FilePictures.shared.store(before: picture, for: work.activityID) }
         if case .made = phase { FilePictures.shared.store(after: FilePicture.plantAlone, for: work.activityID) }
         rig.host.upsert(Activity(id: work.activityID, source: FileWork.source, priority: .active, content: .files(work), startedAt: rig.clock), alert: !work.isWorking)
@@ -59,7 +74,7 @@ extension GalleryScene {
 
     /// The tray for a few kinds of files.
     static let trays: [(name: String, names: [String])] = [
-        ("tray", []), ("tray-pictures", ["a.jpg", "b.heic"]), ("tray-pdf", ["scan.pdf"]), ("tray-zip", ["old.zip"]), ("tray-folder", ["Holiday"]),
+        ("tray", []), ("tray-pictures", ["a.jpg", "b.heic"]), ("tray-pdf", ["scan.pdf"]), ("tray-zip", ["old.zip"]), ("tray-folder", ["Holiday"]), ("tray-video", ["clip.mov"]), ("tray-sound", ["song.wav"]),
     ]
 
     static func tray(for names: [String]) -> (view: some View, size: CGSize) {
@@ -101,6 +116,23 @@ enum FilePicture {
         let place = NSRect(x: codeArea.x * size.width, y: (1 - codeArea.y - codeArea.height) * size.height, width: codeArea.width * size.width, height: codeArea.height * size.height)
         NSGraphicsContext.current?.imageInterpolation = .none
         if let code = qr("https://example.com/menu?table=4") { NSGraphicsContext.current?.cgContext.draw(code, in: place) }
+    })
+
+    /// A recorded screen: a window with a sidebar, some lines and a chart.
+    static let screen = image(draw(CGSize(width: 1200, height: 750)) { size in
+        NSGradient(colors: [NSColor(red: 0.98, green: 0.62, blue: 0.45, alpha: 1), NSColor(red: 0.55, green: 0.36, blue: 0.72, alpha: 1)])?.draw(in: NSRect(origin: .zero, size: size), angle: 60)
+        let window = NSRect(x: 130, y: 90, width: 940, height: 570)
+        func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ radius: CGFloat, _ colour: NSColor) {
+            colour.setFill()
+            NSBezierPath(roundedRect: NSRect(x: window.minX + x, y: window.minY + y, width: width, height: height), xRadius: radius, yRadius: radius).fill()
+        }
+        box(0, 0, 940, 570, 22, NSColor(white: 0.98, alpha: 1))
+        box(0, 0, 230, 570, 22, NSColor(white: 0.90, alpha: 1))
+        for (index, colour) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() { box(26 + CGFloat(index) * 32, 526, 20, 20, 10, colour) }
+        for row in 0..<7 { box(28, 440 - CGFloat(row) * 48, row % 3 == 1 ? 120 : 160, 18, 9, NSColor(white: row == 2 ? 0.45 : 0.75, alpha: 1)) }
+        box(270, 480, 330, 34, 12, NSColor(white: 0.25, alpha: 1))
+        for row in 0..<3 { box(270, 425 - CGFloat(row) * 34, row == 2 ? 380 : 620, 16, 8, NSColor(white: 0.80, alpha: 1)) }
+        for (index, height) in [90, 150, 120, 210, 180, 255, 230].enumerated() { box(270 + CGFloat(index) * 90, 40, 58, CGFloat(height), 12, NSColor(red: 0.35, green: 0.52, blue: 0.95, alpha: 1)) }
     })
 
     static func qr(_ words: String) -> CGImage? {

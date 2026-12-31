@@ -10,8 +10,10 @@ func film(_ name: String, _ width: Int, _ height: Int, fps: Int, seconds: Double
     let url = out.appendingPathComponent(name)
     try? FileManager.default.removeItem(at: url)
     let writer = try! AVAssetWriter(outputURL: url, fileType: .mov)
-    var settings: [String: Any] = [AVVideoCodecKey: hdr ? AVVideoCodecType.hevc : .h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        AVVideoCompressionPropertiesKey: hdr ? [AVVideoAverageBitRateKey: rate, AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String] : [AVVideoAverageBitRateKey: rate]]
+    var compression: [String: Any] = [AVVideoAverageBitRateKey: rate]
+    if hdr { compression[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
+    var settings: [String: Any] = [AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: compression]
+    settings[AVVideoCodecKey] = hdr ? AVVideoCodecType.hevc : AVVideoCodecType.h264
     if hdr { settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020] }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     if turned { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
