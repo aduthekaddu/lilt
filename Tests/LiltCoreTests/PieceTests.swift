@@ -182,6 +182,15 @@ struct LooseActivityTests {
         #expect(model.pullable(from: .inside) == nil)
     }
 
+    @Test func aPairThatLostOneToTheDeskIsNotRemembered() {
+        var model = model(music(), timer("tea"))
+        for event: IslandEvent in [.command(.expand), .toggleDuo] { _ = model.reduce(event, now: start) }
+        guard case .duo? = model.expansion.page else { Issue.record("no pair"); return }
+        _ = model.reduce(.float("tea"), now: start)
+        _ = model.reduce(.command(.expand), now: start)
+        #expect(model.expansion.page == .activity("nowplaying"))
+    }
+
     @Test func theKeysForIt() {
         #expect(IslandKeyChord(code: 17, command: true).isFloat && !IslandKeyChord(code: 17).isFloat)
         #expect(IslandKeyChord(code: 17, shift: true, command: true).isDockAll && !IslandKeyChord(code: 17, shift: true, command: true).isFloat)

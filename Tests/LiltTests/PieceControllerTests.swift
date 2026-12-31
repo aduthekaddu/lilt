@@ -338,6 +338,22 @@ struct PieceControllerTests {
         #expect(rig.pieces.pieces.isEmpty && rig.island.model.activities.loose.isEmpty)
     }
 
+    @Test func hiddenWhileANeckHoldsItLeavesNoNeck() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        rig.press("nowplaying")
+        rig.drag(to: 20, 100)
+        let piece = try #require(rig.pieces.pieces.first), neck = try #require(piece.neckPanel)
+        #expect(neck.isVisible)
+        rig.island.send(.suppress(.userHidden, true))
+        rig.frames(3)
+        #expect(!neck.isVisible && piece.neckPanel == nil && !piece.panel.isVisible)
+        rig.letGo()
+        rig.settle()
+        #expect(rig.isIdle)
+    }
+
     @Test func withReduceMotionNothingStretchesOrFlies() async throws {
         let rig = Rig(motion: MotionSystem(reduceMotion: true))
         defer { rig.close() }
