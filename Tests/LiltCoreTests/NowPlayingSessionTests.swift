@@ -146,6 +146,20 @@ struct NowPlayingSessionTests {
         #expect(h.session.health == .working)
     }
 
+    /// It greets, and hangs before it answers what it was asked at its start.
+    @Test func aGreetingIsNoAnswer() {
+        var h = Harness()
+        h.send(.asked, at: at(0))
+        h.send(.helperSpoke, at: at(3))
+        #expect(h.session.health == .starting)
+        #expect(h.timers[.answer] == at(3 + NowPlayingSession.answerWithin), "macOS has let it run, so the answer comes at once")
+        h.send(.helperSpoke, at: at(4))
+        #expect(h.timers[.answer] == at(5), "more news gives it no more time")
+        h.fire(.answer, at: at(5))
+        #expect(h.stops == 1)
+        #expect(h.session.health == .restarting(failures: 1))
+    }
+
     @Test func nobodyWaitsForAHelperThatIsNotThere() {
         var h = Harness()
         h.send(.helperDied, at: at(1))

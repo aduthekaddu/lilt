@@ -51,4 +51,19 @@ final class MediaHelperTests {
         #expect(wait < .seconds(NowPlayingSession.answerWithin + CommandReply.timeout))
         #expect(source.status.health == .starting)
     }
+
+    /// The time of an earlier check ran out in the middle of the next one, which then counted as answered.
+    @Test func eachCheckHasItsOwnTime() async throws {
+        // Answers what it is asked at its start and the first check, and hangs over the second.
+        let source = try start(#"for i in 1 2; do read line; echo '{"type":"pong"}'; done; exec sleep 30"#)
+        defer { source.stop() }
+        var first = false, second = false
+        source.check { first = true }
+        await until { first }
+        #expect(source.status.health == .working)
+        try await Task.sleep(for: .seconds(1))
+        source.check { second = true }
+        await until(looks: 400) { second }
+        #expect(source.status.health == .restarting(failures: 1))
+    }
 }
