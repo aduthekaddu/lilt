@@ -61,8 +61,7 @@ public struct FileWork: Equatable, Sendable {
 
     public var detail: String {
         switch phase {
-        case .working(let share?): "\(subject) · \(Int(share * 100))%"
-        case .working(nil): subject
+        case .working: subject
         case .made(let files, let summary): files.count == 1 ? "\(Self.name(files[0])) · \(summary)" : summary
         case .read(let reading): reading.detail
         case .failed(_, let reason): reason
@@ -87,7 +86,7 @@ public struct FileWork: Equatable, Sendable {
             return copy + [button(.show, "Show", "folder"), button(.undo, "Undo", "arrow.uturn.backward")]
         case .read(let reading):
             switch reading.code?.content {
-            case .link: return [button(.openLink, "Open Link", "safari"), button(.copy, "Copy Link", "link")]
+            case .link: return [button(.openLink, "Open", "safari"), button(.copy, "Copy Link", "link")]
             case .wifi(_, password: _?): return [button(.copy, "Copy Password", "key.fill")]
             // Without any words the code itself is on the clipboard already.
             case .words where !reading.text.isEmpty: return [button(.copy, "Copy Code", "doc.on.doc")]

@@ -86,8 +86,11 @@ struct GalleryScene {
         window.contentView = hosting
         window.alphaValue = 0
         window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(2000))
-        hosting.layoutSubtreeIfNeeded()
+        // The first wait ends when the last of them is laid out. What moves only once it is on screen needs the second.
+        for seconds in [2, 1.5] {
+            try await Task.sleep(for: .seconds(seconds))
+            hosting.layoutSubtreeIfNeeded()
+        }
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * scale), pixelsHigh: Int(canvas.height * scale), bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return }

@@ -43,7 +43,8 @@ struct FileWorkLedgerTests {
         var ledger = FileWorkLedger()
         _ = ledger.reduce(.start(.compress, files: ["/p/film.mov"]), now: now)
         #expect(ledger.reduce(.progressed(1, 0.2), now: now).isEmpty)
-        #expect(try #require(shown(ledger.reduce(.tookLong(1), now: now))).work.detail == "film.mov · 20%")
+        let late = try #require(shown(ledger.reduce(.tookLong(1), now: now)))
+        #expect(late.work.detail == "film.mov" && late.work.progress == 0.2 && !late.alert)
         let done = try #require(shown(ledger.reduce(.finished(1, .made(["/p/film.zip"], summary: "Saved 3%")), now: now)))
         #expect(done.work.title == "Zipped" && done.alert)
     }

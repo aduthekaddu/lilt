@@ -198,14 +198,12 @@ public struct FileReading: Equatable, Sendable {
         guard let code else {
             return codes.isEmpty ? preview : codes.map { AgentText.visible($0.payload) }.joined(separator: ", ")
         }
-        // What the code holds comes first: a button opens or copies it.
-        let holds = if case .wifi(_, let password) = code.content { password == nil ? "No password" : "The code holds its password" } else { AgentText.visible(code.payload) }
-        return text.isEmpty ? holds : "\(holds) · \(copiedWords.lowercasedFirst)"
+        if case .wifi(_, let password) = code.content { return password == nil ? "No password" : "The code holds its password" }
+        return AgentText.visible(code.payload)
     }
 
-    private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
-}
+    /// What is on the clipboard, where `title` and `detail` speak of the code.
+    public var note: String? { code == nil || text.isEmpty ? nil : copiedWords }
 
-private extension String {
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+    private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }

@@ -323,6 +323,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         fileWork.takeOffShelf = { [weak self] paths in self?.shelf.remove(paths) }
         fileWork.onCopy = { [weak self] in self?.clipboard.refreshNow() }
         fileWork.onQuietResult = { SoundEngine.shared.play(.drop) }
+        // Back to the shelf, where it was started and where what it made is.
+        fileWork.onEnd = { [weak self] id in
+            guard let self, self.controller.model.expansion.page == .activity(id), self.host.activity(IslandModel.shelfID) != nil else { return }
+            self.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+        }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
         actions.renameTimer = { [weak self] id, name in self?.timers.rename(id, to: name) }

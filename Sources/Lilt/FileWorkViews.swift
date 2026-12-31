@@ -330,15 +330,25 @@ struct FileWorkExpanded: View {
                 InPlaceSwap(key: work.detail) {
                     Text(work.detail).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
                 }
-                .lineLimit(work.actions.isEmpty ? 4 : 2)
+                .lineLimit(work.actions.isEmpty ? 4 : work.reading == nil ? 2 : 1)
                 .truncationMode(work.reading?.text.isEmpty == false ? .tail : .middle)
                 .padding(.top, openSize.scale(2))
+                if let note = work.reading?.note {
+                    Text(note).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.tertiary).lineLimit(1)
+                }
                 Spacer(minLength: openSize.scale(4))
                 if let share = work.progress {
-                    ProgressBar(progress: share, color: accent ?? LiltStyle.defaultAccent)
-                        .frame(height: openSize.scale(5))
-                        .padding(.bottom, openSize.scale(12))
-                        .accessibilityRepresentation { ProgressView(value: share) }
+                    HStack(spacing: openSize.scale(8)) {
+                        ProgressBar(progress: share, color: accent ?? LiltStyle.defaultAccent)
+                            .frame(height: openSize.scale(5))
+                            .accessibilityRepresentation { ProgressView(value: share) }
+                        Text("\(Int((share * 100).rounded()))%")
+                            .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(LiltStyle.secondary)
+                            .frame(width: openSize.scale(32), alignment: .trailing)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.bottom, openSize.scale(11))
                 }
                 if !work.actions.isEmpty {
                     HStack(spacing: openSize.scale(6)) {

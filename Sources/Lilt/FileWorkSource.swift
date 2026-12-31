@@ -31,6 +31,8 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     var onCopy: () -> Void = {}
     /// A file is on the shelf and nothing on the island says so.
     var onQuietResult: () -> Void = {}
+    /// The island is about to lose this one's page, because of something the user did on it.
+    var onEnd: (ActivityID) -> Void = { _ in }
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var show: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
@@ -155,6 +157,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             if case .files(let work) = activity.content { FilePictures.shared.want(work) }
             host?.upsert(activity, alert: alert)
         case .end(let id):
+            onEnd(id)
             host?.end(id)
             FilePictures.shared.forget(id)
             if let number = FileWork.number(of: id) { jobs[number] = nil }

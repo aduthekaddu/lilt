@@ -96,8 +96,9 @@ final class TrayState {
 
     var isShown = false
     var actions: [TrayAction] = TrayAction.fitting([])
-    /// Two rows of tiles, or fewer.
-    var columns: Int { actions.count > 6 ? 4 : actions.count > 4 ? 3 : 2 }
+    /// Two rows. Of an odd number of tiles the first row has one less, so its tiles, which matter more, are wider.
+    var rows: [[TrayAction]] { [Array(actions.prefix(actions.count / 2)), Array(actions.dropFirst(actions.count / 2))] }
+    var columns: Int { rows[1].count }
     var status: [TrayAction: Status] = [:]
     /// Files kept from this tray; once there are any, the tray shows them instead of its tiles.
     var kept: [ShelfItem] = []
