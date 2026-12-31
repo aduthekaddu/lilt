@@ -392,8 +392,7 @@ struct FileWorkExpanded: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .onAppear { actions?.viewFileWork(activity.id, true) }
-        .onDisappear { actions?.viewFileWork(activity.id, false) }
+        .viewsFileWork(activity.id)
     }
 }
 
@@ -466,4 +465,20 @@ private struct SizeBar: View {
             }
         }
     }
+}
+
+/// A result stays for as long as somebody looks at it.
+private struct FileWorkViewer: ViewModifier {
+    let id: ActivityID
+    @Environment(\.islandActions) private var actions
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { actions?.viewFileWork(id, true) }
+            .onDisappear { actions?.viewFileWork(id, false) }
+    }
+}
+
+extension View {
+    func viewsFileWork(_ id: ActivityID) -> some View { modifier(FileWorkViewer(id: id)) }
 }
