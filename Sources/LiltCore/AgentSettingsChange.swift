@@ -42,32 +42,46 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         case same(Int)
     }
 
-    /// Every line that changes, and where it is. A line that also holds something else is taken apart first, one value to a line,
-    /// so a change beside a key does not show the key.
-    public var rows: [Row] { preview.rows }
-    /// `rows` has the values one to a line, and the file does not.
-    public var isTakenApart: Bool { preview.isTakenApart }
+    /// What the user sees before anything is written.
+    public struct Preview: Equatable, Sendable {
+        /// Every line that changes, and where it is.
+        public let rows: [Row]
+        /// `rows` has the values one to a line, and the file does not.
+        public let isTakenApart: Bool
+        let changesSomething: Bool
 
-    /// What to know about `rows` when they are not simply the lines of the file.
-    public var note: String? {
-        guard isTakenApart else { return nil }
-        return counts == (0, 0) ? "The same values, spaced or ordered in another way." : "One value to a line here. The file keeps its own lines."
+        /// How many lines come and go.
+        public var counts: (added: Int, removed: Int) {
+            rows.reduce(into: (0, 0)) { counts, row in
+                guard case .changed(let line) = row else { return }
+                if line.kind == .added { counts.0 += 1 } else { counts.1 += 1 }
+            }
+        }
+
+        /// What to know about `rows` when they are not simply the lines of the file.
+        public var note: String? {
+            if changesSomething, counts == (0, 0) { return "The same values, spaced or ordered in another way." }
+            return isTakenApart ? "One value to a line here. The file keeps its own lines." : nil
+        }
     }
 
-    private var preview: (rows: [Row], isTakenApart: Bool) {
-        let rows = Self.rows(from: Self.lines(before), to: Self.lines(after))
-        guard target != .opencode, rows.contains(where: Self.holdsMore) else { return (rows, false) }
-        func apart(_ file: AgentSettingsFile) -> [String]? {
-            guard let data = file.data else { return [] }
-            return JSONText.value(of: data).map { Self.apart($0) }
+    /// The lines of the file. When one of them would also show a value that stays, both files are taken apart first, one value to a
+    /// line, so a change beside a key does not show the key.
+    public var preview: Preview {
+        let plain = Self.rows(from: Self.lines(before), to: Self.lines(after))
+        guard target != .opencode else { return Preview(rows: plain, isTakenApart: false, changesSomething: changesSomething) }
+        func apart(_ file: AgentSettingsFile) -> [String]? { file.data.map { JSONText.value(of: $0).map { Self.apart($0) } } ?? [] }
+        let single = if let old = apart(before), let new = apart(after) { Self.rows(from: old, to: new) } else {
+            // Someone broke one of them.
+            Self.rows(from: Self.pieces(before), to: Self.pieces(after))
         }
-        guard let old = apart(before), let new = apart(after) else { return (rows, false) }
-        return (Self.rows(from: old, to: new), true)
+        let showsMore = !Self.values(in: plain).isSubset(of: Self.values(in: single))
+        return Preview(rows: showsMore ? single : plain, isTakenApart: showsMore, changesSomething: changesSomething)
     }
 
     private static func rows(from before: [String], to after: [String]) -> [Row] {
-        // The comma that a line gets because another one follows it is no change to that line.
-        let all = AgentDiff.lines(from: before, to: after, firstLine: 1, key: withoutComma)
+        // The comma that a line gets because another one follows it is no change to that line, and neither is its place in the row.
+        let all = AgentDiff.lines(from: before, to: after, firstLine: 1) { withoutComma($0).drop { $0 == " " || $0 == "\t" } }
         var around = Set<Int>()
         for index in all.indices where all[index].kind != .context && (index == 0 || all[index - 1].kind == .context) {
             var depth = depth(all[index].text)
@@ -94,29 +108,27 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         return rows
     }
 
-    /// Whether a line has more on it than one value, or hooks of Lilt alone.
-    private static func holdsMore(_ row: Row) -> Bool {
-        let line: String
-        switch row {
-        case .same: return false
-        case .around(let text): line = text
-        case .changed(let changed): line = changed.text
+    /// Every value that can be read in the preview.
+    private static func values(in rows: [Row]) -> Set<String> {
+        rows.reduce(into: []) { all, row in
+            let line: String
+            switch row {
+            case .same: return
+            case .around(let text): line = text
+            case .changed(let changed): line = changed.text
+            }
+            for match in line.matches(of: /"(?:[^"\\]|\\.)*"(?:\s*:)?|[^\s"\[\]{},:]+/) where !match.output.hasSuffix(":") {
+                // The same letters can be written in several ways.
+                let value = try? JSONSerialization.jsonObject(with: Data(match.output.utf8), options: .fragmentsAllowed)
+                all.insert(value.map { "\($0)" } ?? String(match.output))
+            }
         }
-        let own = String(withoutComma(line)).trimmingCharacters(in: .whitespaces)
-        if let entry = try? JSONSerialization.jsonObject(with: Data(own.utf8), options: .fragmentsAllowed) { return countOfValues(entry) > 1 && !AgentHookInstaller.isOnlyLilt(entry) }
-        if let object = JSONText.value(of: Data("{\(own)}".utf8)), object.count == 1, let (name, value) = object.first {
-            return name != "statusLine" && countOfValues(value) > 1 && !AgentHookInstaller.isOnlyLilt(value)
-        }
-        // A list or an object that goes on below, or more than one member. The name of the only one is no value.
-        return own.matches(of: /"(?:[^"\\]|\\.)*"|[-+.\w]+/).count > 1
     }
 
-    private static func countOfValues(_ value: Any) -> Int {
-        switch value {
-        case let object as [String: Any]: object.values.reduce(0) { $0 + countOfValues($1) }
-        case let list as [Any]: list.reduce(0) { $0 + countOfValues($1) }
-        default: 1
-        }
+    /// The text with a new line at every bracket and comma, also at those in a text: where quotes are missing, nobody knows which is which.
+    private static func pieces(_ file: AgentSettingsFile) -> [String] {
+        lines(file).flatMap { $0.replacing(/[\[\]{},]/) { "\($0.output)\n" }.split(separator: "\n") }
+            .map { $0.trimmingCharacters(in: .whitespaces).replacing(/"\s*:\s*/, with: "\": ") }.filter { !$0.isEmpty }
     }
 
     /// The file with every value on a line of its own, and a hook of Lilt in one piece.
@@ -125,20 +137,14 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             [indent + name + open] + parts.enumerated().flatMap { index, part in index == parts.count - 1 ? part : part.dropLast() + [part[part.count - 1] + ","] } + [indent + close]
         }
         switch value {
+        // The status line changes in its command, and the rest of it is short.
+        case is [String: Any] where name == "\"statusLine\": ": return [indent + name + JSONText.written(value, indent: "", unit: "", newline: nil)]
         case let object as [String: Any] where !object.isEmpty && !AgentHookInstaller.isOnlyLilt(object):
             return all(object.keys.sorted().map { apart(object[$0]!, name: JSONText.quoted($0) + ": ", indent: indent + "  ") }, "{", "}")
         case let list as [Any] where !list.isEmpty && !AgentHookInstaller.isOnlyLilt(list):
             return all(list.map { apart($0, indent: indent + "  ") }, "[", "]")
         default:
             return [indent + name + JSONText.written(value, indent: "", unit: "", newline: nil)]
-        }
-    }
-
-    /// How many lines come and go.
-    public var counts: (added: Int, removed: Int) {
-        rows.reduce(into: (0, 0)) { counts, row in
-            guard case .changed(let line) = row else { return }
-            if line.kind == .added { counts.0 += 1 } else { counts.1 += 1 }
         }
     }
 
@@ -197,14 +203,14 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
 
     /// The change as text, for `--dry-run`.
     public var text: String {
-        let (added, removed) = counts
-        let lines = rows.map { row in
+        let preview = preview, (added, removed) = preview.counts
+        let lines = preview.rows.map { row in
             switch row {
             case .changed(let line): (line.kind == .added ? "+ " : "- ") + line.text
             case .around(let text): "  " + text
             case .same(let count): "  … \(count) \(count == 1 ? "line stays as it is" : "lines stay as they are")"
             }
         }
-        return ([path] + (note.map { ["(\($0))"] } ?? []) + lines + ["\(added) added, \(removed) removed"]).joined(separator: "\n")
+        return ([path] + (preview.note.map { ["(\($0))"] } ?? []) + lines + ["\(added) added, \(removed) removed"]).joined(separator: "\n")
     }
 }

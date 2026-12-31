@@ -159,11 +159,11 @@ private struct AgentChangeLines: View {
     let change: AgentSettingsChange
 
     var body: some View {
-        let rows = change.rows, counts = change.counts
+        let preview = change.preview, rows = preview.rows, counts = preview.counts
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("What changes").font(.system(size: 11, weight: .semibold))
-                if let note = change.note {
+                if let note = preview.note {
                     Text(note).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer()
