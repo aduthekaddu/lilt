@@ -52,6 +52,7 @@ struct ClipboardExpanded: View {
         }
         .onChange(of: query) { page = 0 }
         .onChange(of: content.mode) { endSearch() }
+        .onChange(of: content.scratchpad) { if fullNote != content.scratchpad { fullNote = nil } }
     }
 
     // MARK: - Top bar

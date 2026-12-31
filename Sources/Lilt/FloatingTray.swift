@@ -90,8 +90,8 @@ final class FloatingTray {
         var companionSkin: CompanionSkin? = nil
     }
 
-    /// Adds files to the shelf; returns whether any were kept.
-    var keep: ([URL]) -> Bool = { _ in false }
+    /// Adds files to the shelf; returns the ones it kept.
+    var keep: ([URL]) -> [URL] = { _ in [] }
     var motion: () -> MotionSystem = { MotionSystem() }
     var look: () -> Look = { Look() }
 
@@ -228,19 +228,20 @@ final class FloatingTray {
         }
         switch action {
         case .keep:
-            guard keep(urls) else {
+            let kept = keep(urls)
+            guard !kept.isEmpty else {
                 finish(action, ticket, ok: false)
                 return
             }
             // The files are on the shelf; a tray summoned or hidden since then has nothing to show.
             guard drops.complete(ticket), presence.isShown else { return }
-            let items = urls.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
+            let items = kept.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
             let spring = state.motion.spring(.content)
             withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) {
                 state.status[action] = .done()
                 // The shelf keeps the newest files, which come last in a drop.
                 state.kept = Array(items.suffix(4))
-                state.keptOverflow = max(0, min(items.count, ShelfContent.maximumItems) - 4)
+                state.keptOverflow = max(0, items.count - 4)
             }
             // Kept files stay until the pointer has been away for a while or the user clicks elsewhere.
             watchOutsideClicks(true)

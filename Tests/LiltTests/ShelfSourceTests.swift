@@ -53,7 +53,7 @@ struct ShelfSourceTests {
         try await rig.shelve(["Clipboard/One.png", "Clipboard/Two.png"] + others)
         for name in ["Clipboard/One.jpg", "dropped.txt"] {
             try rig.write(name)
-            #expect(rig.shelf.add([rig.file(name)]))
+            #expect(rig.shelf.add([rig.file(name)]) == [rig.file(name)])
         }
         #expect(rig.items.map(\.name) == ["One.png", "Two.png"] + others.dropFirst(2) + ["One.jpg", "dropped.txt"])
         for name in ["One.png", "Two.png"] { #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/\(name)"))) }
@@ -65,8 +65,19 @@ struct ShelfSourceTests {
         let pasted = (1...ShelfContent.maximumItems).map { "Clipboard/\($0).txt" }
         try await rig.shelve(pasted)
         try rig.write("dropped.txt")
-        #expect(!rig.shelf.add([rig.file("dropped.txt")]))
+        #expect(rig.shelf.add([rig.file("dropped.txt")]).isEmpty)
         #expect(rig.items.map(\.path) == pasted.map(rig.path))
+    }
+
+    /// The tray shows the files it is told were kept.
+    @Test func aShelfWithRoomForOneFileSaysWhichOfTwoItKept() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        try await rig.shelve((1..<ShelfContent.maximumItems).map { "Clipboard/\($0).txt" })
+        for name in ["first.txt", "second.txt"] { try rig.write(name) }
+        #expect(rig.shelf.add([rig.file("first.txt"), rig.file("second.txt")]) == [rig.file("second.txt")])
+        #expect(rig.items.last?.name == "second.txt")
+        #expect(!rig.items.contains { $0.name == "first.txt" })
     }
 
     @Test func aRenamedFileStaysOnTheShelfUnderItsNewName() async throws {
@@ -259,7 +270,7 @@ private final class ShelfRig {
     /// for the checks a drop starts.
     func shelve(_ names: [String]) async throws {
         for name in names { if name.hasSuffix("/") { try makeFolder(name) } else { try write(name) } }
-        #expect(shelf.add(names.map(file)))
+        #expect(shelf.add(names.map(file)).count == names.count)
         await expect(names.map { file($0).lastPathComponent }, until: { self.bookmarks.compactMap { $0 }.count == names.count })
     }
 

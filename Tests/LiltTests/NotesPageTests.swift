@@ -83,6 +83,37 @@ extension PointerTests {
             #expect(await !island.pointer.spoken().contains { $0.words == "This note is full" })
         }
 
+        /// Text that was too long to paste leaves a short note short, and the words are not about it for ever.
+        @Test func aNoteThatRefusedALongPasteIsNotFullAgainWhenItsWordsComeBack() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            func show(_ note: String) {
+                island.controller.send(.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
+                                                        content: .clipboard(ClipboardContent(scratchpad: note, mode: .scratchpad)),
+                                                        startedAt: Date()), alert: false))
+            }
+            island.actions.updateScratchpad = { show($0) }
+            show("milk")
+            await island.open()
+            island.controller.send(.pointerEntered)
+            island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+            await island.pointer.settle(0.4)
+            await island.pointer.click(island.body(fromRight: 200, fromTop: 80))
+            await island.until { island.pointer.panel.firstResponder is NSText }
+            let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            text.setSelectedRange(NSRange(location: 4, length: 0))
+            text.insertText(String(repeating: "x", count: ClipboardContent.maximumNoteLength), replacementRange: text.selectedRange())
+            await island.pointer.settle(0.2)
+            #expect(text.string == "milk")
+            #expect(await island.pointer.spoken().contains { $0.words == "This note is full" })
+            await island.pointer.type("s")
+            #expect(await !island.pointer.spoken().contains { $0.words == "This note is full" })
+            text.deleteBackward(nil)
+            await island.pointer.settle(0.2)
+            #expect(text.string == "milk")
+            #expect(await !island.pointer.spoken().contains { $0.words == "This note is full" })
+        }
+
         /// AppKit's scroll view, once it hears of a gesture, takes it and the next one for itself: in the running app
         /// the page stopped under the fingers. So it hears of none, and a long note is still read with them.
         @Test func aLongNoteIsReadAndStillSwipedAway() async throws {

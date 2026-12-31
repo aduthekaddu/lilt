@@ -171,18 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// Keeps files dropped on the island or on the tray.
-    private func keep(_ urls: [URL]) -> Bool {
-        guard shelf.add(urls) else {
-            if urls.contains(where: \.isFileURL) { sayShelfIsFull() }
-            return false
+    /// Keeps files dropped on the island or on the tray, and says so when some did not fit. Returns the ones it kept.
+    @discardableResult
+    private func keep(_ urls: [URL]) -> [URL] {
+        let kept = shelf.add(urls)
+        // Of a drop larger than the shelf, the newest files stay.
+        if kept.count < min(urls.filter(\.isFileURL).count, ShelfContent.maximumItems) {
+            warn("The shelf is full", "What was pasted there stays until you take it off.")
         }
+        guard !kept.isEmpty else { return [] }
         welcome.send(.fileLanded)
         companion.fileDropped()
-        return true
+        return kept
     }
-
-    private func sayShelfIsFull() { warn("The shelf is full", "What was pasted there stays until you take it off.") }
 
     /// In the island, as a drive that did not eject says why.
     private func warn(_ title: String, _ reason: String) {
@@ -195,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
     private func pasteToShelf() -> Bool {
         let urls = ClipboardShelf.urlsFromPasteboard()
-        guard !urls.isEmpty, keep(urls) else { return false }
+        guard !keep(urls).isEmpty else { return false }
         controller.send(.selectPage(.activity(IslandModel.shelfID)))
         SoundEngine.shared.play(.drop)
         return true
@@ -206,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
     /// decides when the drag has left; without its events the island behaves as before.
     private func wireDragWatcher() {
-        tray.keep = { [weak self] urls in self?.keep(urls) ?? false }
+        tray.keep = { [weak self] urls in self?.keep(urls) ?? [] }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
         tray.look = { [weak self] in
             guard let self else { return FloatingTray.Look() }
@@ -313,8 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return }
                 switch result {
                 case .made(let outputs, _):
-                    guard self.keep(outputs) else { return }
-                    if outputs.allSatisfy({ self.shelf.holds($0.path) }) { SoundEngine.shared.play(.drop) } else { self.sayShelfIsFull() }
+                    if self.keep(outputs).count == outputs.count { SoundEngine.shared.play(.drop) }
                 case .nothing(let animatedSkipped):
                     let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
                     self.warn(words.title, words.reason)
@@ -344,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.clearScratchpad = { [weak self] in self?.clipboard.clearScratchpad() }
         actions.undoScratchpad = { [weak self] in self?.clipboard.undoScratchpad() }
         actions.copyScratchpad = { [weak self] in self?.clipboard.copyScratchpad() }
-        window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
+        window.host.onDrop = { [weak self] urls in self?.keep(urls).isEmpty == false }
         window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in

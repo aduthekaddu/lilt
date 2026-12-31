@@ -376,24 +376,23 @@ final class ShelfSource: ActivitySource {
         stopped = true
     }
 
-    /// Keeps dropped files. Returns whether there was a file to keep, and room for it: what was pasted here is
-    /// in no other place, so it does not leave to make room. Only the last few hundred files of a drop are
-    /// looked at.
+    /// Keeps dropped files and returns the ones it kept. Not all of them when there is no room: what was pasted
+    /// here is in no other place, so it does not leave to make some. Only the last few hundred files of a drop
+    /// are looked at.
     @discardableResult
-    func add(_ urls: [URL]) -> Bool {
+    func add(_ urls: [URL]) -> [URL] {
         let items = urls.suffix(4 * ShelfContent.maximumItems).filter(\.isFileURL).map {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
-        guard !items.isEmpty else { return false }
+        guard !items.isEmpty else { return [] }
         let pasted = shelf.items.filter { $0.isAvailable && URL(fileURLWithPath: $0.path).deletingLastPathComponent().path == captures?.path }
         send(.drop(items, keeping: Set(pasted.map(\.path))))
         // Each new file gets its bookmark now, so it can be followed even if it is renamed before
         // the shelf is opened.
+        let shelved = Set(shelf.items.map(\.path))
         revalidate()
-        return items.contains { holds($0.path) }
+        return urls.filter { $0.isFileURL && shelved.contains($0.path) }
     }
-
-    func holds(_ path: String) -> Bool { shelf.items.contains { $0.path == path } }
 
     func remove(_ paths: [String]) {
         send(.remove(paths: Set(paths)))
