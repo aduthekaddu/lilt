@@ -161,6 +161,14 @@ struct AgentReviewTests {
         #expect((warning != nil) == isOutside)
     }
 
+    /// A range of one line has no count, and the words after the ranges are not numbers.
+    @Test(arguments: [("@@ -10,2 +20,3 @@", 10, 20), ("@@ -10 +20,3 @@", 10, 20), ("@@ -10,2 +20 @@", 10, 20), ("@@ -10 +20 @@ func v2(at 3)", 10, 20),
+                      ("@@ func run2(1, 2)", nil, nil), ("@@", nil, nil)] as [(String, Int?, Int?)])
+    func aPatchSaysWhereItsLinesStand(header: String, old: Int?, new: Int?) throws {
+        let diff = try #require(AgentHookProtocol.patch("\(header)\n-a\n+b", path: "a.swift"))
+        #expect(diff.lines == [AgentDiffLine(.removed, "a", number: old), AgentDiffLine(.added, "b", number: new)])
+    }
+
     @Test(arguments: [("*** Update File: a.js\n@@\n-a\n+b", false), ("*** Update File: a.js\n@@\n-a\n+b\n*** Add File: /Users/x/.zshrc\n+c", true),
                       ("*** Delete File: ../other/a.js", true), ("*** Update File: a.js\n*** Move to: ../a.js\n@@\n-a\n+b", true)])
     func everyFileOfAPatchCounts(body: String, isOutside: Bool) throws {
