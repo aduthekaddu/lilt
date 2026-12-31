@@ -133,16 +133,20 @@ private struct Job {
     // MARK: - Videos and sounds
 
     private func transformMedia(_ kind: FileTransformKind, _ urls: [URL]) -> FileTransformResult {
-        transform(urls) { index, url, file in
-            stageMedia(kind, url, as: file) { control.report((Double(index) + $0) / Double(urls.count)) }
+        var isBeginning = false
+        return transform(urls) { index, url, file in
+            stageMedia(kind, url, as: file) { control.report((Double(index) + $0) / Double(urls.count)) } onCut: { isBeginning = true }
         } summary: { outputs, originalBytes in
             let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
-            guard kind.shrinks else { return outputs.count == 1 ? size(bytes) : "\(outputs.count) files, \(size(bytes))" }
+            guard kind.shrinks else {
+                return (outputs.count == 1 ? size(bytes) : "\(outputs.count) files, \(size(bytes))") + (isBeginning ? ", first \(Int(GIFPlan.longest)) seconds" : "")
+            }
             return "\(size(originalBytes)) to \(size(bytes))"
         }
     }
 
-    private func stageMedia(_ kind: FileTransformKind, _ url: URL, as file: URL, progress: @escaping (Double) -> Void) -> Result<Staged, FileTransformRefusal> {
+    private func stageMedia(_ kind: FileTransformKind, _ url: URL, as file: URL, progress: @escaping (Double) -> Void,
+                            onCut: () -> Void) -> Result<Staged, FileTransformRefusal> {
         guard let (asset, facts) = MediaShrinker.facts(url) else { return .failure(.failed) }
         let work = file.deletingLastPathComponent(), name = FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
         let file = file.appendingPathExtension((name as NSString).pathExtension)
@@ -153,6 +157,7 @@ private struct Job {
         case .makeGIF:
             guard let plan = GIFPlan(facts) else { return .failure(.failed) }
             isMade = MediaShrinker.writeGIF(asset, plan, to: file, control: control, progress: progress)
+            if !plan.isWhole(facts) { onCut() }
         case .saveSound:
             guard facts.hasSound else { return .failure(.noSound) }
             isMade = write(MediaPlan(width: 0, height: 0, frameRate: 0, videoRate: 0, audioRate: facts.channels > 1 ? 192_000 : 96_000, channels: min(2, facts.channels)), progress)
