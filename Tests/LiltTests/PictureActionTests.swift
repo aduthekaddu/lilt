@@ -337,6 +337,15 @@ struct PictureActionTests {
         let locked = folder.url.appendingPathComponent("bank.pdf")
         try #require(document.write(to: locked, withOptions: [.userPasswordOption: "a", .ownerPasswordOption: "b"]))
         #expect(await FileTransformer.run(.copyText, on: [locked]) == .nothing([.needsPassword]))
+
+        // Anyone may read this one, and nobody may copy from it.
+        let closed = folder.url.appendingPathComponent("closed.pdf")
+        let page = try #require(CGContext(closed as CFURL, mediaBox: nil, [kCGPDFContextOwnerPassword: "b", kCGPDFContextAllowsCopying: false] as CFDictionary))
+        page.beginPDFPage(nil)
+        page.endPDFPage()
+        page.closePDF()
+        #expect(await FileTransformer.run(.copyText, on: [closed]) == .nothing([.notAllowed]))
+
         // Put together with others it is counted, not dropped without a word.
         let photo = try folder.write(try picture(FilePicture.plant), "plant.png")
         guard case .made(_, let summary) = await FileTransformer.run(.mergePDF, on: [locked, photo]) else {

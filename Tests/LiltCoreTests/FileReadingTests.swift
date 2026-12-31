@@ -105,7 +105,7 @@ struct FileReadingTests {
         #expect(code(#"WIFI:T:WPA;P:a\;b\\c;S:Caf\:e;H:true;;"#).content == .wifi(name: "Caf:e", password: #"a;b\c"#))
         #expect(code("WIFI:S:Open;T:nopass;;").content == .wifi(name: "Open", password: nil))
         // One that is not written as it should be holds a password all the same.
-        for payload in ["WIFI:T:WPA;P:seagull-42;;", "WIFI:S:;P:seagull-42;;", "wifi:p:seagull-42"] {
+        for payload in ["WIFI:T:WPA;P:seagull-42;;", "WIFI:S:;P:seagull-42;;", "wifi:p:seagull-42", "WIFI: SSID:; PASS:seagull-42;;"] {
             #expect(code(payload).content == .wifi(name: nil, password: "seagull-42"), "\(payload)")
             #expect(FileReading(text: "", areas: [], codes: [code(payload)]).copied == nil)
         }

@@ -187,6 +187,8 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["song.wav"]) == "song-small.m4a")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"]) == "Clip-small.mp4")
+        // A film can be nothing but sound.
+        #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"], hasPicture: false) == "Clip-small.m4a")
     }
 
     /// A disk takes 255 bytes for a name, and three of them can be one letter.
@@ -209,6 +211,7 @@ struct FileWorkLedgerTests {
         #expect(title(["a.jpg", "b.jpg"], [.noSubject, .failed]) == "Couldn't cut out 2 files")
         #expect(title(["a.jpg", "b.jpg"], [.noSpace, .failed]) == "Not enough space on the disk")
         #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.needsPassword]).title == "bank.pdf needs a password")
+        #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.notAllowed]).title == "bank.pdf is protected")
         #expect(FileTransformPlan.refusal(.fit8MB, of: ["a.mov"], because: [.small]).title == "a.mov fits already")
         #expect(FileTransformPlan.refusal(.makeSmaller, of: ["a.mov", "b.mov"], because: [.small, .small]).title == "2 files are small already")
         #expect(FileTransformPlan.refusal(.fit8MB, of: ["film.mov"], because: [.tooLong]).reason == "Not much of a picture would be left in 8 MB.")
