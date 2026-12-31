@@ -20,6 +20,10 @@ public struct IslandBehavior: Equatable, Sendable {
     public var voiceOver: Bool
     /// Show a third live activity in a bubble beside the left wing.
     public var dualBubbles: Bool
+    /// Holding this key with the pointer on the closed island takes it out of the way (`Suppression.steppedAside`).
+    public var stepAside: StepAsideKey
+    /// A pointer thrown against the top edge of the screen has to rest longer (`HoverIntent.topEdge`).
+    public var guardsTopEdge: Bool
     /// Show the first two activities side by side where the island would open on the page of one of them.
     public var autoDuo: Bool
 
@@ -28,7 +32,8 @@ public struct IslandBehavior: Equatable, Sendable {
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
                 hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
-                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false) {
+                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false,
+                stepAside: StepAsideKey = .none, guardsTopEdge: Bool = false) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -41,13 +46,22 @@ public struct IslandBehavior: Equatable, Sendable {
         self.voiceOver = voiceOver
         self.dualBubbles = dualBubbles
         self.autoDuo = autoDuo
+        self.stepAside = stepAside
+        self.guardsTopEdge = guardsTopEdge
     }
+}
+
+/// The key that makes the closed island give way to what is under it.
+public enum StepAsideKey: String, Sendable, CaseIterable, Codable {
+    case none, option, control, command
 }
 
 public enum Suppression: String, Sendable, CaseIterable, Codable {
     case fullscreen, userHidden, noDisplay
     /// Nobody can see the island (`WakeCycle.isResting`).
     case asleep
+    /// The user holds the key that lets them reach the menu bar under the island (`IslandBehavior.stepAside`).
+    case steppedAside
 }
 
 /// Where the pointer is: off the island, on it, or on a bubble beside its right or left wing.

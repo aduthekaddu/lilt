@@ -368,7 +368,10 @@ final class IslandController {
 
         let oldKind = state.presentation.kind
         let token: MotionToken
-        if oldKind != presentation.kind {
+        if presentation.kind == .hidden, model.suppressions.contains(.steppedAside) {
+            // The user waits to click what is under it.
+            token = .micro
+        } else if oldKind != presentation.kind {
             token = MotionSystem.token(from: oldKind, to: presentation.kind)
         } else if pull != state.pull {
             token = pull == 0 ? .open : .follow

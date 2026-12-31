@@ -33,6 +33,11 @@ public struct PointerTracker: Equatable, Sendable {
         intent.restDuration = duration
     }
 
+    /// See `HoverIntent.topEdge`.
+    public mutating func setTopEdge(_ edge: Double?) {
+        intent.topEdge = edge
+    }
+
     /// Call when installing new tracking areas; tag each with the returned id.
     public mutating func newArea() -> UInt64 {
         area &+= 1
