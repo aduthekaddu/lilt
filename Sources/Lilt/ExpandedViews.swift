@@ -494,18 +494,10 @@ struct HomeExpanded: View {
                 Spacer(minLength: 0)
 
                 if isTypingCustomTimer {
-                    CustomTimerField { typed in
+                    CustomTimerInputField(start: { actions?.startTimer($0, $1) }) {
                         isTypingCustomTimer = false
                         send(.editing(false))
-                        if let typed, let parsed = CustomTimerInput.parse(typed) {
-                            actions?.startTimer(parsed.duration, parsed.label)
-                        }
                     }
-                    .frame(width: openSize.scale(150), height: openSize.scale(16))
-                    .padding(.horizontal, openSize.scale(11))
-                    .frame(height: openSize.scale(26))
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
                 } else {
                     Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
                         .accessibilityHidden(true)
@@ -539,11 +531,54 @@ struct HomeExpanded: View {
     }
 }
 
+/// The capsule a custom timer is typed into. What is no length stays there to be corrected, and says so.
+private struct CustomTimerInputField: View {
+    let start: (TimeInterval, String) -> Void
+    let close: () -> Void
+    @LocalState private var refusals = 0
+    @LocalState private var isRefused = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let tint = isRefused ? LiltStyle.warning : .white
+        CustomTimerField(submit: submit, typed: { isRefused = false }, close: close)
+            .frame(width: openSize.scale(150), height: openSize.scale(16))
+            .padding(.horizontal, openSize.scale(11))
+            .frame(height: openSize.scale(26))
+            .background(Capsule().fill(tint.opacity(isRefused ? 0.18 : 0.14)))
+            .overlay(Capsule().strokeBorder(tint.opacity(isRefused ? 0.8 : 0.22), lineWidth: 0.75))
+            .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+            .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+                field.offset(x: openSize.scale(shift))
+            } keyframes: { _ in
+                CubicKeyframe(-5, duration: 0.06)
+                CubicKeyframe(4, duration: 0.09)
+                CubicKeyframe(-2, duration: 0.09)
+                CubicKeyframe(0, duration: 0.09)
+            }
+    }
+
+    /// Whether the field is done with what was typed. Nothing typed is a way out, not a mistake.
+    private func submit(_ typed: String) -> Bool {
+        if typed.allSatisfy(\.isWhitespace) { return true }
+        guard let timer = CustomTimerInput.parse(typed) else {
+            isRefused = true
+            refusals += 1
+            return false
+        }
+        start(timer.duration, timer.label)
+        return true
+    }
+}
+
 /// Non-activating single-line input for custom timer shorthand ("15m tea", "45m", "1h30m").
 private struct CustomTimerField: NSViewRepresentable {
-    let done: (String?) -> Void
+    let submit: (String) -> Bool
+    let typed: () -> Void
+    let close: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> FocusField {
         let field = FocusField()
@@ -560,10 +595,10 @@ private struct CustomTimerField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: FocusField, context: Context) {}
+    func updateNSView(_ field: FocusField, context: Context) { context.coordinator.view = self }
 
     static func dismantleNSView(_ field: FocusField, coordinator: Coordinator) {
-        coordinator.finish(nil)
+        coordinator.finish()
     }
 
     final class FocusField: NSTextField {
@@ -575,30 +610,38 @@ private struct CustomTimerField: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        private var done: ((String?) -> Void)?
+        var view: CustomTimerField
+        private var isFinished = false
 
-        init(done: @escaping (String?) -> Void) { self.done = done }
+        init(_ view: CustomTimerField) { self.view = view }
 
-        func finish(_ value: String?) {
-            guard let callback = done else { return }
-            done = nil
-            callback(value)
+        func finish() {
+            guard !isFinished else { return }
+            isFinished = true
+            view.close()
         }
 
-        func controlTextDidEndEditing(_ obj: Notification) {
-            finish(nil)
-        }
+        func controlTextDidChange(_ obj: Notification) { view.typed() }
+
+        func controlTextDidEndEditing(_ obj: Notification) { finish() }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            if selector == #selector(NSResponder.insertNewline(_:)) {
-                finish(control.stringValue)
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                if !isFinished, view.submit(control.stringValue) { return finishAndHandle() }
+                textView.selectAll(nil)
+                NSAccessibility.post(element: control, notification: .announcementRequested,
+                                     userInfo: [.announcement: "Not a length. Try 45m, 1h30m or 15m tea.",
+                                                .priority: NSAccessibilityPriorityLevel.high.rawValue])
                 return true
+            case #selector(NSResponder.cancelOperation(_:)): return finishAndHandle()
+            default: return false
             }
-            if selector == #selector(NSResponder.cancelOperation(_:)) {
-                finish(nil)
-                return true
-            }
-            return false
+        }
+
+        private func finishAndHandle() -> Bool {
+            finish()
+            return true
         }
     }
 }

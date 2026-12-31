@@ -29,7 +29,7 @@ public struct PageLabel: Equatable, Sendable {
             symbol = "music.note"
         case .timer(let timer):
             title = timer.label.isEmpty ? "Timer" : timer.label
-            symbol = "timer"
+            symbol = timer.symbol
         case .battery(let battery):
             title = "Battery"
             symbol = battery.isCharging ? "bolt.fill" : "battery.75percent"

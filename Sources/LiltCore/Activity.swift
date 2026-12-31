@@ -346,6 +346,15 @@ public struct TimerContent: Equatable, Sendable {
         self.init(label: label, duration: duration, phase: .running(endsAt: endsAt), focus: focus)
     }
 
+    /// Its page's symbol, and the one in its ring: a focus block, its break and any other timer are told apart.
+    public var symbol: String {
+        switch focus?.kind {
+        case .focus: "flame.fill"
+        case .shortBreak, .longBreak: "leaf.fill"
+        case nil: "timer"
+        }
+    }
+
     public var isFinished: Bool { phase == .finished }
     public var isStopped: Bool { if case .stopped = phase { true } else { false } }
 

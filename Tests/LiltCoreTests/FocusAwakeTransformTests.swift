@@ -165,6 +165,21 @@ struct FocusAwakeTransformTests {
         #expect(CustomTimerInput.parse("nonsense") == nil)
     }
 
+    @Test(arguments: [
+        ("15 min tea", 900, "tea"), ("15min tea", 900, "tea"), ("tea 15m", 900, "tea"), ("Green tea 15 minutes", 900, "Green tea"),
+        ("1 hour nap", 3600, "nap"), ("90 sec", 90, "90s"), ("1.5h", 5400, "90 min"), ("tea 15", 900, "tea"),
+        // The length comes first when both ends could be one.
+        ("10 chapter 12", 600, "chapter 12"),
+    ])
+    func aTimerIsUnderstoodTheWayPeopleWriteIt(typed: String, seconds: Double, label: String) {
+        let timer = CustomTimerInput.parse(typed)
+        #expect(timer?.duration == seconds)
+        #expect(timer?.label == label)
+    }
+
+    @Test(arguments: ["min tea", "tea", "0 min", "-5 min", "25 hours", "tea 99h", "nan", "inf min"])
+    func whatIsNoLengthStartsNoTimer(typed: String) { #expect(CustomTimerInput.parse(typed) == nil) }
+
     // MARK: - FileTransformPlan & CLI
 
     @Test func fileTransformPlanSelectsActionsNamingAndSavings() {

@@ -304,7 +304,7 @@ struct TimerRing: View {
             }
         }
         .overlay(
-            Image(systemName: timer.isFinished ? "checkmark" : "timer")
+            Image(systemName: timer.isFinished ? "checkmark" : timer.symbol)
                 .font(.system(size: glyph, weight: .bold))
                 .foregroundStyle(color)
                 .fixedSize()
