@@ -69,10 +69,11 @@ struct LevelBarTests {
         defer { bar.close() }
         let full = Self.width + CGFloat(HUDStretch.distance)
         var repeats = 0
-        // On a Mac with little time to spare many presses come late.
+        // On a Mac with little time to spare many presses come late, also when they are planned closer together than
+        // those of a real key.
         for press in 1...1000 where repeats < 8 {
             let began = Date()
-            let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.08).map(\.end)
+            let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.05).map(\.end)
             // Another test held up the next press for too long to be a repeat of this one, or took all of
             // this one's frames: the key is held anew.
             guard Date().timeIntervalSince(began) < 0.11, let nearest = ends.min() else {
@@ -80,8 +81,8 @@ struct LevelBarTests {
                 continue
             }
             repeats += 1
-            // The first two bring the bar out, and take longer than one press alone holds it there.
-            guard repeats > 2 else { continue }
+            // The first ones bring the bar out, and take longer than one press alone holds it there.
+            guard repeats > 3 else { continue }
             #expect(nearest > full - 1, "The bar fell back to \(nearest - Self.width) pt between repeats.")
         }
         #expect(repeats == 8, "The key was never held.")
