@@ -61,7 +61,7 @@ enum MediaShrinker {
               let reader = try? AVAssetReader(asset: asset), let writer = try? AVAssetWriter(outputURL: file, fileType: hasPicture ? .mp4 : .m4a) else { return false }
         writer.shouldOptimizeForNetworkUse = true
 
-        var lines: [Line] = [], pictureEnd = duration
+        var lines: [Line] = []
         if hasPicture, let video = videos.first {
             guard let end = wait({ try? await video.load(.timeRange).end }), let composition = composition(of: video, plan, duration) else { return false }
             let output = AVAssetReaderVideoCompositionOutput(videoTracks: [video], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
@@ -75,8 +75,8 @@ enum MediaShrinker {
                     AVVideoExpectedSourceFrameRateKey: Int(plan.frameRate.rounded(.up)), AVVideoMaxKeyFrameIntervalDurationKey: 4,
                 ] as [String: Any],
             ])
-            pictureEnd = end
-            lines.append(Line(input, output, isPicture: true))
+            // The sound can go on a moment longer than the picture. The frames for that would be black.
+            lines.append(Line(input, output, until: end))
         }
         if plan.audioRate > 0, !sounds.isEmpty {
             // Several tracks, such as those of two microphones, are mixed as a player would mix them.
@@ -88,7 +88,7 @@ enum MediaShrinker {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: plan.channels, AVEncoderBitRateKey: Int(plan.audioRate),
             ])
-            lines.append(Line(input, output, isPicture: false))
+            lines.append(Line(input, output))
         }
         guard !lines.isEmpty else { return false }
         for line in lines {
@@ -111,10 +111,9 @@ enum MediaShrinker {
                         return line.end(group)
                     }
                     let time = CMSampleBufferGetPresentationTimeStamp(sample)
-                    // The sound can go on a moment longer than the picture. The frames for that would be black.
-                    if line.isPicture, time >= pictureEnd { continue }
+                    if let until = line.until, time >= until { continue }
                     guard line.input.append(sample) else { return line.end(group) }
-                    if line.isPicture || !hasPicture { progress(min(1, time.seconds / duration.seconds)) }
+                    if line.until != nil || !hasPicture { progress(min(1, time.seconds / duration.seconds)) }
                 }
             }
         }
@@ -138,15 +137,16 @@ enum MediaShrinker {
     private final class Line: @unchecked Sendable {
         let input: AVAssetWriterInput
         let output: AVAssetReaderOutput
-        let isPicture: Bool
+        /// For the picture: when its last frame ends.
+        let until: CMTime?
         let queue = DispatchQueue(label: "dev.lilt.media", qos: .userInitiated)
         /// Only read and changed on `queue`.
         private(set) var isOver = false
 
-        init(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, isPicture: Bool) {
+        init(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, until: CMTime? = nil) {
             self.input = input
             self.output = output
-            self.isPicture = isPicture
+            self.until = until
         }
 
         func end(_ group: DispatchGroup) {
