@@ -68,10 +68,10 @@ struct MediaPlanTests {
 
     @Test func aGIFIsShortSmallAndInTime() throws {
         let brief = try #require(GIFPlan(MediaFacts(bytes: 1, duration: 4, width: 1920, height: 1080, frameRate: 60)))
-        #expect(brief.side == 640 && brief.step == 0.06 && brief.frames == 66)
+        #expect(brief.width == 640 && brief.step == 0.06 && brief.frames == 66)
         let long = MediaFacts(bytes: 1, duration: 300, width: 400, height: 300, frameRate: 30)
         let plan = try #require(GIFPlan(long))
-        #expect(plan.side == 400 && plan.duration == 15 && plan.frames == 150 && !plan.isWhole(long))
+        #expect(max(plan.width, plan.height) == 400 && plan.duration == 15 && plan.frames == 150 && !plan.isWhole(long))
         // A video with few frames gives no more than it has.
         #expect(try #require(GIFPlan(MediaFacts(bytes: 1, duration: 4, width: 400, height: 300, frameRate: 5))).step == 0.2)
         #expect(GIFPlan(MediaFacts(bytes: 1, duration: 4)) == nil)

@@ -81,13 +81,19 @@ enum ClipboardShelf {
         return formatted
     }
 
+    /// What Lilt keeps in its own folder goes with its place on the shelf. A folder goes to the Trash, as somebody may
+    /// have put more into it.
     static func discard(_ candidates: Set<String>, in directory: URL, keeping retained: Set<String>) {
         let protected = Set(retained.map { $0.lowercased() })
         for path in candidates where !protected.contains(path.lowercased()) {
             let file = URL(fileURLWithPath: path, isDirectory: false)
             guard file.deletingLastPathComponent().path == directory.path,
-                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            try? FileManager.default.removeItem(at: file)
+                  let kind = try? file.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey]) else { continue }
+            if kind.isRegularFile == true {
+                try? FileManager.default.removeItem(at: file)
+            } else if kind.isDirectory == true {
+                try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+            }
         }
     }
 

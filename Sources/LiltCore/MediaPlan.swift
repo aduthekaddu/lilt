@@ -39,6 +39,15 @@ public struct MediaPlan: Equatable, Sendable {
     public var audioRate: Double
     public var channels: Int
 
+    public init(width: Int, height: Int, frameRate: Double, videoRate: Double = 0, audioRate: Double = 0, channels: Int = 0) {
+        self.width = width
+        self.height = height
+        self.frameRate = frameRate
+        self.videoRate = videoRate
+        self.audioRate = audioRate
+        self.channels = channels
+    }
+
     /// What H.264 needs for a picture without blocks: bits for each pixel of each frame. Screen recordings need less,
     /// a hand-held film a little more.
     private static let goodPicture = 0.075
@@ -114,7 +123,7 @@ public struct MediaPlan: Equatable, Sendable {
     }
 
     /// No side longer than `side`, and even numbers, as the encoder wants them.
-    private static func size(of facts: MediaFacts, side: Int) -> (width: Int, height: Int) {
+    static func size(of facts: MediaFacts, side: Int) -> (width: Int, height: Int) {
         let scale = min(1, Double(side) / Double(max(facts.width, facts.height)))
         func even(_ length: Int) -> Int { max(2, Int((Double(length) * scale / 2).rounded()) * 2) }
         return (even(facts.width), even(facts.height))
@@ -123,7 +132,8 @@ public struct MediaPlan: Equatable, Sendable {
 
 /// The frames of a GIF: small, short and no faster than it plays everywhere.
 public struct GIFPlan: Equatable, Sendable {
-    public var side: Int
+    public var width: Int
+    public var height: Int
     public var frames: Int
     /// Seconds each frame is shown. GIF counts in hundredths.
     public var step: TimeInterval
@@ -138,10 +148,9 @@ public struct GIFPlan: Equatable, Sendable {
         // A long one gets fewer frames and fewer pixels, as every frame is written out whole.
         step = duration <= 6 ? 0.06 : duration <= 10 ? 0.08 : 0.10
         if facts.frameRate > 0 { step = max(step, (100 / facts.frameRate).rounded(.up) / 100) }
-        side = min(max(facts.width, facts.height), duration <= 6 ? 640 : duration <= 10 ? 540 : 480)
+        (width, height) = MediaPlan.size(of: facts, side: duration <= 6 ? 640 : duration <= 10 ? 540 : 480)
         frames = max(1, Int((duration / step).rounded(.down)))
     }
 
-    public func time(of frame: Int) -> TimeInterval { Double(frame) * step }
     public func isWhole(_ facts: MediaFacts) -> Bool { duration >= facts.duration - 0.05 }
 }

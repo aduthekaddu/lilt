@@ -86,17 +86,25 @@ struct FileReadingTests {
         #expect(code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;").content == .wifi(name: "Harbor Guest", password: "seagull-42"))
         #expect(code(#"WIFI:T:WPA;P:a\;b\\c;S:Caf\:e;H:true;;"#).content == .wifi(name: "Caf:e", password: #"a;b\c"#))
         #expect(code("WIFI:S:Open;T:nopass;;").content == .wifi(name: "Open", password: nil))
+        // One that is not written as it should be holds a password all the same.
+        for payload in ["WIFI:T:WPA;P:seagull-42;;", "WIFI:S:;P:seagull-42;;", "wifi:p:seagull-42"] {
+            #expect(code(payload).content == .wifi(name: nil, password: "seagull-42"), "\(payload)")
+            #expect(FileReading(text: "", areas: [], codes: [code(payload)]).copied == nil)
+        }
         let reading = FileReading(text: "Join us", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")])
         #expect(reading.title == "Wi-Fi: Harbor Guest" && !reading.detail.contains("seagull"))
         #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(reading)).actions.map(\.title) == ["Copy Password"])
         // Nothing is copied before that is pressed.
         let alone = FileReading(text: "", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")])
         #expect(alone.copied == nil && alone.note == nil)
+        // The same beside another code.
+        let both = FileReading(text: "", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;"), code("https://example.com")])
+        #expect(both.detail == "Wi-Fi: Harbor Guest, https://example.com" && both.copied == "https://example.com")
     }
 
     @Test func severalCodesAreCopiedTogether() {
         let reading = FileReading(text: "", areas: [], codes: [code("4006381333931", isQR: false), code("https://example.com")])
-        #expect(reading.title == "2 codes" && reading.copied == "4006381333931\nhttps://example.com")
+        #expect(reading.title == "2 codes" && reading.copied == "4006381333931\nhttps://example.com" && reading.note == "Copied")
         #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(reading)).actions.isEmpty)
         #expect(FileReading(text: "", areas: [], codes: [code("4006381333931", isQR: false)]).title == "Barcode")
     }
