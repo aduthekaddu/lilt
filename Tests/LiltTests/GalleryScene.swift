@@ -240,7 +240,7 @@ extension GalleryScene {
         rig.host.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(timer), startedAt: rig.clock), alert: false)
     }
 
-    private static func clipboard(_ rig: Rig, mode: ClipboardViewMode = .history, isEmpty: Bool = false, note: String = "", first: Int = 0) {
+    private static func clipboard(_ rig: Rig, mode: ClipboardViewMode = .history, isEmpty: Bool = false, note: String = "", first: Int = 0, isUnsaved: Bool = false) {
         let clips: [(ClipboardItemKind, String, String)] = isEmpty ? [] : [
             (.link(host: "developer.apple.com"), "https://developer.apple.com/design/human-interface-guidelines", "Safari"),
             (.color(hex: "#FF7A45", color: ActivityColor(red: 1, green: 0.48, blue: 0.27)), "#FF7A45", "Figma"),
@@ -256,7 +256,7 @@ extension GalleryScene {
                           isPinned: index == 0)
         }
         rig.host.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background, content: .clipboard(ClipboardContent(
-            items: items, copyStack: items.count > 1 ? [items[1].id] : [], scratchpad: note, mode: mode)), startedAt: rig.clock), alert: false)
+            items: items, copyStack: items.count > 1 ? [items[1].id] : [], scratchpad: note, mode: mode, isUnsaved: isUnsaved)), startedAt: rig.clock), alert: false)
     }
 
     private static let pages: [GalleryScene] = [
@@ -292,10 +292,17 @@ extension GalleryScene {
         },
         GalleryScene(name: "clipboard-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, isEmpty: true) },
         GalleryScene(name: "notes", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster\nPaint: warm white, two litres\nAsk Sam for the river photos") },
+        GalleryScene(name: "notes-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster", isUnsaved: true) },
+        GalleryScene(name: "clipboard-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, isUnsaved: true) },
         GalleryScene(name: "notes-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad) },
         GalleryScene(name: "awake", look: .open(KeepAwakeLedger.activityID)) { rig in
             var ledger = KeepAwakeLedger()
             for effect in ledger.reduce(.start(duration: 3600), now: rig.clock) { if case .publish(let activity, _) = effect { rig.host.upsert(activity, alert: false) } }
+        },
+        GalleryScene(name: "awake-refused", look: .peek) { rig in
+            var ledger = KeepAwakeLedger()
+            _ = ledger.reduce(.start(duration: 3600), now: rig.clock)
+            for effect in ledger.reduce(.holdFailed, now: rig.clock) { if case .publish(let activity, let alert) = effect { rig.host.upsert(activity, alert: alert) } }
         },
         GalleryScene(name: "awake-compact", look: .compact) { rig in
             var ledger = KeepAwakeLedger()

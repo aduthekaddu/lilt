@@ -391,6 +391,16 @@ final class ShelfSource: ActivitySource {
         return true
     }
 
+    /// Puts files on the shelf that were made from others on it. What was pasted there is in no other place, so
+    /// it does not leave to make room for them. Returns whether there was room for them all.
+    func add(_ made: [URL], from originals: [URL]) -> Bool {
+        let items = made.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
+        let pasted = originals.filter { $0.deletingLastPathComponent().path == captures?.path }.map(\.path)
+        send(.drop(items, keeping: Set(pasted)))
+        revalidate()
+        return Set(items.map(\.path)).isSubset(of: shelf.items.map(\.path))
+    }
+
     func remove(_ paths: [String]) {
         send(.remove(paths: Set(paths)))
     }

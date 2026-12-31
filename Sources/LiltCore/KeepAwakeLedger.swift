@@ -64,11 +64,16 @@ public enum KeepAwakeEvent: Equatable, Sendable {
     case stop
     /// Re-evaluates whether a timed session has expired.
     case checkClock
+    /// The Mac's clock was set this much forward, or back. A session lasts as long as it was asked for.
+    case clockMoved(by: TimeInterval)
+    /// macOS did not give the assertion that was asked for.
+    case holdFailed
 }
 
 public enum KeepAwakeEffect: Equatable, Sendable {
-    /// Hold (true) or release (false) the system display-sleep assertion.
-    case setAssertion(Bool)
+    /// Hold the display-sleep assertion for this long, or until it is released, in place of the one held before.
+    case hold(for: TimeInterval?)
+    case release
     /// Publish or update the Stay Awake activity on the island.
     case publish(Activity, alert: Bool)
     /// Remove the Stay Awake activity from the island.
@@ -91,8 +96,13 @@ public struct KeepAwakeLedger: Sendable {
     public static let accent = ActivityColor(red: 1.0, green: 0.68, blue: 0.14)
 
     public private(set) var state = KeepAwakeState()
-    private var assertionHeld = false
+    private var held: Hold?
     private var wakeUp: Date?
+
+    private struct Hold: Equatable {
+        /// Nil: until it is released.
+        var until: Date?
+    }
 
     public init() {}
 
@@ -141,6 +151,17 @@ public struct KeepAwakeLedger: Sendable {
             guard state.isActive else { break }
             state = KeepAwakeState()
 
+        case .clockMoved(let seconds):
+            guard state.isActive else { break }
+            state.startedAt = state.startedAt?.addingTimeInterval(seconds)
+            state.endsAt = state.endsAt?.addingTimeInterval(seconds)
+
+        case .holdFailed:
+            state = KeepAwakeState()
+            held = nil
+            effects.append(.end(Self.activityID))
+            effects.append(.publish(Self.refusal(at: now), alert: true))
+
         case .checkClock:
             if state.isActive, let endsAt = state.endsAt, endsAt <= now {
                 state = KeepAwakeState()
@@ -157,14 +178,15 @@ public struct KeepAwakeLedger: Sendable {
             expiredNaturally = true
         }
 
-        if state.isActive != assertionHeld {
-            assertionHeld = state.isActive
-            effects.append(.setAssertion(assertionHeld))
+        let hold = state.isActive ? Hold(until: state.endsAt) : nil
+        if hold != held {
+            held = hold
+            effects.append(hold == nil ? .release : .hold(for: state.endsAt?.timeIntervalSince(now)))
         }
 
         if state.isActive {
             effects.append(.publish(makeActivity(startedAt: state.startedAt ?? now), alert: shouldAlert))
-        } else if assertionHeld == false && (event == .stop || event.isToggle || expiredNaturally) {
+        } else if event == .stop || event.isToggle || expiredNaturally {
             effects.append(.end(Self.activityID))
         }
 
@@ -179,6 +201,13 @@ public struct KeepAwakeLedger: Sendable {
         }
 
         return effects
+    }
+
+    private static func refusal(at now: Date) -> Activity {
+        Activity(id: "keepawake-refused", source: source, priority: .active,
+                 content: .generic(GenericContent(title: "Stay Awake did not turn on", subtitle: "macOS did not let Lilt keep the display on.",
+                                                  symbol: "exclamationmark.triangle.fill", accent: accent)),
+                 startedAt: now, expiresAt: now + 6)
     }
 
     private func makeActivity(startedAt: Date) -> Activity {

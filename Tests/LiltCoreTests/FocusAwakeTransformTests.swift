@@ -15,7 +15,7 @@ struct FocusAwakeTransformTests {
         let startEffects = ledger.reduce(.toggle(defaultDuration: KeepAwakeLedger.defaultDuration), now: baseTime)
         #expect(ledger.state.isActive)
         #expect(ledger.state.endsAt == baseTime.addingTimeInterval(3600))
-        #expect(startEffects.contains(.setAssertion(true)))
+        #expect(startEffects.contains(.hold(for: 3600)))
         #expect(startEffects.contains(.wake(at: baseTime.addingTimeInterval(3600))))
         #expect(startEffects.contains(where: {
             if case .publish(let activity, let alert) = $0 {
@@ -24,16 +24,16 @@ struct FocusAwakeTransformTests {
             return false
         }))
 
-        // Extending adds 30 minutes and moves the wake-up without re-acquiring assertion.
+        // Extending adds 30 minutes, and macOS hears of the new end too.
         let extendEffects = ledger.reduce(.extend(by: 1800), now: baseTime.addingTimeInterval(600))
-        #expect(!extendEffects.contains(.setAssertion(true)))
+        #expect(extendEffects.contains(.hold(for: 4800)))
         #expect(ledger.state.endsAt == baseTime.addingTimeInterval(5400))
         #expect(extendEffects.contains(.wake(at: baseTime.addingTimeInterval(5400))))
 
         // Natural expiry releases assertion, ends activity, clears wake, and chimes.
         let expireEffects = ledger.reduce(.checkClock, now: baseTime.addingTimeInterval(5401))
         #expect(!ledger.state.isActive)
-        #expect(expireEffects.contains(.setAssertion(false)))
+        #expect(expireEffects.contains(.release))
         #expect(expireEffects.contains(.end(KeepAwakeLedger.activityID)))
         #expect(expireEffects.contains(.wake(at: nil)))
         #expect(expireEffects.contains(.chime))
@@ -44,7 +44,7 @@ struct FocusAwakeTransformTests {
         let startEffects = ledger.reduce(.start(duration: nil), now: baseTime)
         #expect(ledger.state.isActive)
         #expect(ledger.state.endsAt == nil)
-        #expect(startEffects.contains(.setAssertion(true)))
+        #expect(startEffects.contains(.hold(for: nil)))
         #expect(!startEffects.contains(where: {
             if case .wake(let date) = $0 { return date != nil }
             return false
@@ -58,9 +58,23 @@ struct FocusAwakeTransformTests {
 
         let stopEffects = ledger.reduce(.stop, now: baseTime.addingTimeInterval(120))
         #expect(!ledger.state.isActive)
-        #expect(stopEffects.contains(.setAssertion(false)))
+        #expect(stopEffects.contains(.release))
         #expect(stopEffects.contains(.end(KeepAwakeLedger.activityID)))
         #expect(!stopEffects.contains(.chime))
+    }
+
+    /// Fifteen minutes are fifteen minutes, whatever the clock says at the end of them.
+    @Test(arguments: [-3600.0, 3600]) func keepAwakeLastsAsLongAsAskedWhenTheClockIsSet(by change: TimeInterval) {
+        var ledger = KeepAwakeLedger()
+        _ = ledger.reduce(.start(duration: 900), now: baseTime)
+        let changed = baseTime.addingTimeInterval(300 + change)
+        let effects = ledger.reduce(.clockMoved(by: change), now: changed)
+        #expect(ledger.state.endsAt == changed.addingTimeInterval(600))
+        #expect(effects.contains(.wake(at: changed.addingTimeInterval(600))))
+        _ = ledger.reduce(.checkClock, now: changed.addingTimeInterval(599))
+        #expect(ledger.state.isActive)
+        _ = ledger.reduce(.checkClock, now: changed.addingTimeInterval(600))
+        #expect(!ledger.state.isActive)
     }
 
     // MARK: - Focus Studio & Custom Timer Shorthand

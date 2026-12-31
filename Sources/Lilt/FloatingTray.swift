@@ -527,10 +527,6 @@ enum FileCompressor {
         return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
 
-    enum Published {
-        case placed, otherVolume, failed
-    }
-
     /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, returning its final URL.
     static func placeURL(_ staged: URL, in folder: URL, as name: String) -> URL? {
         for n in 1...10_000 {
@@ -541,42 +537,25 @@ enum FileCompressor {
             switch errno {
             case EEXIST:
                 continue
+            case ENOTSUP:
+                // A stick in exFAT, among others, cannot promise to replace nothing. `moveItem` looks first.
+                guard !FileManager.default.fileExists(atPath: destination.path) else { continue }
+                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : destination
             case EXDEV:
-                let isDir = (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                if !isDir {
+                guard (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                     guard let job = PartialArchiveLedger.shared.copy(staged, into: folder) else { return nil }
                     defer { job.finish() }
-                    return job.publish(as: name) == .placed ? destination : nil
+                    return job.publish(as: name)
                 }
-                for m in n...10_000 {
-                    let target = folder.appendingPathComponent(FileNaming.numbered(name, m))
-                    guard !FileManager.default.fileExists(atPath: target.path) else { continue }
-                    do {
-                        try FileManager.default.copyItem(at: staged, to: target)
-                        return target
-                    } catch {
-                        return nil
-                    }
-                }
-                return nil
+                // Copied beside its place first: under its own name it is never seen half there.
+                let copy = folder.appendingPathComponent(".lilt-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: copy) }
+                guard (try? FileManager.default.copyItem(at: staged, to: copy)) != nil else { return nil }
+                return placeURL(copy, in: folder, as: name)
             default:
                 return nil
             }
         }
         return nil
-    }
-
-    /// Renames `path` to the first name in `folder` that does not exist at the moment of the rename.
-    static func publish(_ path: String, in folder: URL, as name: String) -> Published {
-        for n in 1...10_000 {
-            let destination = folder.appendingPathComponent(FileNaming.numbered(name, n)).path
-            if renamex_np(path, destination, UInt32(RENAME_EXCL)) == 0 { return .placed }
-            switch errno {
-            case EEXIST: continue
-            case EXDEV: return .otherVolume
-            default: return .failed
-            }
-        }
-        return .failed
     }
 }

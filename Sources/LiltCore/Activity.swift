@@ -173,9 +173,11 @@ public struct ShelfContent: Equatable, Sendable {
 
     /// Puts items at the newest end, those already on the shelf included, and keeps the newest
     /// `limit`. Only the last `limit` distinct items are ever looked at, so a huge drop costs no
-    /// more than a small one.
-    public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, limit: Int = maximumItems) -> ShelfContent
+    /// more than a small one. Those at the paths `kept` do not make room for them.
+    public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, keeping kept: Set<String> = [],
+                                                          limit: Int = maximumItems) -> ShelfContent
     where Incoming.Element == ShelfItem {
+        let limit = max(0, limit - items.count { kept.contains($0.path) })
         var seen = Set<String>()
         var fresh: [ShelfItem] = []
         for item in incoming.reversed() {
@@ -183,7 +185,13 @@ public struct ShelfContent: Equatable, Sendable {
             if seen.insert(item.path).inserted { fresh.append(item) }
         }
         let others = items.filter { !seen.contains($0.path) }
-        return ShelfContent(items: Array((others + fresh.reversed()).suffix(max(0, limit))))
+        var leaving = others.count { !kept.contains($0.path) } + fresh.count - limit
+        let staying = others.filter { item in
+            guard leaving > 0, !kept.contains(item.path) else { return true }
+            leaving -= 1
+            return false
+        }
+        return ShelfContent(items: staying + fresh.reversed())
     }
 
     /// Saved paths worth checking on launch: the newest `limit` distinct ones, oldest first.

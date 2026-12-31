@@ -290,6 +290,49 @@ struct ClipboardLedgerTests {
         #expect(!ledger.content.scratchpadUndoAvailable)
     }
 
+    /// What is written is never cut: not on launch, and not by what is put in at the front.
+    @Test func aNoteIsNeverCut() {
+        var ledger = ClipboardLedger()
+        let long = String(repeating: "a", count: ClipboardContent.maximumNoteLength + 10)
+        _ = ledger.reduce(.launch(items: [], scratchpad: long), now: baseTime)
+        #expect(ledger.scratchpad == long)
+        // One that is too long already can only get shorter.
+        _ = ledger.reduce(.updateScratchpad("b" + long), now: baseTime)
+        #expect(ledger.scratchpad == long)
+        _ = ledger.reduce(.updateScratchpad(String(long.dropLast())), now: baseTime)
+        #expect(ledger.scratchpad == String(long.dropLast()))
+
+        let full = String(repeating: "c", count: ClipboardContent.maximumNoteLength)
+        _ = ledger.reduce(.updateScratchpad(full), now: baseTime)
+        #expect(ledger.scratchpad == full)
+        #expect(ledger.reduce(.updateScratchpad("d" + full), now: baseTime).isEmpty)
+        #expect(ledger.scratchpad == full)
+    }
+
+    /// Pins are kept until they are taken off, so Undo can bring back one more than the history holds.
+    @Test func undoNeverCostsAPin() throws {
+        var ledger = ClipboardLedger()
+        var pinned: [ClipboardItem] = []
+        for index in 0..<ClipboardContent.maximumItems {
+            pinned.append(ClipboardItem(kind: .image(pixelWidth: 1, pixelHeight: 1), text: "/clips/\(index).png",
+                                        copiedAt: baseTime.addingTimeInterval(Double(index)), isPinned: true, contentHash: "\(index)"))
+        }
+        _ = ledger.reduce(.launch(items: pinned, scratchpad: ""), now: baseTime)
+        _ = ledger.reduce(.remove(pinned[0].id), now: baseTime)
+        let new = ClipboardItem(kind: .text, text: "new", copiedAt: baseTime)
+        _ = ledger.reduce(.captured(new), now: baseTime.addingTimeInterval(100))
+        _ = ledger.reduce(.togglePin(new.id), now: baseTime.addingTimeInterval(101))
+        let effects = ledger.reduce(.undo, now: baseTime.addingTimeInterval(102))
+
+        #expect(ledger.items.count == ClipboardContent.maximumItems + 1)
+        #expect(ledger.items.contains { $0.id == pinned[0].id })
+        #expect(!effects.contains { if case .discardImagePaths = $0 { true } else { false } })
+        // And it is still there after a restart.
+        var next = ClipboardLedger()
+        _ = next.reduce(.launch(items: ledger.items, scratchpad: ""), now: baseTime.addingTimeInterval(200))
+        #expect(next.items == ledger.items)
+    }
+
     @Test func clipboardActivityNeverWakesClosedIslandAndCLIRoutesClipboardCommand() throws {
         let activity = Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
                                 content: .clipboard(ClipboardContent()), startedAt: baseTime)

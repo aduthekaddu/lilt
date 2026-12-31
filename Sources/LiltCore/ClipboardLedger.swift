@@ -108,18 +108,30 @@ public struct ClipboardContent: Equatable, Sendable {
     public var scratchpadUndoAvailable: Bool
     /// Active tab on the open page.
     public var mode: ClipboardViewMode
+    /// Something here is not on disk, and would be gone if Lilt quit now.
+    public var isUnsaved: Bool
 
     public static let maximumItems = 50
-    public static let maximumScratchpadLength = 8_000
+    /// What a note and a clip may hold, in UTF-16 units. Neither is ever cut: an edit that goes past it
+    /// is not taken, and a longer clip is not kept.
+    public static let maximumNoteLength = 50_000
+    public static let maximumClipLength = 200_000
 
     public init(items: [ClipboardItem] = [], copyStack: [UUID] = [], removed: Int = 0,
-                scratchpad: String = "", scratchpadUndoAvailable: Bool = false, mode: ClipboardViewMode = .history) {
+                scratchpad: String = "", scratchpadUndoAvailable: Bool = false, mode: ClipboardViewMode = .history,
+                isUnsaved: Bool = false) {
         self.items = items
         self.copyStack = copyStack
         self.removed = removed
         self.scratchpad = scratchpad
         self.scratchpadUndoAvailable = scratchpadUndoAvailable
         self.mode = mode
+        self.isUnsaved = isUnsaved
+    }
+
+    /// Whether a note may become `length` long. One that is already too long can still get shorter.
+    public static func noteMayGrow(from current: Int, to length: Int) -> Bool {
+        length <= max(maximumNoteLength, current)
     }
 
     /// Case-insensitive substring filter across preview, full text, source app, and kind label.
@@ -172,7 +184,8 @@ public enum ClipboardClassifier {
 
     /// The first lines of a piece of code that have anything on them, moved left by what they all begin with.
     public static func codeLines(_ text: String, limit: Int) -> [String] {
-        let lines = text.replacingOccurrences(of: "\t", with: "    ").split(whereSeparator: \.isNewline)
+        // Enough for these lines: a clip can be a whole log.
+        let lines = text.prefix(4_000).replacingOccurrences(of: "\t", with: "    ").split(whereSeparator: \.isNewline)
             .filter { !$0.allSatisfy(\.isWhitespace) }.prefix(limit)
         let indent = lines.map { $0.prefix { $0 == " " }.count }.min() ?? 0
         return lines.map { String($0.dropFirst(indent).prefix(80)) }
@@ -347,6 +360,8 @@ public enum ClipboardEvent: Equatable, Sendable {
     case updateScratchpad(String)
     case clearScratchpad
     case undoScratchpad
+    /// Whether the last history and note this asked to save are on disk.
+    case saved(Bool)
 }
 
 public enum ClipboardEffect: Equatable, Sendable {
@@ -370,6 +385,7 @@ public struct ClipboardLedger: Sendable {
     private var clearedScratchpad: String?
     private var persistedItems: [ClipboardItem] = []
     private var persistedScratchpad = ""
+    private var isUnsaved = false
 
     public init() {}
 
@@ -380,7 +396,8 @@ public struct ClipboardLedger: Sendable {
             removed: undo.removed?.count ?? 0,
             scratchpad: scratchpad,
             scratchpadUndoAvailable: clearedScratchpad != nil,
-            mode: mode
+            mode: mode,
+            isUnsaved: isUnsaved
         )
     }
 
@@ -401,9 +418,9 @@ public struct ClipboardLedger: Sendable {
 
         switch event {
         case .launch(let savedItems, let savedScratchpad):
-            items = ordered(Array(savedItems.prefix(ClipboardContent.maximumItems)))
+            items = trim(ordered(savedItems))
             persistedItems = items
-            scratchpad = String(savedScratchpad.prefix(ClipboardContent.maximumScratchpadLength))
+            scratchpad = savedScratchpad
             persistedScratchpad = scratchpad
             copyStack = []
             effects.append(.publish(content))
@@ -487,9 +504,9 @@ public struct ClipboardLedger: Sendable {
             mode = newMode
 
         case .updateScratchpad(let text):
-            let clamped = String(text.prefix(ClipboardContent.maximumScratchpadLength))
-            if !clamped.isEmpty { clearedScratchpad = nil }
-            scratchpad = clamped
+            guard ClipboardContent.noteMayGrow(from: scratchpad.utf16.count, to: text.utf16.count) else { break }
+            if !text.isEmpty { clearedScratchpad = nil }
+            scratchpad = text
 
         case .clearScratchpad:
             guard !scratchpad.isEmpty else { break }
@@ -500,6 +517,9 @@ public struct ClipboardLedger: Sendable {
             guard let previous = clearedScratchpad else { break }
             scratchpad = previous
             clearedScratchpad = nil
+
+        case .saved(let isSaved):
+            isUnsaved = !isSaved
         }
 
         let orderedItems = ordered(items)
@@ -530,12 +550,12 @@ public struct ClipboardLedger: Sendable {
         }
     }
 
+    /// The pins, and the newest of the others in the places they leave. Undo can bring back one pin more
+    /// than there are places.
     private func trim(_ list: [ClipboardItem]) -> [ClipboardItem] {
-        guard list.count > ClipboardContent.maximumItems else { return list }
         let pinned = list.filter(\.isPinned)
         let unpinned = list.filter { !$0.isPinned }
-        let remaining = max(0, ClipboardContent.maximumItems - pinned.count)
-        return Array(pinned.prefix(ClipboardContent.maximumItems)) + Array(unpinned.prefix(remaining))
+        return pinned + unpinned.prefix(max(0, ClipboardContent.maximumItems - pinned.count))
     }
 
     private mutating func reconcileStack() {

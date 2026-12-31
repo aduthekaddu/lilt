@@ -7,7 +7,8 @@ import LiltCore
 ///
 /// Captures immediately on app switches and when the island opens, plus runs a coalesced
 /// `NSPasteboard.changeCount` integer check (pausing while displays sleep and slowing in
-/// Low Power Mode). Concealed, transient, and password-manager items are skipped before reading.
+/// Low Power Mode): macOS tells no one that something was copied. Concealed, transient, and
+/// password-manager items are skipped before reading.
 @MainActor
 final class ClipboardSource: ActivitySource {
     private var host: ActivityHost?
@@ -21,7 +22,13 @@ final class ClipboardSource: ActivitySource {
     private var isSleeping = false
     private var isLowPower = false
     private var stopped = true
-    private var isHistorySaved = true
+    /// The app in front since it was last told that this changed. What is on the pasteboard now was copied there.
+    private var appInFront: SourceApp?
+    private let frontApp: () -> SourceApp?
+    /// What could not be written, tried again at the next look at the pasteboard and on quit.
+    private var unsaved: [URL: Data] = [:]
+    /// Files from before this launch that could not be read. They are put aside before anything takes their place.
+    private var unreadable: Set<URL> = []
 
     /// Pictures are encoded, hashed and written here, one after the other: a large one takes long enough
     /// to be seen as a stutter on the main thread.
@@ -41,12 +48,21 @@ final class ClipboardSource: ActivitySource {
 
     private nonisolated static let releaseBundleID = "dev.lilt.Lilt"
 
+    struct SourceApp {
+        var bundleID: String?
+        var name: String?
+    }
+
     var content: ClipboardContent { ledger.content }
 
     init(pasteboard: NSPasteboard = .general,
          storageDirectory: URL = storageDirectory(bundleID: Bundle.main.bundleIdentifier),
-         imageDirectory: URL = imageDirectory(bundleID: Bundle.main.bundleIdentifier)) {
+         imageDirectory: URL = imageDirectory(bundleID: Bundle.main.bundleIdentifier),
+         frontApp: @escaping () -> SourceApp? = {
+             NSWorkspace.shared.frontmostApplication.map { SourceApp(bundleID: $0.bundleIdentifier, name: $0.localizedName) }
+         }) {
         self.pasteboard = pasteboard
+        self.frontApp = frontApp
         self.storageDirectory = storageDirectory
         self.imageDirectory = imageDirectory
         self.lastChangeCount = pasteboard.changeCount
@@ -56,15 +72,16 @@ final class ClipboardSource: ActivitySource {
         self.host = host
         stopped = false
         lastChangeCount = pasteboard.changeCount
-        let savedItems = loadItems()
-        send(.launch(items: savedItems ?? [], scratchpad: loadScratchpad()))
-        // A history that cannot be read may still name them.
-        if savedItems != nil { sweepImages() }
+        appInFront = frontApp()
+        unreadable = []
+        send(.launch(items: loadItems(), scratchpad: loadScratchpad()))
+        sweepImages()
         installObservers()
         rescheduleTimer()
     }
 
     func stop() {
+        saveAgain()
         stopped = true
         pollTimer?.cancel()
         pollTimer = nil
@@ -83,10 +100,23 @@ final class ClipboardSource: ActivitySource {
     /// Reads the pasteboard immediately if its change counter advanced (called on island open or app switch).
     func refreshNow() {
         guard !stopped else { return }
-        let currentCount = pasteboard.changeCount
-        guard currentCount != lastChangeCount else { return }
-        lastChangeCount = currentCount
-        captureCurrentPasteboard()
+        // Something else can be copied while this reads. That is not what the privacy rules were asked about,
+        // so it is dropped and read from the start.
+        for _ in 0..<3 {
+            let count = pasteboard.changeCount
+            guard count != lastChangeCount else { return }
+            lastChangeCount = count
+            let clip = readPasteboard()
+            guard pasteboard.changeCount == count else { continue }
+            if let clip { keep(clip) }
+            return
+        }
+    }
+
+    /// Another app came to the front. What is on the pasteboard by now was copied in the one before it.
+    func appChanged() {
+        refreshNow()
+        appInFront = frontApp()
     }
 
     // MARK: - User Actions
@@ -101,7 +131,10 @@ final class ClipboardSource: ActivitySource {
     }
     func togglePin(_ id: UUID) { send(.togglePin(id)) }
     func remove(_ id: UUID) { send(.remove(id)) }
-    func clearUnpinned() { send(.clearUnpinned) }
+    func clearUnpinned() {
+        try? FileManager.default.removeItem(at: aside(itemsURL))
+        send(.clearUnpinned)
+    }
     func undo() { send(.undo) }
     func toggleStack(_ id: UUID) { send(.toggleStack(id)) }
     func popStack() { send(.popStack) }
@@ -124,6 +157,7 @@ final class ClipboardSource: ActivitySource {
 
     func send(_ event: ClipboardEvent) {
         for effect in ledger.reduce(event, now: Date()) { perform(effect) }
+        if content.isUnsaved == unsaved.isEmpty { send(.saved(unsaved.isEmpty)) }
     }
 
     private func perform(_ effect: ClipboardEffect) {
@@ -134,10 +168,10 @@ final class ClipboardSource: ActivitySource {
                                   content: .clipboard(content), startedAt: Date()), alert: false)
 
         case .saveItems(let items):
-            isHistorySaved = saveItems(items)
+            if let data = try? JSONEncoder().encode(items) { save(data, to: itemsURL) }
 
         case .saveScratchpad(let text):
-            _ = Self.write(Data(text.utf8), to: scratchpadURL)
+            save(Data(text.utf8), to: scratchpadURL)
 
         case .copyToPasteboard(let item):
             _ = writeToPasteboard(item)
@@ -149,7 +183,7 @@ final class ClipboardSource: ActivitySource {
 
         case .discardImagePaths(let paths):
             // The saved history may still name them. The next launch sweeps up those it does not.
-            guard isHistorySaved else { return }
+            guard unsaved[itemsURL] == nil else { return }
             for path in paths {
                 let url = URL(fileURLWithPath: path)
                 guard url.deletingLastPathComponent().path == imageDirectory.path else { continue }
@@ -158,55 +192,65 @@ final class ClipboardSource: ActivitySource {
         }
     }
 
-    /// Deletes the pictures that the history does not name, such as those a failed save left behind.
+    /// Deletes the pictures that the history does not name, such as those a failed save left behind. One that
+    /// could not be read may still name them.
     private func sweepImages() {
+        guard unreadable.isEmpty else { return }
         let kept = Set(ledger.retainedImagePaths.map { URL(fileURLWithPath: $0).lastPathComponent })
-        imageQueue.async { [imageDirectory] in
+        imageQueue.async { [imageDirectory, aside = aside(itemsURL)] in
             let files = (try? FileManager.default.contentsOfDirectory(at: imageDirectory, includingPropertiesForKeys: nil)) ?? []
-            for file in files where file.lastPathComponent.hasPrefix(Self.imagePrefix) && !kept.contains(file.lastPathComponent) {
+            let old = (try? Data(contentsOf: aside)) ?? Data()
+            for file in files where file.lastPathComponent.hasPrefix(Self.imagePrefix) && !kept.contains(file.lastPathComponent)
+                && old.range(of: Data(file.lastPathComponent.utf8)) == nil {
                 try? FileManager.default.removeItem(at: file)
             }
         }
     }
 
-    private func captureCurrentPasteboard() {
-        let types = Set((pasteboard.types ?? []).map(\.rawValue))
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        let bundleID = frontApp?.bundleIdentifier
-        let appName = frontApp?.localizedName
+    private enum Clip {
+        case item(ClipboardItem)
+        /// It joins the history once it is stored.
+        case picture(Data, isPNG: Bool)
+    }
 
-        // Privacy gate BEFORE reading any content off the pasteboard.
-        guard !ClipboardFilter.shouldIgnore(pasteboardTypes: types, sourceBundleID: bundleID) else { return }
+    private func readPasteboard() -> Clip? {
+        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        // Privacy gate BEFORE reading any content off the pasteboard. While the apps change, either one can
+        // have put it there.
+        for app in [appInFront, frontApp()] where ClipboardFilter.shouldIgnore(pasteboardTypes: types, sourceBundleID: app?.bundleID) { return nil }
 
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let first = urls.first {
             let name = first.lastPathComponent
             let isDir = (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? first.hasDirectoryPath
-            let item = ClipboardItem(kind: .file(name: name, isDirectory: isDir), text: first.path, preview: name,
-                                     sourceApp: appName, sourceBundleID: bundleID, copiedAt: Date())
-            send(.captured(item))
-            return
+            return item(.file(name: name, isDirectory: isDir), first.path, preview: name)
         }
 
-        if captureImage(sourceApp: appName, sourceBundleID: bundleID) { return }
+        if let copied = pasteboard.pasteboardItems?.first {
+            let png = copied.data(forType: .png).flatMap { $0.isEmpty ? nil : $0 }
+            if let data = png ?? copied.data(forType: .tiff), !data.isEmpty { return .picture(data, isPNG: png != nil) }
+        }
 
-        guard let raw = pasteboard.string(forType: .string) else { return }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let clampedText = String(raw.prefix(20_000))
-        let kind = ClipboardClassifier.classify(text: clampedText)
-        let item = ClipboardItem(kind: kind, text: clampedText, preview: ClipboardClassifier.makePreview(clampedText),
-                                 sourceApp: appName, sourceBundleID: bundleID, copiedAt: Date())
-        send(.captured(item))
+        guard let text = pasteboard.string(forType: .string), text.utf16.count <= ClipboardContent.maximumClipLength,
+              text.contains(where: { !$0.isWhitespace }) else { return nil }
+        return item(ClipboardClassifier.classify(text: text), text, preview: ClipboardClassifier.makePreview(text))
     }
 
-    /// Whether the pasteboard holds a picture. It joins the history once it is stored.
-    private func captureImage(sourceApp: String?, sourceBundleID: String?) -> Bool {
-        guard let copied = pasteboard.pasteboardItems?.first else { return false }
-        let png = copied.data(forType: .png).flatMap { $0.isEmpty ? nil : $0 }
-        guard let data = png ?? copied.data(forType: .tiff), !data.isEmpty else { return false }
+    private func item(_ kind: ClipboardItemKind, _ text: String, preview: String) -> Clip {
+        .item(ClipboardItem(kind: kind, text: text, preview: preview, sourceApp: appInFront?.name,
+                            sourceBundleID: appInFront?.bundleID, copiedAt: Date()))
+    }
+
+    private func keep(_ clip: Clip) {
+        switch clip {
+        case .item(let item): send(.captured(item))
+        case .picture(let data, let isPNG): keepPicture(data, isPNG: isPNG, from: appInFront)
+        }
+    }
+
+    private func keepPicture(_ data: Data, isPNG: Bool, from app: SourceApp?) {
         imageQueue.async { [weak self, imageDirectory] in
-            guard let stored = Self.store(data, isPNG: png != nil, in: imageDirectory) else { return }
+            guard let stored = Self.store(data, isPNG: isPNG, in: imageDirectory) else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, !self.stopped else {
@@ -216,12 +260,11 @@ final class ClipboardSource: ActivitySource {
                     }
                     self.send(.captured(ClipboardItem(
                         kind: .image(pixelWidth: stored.width, pixelHeight: stored.height), text: stored.file.path,
-                        preview: "Image \(stored.width)×\(stored.height)", sourceApp: sourceApp, sourceBundleID: sourceBundleID,
+                        preview: "Image \(stored.width)×\(stored.height)", sourceApp: app?.name, sourceBundleID: app?.bundleID,
                         copiedAt: Date(), contentHash: stored.hash)))
                 }
             }
         }
-        return true
     }
 
     private struct StoredImage: Sendable {
@@ -287,7 +330,7 @@ final class ClipboardSource: ActivitySource {
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(
             center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshNow() }
+                MainActor.assumeIsolated { self?.appChanged() }
             }
         )
         workspaceObservers.append(
@@ -317,7 +360,10 @@ final class ClipboardSource: ActivitySource {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.refreshNow() }
+            MainActor.assumeIsolated {
+                self?.saveAgain()
+                self?.refreshNow()
+            }
         }
         timer.resume()
         pollTimer = timer
@@ -328,20 +374,42 @@ final class ClipboardSource: ActivitySource {
     private var itemsURL: URL { storageDirectory.appendingPathComponent("clipboard-history.json") }
     private var scratchpadURL: URL { storageDirectory.appendingPathComponent("scratchpad.txt") }
 
-    /// Nil when there is a history that cannot be read.
-    private func loadItems() -> [ClipboardItem]? {
-        guard FileManager.default.fileExists(atPath: itemsURL.path) else { return [] }
-        guard let data = try? Data(contentsOf: itemsURL),
-              let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else { return nil }
-        return decoded.filter { $0.cachedImagePath.map(FileManager.default.fileExists(atPath:)) ?? true }
-    }
-
-    private func saveItems(_ items: [ClipboardItem]) -> Bool {
-        guard let data = try? JSONEncoder().encode(items) else { return false }
-        return Self.write(data, to: itemsURL)
+    private func loadItems() -> [ClipboardItem] {
+        load(itemsURL) { try JSONDecoder().decode([ClipboardItem].self, from: $0) }?
+            .filter { $0.cachedImagePath.map(FileManager.default.fileExists(atPath:)) ?? true } ?? []
     }
 
     private func loadScratchpad() -> String {
-        (try? String(contentsOf: scratchpadURL, encoding: .utf8)) ?? ""
+        load(scratchpadURL) { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    private func load<Value>(_ file: URL, _ read: (Data) throws -> Value?) -> Value? {
+        guard unsaved[file] != nil || FileManager.default.fileExists(atPath: file.path) else { return nil }
+        if let data = unsaved[file] ?? (try? Data(contentsOf: file)), let value = try? read(data) { return value }
+        unreadable.insert(file)
+        return nil
+    }
+
+    /// Where a file that cannot be read goes: "clipboard-history.unreadable.json".
+    private func aside(_ file: URL) -> URL {
+        file.deletingPathExtension().appendingPathExtension("unreadable").appendingPathExtension(file.pathExtension)
+    }
+
+    private func save(_ data: Data, to file: URL) {
+        if unreadable.contains(file) {
+            // Moves it over one that was put aside before.
+            guard rename(file.path, aside(file).path) == 0 || errno == ENOENT else {
+                unsaved[file] = data
+                return
+            }
+            unreadable.remove(file)
+        }
+        unsaved[file] = Self.write(data, to: file) ? nil : data
+    }
+
+    private func saveAgain() {
+        guard !unsaved.isEmpty else { return }
+        for (file, data) in unsaved { save(data, to: file) }
+        if unsaved.isEmpty { send(.saved(true)) }
     }
 }

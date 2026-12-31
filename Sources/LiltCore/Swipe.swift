@@ -76,7 +76,7 @@ public enum Swipe<Page: SwipedPage>: Equatable, Sendable {
     }
 
     /// Whether the fingers have hold of the page and move it.
-    var isSliding: Bool {
+    public var isSliding: Bool {
         if case .held(let grip) = self { return grip.isSliding }
         return false
     }

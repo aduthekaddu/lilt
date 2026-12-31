@@ -39,8 +39,9 @@ public struct ShelfFinding: Equatable, Sendable {
 public enum ShelfEvent: Equatable, Sendable {
     /// The app launched with these saved files.
     case launch(saved: [ShelfRecord])
-    /// Files dropped on the island. The drag source vouches that they exist.
-    case drop([ShelfItem])
+    /// Files dropped on the island. The drag source vouches that they exist. Those at the paths `keeping`
+    /// stay on the shelf even when it is full.
+    case drop([ShelfItem], keeping: Set<String> = [])
     case remove(paths: Set<String>)
     case clear
     /// Puts back what was removed or cleared, while it is offered.
@@ -190,9 +191,9 @@ public struct ShelfLedger: Sendable {
             // A path already in flight is answered by that check; the rest wait for a slot.
             return startQueued(now: now)
 
-        case .drop(let items):
+        case .drop(let items, let kept):
             guard !items.isEmpty else { return [] }
-            shelf = shelf.adding(items)
+            shelf = shelf.adding(items, keeping: kept)
             let incoming = Set(items.lazy.map(\.path))
             // Even a drop that changes nothing confirms its files exist.
             tick += 1

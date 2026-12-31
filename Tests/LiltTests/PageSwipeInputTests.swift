@@ -95,8 +95,9 @@ struct Trackpad {
     init(naturalScrolling: Bool) { self.naturalScrolling = naturalScrolling }
 
     /// Fingers that come down, move by `x` and `y` that many times and lift, and the momentum afterwards.
+    /// A trackpad says first that they rest on it.
     mutating func gesture(x: Int32, y: Int32, steps: Int, momentum: Int = 0) throws -> [NSEvent] {
-        var events = [try scroll(phase: 1)]
+        var events = [try scroll(phase: 128), try scroll(phase: 1)]
         for _ in 0..<steps { events.append(try scroll(x, y, phase: 2)) }
         events.append(try scroll(phase: 4))
         for index in 0..<momentum { events.append(try scroll(x, y, momentum: index == 0 ? 1 : index == momentum - 1 ? 3 : 2)) }

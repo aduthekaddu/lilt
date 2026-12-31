@@ -126,7 +126,7 @@ struct FileTransformerAndAwakeTests {
                                           motion: MotionSystem())
         let host = ActivityHost(controller: controller)
         let source = KeepAwakeSource(
-            acquireAssertion: {
+            acquireAssertion: { _ in
                 acquires += 1
                 return IOPMAssertionID(42)
             },
@@ -151,6 +151,89 @@ struct FileTransformerAndAwakeTests {
         #expect(controller.model.activities[KeepAwakeLedger.activityID] == nil)
 
         source.stop()
+    }
+
+    @MainActor @Test func stayAwakeIsNotOnWhenMacOSRefusesIt() {
+        let controller = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+        var ids: [IOPMAssertionID?] = [nil, 7, nil], released: [IOPMAssertionID] = [], isLit = false
+        let source = KeepAwakeSource(acquireAssertion: { _ in ids.removeFirst() }, releaseAssertion: { released.append($0) })
+        source.onActiveChange = { isLit = $0 }
+        source.start(ActivityHost(controller: controller))
+        defer { source.stop() }
+
+        source.toggle()
+        #expect(!source.isActive && !isLit)
+        #expect(controller.model.activities[KeepAwakeLedger.activityID] == nil)
+        #expect(controller.model.activities["keepawake-refused"] != nil)
+
+        source.toggle()
+        #expect(source.isActive && isLit)
+        // Refused more time, it lets go of what it had and says so.
+        source.extend()
+        #expect(!source.isActive && !isLit)
+        #expect(released == [7])
+        #expect(controller.model.activities[KeepAwakeLedger.activityID] == nil)
+    }
+
+    @MainActor @Test func aSessionKeepsItsLengthWhenTheClockIsSetBack() throws {
+        let controller = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+        var ahead: TimeInterval = 0
+        let source = KeepAwakeSource(acquireAssertion: { _ in 1 }, releaseAssertion: { _ in }, clock: { Date() + ahead })
+        source.start(ActivityHost(controller: controller))
+        defer { source.stop() }
+        source.startAwake(duration: 900)
+        ahead = -3600
+        source.clockChanged()
+        let left = try #require(source.state.endsAt).timeIntervalSince(Date() + ahead)
+        #expect(abs(left - 900) < 2)
+        // Being told again changes nothing.
+        source.clockChanged()
+        #expect(abs(try #require(source.state.endsAt).timeIntervalSince(Date() + ahead) - 900) < 2)
+    }
+
+    /// Most sticks are in exFAT, which knows no rename that replaces nothing.
+    @Test func filesAreMadeOnAStickToo() async throws {
+        let dir = try makeTempDir().resolvingSymlinksInPath()
+        let image = dir.appendingPathComponent("stick.dmg"), stick = dir.appendingPathComponent("stick", isDirectory: true)
+        func hdiutil(_ arguments: String...) throws {
+            let process = try Process.run(URL(fileURLWithPath: "/usr/bin/hdiutil"), arguments: arguments + ["-quiet"])
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0, "hdiutil \(arguments[0]) failed")
+        }
+        try hdiutil("create", "-size", "20m", "-fs", "ExFAT", "-volname", "LiltTest", image.path)
+        try hdiutil("attach", "-nobrowse", "-mountpoint", stick.path, image.path)
+        defer {
+            #expect(throws: Never.self) {
+                try hdiutil("detach", stick.path, "-force")
+                try FileManager.default.removeItem(at: dir)
+            }
+        }
+        let picture = stick.appendingPathComponent("Photo.png"), taken = stick.appendingPathComponent("Photo.jpg")
+        try writeSampleImage(to: picture, type: .png)
+        try Data("someone else's".utf8).write(to: taken)
+        let made = stick.appendingPathComponent("Photo 2.jpg")
+        guard case .made(let outputs, _) = await FileTransformer.run(.convertToJPEG, on: [picture]) else {
+            Issue.record("nothing was made")
+            return
+        }
+        #expect(outputs.map(\.path) == [made.path])
+        #expect(FileManager.default.fileExists(atPath: made.path))
+        #expect(try Data(contentsOf: taken) == Data("someone else's".utf8))
+
+        // And a folder that was unpacked on another disk.
+        let unpacked = dir.appendingPathComponent("unpacked", isDirectory: true)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: false)
+        try Data("a".utf8).write(to: unpacked.appendingPathComponent("a.txt"))
+        for name in ["Notes", "Notes 2"] {
+            let placed = try #require(FileCompressor.placeURL(unpacked, in: stick, as: "Notes"))
+            #expect(placed.lastPathComponent == name)
+            #expect(try Data(contentsOf: placed.appendingPathComponent("a.txt")) == Data("a".utf8))
+            guard name == "Notes" else { break }
+            try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+            try Data("a".utf8).write(to: unpacked.appendingPathComponent("a.txt"))
+        }
+        let left = try FileManager.default.contentsOfDirectory(atPath: stick.path).filter { $0.hasPrefix(".lilt") }
+        #expect(left.isEmpty)
     }
 
     @Test func optimizeRefusesToFlattenAnimatedGIF() async throws {

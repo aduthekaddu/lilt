@@ -116,6 +116,11 @@ final class IslandHostView: NSView {
     /// agent, or open and close the island. Returns whether the views below must not hear of it.
     @discardableResult
     func scrolled(_ event: NSEvent, at point: NSPoint? = nil) -> Bool {
+        if event.phase.contains(.mayBegin) {
+            // Fingers rest on the trackpad. A scroll view that hears of it takes what they do next.
+            reading = .not
+            return true
+        }
         if startsSlide(event), controller.model.isExpanded { controller.pageSwipeBegan(at: event.timestamp) }
         if controller.model.pageSwipe.isHeld { slide(event) { .pageSwipe($0) } }
         if event.phase.contains(.began) {
@@ -123,7 +128,7 @@ final class IslandHostView: NSView {
             let scroll = scrollView(at: point)
             scrollsText = scroll.map(hasMore) ?? false
             slidesAgents = slidesAgents(at: point)
-            reading = scroll.map { !scrollsText ? .not : controller.model.pageSwipe.isHeld ? .waits($0) : .goes($0) } ?? .byAppKit
+            reading = scroll.map { !scrollsText ? .not : controller.model.pageSwipe.isHeld ? .waits($0, moved: 0) : .goes($0) } ?? .byAppKit
         } else if event.phase.isEmpty, event.momentumPhase.isEmpty {
             // A mouse wheel has no fingers that came down anywhere.
             slidesAgents = false
@@ -144,30 +149,43 @@ final class IslandHostView: NSView {
     private enum Reading {
         /// A mouse wheel, or nothing under the fingers that scrolls.
         case byAppKit
-        /// Until the fingers go up or down: sideways they take the page.
-        case waits(NSScrollView)
+        /// Until the fingers go up or down, this far by now: sideways they take the page.
+        case waits(NSScrollView, moved: CGFloat)
         case goes(NSScrollView)
         case not
     }
 
     /// Returns whether the views below must not hear of the event.
     private func read(_ event: NSEvent) -> Bool {
-        if case .waits(let scroll) = reading, !controller.model.pageSwipe.isHeld {
-            // The page let go. With the fingers still down, they read.
-            reading = event.phase.contains(.changed) ? .goes(scroll) : .not
-            if case .goes = reading { scroll.flashScrollers() }
-        }
         switch reading {
-        case .byAppKit: return false
-        case .waits, .not: return true
+        case .byAppKit:
+            return false
+        case .waits(let scroll, let before):
+            let moved = before + event.scrollingDeltaY
+            if controller.model.pageSwipe.isSliding {
+                reading = .not
+            } else if controller.model.pageSwipe.isHeld {
+                reading = .waits(scroll, moved: moved)
+            } else {
+                // The page let go, or the fingers lifted before they had gone far enough for one.
+                reading = .goes(scroll)
+                scroll.flashScrollers()
+                move(scroll, by: moved)
+            }
         case .goes(let scroll):
-            let text = scroll.contentView
-            var place = text.bounds
-            place.origin.y += text.isFlipped ? -event.scrollingDeltaY : event.scrollingDeltaY
-            text.scroll(to: text.constrainBoundsRect(place).origin)
-            scroll.reflectScrolledClipView(text)
-            return true
+            move(scroll, by: event.scrollingDeltaY)
+        case .not:
+            break
         }
+        return true
+    }
+
+    private func move(_ scroll: NSScrollView, by distance: CGFloat) {
+        let text = scroll.contentView
+        var place = text.bounds
+        place.origin.y += text.isFlipped ? -distance : distance
+        text.scroll(to: text.constrainBoundsRect(place).origin)
+        scroll.reflectScrolledClipView(text)
     }
 
     /// Whether the fingers are where they go from agent to agent. A long request is read there instead, but not on the faces.

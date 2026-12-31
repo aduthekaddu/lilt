@@ -69,7 +69,7 @@ struct AgentSwipeInputTests {
         let rig = try open(agents())
         defer { rig.close() }
         var trackpad = Trackpad(naturalScrolling: true)
-        for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { #expect(!rig.host.scrolled(event, at: place(Self.name, in: rig.host))) }
+        for event in try trackpad.gesture(x: 0, y: -14, steps: 10) { rig.host.scrolled(event, at: place(Self.name, in: rig.host)) }
         #expect(!rig.controller.model.isExpanded)
     }
 

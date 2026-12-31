@@ -180,9 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// In the island, as a drive that did not eject says why.
-    private func sayTransformFailed(_ kind: FileTransformKind, _ urls: [URL], animatedSkipped: Int) {
-        let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
-        let content = GenericContent(title: words.title, subtitle: words.reason, symbol: "exclamationmark.triangle.fill",
+    private func sayTransformFailed(_ title: String, _ reason: String) {
+        let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
         host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
                              startedAt: Date(), expiresAt: Date() + 6), alert: true)
@@ -309,9 +308,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return }
                 switch result {
                 case .made(let outputs, _):
-                    if self.keep(outputs) { SoundEngine.shared.play(.drop) }
+                    if self.shelf.add(outputs, from: urls) {
+                        self.companion.fileDropped()
+                        SoundEngine.shared.play(.drop)
+                    } else {
+                        self.sayTransformFailed("The shelf is full", "Take some files off it and try again.")
+                    }
                 case .nothing(let animatedSkipped):
-                    self.sayTransformFailed(kind, urls, animatedSkipped: animatedSkipped)
+                    let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
+                    self.sayTransformFailed(words.title, words.reason)
                 }
             }
         }

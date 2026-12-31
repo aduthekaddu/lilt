@@ -40,6 +40,40 @@ extension PointerTests {
             #expect(note == "Buy milk")
         }
 
+        /// It took the edit before, and cut the end of the note to make room for it.
+        @Test func aFullNoteTakesNoMoreAndLosesNothing() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            var saved: [String] = []
+            func show(_ note: String) {
+                island.controller.send(.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
+                                                        content: .clipboard(ClipboardContent(scratchpad: note, mode: .scratchpad)),
+                                                        startedAt: Date()), alert: false))
+            }
+            island.actions.updateScratchpad = {
+                saved.append($0)
+                show($0)
+            }
+            let full = String(repeating: "All of it. ", count: ClipboardContent.maximumNoteLength / 11 + 1).prefix(ClipboardContent.maximumNoteLength)
+            show(String(full))
+            await island.open()
+            island.controller.send(.pointerEntered)
+            island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+            await island.pointer.settle(0.4)
+            await island.pointer.click(island.body(fromRight: 200, fromTop: 80))
+            await island.until { island.pointer.panel.firstResponder is NSText }
+            let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            text.setSelectedRange(NSRange(location: 0, length: 0))
+            await island.pointer.type("x")
+            #expect(text.string == full)
+            #expect(saved.isEmpty)
+            // A word goes, and there is room for a letter.
+            text.setSelectedRange(NSRange(location: 0, length: 4))
+            await island.pointer.type("x")
+            #expect(text.string == "x" + full.dropFirst(4))
+            #expect(saved.last == text.string)
+        }
+
         /// AppKit's scroll view, once it hears of a gesture, takes it and the next one for itself: in the running app
         /// the page stopped under the fingers. So it hears of none, and a long note is still read with them.
         @Test func aLongNoteIsReadAndStillSwipedAway() async throws {
@@ -62,6 +96,11 @@ extension PointerTests {
             #expect(text.contentView.bounds.minY > 40)
             for event in try trackpad.gesture(x: 0, y: 30, steps: 10) { #expect(host.scrolled(event, at: middle)) }
             #expect(text.contentView.bounds.minY == 0)
+            // The text goes as far as the fingers, also when that is less than it takes to see their direction.
+            for event in try trackpad.gesture(x: 0, y: -2, steps: 3) { #expect(host.scrolled(event, at: middle)) }
+            #expect(text.contentView.bounds.minY == 6)
+            for event in try trackpad.gesture(x: 1, y: -7, steps: 4) { #expect(host.scrolled(event, at: middle)) }
+            #expect(text.contentView.bounds.minY == 34)
             for event in try trackpad.gesture(x: -30, y: 0, steps: 10) { #expect(host.scrolled(event, at: middle)) }
             #expect(island.controller.model.expansion.page == .home)
         }

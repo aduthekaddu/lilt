@@ -45,6 +45,18 @@ struct ShelfSourceTests {
         #expect(FileManager.default.fileExists(atPath: rig.path("original.txt")))
     }
 
+    /// Lilt has the only copy of what was pasted. A picture made from it must not cost it.
+    @Test func whatWasPastedStaysWhenAFullShelfGetsWhatWasMadeOfIt() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        let others = (1..<ShelfContent.maximumItems).map { "\($0).txt" }
+        try await rig.shelve(["Clipboard/Picture.png"] + others)
+        try rig.write("Clipboard/Picture.jpg")
+        #expect(rig.shelf.add([rig.file("Clipboard/Picture.jpg")], from: [rig.file("Clipboard/Picture.png")]))
+        #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/Picture.png")))
+        #expect(rig.items.map(\.name) == ["Picture.png"] + others.dropFirst() + ["Picture.jpg"])
+    }
+
     @Test func aRenamedFileStaysOnTheShelfUnderItsNewName() async throws {
         let rig = try ShelfRig()
         defer { rig.close() }

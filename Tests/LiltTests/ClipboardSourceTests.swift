@@ -23,10 +23,19 @@ struct ClipboardSourceTests {
             ((try? FileManager.default.contentsOfDirectory(atPath: images.path)) ?? []).sorted()
         }
 
+        var app = ClipboardSource.SourceApp(bundleID: "com.apple.Safari", name: "Safari")
+
+        func copy(_ text: String, as type: NSPasteboard.PasteboardType = .string) {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            if type != .string { pasteboard.setString("", forType: type) }
+        }
+
         @MainActor func source() -> ClipboardSource {
             let controller = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false),
                                               motion: MotionSystem())
-            let source = ClipboardSource(pasteboard: pasteboard, storageDirectory: storage, imageDirectory: images)
+            let source = ClipboardSource(pasteboard: pasteboard, storageDirectory: storage, imageDirectory: images,
+                                         frontApp: { [unowned self] in app })
             source.start(ActivityHost(controller: controller))
             return source
         }
@@ -75,8 +84,8 @@ struct ClipboardSourceTests {
         #expect(source.content.removed == 0)
         #expect(desk.pictures.count == 1)
 
-        chmod(desk.storage.path, 0o700)
         source.stop()
+        chmod(desk.storage.path, 0o700)
         let next = desk.source()
         defer { next.stop() }
         #expect(next.content.items.count == 1)
@@ -121,6 +130,137 @@ struct ClipboardSourceTests {
         _ = try await desk.copyPicture(0.9, to: second)
         second.stop()
         #expect(desk.pictures.count == 2)
+    }
+
+    /// A later Lilt may have written it, or the file may be damaged. Either way it is the user's.
+    @Test func whatCannotBeReadIsPutAsideAndNotWrittenOver() async throws {
+        let desk = Desk()
+        let first = desk.source()
+        let picture = try await desk.copyPicture(0.5, to: first)
+        first.stop()
+        let history = desk.storage.appendingPathComponent("clipboard-history.json"), note = desk.storage.appendingPathComponent("scratchpad.txt")
+        let damaged = Data("?".utf8) + (try Data(contentsOf: history)), noText = Data([0xFF, 0xFE, 0x00, 0xD8])
+        try damaged.write(to: history)
+        try noText.write(to: note)
+
+        let second = desk.source()
+        _ = try await desk.copyPicture(0.9, to: second)
+        second.updateScratchpad("a new note")
+        second.stop()
+        try Data("left behind".utf8).write(to: desk.images.appendingPathComponent("clip-orphan.png"))
+
+        let third = desk.source()
+        defer { third.stop() }
+        #expect(await until { !desk.pictures.contains("clip-orphan.png") })
+        #expect(third.content.items.count == 1)
+        #expect(third.content.scratchpad == "a new note")
+        #expect(try Data(contentsOf: desk.storage.appendingPathComponent("clipboard-history.unreadable.json")) == damaged)
+        #expect(try Data(contentsOf: desk.storage.appendingPathComponent("scratchpad.unreadable.txt")) == noText)
+        #expect(desk.pictures.contains(URL(fileURLWithPath: picture.text).lastPathComponent), "the history put aside names it")
+
+        // Whoever clears the history does not want the old one kept either.
+        third.clearUnpinned()
+        #expect(!FileManager.default.fileExists(atPath: desk.storage.appendingPathComponent("clipboard-history.unreadable.json").path))
+    }
+
+    @Test func aSaveThatFailedIsTriedAgain() async throws {
+        let desk = Desk()
+        let source = desk.source()
+        let picture = try await desk.copyPicture(0.5, to: source)
+        source.updateScratchpad("first")
+        chmod(desk.storage.path, 0o500)
+        source.updateScratchpad("first and second")
+        source.togglePin(picture.id)
+        chmod(desk.storage.path, 0o700)
+        source.stop()
+
+        let next = desk.source()
+        defer { next.stop() }
+        #expect(next.content.scratchpad == "first and second")
+        #expect(next.content.items.first?.isPinned == true)
+    }
+
+    @Test func whatIsNotSavedIsSaidUntilItIs() {
+        let desk = Desk()
+        let source = desk.source()
+        defer { source.stop() }
+        source.updateScratchpad("first")
+        #expect(!source.content.isUnsaved)
+        chmod(desk.storage.path, 0o500)
+        source.updateScratchpad("second")
+        #expect(source.content.isUnsaved)
+        chmod(desk.storage.path, 0o700)
+        source.updateScratchpad("third")
+        #expect(!source.content.isUnsaved)
+    }
+
+    /// One too long to keep is left out: a clip that comes back without its end is worse than none.
+    @Test func aLongClipIsKeptWhole() {
+        let desk = Desk()
+        let source = desk.source()
+        defer { source.stop() }
+        let long = String(repeating: "word ", count: 6_000) + "end"
+        desk.copy(long)
+        source.refreshNow()
+        #expect(source.content.items.map(\.text) == [long])
+        desk.copy(String(repeating: "a", count: ClipboardContent.maximumClipLength + 1))
+        source.refreshNow()
+        #expect(source.content.items.map(\.text) == [long])
+    }
+
+    /// Many password managers do not mark what they copy, and it is found only after the next app is in front.
+    @Test func aPasswordIsNotKeptWhenItsAppIsLeftAtOnce() {
+        let desk = Desk()
+        desk.app = .init(bundleID: "com.apple.Passwords", name: "Passwords")
+        let source = desk.source()
+        defer { source.stop() }
+        desk.copy("hunter2")
+        desk.app = .init(bundleID: "com.apple.TextEdit", name: "TextEdit")
+        source.appChanged()
+        #expect(source.content.items.isEmpty)
+
+        // The look on a timer can come before the news that the app changed.
+        desk.app = .init(bundleID: "com.apple.Passwords", name: "Passwords")
+        source.appChanged()
+        desk.copy("hunter3")
+        desk.app = .init(bundleID: "com.apple.TextEdit", name: "TextEdit")
+        source.refreshNow()
+        source.appChanged()
+        #expect(source.content.items.isEmpty)
+    }
+
+    @Test func aClipIsSaidToComeFromTheAppItWasCopiedIn() {
+        let desk = Desk()
+        let source = desk.source()
+        defer { source.stop() }
+        desk.copy("from Safari")
+        desk.app = .init(bundleID: "com.apple.TextEdit", name: "TextEdit")
+        source.appChanged()
+        desk.copy("from TextEdit")
+        source.refreshNow()
+        #expect(source.content.items.map(\.sourceApp) == ["TextEdit", "Safari"])
+    }
+
+    /// Copies a password the moment someone asks which file the clip before it is.
+    private final class Hasty: NSObject, NSPasteboardItemDataProvider {
+        let desk: Desk
+        init(_ desk: Desk) { self.desk = desk }
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            desk.copy("hunter2", as: .init("org.nspasteboard.ConcealedType"))
+        }
+    }
+
+    @Test func aPasswordCopiedWhileTheClipBeforeItIsReadIsNotKept() {
+        let desk = Desk()
+        let source = desk.source()
+        defer { source.stop() }
+        let hasty = Hasty(desk), promised = NSPasteboardItem()
+        promised.setDataProvider(hasty, forTypes: [.fileURL, .string])
+        desk.pasteboard.clearContents()
+        desk.pasteboard.writeObjects([promised])
+        source.refreshNow()
+        #expect(desk.pasteboard.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+        #expect(source.content.items.isEmpty)
     }
 
     @Test func onlyTheOwnerCanReadWhatIsStored() async throws {
