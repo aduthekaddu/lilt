@@ -81,6 +81,16 @@ struct LyricsLookupTests {
         }
     }
 
+    /// Another server was chosen. Its words may be better, or the first one's are why it was changed.
+    @Test func theFilesOfOneServerAreNotTheAnswersOfAnother() async throws {
+        try await withLibrary(["get": (200, Self.synced)]) { library, server in
+            _ = await library.look(song)
+            let other = LyricsLibrary(server: URL(string: "http://localhost:10")!, folder: library.folder, load: library.load)
+            _ = await other.look(song)
+            #expect(await server.asked == ["get", "get"])
+        }
+    }
+
     @Test func withoutANetworkItFails() async throws {
         try await withLibrary([:]) { library, _ in #expect(await library.look(song) == .failed) }
     }
