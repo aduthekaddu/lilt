@@ -1,0 +1,27 @@
+name: probe
+on:
+  push:
+    branches: ["probe/agent-*"]
+permissions:
+  contents: write
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Draw
+        run: |
+          mkdir -p out
+          swift build --build-tests > out/build.log 2>&1 || true
+          grep -E "error:" out/build.log | sort -u | head -60 || true
+          LILT_GALLERY=$PWD/out swift test --skip-build --filter GalleryTests > out/gallery.log 2>&1 || true
+          grep -E "✘|error:|Test run with" out/gallery.log | head -60
+      - name: Bring them out
+        if: always()
+        run: |
+          cd out && git init -q -b out && git config user.name probe && git config user.email probe@localhost && git add -A && git commit -qm "probe"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-out"
