@@ -94,6 +94,25 @@ struct AgentLedgerTests {
         #expect(ledger.board?.front.phase == .waiting)
     }
 
+    /// Claude tells about every prompt once more after six seconds, also about one that only its window can answer.
+    @Test func aNoticeAboutACallForTheWindowIsNoSecondAlarm() throws {
+        var ledger = AgentLedger()
+        func take(_ name: String, _ more: [String: Any], after seconds: TimeInterval) throws -> [AgentLedgerEffect] {
+            let payload = more.merging(["hook_event_name": name, "session_id": "s"]) { more, _ in more }
+            let event = try #require(AgentHookProtocol.parse(data: try JSONSerialization.data(withJSONObject: ["agent": "claude", "payload": payload])))
+            return ledger.reduce(.hook(event, requestID: nil, isInFront: false), now: t0 + seconds)
+        }
+        let marked: [String: Any] = ["tool_name": "mcp__computer-use__request_access", "tool_input": ["apps": ["Notes"]],
+                                     "mcp_server": ["name": "computer-use", "source": "sdk"], "permission_suggestions": [Any]()]
+        let notice = ["notification_type": "permission_prompt", "message": "Claude needs your permission"]
+        #expect(alerts(try take("PermissionRequest", marked, after: 0)))
+        #expect(!alerts(try take("Notification", notice, after: 6)))
+        #expect(ledger.sessions[0].headline == "Asks in its own window to use computer-use request access")
+        // No request tells about a command that wants to reach the network from the sandbox. The notice is all there is.
+        _ = try take("PreToolUse", ["tool_name": "Bash", "tool_input": ["command": "curl example.org"]], after: 20)
+        #expect(alerts(try take("Notification", notice, after: 26)))
+    }
+
     // MARK: - Requests
 
     @Test func answeringInTheTerminalTakesTheRequestAway() {

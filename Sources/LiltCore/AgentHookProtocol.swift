@@ -32,6 +32,8 @@ public struct AgentHookEvent: Equatable, Sendable {
     public var tasks: AgentTaskChange?
     /// An agent working for the session did this, not the session itself.
     public var isHelper = false
+    /// Claude tells that a prompt is still open. A request may have told about it before.
+    public var isReminder = false
     public var kind: Kind
 
     public init(key: AgentSessionKey, folder: String? = nil, place: AgentPlace? = nil, model: String? = nil, process: Int32? = nil,
@@ -80,6 +82,7 @@ public enum AgentHookProtocol {
         event.process = root.number("pid").flatMap { Int32(exactly: $0) }.flatMap { $0 > 1 ? $0 : nil }
         event.transcript = payload.string("transcript_path", "transcriptPath")
         event.isHelper = payload.string("agent_id") != nil
+        event.isReminder = payload.string("notification_type") == "permission_prompt"
         switch kind {
         case .toolStarted, .toolEnded(_, failed: false): event.tasks = tasks(payload, tool: call.name)
         default: break
