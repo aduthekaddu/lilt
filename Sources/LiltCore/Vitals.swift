@@ -236,6 +236,10 @@ public struct VitalsLedger: Equatable, Sendable {
     public private(set) var upload = VitalsTrace()
     /// How many readings there have been, so a line knows that it has a new point even at the same height.
     public private(set) var count = 0
+    /// What this Mac has to show. The first look tells, and it is kept when the figures start again, so that
+    /// nothing on the page moves when they come.
+    public private(set) var hasGraphics = true
+    public private(set) var hasBattery = true
     /// The newest looks, oldest first. A reading covers all of them, about three seconds: an app's share jumps
     /// about from one second to the next, and the ranking with it. All figures cover the same time, so the apps
     /// add up to the processor's meter.
@@ -247,8 +251,15 @@ public struct VitalsLedger: Equatable, Sendable {
 
     public init() {}
 
+    public mutating func startAgain() {
+        let old = self
+        self = VitalsLedger()
+        (hasGraphics, hasBattery) = (old.hasGraphics, old.hasBattery)
+    }
+
     public mutating func take(_ sample: VitalsSample) {
-        if let last = looks.last, sample.time - last.time > Self.longestGap { self = VitalsLedger() }
+        if let last = looks.last, sample.time - last.time > Self.longestGap { startAgain() }
+        (hasGraphics, hasBattery) = (sample.gpu != nil, sample.power != nil)
         // The first look, or a counter that went past its largest number and starts from 0.
         guard let first = looks.first, let last = looks.last, sample.totalTicks >= last.totalTicks, sample.busyTicks >= last.busyTicks else {
             looks = [sample]
