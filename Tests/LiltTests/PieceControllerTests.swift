@@ -225,7 +225,7 @@ struct PieceControllerTests {
         defer { second.close() }
         second.timer("b7")
         let again = try #require(second.pieces.pieces.first)
-        #expect(again.id == "b7" && again.state.form == .full && again.motion.isSettled && second.isIdle)
+        #expect(again.id == "b7" && again.state.form == .full && again.motion.isSettled && second.isIdle && again.panel.level == .floating)
         #expect(hypot(again.motion.center.x - center.x, again.motion.center.y - center.y) < 1)
         #expect(second.island.model.presentation == .dormant)
     }
@@ -354,7 +354,7 @@ struct PieceControllerTests {
         #expect(rig.isIdle && !piece.state.isShown, "It goes out there and comes up in its place")
         let before = piece.panel.frame
         rig.runWaiting()
-        #expect(piece.panel.frame != before && piece.motion.isSettled && rig.isIdle)
+        #expect(piece.panel.frame != before && piece.motion.isSettled && rig.isIdle && piece.panel.level == .floating)
         rig.pieces.dockAll()
         #expect(rig.pieces.pieces.isEmpty)
     }

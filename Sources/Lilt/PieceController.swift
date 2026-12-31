@@ -138,11 +138,10 @@ final class PieceController {
     /// Lets an activity float without a hand: it flies out of the notch to where it was last, or to the lower right corner.
     func float(_ id: ActivityID) {
         guard let activity = controller.model.activities[id], activity.canFloat, !controller.model.activities.loose.contains(id) else { return }
-        let desk = desk(), last = past[Self.kind(activity)]
+        let desk = desk(), place = past[Self.kind(activity)]?.place ?? PiecePlace(display: desk.home, x: 1, y: 1)
+        guard let room = desk.rooms.first(where: { $0.display == place.display }) ?? desk.rooms.first(where: { $0.display == desk.home }) ?? desk.rooms.first else { return }
         release(id)
         let start = edge(on: desk) ?? .nowhere
-        let place = last?.place ?? PiecePlace(display: desk.home, x: 1, y: 1)
-        guard let room = desk.rooms.first(where: { $0.display == place.display }) ?? desk.rooms.first(where: { $0.display == desk.home }) ?? desk.rooms.first else { return }
         let piece: Piece
         if motion.reduceMotion || start == .nowhere {
             piece = make(activity, PieceMotion(restingAt: room.center(of: place), near: start, motion: motion))
@@ -237,6 +236,7 @@ final class PieceController {
         if let center = centers(on: desk)[ObjectIdentifier(piece)] { piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: motion) }
         place(piece, on: desk)
         show(piece)
+        settled(piece)
         arrange()
         reveal(piece)
     }
@@ -252,6 +252,7 @@ final class PieceController {
         piece.stopFrames?()
         piece.stopFrames = nil
         piece.waiting?.cancel()
+        piece.homeLimit?.cancel()
         pieces.removeAll { $0 === piece }
         piece.neckPanel?.orderOut(nil)
         guard fades else { return piece.panel.orderOut(nil) }
@@ -279,6 +280,7 @@ final class PieceController {
         guard pieces.contains(where: { $0 === piece }) else { return }
         let desk = desk()
         piece.isGoingHome = false
+        piece.homeLimit?.cancel()
         piece.grabbedAt = desk.down(point)
         piece.click = nil
         piece.reach = PieceMotion.breakLength
@@ -338,6 +340,7 @@ final class PieceController {
                 guard let self, self.pieces.contains(where: { $0 === piece }), case .placed(let center) = piece.motion.state else { return }
                 piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: self.motion)
                 self.place(piece, on: self.desk())
+                self.settled(piece)
                 self.reveal(piece)
             }
         })
@@ -356,9 +359,9 @@ final class PieceController {
         tied(piece)
         run(piece)
         // A display that draws no frames must not keep it out here.
-        after(1.5, DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { if piece.isGoingHome { self?.dock(piece) } }
-        })
+        let limit = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dock(piece) } }
+        piece.homeLimit = limit
+        after(1.5, limit)
     }
 
     /// The notch has it.
@@ -406,7 +409,10 @@ final class PieceController {
         guard pieces.contains(where: { $0 === piece }), piece.isMoving else { return }
         place(piece, on: desk)
         if piece.motion.isSwallowed { return dock(piece) }
-        guard piece.motion.isSettled else { return }
+        if piece.motion.isSettled { settled(piece) }
+    }
+
+    private func settled(_ piece: Piece) {
         piece.stopFrames?()
         piece.stopFrames = nil
         piece.neckPanel?.orderOut(nil)
@@ -570,6 +576,7 @@ final class PieceController {
             if motion.reduceMotion, !piece.state.isShown {
                 piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: motion)
                 place(piece, on: desk())
+                settled(piece)
                 continue
             }
             piece.motion.place(at: center)
@@ -692,6 +699,8 @@ final class Piece {
     /// Opens it for a pointer that rests on it, or closes it after one that left.
     fileprivate var waiting: DispatchWorkItem?
     fileprivate var stopFrames: (() -> Void)?
+    /// Puts it into the notch when it takes too long to get there.
+    fileprivate var homeLimit: DispatchWorkItem?
     /// Where the hand took hold, how far from there it got, and what the press did as a click.
     fileprivate var grabbedAt = CGPoint.zero
     fileprivate var reach = 0.0
