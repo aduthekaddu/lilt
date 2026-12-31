@@ -246,6 +246,28 @@ struct VoiceOverFocusTests {
         #expect(h.effects.contains(.claimKeyboardFocus))
     }
 
+    /// The keyboard came with the pointer or a script, so the next keys can be meant for the app in front.
+    @Test(arguments: [
+        ([.pointerEntered, .pointerRested], false),
+        ([.swipe(.down)], false),
+        ([.command(.expand)], false),
+        ([.clicked], true),
+        ([.shortcut], true),
+        ([.accessibilityPress], true),
+        ([.pointerEntered, .pointerRested, .clicked], true),
+    ] as [([IslandEvent], Bool)])
+    func keysPressButtonsOnlyOnAnIslandOpenedOnPurpose(opening: [IslandEvent], presses: Bool) {
+        var h = harness()
+        h.send(.upsert(activity("question", holdsPeek: true, actions: [ActivityAction(id: "allow", title: "Allow", symbol: nil)]), alert: true))
+        for event in opening { h.send(event) }
+        #expect(h.model.expansion.page == .activity("question"))
+        for keys in [[IslandEvent.pressAction(index: 0)], [.selectAction(forward: true), .pressSelectedAction]] {
+            h.effects.removeAll()
+            for key in keys { h.send(key) }
+            #expect(h.effects.contains(.performAction("question", "allow")) == presses)
+        }
+    }
+
     @Test func aDragTakesTheKeyboardOnlyOnceItsFilesLand() {
         var h = harness()
         h.send(.dragEntered)
@@ -320,8 +342,8 @@ struct VoiceOverFocusTests {
         }
     }
 
-    private func activity(_ id: ActivityID, holdsPeek: Bool) -> Activity {
+    private func activity(_ id: ActivityID, holdsPeek: Bool, actions: [ActivityAction] = []) -> Activity {
         Activity(id: id, source: "test", priority: .active,
-                 content: .generic(GenericContent(title: "Title", symbol: "bolt")), startedAt: t0, holdsPeek: holdsPeek)
+                 content: .generic(GenericContent(title: "Title", symbol: "bolt", actions: actions)), startedAt: t0, holdsPeek: holdsPeek)
     }
 }

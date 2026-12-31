@@ -567,19 +567,19 @@ public struct IslandModel: Equatable, Sendable {
             effects.append(.feedback(.pageTurn))
 
         case .selectAction(let forward):
-            let actions = pageActions
+            let actions = keyedActions
             guard !actions.isEmpty else { break }
             let current = actions.firstIndex { $0.id == selectedAction }
             let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
             selectedAction = actions[(next + actions.count) % actions.count].id
 
         case .pressSelectedAction:
-            if case .activity(let id)? = expansion.page, let action = pageActions.first(where: { $0.id == selectedAction }) {
+            if case .activity(let id)? = expansion.page, let action = keyedActions.first(where: { $0.id == selectedAction }) {
                 effects.append(.performAction(id, action.id))
             }
 
         case .pressAction(let index):
-            let actions = pageActions
+            let actions = keyedActions
             if case .activity(let id)? = expansion.page, actions.indices.contains(index) {
                 effects.append(.performAction(id, actions[index].id))
             }
@@ -679,6 +679,13 @@ public struct IslandModel: Equatable, Sendable {
     public var pageActions: [ActivityAction] {
         guard case .activity(let id)? = expansion.page else { return [] }
         return activities[id]?.actions ?? []
+    }
+
+    /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
+    /// is on (`ExpansionOrigin.takesKeyboardFocus`): the next keys may be meant for the app in front.
+    private var keyedActions: [ActivityAction] {
+        if behavior.voiceOver, case .expanded(_, let origin) = expansion, !origin.takesKeyboardFocus(voiceOver: false) { return [] }
+        return pageActions
     }
 
     // MARK: - Transitions
