@@ -105,6 +105,8 @@ public struct NowPlayingSession: Equatable, Sendable {
     private var launchedAt: Date?
     /// This helper has said something, so it runs.
     private var hasSpoken = false
+    /// macOS lets this helper read nothing. The next one may still end for another reason.
+    private var isRefused = false
     /// Questions this helper has not answered yet.
     private var unanswered = 0
     private var restartDelay: TimeInterval = 1
@@ -138,7 +140,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             break
 
         case .launched:
-            (launchedAt, hasSpoken, unanswered) = (now, false, 0)
+            (launchedAt, hasSpoken, isRefused, unanswered) = (now, false, false, 0)
             if failures == 0, health != .refused { health = .starting }
 
         case .launchFailed:
@@ -164,7 +166,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             set(.answer, unanswered == 0 ? nil : now.addingTimeInterval(Self.answerWithin), &actions)
 
         case .helperRefused:
-            health = .refused
+            (health, isRefused) = (.refused, true)
 
         case .asked:
             guard launchedAt != nil else { break }
@@ -173,7 +175,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             if deadlines[.answer] == nil { set(.answer, now.addingTimeInterval(hasSpoken ? Self.answerWithin : Self.startWithin), &actions) }
 
         case .restart:
-            (failures, restartDelay, launchedAt, health) = (0, 1, nil, .starting)
+            (failures, restartDelay, launchedAt, health, isRefused) = (0, 1, nil, .starting, false)
             set(.restart, nil, &actions)
             set(.answer, nil, &actions)
             letGoUnlessReported(at: now, &actions)
@@ -273,7 +275,7 @@ public struct NowPlayingSession: Equatable, Sendable {
     /// Restarts with backoff, so a helper that cannot run never becomes a busy loop.
     private mutating func failed(at now: Date, _ actions: inout [Action]) {
         failures += 1
-        guard health != .refused else { return set(.restart, now.addingTimeInterval(Self.refusedRestartDelay), &actions) }
+        guard !isRefused else { return set(.restart, now.addingTimeInterval(Self.refusedRestartDelay), &actions) }
         health = .restarting(failures: failures)
         let delay = restartDelay
         restartDelay = min(restartDelay * 2, Self.maximumRestartDelay)
