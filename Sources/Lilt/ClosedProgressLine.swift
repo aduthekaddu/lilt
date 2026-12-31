@@ -2,12 +2,13 @@ import LiltCore
 import SwiftUI
 
 /// How far a song or a timer has come, along the lower edge of the closed island. It is drawn once a second or
-/// less (`ProgressLine.beat`), and once and for all while nothing moves.
+/// less (`ProgressLine.nextDrawing`), and once and for all while nothing moves or when it has arrived.
 struct ClosedProgressLine: View {
     let line: ProgressLine
     let geometry: IslandGeometry
     let tint: Color
     @Environment(\.islandMotion) private var motion
+    @Environment(\.displayScale) private var displayScale
 
     private static let style = StrokeStyle(lineWidth: 1.5, lineCap: .round)
 
@@ -15,11 +16,7 @@ struct ClosedProgressLine: View {
         let edge = IslandLowerEdge(geometry, inset: 2)
         ZStack {
             edge.stroke(Color.white.opacity(0.13), style: Self.style)
-            if let beat = line.beat(width: geometry.width) {
-                TimelineView(.periodic(from: line.anchor, by: beat)) { done(of: edge, at: $0.date) }
-            } else {
-                done(of: edge, at: .now)
-            }
+            TimelineView(Drawings(line: line, width: geometry.width, pixel: 1 / displayScale)) { done(of: edge, at: $0.date) }
         }
         // A tick moves it by a pixel, at once. Only news, such as a seek or a pause, slides it.
         .animation((motion ?? MotionSystem()).progressSpring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: line)
@@ -29,6 +26,17 @@ struct ClosedProgressLine: View {
 
     private func done(of edge: IslandLowerEdge, at date: Date) -> some View {
         edge.trim(from: 0, to: line.share(at: date)).stroke(tint, style: Self.style)
+    }
+}
+
+/// The moments at which the line has moved by a pixel, until it has arrived.
+private struct Drawings: TimelineSchedule {
+    let line: ProgressLine
+    let width: Double
+    let pixel: Double
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
+        sequence(first: start) { line.nextDrawing(after: $0, width: width, pixel: pixel) }
     }
 }
 

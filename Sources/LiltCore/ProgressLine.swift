@@ -6,7 +6,7 @@ public struct ProgressLine: Equatable, Sendable {
     /// From 0 to 1, at `anchor`.
     private var share: Double
     /// Drawings are counted from here.
-    public private(set) var anchor: Date
+    private var anchor: Date
     /// What is added each second; 0 while it stands still.
     private var speed: Double
 
@@ -21,11 +21,13 @@ public struct ProgressLine: Equatable, Sendable {
         return min(1, max(0, share + moved))
     }
 
-    /// Seconds between two drawings of a line this wide: long enough to move by half a point, which is a pixel. Whole
-    /// seconds, so a timer's line shares its wake-ups with the ring and the time left. Nil while it stands still: it is drawn once and nothing is scheduled.
-    public func beat(width: Double) -> TimeInterval? {
-        guard speed > 0, width > 0 else { return nil }
-        return max(1, (0.5 / (speed * width)).rounded(.up))
+    /// When a line this wide has moved by a pixel since it was drawn at `date`. Whole seconds from the anchor, so a
+    /// timer's line shares its wake-ups with the ring and the time left. Nil while it stands still and once it has
+    /// arrived: nothing is scheduled then.
+    public func nextDrawing(after date: Date, width: Double, pixel: Double) -> Date? {
+        guard speed > 0, width > 0, share(at: date) < 1 else { return nil }
+        let beat = max(1, (pixel / (speed * width)).rounded(.up))
+        return anchor + ((date.timeIntervalSince(anchor) / beat).rounded(.down) + 1) * beat
     }
 }
 
@@ -39,7 +41,9 @@ extension ActivityContent {
         case .timer(let timer):
             guard timer.duration > 0 else { return nil }
             switch timer.phase {
-            case .running(let endsAt): return ProgressLine(share: 0, anchor: endsAt - timer.duration, speed: 1 / timer.duration)
+            case .running(let endsAt):
+                let anchor = timer.beat ?? endsAt - timer.duration
+                return ProgressLine(share: 1 - endsAt.timeIntervalSince(anchor) / timer.duration, anchor: anchor, speed: 1 / timer.duration)
             case .paused(let remaining): return ProgressLine(share: 1 - remaining / timer.duration)
             case .finished, .stopped: return nil
             }

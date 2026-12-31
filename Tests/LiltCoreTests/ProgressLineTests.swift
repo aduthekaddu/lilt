@@ -36,14 +36,50 @@ struct ProgressLineTests {
         #expect(line(.stopped(remaining: 25)) == nil)
     }
 
-    /// Each drawing moves the line by at least half a point, a pixel. Whole seconds, so it shares its wake-ups with a timer's ring.
-    @Test func theLineIsDrawnNoMoreOftenThanItMoves() throws {
-        #expect(song(playing: true).progressLine?.beat(width: 300) == 1)
-        let focus = try #require(ActivityContent.timer(TimerContent(label: "Focus", duration: 1500, endsAt: now + 1500)).progressLine)
-        #expect(focus.beat(width: 300) == 3)
-        #expect(song(playing: false).progressLine?.beat(width: 300) == nil)
-        #expect(song(playing: true, rate: 0).progressLine?.beat(width: 300) == nil)
-        #expect(ActivityContent.generic(GenericContent(title: "Build", symbol: "hammer", progress: 0.4)).progressLine?.beat(width: 300) == nil)
+    /// The first drawings of a line, in seconds from now.
+    private func drawings(_ content: ActivityContent, pixel: Double = 0.5, from start: Double = 0) -> [Double] {
+        guard let line = content.progressLine else { return [] }
+        return sequence(first: now + start) { line.nextDrawing(after: $0, width: 300, pixel: pixel) }.prefix(6).map { $0.timeIntervalSince(now) }
+    }
+
+    /// Each drawing moves the line by at least a pixel. Whole seconds, so it shares its wake-ups with a timer's ring.
+    @Test func theLineIsDrawnNoMoreOftenThanItMoves() {
+        #expect(drawings(song(playing: true)) == [0, 1, 2, 3, 4, 5])
+        #expect(drawings(song(playing: true), from: 0.5) == [0.5, 1, 2, 3, 4, 5])
+        let focus = ActivityContent.timer(TimerContent(label: "Focus", duration: 1500, endsAt: now + 1500))
+        #expect(drawings(focus) == [0, 3, 6, 9, 12, 15])
+        // A display that is not Retina has pixels twice the size.
+        #expect(drawings(focus, pixel: 1) == [0, 5, 10, 15, 20, 25])
+        #expect(drawings(song(playing: false)) == [0])
+        #expect(drawings(song(playing: true, rate: 0)) == [0])
+        #expect(drawings(.generic(GenericContent(title: "Build", symbol: "hammer", progress: 0.4))) == [0])
+    }
+
+    /// Dates are not exact, and one drawn again at the same moment would never end.
+    @Test func everyDrawingIsLaterThanTheLast() throws {
+        for third in 1...300 {
+            let start = now + Double(third) / 3
+            let line = try #require(ActivityContent.nowPlaying(NowPlayingContent(title: "Song", artist: "", isPlaying: true, duration: 200, elapsed: 0, elapsedAnchor: start, rate: 1)).progressLine)
+            let dates = Array(sequence(first: start) { line.nextDrawing(after: $0, width: 300, pixel: 0.5) }.prefix(300))
+            #expect(dates.count == 201)
+            #expect(zip(dates, dates.dropFirst()).allSatisfy { $1.timeIntervalSince($0) > 0.9 })
+        }
+    }
+
+    /// Players do not always say that a song is over.
+    @Test func nothingIsDrawnOnceTheLineHasArrived() {
+        #expect(drawings(song(playing: true, elapsed: 198.5)) == [0, 1, 2])
+        #expect(drawings(song(playing: true, elapsed: 198.5), from: 500) == [500])
+        #expect(drawings(song(playing: true, elapsed: 200)) == [0])
+    }
+
+    /// The ring and the time left count whole seconds down to the end.
+    @Test func aTimerOfPartOfASecondTicksWithItsRing() throws {
+        let tea = TimerContent(label: "Tea", duration: 120.5, endsAt: now + 120.5)
+        let ring = try #require(tea.beat)
+        #expect(ring == now - 0.5)
+        #expect(drawings(.timer(tea)) == [0, 0.5, 1.5, 2.5, 3.5, 4.5])
+        #expect(ActivityContent.timer(tea).progressLine?.share(at: now + 60.25) == 0.5)
     }
 
     /// The hardware notch would cover a line inside its own height.
