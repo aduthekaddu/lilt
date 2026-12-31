@@ -608,7 +608,8 @@ final class PieceController {
         if let last = past[Self.kind(activity)] { piece.form = last.form }
         let commands = PieceCommands(resize: { [weak self, weak piece] in if let piece { self?.resize(piece) } },
                                      goHome: { [weak self, weak piece] in if let piece { self?.goHome(piece) } },
-                                     read: { [weak self, weak piece] in if let piece { self?.read(piece) } })
+                                     read: { [weak self, weak piece] in if let piece { self?.read(piece) } },
+                                     answersChanged: { [weak self] in self?.controller.buttonsChanged() })
         // A form opens away from the corner it is in, so there is room for the largest one in every direction.
         let shapes = activity.pieceForms.map(activity.pieceShape), shadow = 40.0
         let size = NSSize(width: 2 * ((shapes.map(\.width).max() ?? 0) - PieceMotion.dropRadius + shadow),

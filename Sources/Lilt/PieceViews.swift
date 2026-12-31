@@ -31,6 +31,8 @@ struct PieceCommands {
     var goHome: () -> Void = {}
     /// Opens the piece to read what an agent asks.
     var read: () -> Void = {}
+    /// Another request came into view, so a press meant for the one before must not answer it.
+    var answersChanged: () -> Void = {}
 }
 
 /// A piece in the middle of its window.
@@ -471,9 +473,12 @@ private struct AgentPiece: View {
     let board: AgentBoard
     let commands: PieceCommands
     let actions: IslandActions
+    /// The agent picked on the page, which may not be the one in front while another waits. As on the open island.
+    @State private var viewed: AgentSessionKey?
     @Environment(\.islandMotion) private var motion
 
     private var session: AgentSession { board.front }
+    private var page: AgentBoard { viewed.flatMap { key in board.sessions.contains { $0.key == key } ? board.showing(key) : nil } ?? board }
 
     var body: some View {
         ZStack {
@@ -483,6 +488,9 @@ private struct AgentPiece: View {
             case .full: full.ofForm(.full, piece.activity, motion)
             }
         }
+        .onChange(of: board) { old, new in viewed = viewed.flatMap { new.stillViewed($0, since: old) } }
+        .onChange(of: piece.form) { viewed = nil }
+        .onChange(of: page.front.request?.asks) { commands.answersChanged() }
     }
 
     private var drop: some View {
@@ -537,8 +545,10 @@ private struct AgentPiece: View {
 
     /// The agents' page of the open island, at its size, so all that it shows of a request is here too.
     private var full: some View {
-        AgentExpanded(activity: piece.activity, board: board) { [actions, id = piece.activity.id] event in
-            if case .showAgent(let key, _) = event { actions.performAction(id, AgentAction.focus(key).id) }
+        AgentExpanded(activity: piece.activity, board: page) { event in
+            guard case .showAgent(let key, _) = event else { return }
+            viewed = key
+            actions.performAction(piece.activity.id, AgentAction.focus(key).id)
         }
         .padding(EdgeInsets(top: PieceShape.agentInset.top, leading: PieceShape.agentInset.side, bottom: PieceShape.agentInset.bottom, trailing: PieceShape.agentInset.side))
         .overlay(alignment: .top) { PieceButtons(piece: piece, commands: commands).scaleEffect(0.72, anchor: .top).padding(.top, 3) }

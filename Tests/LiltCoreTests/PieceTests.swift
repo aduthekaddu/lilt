@@ -195,4 +195,21 @@ struct LooseActivityTests {
         #expect(IslandKeyChord(code: 17, command: true).isFloat && !IslandKeyChord(code: 17).isFloat)
         #expect(IslandKeyChord(code: 17, shift: true, command: true).isDockAll && !IslandKeyChord(code: 17, shift: true, command: true).isFloat)
     }
+
+    /// The page of a floating piece keeps the agent picked on it, though another waits, until something new is asked.
+    @Test func theAgentPickedOnAPieceStaysInView() {
+        let asker = AgentSessionKey(agent: .claude, id: "a"), worker = AgentSessionKey(agent: .codex, id: "b"), third = AgentSessionKey(agent: .claude, id: "c")
+        func board(asking: [AgentSessionKey: String], steps: String = "") -> AgentBoard {
+            AgentBoard(sessions: [asker, worker, third].map { key in
+                var session = AgentSession(key: key, project: key.id + steps, startedAt: Date(timeIntervalSince1970: 0))
+                if let ask = asking[key] { session.requests = [AgentRequest(id: key.id + ask, subject: .plan(ask))] }
+                return session
+            }, focus: asker)
+        }
+        let one = board(asking: [asker: "Go"])
+        #expect(board(asking: [asker: "Go"], steps: "!").stillViewed(worker, since: one) == worker)
+        #expect(board(asking: [asker: "Go", third: "Stop"]).stillViewed(worker, since: one) == third)
+        #expect(board(asking: [asker: "Wait"]).stillViewed(worker, since: one) == nil)
+        #expect(AgentBoard(sessions: [one.sessions[0]], focus: asker).stillViewed(worker, since: one) == nil)
+    }
 }
