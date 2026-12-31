@@ -222,7 +222,7 @@ public struct FileWorkLedger: Sendable {
         case .keptChanged(let number):
             guard let work = entries[number]?.work, work.isDone else { return [] }
             entries[number]?.work.phase = .failed(title: work.made.count == 1 ? "\(FileWork.name(work.made[0])) stays" : "The changed files stay",
-                                                  reason: "Something was changed since it was made.")
+                                                  reason: "Something may have been changed since it was made.")
             return publish(number, alert: false) + startDeadline(number)
 
         case .viewed(let number, let isViewed):

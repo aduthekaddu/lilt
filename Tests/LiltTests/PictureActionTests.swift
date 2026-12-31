@@ -200,7 +200,7 @@ struct PictureActionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: made[0].path).sorted() == ["1.png", "2.png"])
         #expect(folder.names == ["1.png", "2.png", "Archive.zip"])
         // It goes with its place there.
-        ClipboardShelf.discard([made[0].path], in: shelf.url, keeping: [])
+        ClipboardShelf.discard([made[0].path], in: shelf.url, keeping: []) { (try? FileManager.default.removeItem(at: $0)) != nil }
         #expect(shelf.names.isEmpty)
     }
 
@@ -285,7 +285,9 @@ struct PictureActionTests {
         for page in [FilePicture.letter, FilePicture.poster] { CGImageDestinationAddImage(destination, try picture(page), nil) }
         try #require(CGImageDestinationFinalize(destination))
         let reading = try await text([fax])
-        #expect(reading.text.contains("outer islands") && reading.text.contains("menu") && reading.codes.count == 1)
+        #expect(reading.text.contains("outer islands") && reading.text.contains("menu"))
+        // The island shows the first page, and the code is not on that one.
+        #expect(reading.codes.map { $0.area == nil } == [true])
     }
 
     @Test func aCodeIsReadWithTheWordsAroundIt() async throws {
@@ -390,6 +392,7 @@ struct FileWorkSourceTests {
             }
             source.takeOffShelf = { [weak self] paths in self?.shelf.removeAll { paths.contains($0) } }
             source.open = { [weak self] in self?.opened.append($0) }
+            source.trash = { (try? FileManager.default.removeItem(at: $0)) != nil }
         }
 
         deinit {
@@ -526,6 +529,19 @@ struct FileWorkSourceTests {
         try await bench.end(.made([made], summary: "Saved JPEG"))
         try await bench.until { quiet == 1 }
         #expect(bench.shown(work.activityID) == nil && bench.shelf == [made.path])
+    }
+
+    /// The shelf holds only so much that is nowhere else.
+    @Test func whatFindsNoPlaceIsNotCalledSaved() async throws {
+        let bench = try Bench(), photo = try bench.file("a.png")
+        bench.source.shelfFolder = bench.folder
+        bench.source.keep = { _ in [] }
+        var told: [FileTransformResult] = []
+        bench.source.begin(.convertToJPEG, [photo]) { told.append($0) }
+        let made = try bench.file("a.jpg")
+        try await bench.end(.made([made], summary: "Saved JPEG"))
+        try await bench.until { !told.isEmpty }
+        #expect(told == [.nothing([.failed])] && !bench.exists(made) && bench.exists(photo))
     }
 
     @Test func theTrayOffersWhatFitsWhatIsDragged() throws {
