@@ -30,8 +30,8 @@ public struct AgentSettingsCopy: Equatable, Sendable, Identifiable {
         /// The mark of what Lilt wrote in its place. Nil when it took the file away.
         var wrote: String?
 
-        /// Whether Lilt can have written it. A damaged date would push out good copies.
-        var isPossible: Bool { (0...0o7777).contains(mode ?? 0) && (1_500_000_000...10_000_000_000).contains(savedAt.timeIntervalSince1970) }
+        /// Whether Lilt can have written it, also on a Mac whose clock is wrong. A damaged date would push out good copies.
+        var isPossible: Bool { (0...0o7777).contains(mode ?? 0) && (0...10_000_000_000).contains(savedAt.timeIntervalSince1970) }
     }
 
     public let folder: URL
