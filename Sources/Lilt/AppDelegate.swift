@@ -256,7 +256,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
             $0.brightnessDisplay = brightness.keyDisplay
         }
-        pieces.sync(controller.model)
         controller.onModelChange = { [weak self] model in
             self?.pieces.sync(model)
             let visible = model.showsHUD
@@ -269,6 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.updateCompanionContext(model: model)
             }
         }
+        // The timers of the last launch are there by now, and those that floated do so again.
+        pieces.sync(controller.model)
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
         // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
