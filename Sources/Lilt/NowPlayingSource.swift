@@ -9,6 +9,8 @@ final class NowPlayingSource: ActivitySource {
     static let activityID: ActivityID = "nowplaying"
 
     private let artwork: ArtworkProvider
+    /// The words of what plays. Nil in a test without them.
+    let lyrics: LyricsSource?
     private var host: ActivityHost?
     private var session = NowPlayingSession()
     private var process: Process?
@@ -49,8 +51,10 @@ final class NowPlayingSource: ActivitySource {
     /// Called once the helper has answered, or it is clear that it will not.
     private var answered: [() -> Void] = []
 
-    init(artwork: ArtworkProvider) {
+    init(artwork: ArtworkProvider, lyrics: LyricsSource? = nil) {
         self.artwork = artwork
+        self.lyrics = lyrics
+        lyrics?.onChange = { [weak self] _ in self?.showCurrent() }
         status.restart = { [weak self] in self.map { $0.perform($0.session.handle(.restart, at: Date())) } }
         status.check = { [weak self] in self?.check {} }
     }
@@ -119,10 +123,8 @@ final class NowPlayingSource: ActivitySource {
         for action in actions {
             switch action {
             case .show(let content, let peek):
-                let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
-                                        content: .nowPlaying(content), startedAt: Date())
-                let alert = (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
-                host?.upsert(activity, alert: alert)
+                lyrics?.handle(.track(LyricsQuery(content)))
+                show(content, alert: (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil))
             case .end:
                 host?.end(Self.activityID)
             case .schedule(let deadline, let date):
@@ -137,6 +139,18 @@ final class NowPlayingSource: ActivitySource {
                 artwork.endHold()
             }
         }
+    }
+
+    private func show(_ content: NowPlayingContent, alert: Bool) {
+        var content = content
+        if let lyrics { content.lyrics = lyrics.drawer }
+        host?.upsert(Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
+                              content: .nowPlaying(content), startedAt: Date()), alert: alert)
+    }
+
+    /// The drawer has changed, and the track has not.
+    private func showCurrent() {
+        if let current = session.current { show(current, alert: false) }
     }
 
     private func schedule(_ deadline: NowPlayingSession.Deadline, at date: Date) {

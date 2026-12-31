@@ -12,7 +12,7 @@ final class Preferences {
         case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
@@ -53,6 +53,10 @@ final class Preferences {
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    /// Whether Lilt may ask the lyrics server about songs. Off until the user allows it.
+    var looksUpLyrics: Bool { didSet { save(.looksUpLyrics, looksUpLyrics) } }
+    /// Where the words come from. Any server with the API of lrclib.net will do.
+    let lyricsServer: URL
     /// Bundle identifiers of the apps whose tracks and videos never show, in the order they were added.
     var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
     /// One of `NowPlayingRules.pausedLingers`.
@@ -125,6 +129,8 @@ final class Preferences {
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
+            Key.looksUpLyrics.rawValue: false,
+            Key.lyricsServer.rawValue: LyricsLibrary.defaultServer,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.batteryMoments.rawValue: true,
             Key.volumeHUD.rawValue: true,
@@ -172,6 +178,8 @@ final class Preferences {
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        looksUpLyrics = defaults.bool(forKey: Key.looksUpLyrics.rawValue)
+        lyricsServer = defaults.string(forKey: Key.lyricsServer.rawValue).flatMap(URL.init(string:)) ?? URL(string: LyricsLibrary.defaultServer)!
         ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
