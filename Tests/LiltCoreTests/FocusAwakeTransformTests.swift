@@ -184,6 +184,8 @@ struct FocusAwakeTransformTests {
         ("1 hour nap", 3600, "nap"), ("90 sec", 90, "90s"), ("1.5h", 5400, "90 min"), ("tea 15", 900, "tea"),
         // The length comes first when both ends could be one.
         ("10 chapter 12", 600, "chapter 12"),
+        ("tea 1h 30m", 5400, "tea"), ("1h 30m tea", 5400, "tea"), ("1 hour 30 minutes bread", 5400, "bread"),
+        ("bread 1 hour and 30 min", 5400, "bread"), ("2m 30s", 150, "150s"),
     ])
     func aTimerIsUnderstoodTheWayPeopleWriteIt(typed: String, seconds: Double, label: String) {
         let timer = CustomTimerInput.parse(typed)

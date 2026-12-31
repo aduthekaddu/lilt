@@ -77,14 +77,14 @@ public struct SavedTimer: Equatable, Sendable {
 /// Parses quick custom timer input such as "15m tea", "45m", "1h30m bake", or "90s".
 public enum CustomTimerInput {
     /// Returns duration in seconds (1s...24h) and a clean display label, or nil when invalid. The length stands in
-    /// front ("15m tea", "15 min tea") or at the end ("tea 15m"); a bare number means minutes.
+    /// front ("15m tea", "1 h 30 min tea") or at the end ("tea 15m"); a bare number means minutes.
     public static func parse(_ raw: String) -> (duration: TimeInterval, label: String)? {
         let words = raw.split(whereSeparator: \.isWhitespace).map(String.init)
-        // Two words before one, so that "15 min tea" is not a timer named "min tea".
-        let places = [(words.prefix(2), words.dropFirst(2)), (words.prefix(1), words.dropFirst(1)),
-                      (words.suffix(2), words.dropLast(2)), (words.suffix(1), words.dropLast(1))]
+        // The most words first, so that "15 min tea" is not a timer named "min tea", nor "tea 1h 30m" one named "tea 1h".
+        let counts = (1...7).reversed().filter { $0 <= words.count }
+        let places = counts.map { (words.prefix($0), words.dropFirst($0)) } + counts.map { (words.suffix($0), words.dropLast($0)) }
         for (length, name) in places {
-            guard let duration = seconds(Array(length)) else { continue }
+            guard let duration = seconds(length) else { continue }
             // Too long is still meant as a length: "25 hours" is not 25 minutes of "hours".
             guard (1...86_400).contains(duration) else { return nil }
             let label = String(name.joined(separator: " ").prefix(TimerLedger.maximumNameLength))
@@ -99,16 +99,22 @@ public enum CustomTimerInput {
         (["h", "hr", "hrs", "hour", "hours"], 3600),
     ]
 
-    /// "15", "15m", "1h30m" and "15min" as one word, "15 min" as two.
-    private static func seconds(_ words: [String]) -> TimeInterval? {
-        let text = words.joined().lowercased()
-        let number = text.prefix { $0.isASCII && $0.isNumber || $0 == "." }
-        let unit = String(text.dropFirst(number.count))
-        guard let count = Double(number) else { return nil }
-        if words.count == 1, unit.isEmpty { return count * 60 }
-        if words.count == 2, words[0].count != number.count { return nil }
-        if let unit = units.first(where: { $0.names.contains(unit) }) { return count * unit.seconds }
-        return words.count == 1 ? CommandDuration.parse(text) : nil
+    /// "15", or numbers with their units, the larger ones first: "15m", "1h30m", "1h 30m", "1 hour and 30 minutes".
+    private static func seconds(_ words: ArraySlice<String>) -> TimeInterval? {
+        var rest = words.joined(separator: " ").lowercased().replacing(" and ", with: " ")[...]
+        var total = 0.0, unit = TimeInterval.infinity
+        while !rest.isEmpty {
+            let number = rest.prefix { $0.isASCII && $0.isNumber || $0 == "." }
+            guard let count = Double(number) else { return nil }
+            if number.count == rest.count, unit == .infinity { return count * 60 }
+            rest = rest.dropFirst(number.count).drop { $0 == " " }
+            let name = String(rest.prefix(while: \.isLetter))
+            rest = rest.dropFirst(name.count).drop { $0 == " " }
+            guard let next = units.first(where: { $0.names.contains(name) })?.seconds, next < unit else { return nil }
+            unit = next
+            total += count * unit
+        }
+        return total
     }
 
     private static func defaultLabel(for duration: TimeInterval) -> String {
