@@ -69,13 +69,15 @@ final class StagingFolders: @unchecked Sendable {
     }
 }
 
-/// A file as it was when a transform had made it. Undo takes away nothing that was worked on since.
+/// A file or folder as it was when a transform had made it. Undo takes away nothing that was worked on since.
 struct MadeFile: Equatable, Sendable {
     let url: URL
     private let device: Int32
     private let inode: UInt64
     private let size: Int64
     private let modified: [Int]
+    /// Stands for everything in a folder. Nil when that is too much to look through.
+    private let contents: Int?
     let isFile: Bool
 
     /// Nil when there is no such file.
@@ -85,8 +87,32 @@ struct MadeFile: Equatable, Sendable {
         self.url = url
         device = info.st_dev
         inode = UInt64(info.st_ino)
-        size = Int64(info.st_size)
-        modified = [info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
         isFile = info.st_mode & S_IFMT == S_IFREG
+        let isFolder = info.st_mode & S_IFMT == S_IFDIR
+        // The date of a folder itself changes as soon as the Finder shows what is in it.
+        size = isFolder ? 0 : Int64(info.st_size)
+        modified = isFolder ? [] : [info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
+        contents = isFolder ? Self.contents(of: url) : 0
+    }
+
+    /// Whether this is still what was made. When that cannot be told, it is not.
+    func isUntouched(in made: MadeFile) -> Bool { self == made && contents != nil }
+
+    private static func contents(of folder: URL) -> Int? {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
+        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return nil }
+        var parts: [Int] = []
+        for case let file as URL in files where file.lastPathComponent != ".DS_Store" {
+            guard parts.count < 50_000, let values = try? file.resourceValues(forKeys: keys) else { return nil }
+            var part = Hasher()
+            part.combine(file.path)
+            if values.isDirectory != true {
+                part.combine(values.fileSize)
+                part.combine(values.contentModificationDate)
+            }
+            parts.append(part.finalize())
+        }
+        // In whatever order they are listed.
+        return parts.reduce(0, &+)
     }
 }
