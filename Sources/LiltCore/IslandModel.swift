@@ -575,7 +575,9 @@ public struct IslandModel: Equatable, Sendable {
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
-            if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
+            if let viewed = viewedAgent, case .agents(let old)? = previous?.content, case .agents(let new) = stored.content {
+                viewedAgent = new.stillViewed(viewed, since: old)
+            }
             let isLoose = activities.loose.contains(stored.id)
             if previous == nil, !isLoose { openPages?.append(.activity(stored.id)) }
             if let expiresAt = stored.expiresAt {
@@ -899,24 +901,6 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func view(_ agent: AgentSessionKey, _ effects: inout [IslandEffect]) {
         viewedAgent = agent
         if case .activity(let id)? = expansion.page { effects.append(.performAction(id, AgentAction.focus(agent).id)) }
-    }
-
-    /// A new request comes to the front, but not in place of one the user may be about to answer. Once that one is
-    /// answered, the next that waits comes.
-    private mutating func keepViewedAgent(from old: AgentBoard, to new: AgentBoard) {
-        guard let viewed = viewedAgent else { return }
-        func asks(_ key: AgentSessionKey, in board: AgentBoard) -> String? { board.sessions.first { $0.key == key }?.request?.asks }
-        guard new.sessions.contains(where: { $0.key == viewed }) else {
-            viewedAgent = nil
-            return
-        }
-        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else { return }
-        if asks(viewed, in: old) != nil || next != old.front.request?.asks {
-            viewedAgent = nil
-        } else if let asking = new.sessions.first(where: { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }) {
-            // The ledger keeps the one that has waited longest in front, and the user has just gone from that one.
-            viewedAgent = asking.key
-        }
     }
 
     /// Keeps the swipes in step with everything else that happened: pages slide only on the island and
