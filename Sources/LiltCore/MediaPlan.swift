@@ -90,6 +90,14 @@ public struct MediaPlan: Equatable, Sendable {
         return nil
     }
 
+    /// What a video of so many seconds comes to.
+    public func bytes(for duration: TimeInterval) -> Double { (videoRate + audioRate) * duration / 8 / (1 - Self.wrapping) }
+
+    /// The least that this video can be brought to.
+    public static func leastBytes(_ facts: MediaFacts) -> Double {
+        facts.duration / longest(facts, in: 1_000_000) * 1_000_000
+    }
+
     /// The longest video of this shape that fits in `bytes`, in seconds.
     public static func longest(_ facts: MediaFacts, in bytes: Int64) -> TimeInterval {
         let size = size(of: facts, side: sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
