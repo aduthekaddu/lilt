@@ -52,6 +52,20 @@ An agent at work has a slow pulse beside the notch, drawn about six times a seco
 
 The bars and the pulse now stop whenever macOS says that the island's window cannot be seen (`SeenView`). On screen, the pulse costs 0.24 % CPU and 0.18 mW.
 
+## While lyrics are open
+
+Measured on 1 January 2027 on the same Mac (macOS 27.3) in a release build, with `proc_pid_rusage` over 6 to 12 s for each row. The island was in a window beyond the edge of the screen, so these are the figures of the app process alone. Two runs:
+
+| | CPU | Energy | First version, in SwiftUI |
+| --- | --- | --- | --- |
+| Song plays, drawer closed | 0.27–0.35 % | 0.4–0.5 mW | the same |
+| Lines with one time each | 2.0 % | 25–27 mW | 84 %, 4,100 mW |
+| Lines with a time for each word | 3.2–4.0 % | 126–141 mW | 95 %, 4,500 mW |
+| A pause, with the three dots | 0.6 % | 1.2–1.4 mW | 88–96 %, 4,400–4,700 mW |
+| Song paused | 0.02 % | 0.02 mW | 0.02 % |
+
+A sample of the word-timed song shows that Lilt's own drawing takes 3 ms in 8 s. The rest is SwiftUI laying out the page when a line's turn comes.
+
 ## Memory
 
 | | Footprint |
