@@ -51,6 +51,58 @@ struct PageSwipeInputTests {
         #expect(rig.controller.model.pageSwipe == .idle)
     }
 
+    /// The island goes with the fingers, and back when they lift too soon.
+    @Test(arguments: [true, false])
+    func aShortPullStretchesTheClosedIslandAndLetsItGo(naturalScrolling: Bool) throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.send(.command(.collapse))
+        let closed = rig.controller.state.geometry
+        var trackpad = Trackpad(naturalScrolling: naturalScrolling)
+        let down = try trackpad.gesture(x: 0, y: naturalScrolling ? 5 : -5, steps: 6)
+        for event in down.dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.state.geometry.height == closed.height + 20)
+        #expect(!rig.controller.model.isExpanded)
+        rig.host.scrolled(down.last!)
+        #expect(rig.controller.state.geometry == closed)
+        #expect(!rig.controller.model.isExpanded)
+    }
+
+    /// Pushed up a little, the page draws up and comes back. Fingers that go down far enough open the island
+    /// at once, and close it again if they turn round before they lift.
+    @Test func fingersThatTurnRoundTakeItBack() throws {
+        let rig = try open()
+        defer { rig.close() }
+        let page = rig.controller.state.geometry
+        var trackpad = Trackpad(naturalScrolling: true)
+        let up = try trackpad.gesture(x: 0, y: -5, steps: 6)
+        for event in up.dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.state.geometry.height == page.height - 20)
+        #expect(rig.controller.state.pull == -20)
+        rig.host.scrolled(up.last!)
+        #expect(rig.controller.model.isExpanded && rig.controller.state.geometry == page)
+
+        rig.controller.send(.command(.collapse))
+        let closed = rig.controller.state.geometry
+        for event in try trackpad.gesture(x: 0, y: 10, steps: 12).dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.model.isExpanded && rig.controller.state.geometry == page)
+        for event in try trackpad.gesture(x: 0, y: -10, steps: 5).dropFirst(2).dropLast() { rig.host.scrolled(event) }
+        #expect(!rig.controller.model.isExpanded && rig.controller.state.geometry == closed)
+    }
+
+    @Test func withReduceMotionTheIslandWaitsForTheWholeSwipe() throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.updateMotion(MotionSystem(reduceMotion: true))
+        rig.controller.send(.command(.collapse))
+        let closed = rig.controller.state.geometry
+        var trackpad = Trackpad(naturalScrolling: true)
+        for event in try trackpad.gesture(x: 0, y: 5, steps: 6).dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.state.geometry == closed && rig.controller.state.pull == 0)
+        for event in try trackpad.gesture(x: 0, y: 10, steps: 6) { rig.host.scrolled(event) }
+        #expect(rig.controller.model.isExpanded)
+    }
+
     @Test func aDiagonalAMouseWheelAndADragLeaveThePage() throws {
         let rig = try open()
         defer { rig.close() }

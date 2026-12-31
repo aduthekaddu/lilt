@@ -134,6 +134,7 @@ final class DebugInterface: NSObject {
         case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
+        case .pull: name = "pull"
         case .pageSwipe(.began): name = "pageSwipe.began"
         case .pageSwipe(.moved): name = "pageSwipe.moved"
         case .pageSwipe(.lifted): name = "pageSwipe.lifted"

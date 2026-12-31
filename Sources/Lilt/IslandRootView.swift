@@ -14,8 +14,8 @@ struct IslandRootView: View {
         guard state.ambientGlow else { return nil }
         let activity: Activity? = switch state.presentation {
         case .expanded(_, let activity): activity
-        case .peek(let activity, _): activity
-        default: nil
+        case .peek(let activity, _), .compact(let activity, _): activity
+        case .hidden, .dormant, .hud: nil
         }
         guard let activity else {
             return state.accent.map { LiltStyle.accent($0) } ?? companion.map { LiltStyle.accent($0.skin.glowColor) } ?? LiltStyle.defaultAccent
@@ -54,12 +54,14 @@ struct IslandRootView: View {
                           highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
             if state.showsProgressLine, case .compact(let activity, _) = state.presentation, let line = activity.content.progressLine {
                 ClosedProgressLine(line: line, geometry: geometry, tint: tint(of: activity))
-                    .transition(.islandFade(state.motion))
+                    .transition(.asymmetric(insertion: .identity, removal: .islandFade(state.motion)))
             }
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)
                 .frame(width: state.contentSize.width, height: state.contentSize.height, alignment: .top)
+                // What two fingers push away goes a little into the distance.
+                .opacity(1 + min(0, state.pull) / 60)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .mask(shape)
         }

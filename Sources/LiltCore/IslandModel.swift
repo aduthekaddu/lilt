@@ -126,6 +126,8 @@ public enum TimerSlot: Hashable, Sendable {
     case peek
     /// Two fingers holding the open page have been silent for long, or the page has settled.
     case pageSwipe, agentSwipe
+    /// Two fingers pulling the island down or pushing it up have been silent for long.
+    case pull
     case expiry(ActivityID)
 }
 
@@ -180,6 +182,9 @@ public enum IslandEvent: Equatable, Sendable {
     /// The peek's close button. The activity stays, and its next alert peeks again.
     case dismissPeek
     case swipe(SwipeDirection)
+    /// Two fingers have pulled the island down this many points, or pushed it up when negative, and not yet
+    /// far enough for a swipe. 0 when they lift.
+    case pull(Double)
     /// Two fingers on the open island, moving in any direction.
     case pageSwipe(PageSwipe.Touch)
     case agentSwipe(AgentSwipe.Touch)
@@ -297,6 +302,9 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var pageSwipe = PageSwipe.idle
     /// The upright gesture on the agents' page, and the agents it slides.
     public private(set) var agentSwipe = AgentSwipe.idle
+    /// How far two fingers have pulled the island down, in points, or pushed it up when negative. The island gives
+    /// way that much. Only while going on would do something, so 0 for an island at rest.
+    public private(set) var pull = 0.0
     /// The agent the user went to while the island is open. The closed island shows the one `AgentLedger` puts in front.
     private var viewedAgent: AgentSessionKey?
     /// The page the user is typing on.
@@ -465,6 +473,12 @@ public struct IslandModel: Equatable, Sendable {
         case .swipe(let direction):
             // Fingers that drift while they slide a page do not also close the island.
             if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
+            pull = 0
+
+        case .pull(let distance):
+            pull = distance
+            // The event that says they have lifted can be lost.
+            if givesWay { schedule(.pull, after: PageSwipe.patience, &effects) }
 
         case .pageSwipe(let touch):
             if case .began = touch, !pagesCanSwipe { break }
@@ -556,6 +570,8 @@ public struct IslandModel: Equatable, Sendable {
                 if let wait = pageSwipe.timeRanOut(now: now) { schedule(.pageSwipe, after: wait, &effects) }
             case .agentSwipe:
                 if let wait = agentSwipe.timeRanOut(now: now) { schedule(.agentSwipe, after: wait, &effects) }
+            case .pull:
+                pull = 0
             case .expiry(let id):
                 removeActivity(id, &effects)
             }
@@ -679,6 +695,10 @@ public struct IslandModel: Equatable, Sendable {
         }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followSwipes(from: oldSwipe, oldAgentSwipe, now: now, &effects)
+        if !givesWay {
+            pull = 0
+            cancel(.pull, &effects)
+        }
         if expansion.page == page, openAgents?.focus != oldAgent { selectedAction = nil }
         if expansion.page != page {
             selectedAction = nil
@@ -816,6 +836,12 @@ public struct IslandModel: Equatable, Sendable {
             // The pointer left while the fingers held the page. That counts from when it is in its place.
             schedule(.collapse, after: landed + behavior.collapseDelay, &effects)
         }
+    }
+
+    /// Whether two fingers that go on this way will do something: open the island, close it, or put away what it shows.
+    private var givesWay: Bool {
+        guard pull != 0, behavior.swipeGestures, !isSuppressed, !pageSwipe.isSliding, !agentSwipe.isSliding else { return false }
+        return pull > 0 ? !isExpanded : isExpanded || hud != nil || peek != nil
     }
 
     /// Gives a hold or a glide the timer that ends it. Returns how long it takes the page to land.
