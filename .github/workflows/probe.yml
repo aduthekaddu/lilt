@@ -3,7 +3,7 @@ on:
   push:
     branches: ["probe/**"]
 permissions:
-  contents: read
+  contents: write
 jobs:
   probe:
     runs-on: macos-26
@@ -43,5 +43,12 @@ jobs:
           ./probe results photos 2>&1 | tee results/log.txt
           for f in photos/*; do sips -Z 700 "$f" --out "results/$(basename "${f%.*}")-in.png" -s format png >/dev/null 2>&1 || true; done
           for f in results/*-blend.png results/*-apple.png results/*-mask.png; do sips -Z 900 "$f" >/dev/null; done
-      - uses: actions/upload-artifact@v4
-        with: { name: results, path: results }
+      - name: Send back
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd results
+          rm -rf .git && git init -q -b out . && git add -A
+          git -c user.name=probe -c user.email=probe@localhost commit -qm "Results of ${{ github.run_id }}"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/${GITHUB_REF_NAME}-out"
