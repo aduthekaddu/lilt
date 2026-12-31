@@ -22,8 +22,8 @@ private actor FakeServer {
 
 @Suite("Looking up lyrics")
 struct LyricsLookupTests {
-    private static let synced = #"{"duration":200,"instrumental":false,"plainLyrics":"The kettle hums","syncedLyrics":"[00:01.00]The kettle hums","id":7}"#
-    private static let plain = #"{"duration":200,"instrumental":false,"plainLyrics":"The kettle hums","syncedLyrics":null}"#
+    private static let synced = #"{"trackName":"Kettle","artistName":"Somebody","duration":200,"instrumental":false,"plainLyrics":"The kettle hums","syncedLyrics":"[00:01.00]The kettle hums","id":7}"#
+    private static let plain = #"{"trackName":"Kettle","artistName":"Somebody","duration":200,"instrumental":false,"plainLyrics":"The kettle hums","syncedLyrics":null}"#
     private let song = LyricsQuery(NowPlayingContent(title: "Kettle", artist: "Somebody", isPlaying: true, duration: 200, elapsedAnchor: .now))!
 
     /// Looks a song up in a folder of its own, which is gone afterwards.

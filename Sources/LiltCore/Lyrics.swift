@@ -204,6 +204,8 @@ public struct LyricsSession: Equatable, Sendable {
 
 /// One record of the lyrics server, which speaks the API of lrclib.net.
 public struct LyricsRecord: Codable, Equatable, Sendable {
+    public var trackName: String?
+    public var artistName: String?
     public var duration: Double?
     public var instrumental: Bool?
     public var plainLyrics: String?
@@ -219,16 +221,31 @@ public struct LyricsRecord: Codable, Equatable, Sendable {
     /// The record of a search that is this song: within 3 s as long as it, rather one with times, and of those the
     /// one whose length is nearest, since the times of another cut drift. Without a length the first one is as good
     /// a guess as any.
-    public static func best(of records: [LyricsRecord], duration: Int?) -> LyricsRecord? {
+    public static func best(of records: [LyricsRecord], for song: LyricsQuery) -> LyricsRecord? {
         func distance(_ record: LyricsRecord) -> Double {
-            guard let duration else { return 0 }
-            // One that does not say how long it is comes after all that do.
-            return record.duration.map { abs($0 - Double(duration)) } ?? 3
+            guard let duration = song.duration else { return 0 }
+            return record.duration.map { abs($0 - Double(duration)) } ?? .infinity
         }
         // `min(by:)` gives the first of equal ones.
-        let fitting = records.filter { $0.result != .unknown && distance($0) <= 3 }
+        let fitting = records.filter { $0.isOf(song) && $0.result != .unknown && distance($0) <= 3 }
         let synced = fitting.filter { if case .synced = $0.result { true } else { false } }
         return (synced.isEmpty ? fitting : synced).min { distance($0) < distance($1) }
+    }
+
+    /// A search also finds songs whose title or artist only has some of these words in it. The title has to be the
+    /// same but for case, accents and signs. Of several artists, the player or the record may name fewer.
+    private func isOf(_ song: LyricsQuery) -> Bool {
+        guard let trackName, let artistName,
+              Self.words(LyricsQuery.plain(trackName)).joined() == Self.words(song.title).joined() else { return false }
+        let named = Set(Self.words(artistName)), asked = Set(Self.words(song.artist))
+        return named.isSubset(of: asked) || asked.isSubset(of: named)
+    }
+
+    /// A name that is all signs is one word.
+    private static func words(_ name: String) -> [String] {
+        let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let words = plain.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return words.isEmpty ? [plain.trimmingCharacters(in: .whitespacesAndNewlines)] : words
     }
 }
 
