@@ -1,0 +1,127 @@
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+== columns 1400 x 700 1.50s lines 11
+   [0.04 0.083 0.43 0.050] 1.0  The quick brown fox jumps over the lazy dog while the
+   [0.04 0.125 0.38 0.050] 1.0  band plays on. Every morning the ferry leaves at
+   [0.04 0.174 0.39 0.041] 1.0  seven and comes back with bread. Nobody asked
+   [0.04 0.218 0.42 0.044] 1.0  who had painted the boat house green, but everyone
+   [0.04 0.259 0.41 0.047] 1.0  liked it. In the evening the lights along the pier come
+   [0.04 0.308 0.32 0.038] 1.0  on one by one and the town grows quiet.
+   [0.53 0.083 0.41 0.050] 1.0  Second column. Rivers carry more than water. They
+   [0.53 0.125 0.41 0.050] 1.0  carry stories, wood, letters and the odd hat. A good
+   [0.53 0.180 0.40 0.039] 1.0  map shows where the bends are, and a better one
+   [0.53 0.215 0.42 0.047] 1.0  shows why. We walked until the road ended and then
+   [0.53 0.261 0.22 0.044] 1.0  we walked some more, end.
+== receipt 700 x 900 0.67s lines 17
+   [0.06 0.064 0.23 0.022] 1.0  CORNER CAFE
+   [0.06 0.127 0.34 0.024] 1.0  12 Harbor Street
+   [0.06 0.249 0.25 0.027] 1.0  2 Flat white
+   [0.06 0.311 0.23 0.024] 1.0  1 Croissant
+   [0.05 0.373 0.45 0.033] 1.0  1 Orange juice, large
+   [0.06 0.438 0.17 0.022] 1.0  Subtotal
+   [0.05 0.498 0.16 0.024] 1.0  VAT 10%
+   [0.05 0.560 0.11 0.027] 1.0  TOTAL
+   [0.05 0.684 0.34 0.029] 1.0  Card ending 0000
+   [0.06 0.747 0.21 0.029] 1.0  Thank you!
+   [0.86 0.246 0.09 0.032] 1.0  7.60
+   [0.86 0.308 0.09 0.030] 1.0  3.20
+   [0.86 0.373 0.09 0.027] 1.0  4.50
+   [0.83 0.431 0.11 0.031] 1.0  15.30
+   [0.85 0.495 0.09 0.031] 1.0  1.53
+   [0.83 0.558 0.11 0.029] 1.0  16.83
+   [0.77 0.686 0.17 0.028] 1.0  Approved
+== tall whole 800 x 9000 0.64s lines 0
+== tall slice 0 800 x 1600 1.58s lines 27
+   [0.05 0.025 0.54 0.015] 1.0  Line 1: message number 0 from the long chat
+   [0.05 0.061 0.56 0.015] 1.0  Line 2: message number 37 from the long chat
+   [0.05 0.097 0.55 0.015] 1.0  Line 3: message number 74 from the long chat
+   [0.05 0.135 0.55 0.015] 1.0  Line 4: message number 10 from the long chat
+   [0.05 0.171 0.56 0.015] 1.0  Line 5: message number 47 from the long chat
+   [0.05 0.208 0.56 0.016] 1.0  Line 6: message number 84 from the long chat
+   [0.05 0.246 0.56 0.015] 1.0  Line 7: message number 20 from the long chat
+   [0.05 0.282 0.56 0.015] 1.0  Line 8: message number 57 from the long chat
+   [0.05 0.318 0.56 0.016] 1.0  Line 9: message number 94 from the long chat
+   [0.05 0.354 0.57 0.016] 1.0  Line 10: message number 30 from the long chat
+   [0.05 0.391 0.56 0.018] 1.0  Line 11: message number 67 from the long chat
+   [0.05 0.429 0.55 0.016] 1.0  Line 12: message number 3 from the long chat
+   [0.05 0.467 0.57 0.016] 1.0  Line 13: message number 40 from the long chat
+   [0.05 0.501 0.57 0.018] 1.0  Line 14: message number 77 from the long chat
+   [0.05 0.539 0.56 0.016] 1.0  Line 15: message number 13 from the long chat
+   [0.05 0.577 0.57 0.015] 1.0  Line 16: message number 50 from the long chat
+   [0.05 0.613 0.57 0.016] 1.0  Line 17: message number 87 from the long chat
+   [0.05 0.650 0.57 0.016] 1.0  Line 18: message number 23 from the long chat
+   [0.05 0.687 0.57 0.016] 1.0  Line 19: message number 60 from the long chat
+   [0.05 0.724 0.57 0.016] 1.0  Line 20: message number 97 from the long chat
+   [0.05 0.762 0.57 0.015] 1.0  Line 21: message number 33 from the long chat
+   [0.05 0.798 0.57 0.016] 1.0  Line 22: message number 70 from the long chat
+   [0.05 0.836 0.56 0.015] 1.0  Line 23: message number 6 from the long chat
+   [0.05 0.872 0.57 0.015] 1.0  Line 24: message number 43 from the long chat
+   [0.05 0.908 0.57 0.016] 1.0  Line 25: message number 80 from the long chat
+   [0.05 0.946 0.57 0.015] 1.0  Line 26: message number 16 from the long chat
+   [0.05 0.983 0.57 0.015] 1.0  Line 27: message number 53 from the long chat
+== tall slice 1 800 x 1600 1.78s lines 27
+   [0.05 0.009 0.57 0.015] 1.0  Line 26: message number 16 from the long chat
+   [0.05 0.045 0.57 0.015] 1.0  Line 27: message number 53 from the long chat
+   [0.05 0.083 0.58 0.015] 1.0  Line 28: message number 90 from the long chat
+   [0.05 0.119 0.57 0.013] 1.0  Line 29: message number 26 from the long chat
+   [0.05 0.156 0.57 0.013] 1.0  Line 30: message number 63 from the long chat
+   [0.05 0.193 0.58 0.015] 1.0  Line 31: message number 100 from the long chat
+   [0.05 0.229 0.57 0.015] 1.0  Line 32: message number 36 from the long chat
+   [0.05 0.266 0.57 0.015] 1.0  Line 33: message number 73 from the long chat
+   [0.05 0.304 0.56 0.015] 1.0  Line 34: message number 9 from the long chat
+   [0.04 0.340 0.58 0.015] 1.0  Line 35: message number 46 from the long chat
+   [0.05 0.378 0.57 0.013] 1.0  Line 36: message number 83 from the long chat
+   [0.05 0.414 0.57 0.015] 1.0  Line 37: message number 19 from the long chat
+   [0.05 0.451 0.57 0.015] 1.0  Line 38: message number 56 from the long chat
+   [0.05 0.488 0.57 0.013] 1.0  Line 39: message number 93 from the long chat
+   [0.05 0.525 0.57 0.013] 1.0  Line 40: message number 29 from the long chat
+   [0.05 0.559 0.57 0.018] 1.0  Line 41: message number 66 from the long chat
+   [0.05 0.599 0.55 0.013] 1.0  Line 42: message number 2 from the long chat
+   [0.05 0.635 0.58 0.015] 1.0  Line 43: message number 39 from the long chat
+   [0.05 0.671 0.57 0.016] 1.0  Line 44: message number 76 from the long chat
+   [0.05 0.709 0.57 0.013] 1.0  Line 45: message number 12 from the long chat
+   [0.05 0.746 0.58 0.015] 1.0  Line 46: message number 49 from the long chat
+   [0.05 0.783 0.57 0.015] 1.0  Line 47: message number 86 from the long chat
+   [0.05 0.820 0.58 0.015] 1.0  Line 48: message number 22 from the long chat
+   [0.05 0.856 0.58 0.013] 1.0  Line 49: message number 59 from the long chat
+   [0.05 0.894 0.58 0.015] 1.0  Line 50: message number 96 from the long chat
+   [0.05 0.930 0.57 0.015] 1.0  Line 51: message number 32 from the long chat
+   [0.05 0.965 0.57 0.016] 1.0  Line 52: message number 69 from the long chat
+== faint 448 x 172 0.43s lines 0
+== faint x2.0 896 x 344 0.45s lines 1
+   [0.37 0.220 0.33 0.506] 0.3  روصير ا
+== faint x3.0 1344 x 516 1.10s lines 3
+   [0.21 0.104 0.59 0.641] 0.3  كير ت
+   [0.25 0.647 0.37 0.435] 0.3  ～い々
+   [0.14 0.754 0.16 0.248] 0.3  حلى
+== faint x4.0 1792 x 688 0.89s lines 3
+   [0.54 0.129 0.06 0.121] 0.3  り
+   [0.37 0.157 0.34 0.560] 0.3  زير و
+   [0.14 0.674 0.48 0.316] 0.3  * سع مر
+== faint enhanced 1344 x 516 0.95s lines 0
+== page x1.0 384 x 191 0.33s lines 7
+   [0.01 0.062 0.76 0.125] 1.0  Region-based segmentation
+   [0.01 0.260 0.97 0.083] 1.0  Let us first determine markers of the coins and the
+   [0.01 0.344 0.97 0.094] 1.0  background. These markers are pixels that we can label
+   [0.01 0.438 0.97 0.094] 1.0  unambiguously as either object or background. Here,
+   [0.01 0.521 0.98 0.104] 1.0  the markers are found at the two extreme parts of the
+   [0.01 0.612 0.44 0.127] 1.0  histogram of grey values:
+   [0.04 0.881 0.60 0.127] 0.5  »> makers - np.zeros like(coins)
+== page x2.0 768 x 382 0.50s lines 7
+   [0.01 0.068 0.75 0.115] 1.0  Region-based segmentation
+   [0.01 0.262 0.97 0.079] 1.0  Let us first determine markers of the coins and the
+   [0.01 0.346 0.97 0.099] 1.0  background. These markers are pixels that we can label
+   [0.01 0.440 0.97 0.099] 1.0  unambiguously as either object or background. Here,
+   [0.01 0.516 0.97 0.116] 1.0  the markers are found at the two extreme parts of the
+   [0.01 0.606 0.44 0.129] 1.0  histogram of grey values:
+   [0.05 0.884 0.58 0.131] 1.0  >> markers - np.zeros like(coins)
+== page x3.0 1152 x 573 0.90s lines 7
+   [0.02 0.066 0.75 0.122] 1.0  Region-based segmentation
+   [0.01 0.258 0.97 0.080] 1.0  Let us first determine markers of the coins and the
+   [0.01 0.345 0.97 0.101] 1.0  background. These markers are pixels that we can label
+   [0.01 0.442 0.97 0.101] 1.0  unambiguously as either object or background. Here,
+   [0.01 0.516 0.97 0.114] 1.0  the markers are found at the two extreme parts of the
+   [0.01 0.608 0.44 0.125] 1.0  histogram of grey values:
+   [0.05 0.884 0.58 0.124] 1.0  >> markers - np.zeros like(coins)
+E5RT encountered an STL exception. msg = On-device compilation within a VM only supports CPU currently..E5RT encountered an STL exception. msg = Espresso exception: "Invalid state": No available backends on platform [universal] for compute units gpu.poster codes [("VNBarcodeSymbologyQR", "WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;", (0.26980531964983256, 0.34318196614583335, 0.45607406616210944, 0.35814629448784724))] ["Join our Wi-Fi"]
+pdf string Hello from a page.
+Second line here. [("Hello from a page.", (40.0, 229.514, 201.6508, 30.627999999999986)), ("Second line here.", (40.0, 199.514, 191.4796, 30.627999999999986))]
