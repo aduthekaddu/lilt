@@ -163,6 +163,8 @@ public enum FileTransformRefusal: Equatable, Hashable, Sendable {
     case noSubject
     case noText
     case needsPassword
+    /// It opens, but its owner does not let this be done with it.
+    case notAllowed
     /// Any smaller, and it would show or be heard.
     case small
     /// No picture would be left of so long a video in so few bytes.
@@ -333,6 +335,7 @@ public enum FileTransformPlan {
         }
         return switch refusals[0] {
         case .needsPassword: "Needs a password"
+        case .notAllowed: "Not allowed"
         case .noSubject: "No subject"
         case .small: "Small already"
         case .tooLong: "Too long"
@@ -357,6 +360,7 @@ public enum FileTransformPlan {
         case .noSubject: return ("No subject in \(what)", "No person, animal or thing stands out from the background.")
         case .noText: return ("No text in \(what)", "There are no words and no codes that can be read.")
         case .needsPassword: return ("\(what) needs a password", "Open it in Preview first, and save it without one.")
+        case .notAllowed: return ("\(what) is protected", "Its owner allows this only to those who have the password for it.")
         case .noSpace: return ("Not enough space on the disk", "Nothing was made of \(what), and nothing was changed.")
         case .small:
             return names.count == 1 && kind.limit != nil ? ("\(what) fits already", "It is smaller than that as it is.")
