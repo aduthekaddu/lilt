@@ -6,8 +6,9 @@ import Testing
 @MainActor
 @Suite("The progress line on the closed island")
 struct ClosedProgressLineTests {
-    /// It came with the first frame of a close, across the page and off the edge, and lights up at the end instead.
-    @Test func itLightsUpOnceTheIslandHasClosed() async throws {
+    /// It came with the first frame of a close, across the page and far from the edge, and lights up at the end instead.
+    @Test(arguments: [false, true])
+    func itLightsUpOnceTheIslandHasClosed(underFingers: Bool) async throws {
         let island = DrawnIsland(MotionSystem(), height: 170)
         defer { island.close() }
         let controller = island.controller
@@ -23,7 +24,7 @@ struct ClosedProgressLineTests {
         }
         #expect(line(try island.picture()) == nil)
 
-        for step in 1...5 {
+        for step in 1...5 where underFingers {
             controller.send(.pull(Double(step) * -6))
             try await Task.sleep(for: .milliseconds(16))
         }
@@ -31,7 +32,8 @@ struct ClosedProgressLineTests {
         let end = Date() + 0.8
         while Date() < end {
             let picture = try island.picture()
-            if let line = line(picture) { #expect(line < 38, "The line is at \(line).") }
+            let edge = stride(from: 168.0, to: 0, by: -0.5).first { picture.alpha(x: 0, y: $0) > 200 } ?? 0
+            if let line = line(picture) { #expect(abs(edge - line) < 10, "The line is at \(line), the edge at \(edge).") }
             try await Task.sleep(for: .milliseconds(4))
         }
         try await island.settle()
