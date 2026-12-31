@@ -26,7 +26,7 @@ actor VitalsProbe {
                             busyTicks: ticks.busy, totalTicks: ticks.total, cores: ProcessInfo.processInfo.activeProcessorCount,
                             gpu: Self.graphics(), memoryUsed: memory, memoryTotal: ProcessInfo.processInfo.physicalMemory, swapUsed: Self.swap(),
                             pressure: MemoryPressure(level: Self.value(of: "kern.memorystatus_vm_pressure_level", as: Int32.self) ?? 1),
-                            bytesIn: network.in, bytesOut: network.out, power: power(), heat: Heat(ProcessInfo.processInfo.thermalState),
+                            bytesIn: network?.in, bytesOut: network?.out, power: power(), heat: Heat(ProcessInfo.processInfo.thermalState),
                             processes: processes())
     }
 
@@ -66,14 +66,14 @@ actor VitalsProbe {
 
     /// Everything through Wi-Fi, Ethernet and tethering. What goes through a VPN goes through one of these too,
     /// so its own interface is not counted.
-    private static func networkBytes() -> (in: UInt64, out: UInt64) {
+    private static func networkBytes() -> (in: UInt64, out: UInt64)? {
         var name = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var size = 0
-        guard sysctl(&name, 6, nil, &size, nil, 0) == 0, size > 0 else { return (0, 0) }
+        guard sysctl(&name, 6, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         // An interface may join between the two calls.
         size += 1024
         var bytes = [UInt8](repeating: 0, count: size)
-        guard sysctl(&name, 6, &bytes, &size, nil, 0) == 0 else { return (0, 0) }
+        guard sysctl(&name, 6, &bytes, &size, nil, 0) == 0 else { return nil }
         var total: (in: UInt64, out: UInt64) = (0, 0)
         bytes.withUnsafeBytes { buffer in
             var place = 0

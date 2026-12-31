@@ -94,14 +94,15 @@ public struct VitalsSample: Equatable, Sendable {
     public var memoryTotal: UInt64
     public var swapUsed: UInt64
     public var pressure: MemoryPressure
-    public var bytesIn: UInt64
-    public var bytesOut: UInt64
+    /// Nil when macOS did not tell.
+    public var bytesIn: UInt64?
+    public var bytesOut: UInt64?
     public var power: PowerFacts?
     public var heat: Heat
     public var processes: [ProcessKey: Process]
 
     public init(time: TimeInterval, busyTicks: UInt64, totalTicks: UInt64, cores: Int, gpu: Double? = nil, memoryUsed: UInt64, memoryTotal: UInt64,
-                swapUsed: UInt64 = 0, pressure: MemoryPressure = .normal, bytesIn: UInt64 = 0, bytesOut: UInt64 = 0, power: PowerFacts? = nil,
+                swapUsed: UInt64 = 0, pressure: MemoryPressure = .normal, bytesIn: UInt64? = 0, bytesOut: UInt64? = 0, power: PowerFacts? = nil,
                 heat: Heat = .normal, processes: [ProcessKey: Process] = [:]) {
         self.time = time
         self.busyTicks = busyTicks
@@ -172,8 +173,12 @@ public struct VitalsReading: Equatable, Sendable {
         swapUsed = now.swapUsed
         pressure = now.pressure
         // A network interface that went away takes its count with it.
-        download = now.bytesIn >= before.bytesIn ? Double(now.bytesIn - before.bytesIn) / seconds : 0
-        upload = now.bytesOut >= before.bytesOut ? Double(now.bytesOut - before.bytesOut) / seconds : 0
+        func rate(_ before: UInt64?, _ now: UInt64?) -> Double {
+            guard let before, let now, now >= before else { return 0 }
+            return Double(now - before) / seconds
+        }
+        download = rate(before.bytesIn, now.bytesIn)
+        upload = rate(before.bytesOut, now.bytesOut)
         power = now.power
         heat = now.heat
         var apps: [String: AppUse] = [:]
