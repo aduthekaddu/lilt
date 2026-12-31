@@ -79,6 +79,10 @@ struct GalleryTests {
         try Data(#"{"model":"opus","env":{"API_KEY":"sk-secret"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#.utf8).write(to: file)
         page.connect(.claude)
         try await sheet("one-line")
+        page.confirm()
+        try Data(#"{"model":"opus","env":{"API_KEY":"sk-secret"}"#.utf8).write(to: file)
+        page.undo(.claude)
+        try await sheet("not-plain")
         page.review = nil
         try await GalleryScene.draw(settings, canvas: CGSize(width: 540, height: 760), to: Self.folder.appendingPathComponent("settings-agents-dark.png"), appearance: NSAppearance(named: .darkAqua))
     }

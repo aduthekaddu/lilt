@@ -4,56 +4,65 @@ import Foundation
 /// a key. This holds wherever a value stands, so it needs no trust in how well the lines of the two were matched.
 struct StayingValues {
     private let all: Set<String>
-    /// Without its quotes in order, a file does not say where a value starts. Then every place with the same letters counts, however
-    /// they are written. The longest first, so none is left over in part.
-    private let letters: [String]?
 
-    init(_ before: [String], _ after: [String], isBroken: Bool) {
-        let old = Self.parts(before), new = Self.parts(after)
-        guard isBroken else {
-            all = Set(old.keys.filter { old[$0]?.count == new[$0]?.count && !Self.givesNothingAway($0) })
-            letters = nil
-            return
-        }
-        let texts = [before, after].map { $0.joined(separator: "\n") }
-        let forms = old.merging(new) { $0 + $1 }.mapValues(Set.init).filter { value, forms in
-            let counts = texts.map { text in forms.reduce(0) { $0 + text.components(separatedBy: $1).count - 1 } }
-            return counts[0] == counts[1] && !Self.givesNothingAway(value)
-        }
-        all = Set(forms.keys)
-        letters = Set(forms.values.joined()).sorted { ($0.count, $0) > ($1.count, $1) }
+    init(_ before: [String], _ after: [String]) {
+        let old = Self.counts(before), new = Self.counts(after)
+        all = Set(old.keys.filter { old[$0] == new[$0] && !Self.givesNothingAway($0) })
     }
 
     /// The line with `…` for every value that stays.
     func hidden(in line: String) -> String {
-        if let letters { return letters.reduce(line) { $0.replacingOccurrences(of: $1, with: "…") } }
-        return line.replacing(Self.part) { part in
-            !part.output.hasSuffix(":") && all.contains(Self.value(part.output)) ? part.output.hasPrefix("\"") ? "\"…\"" : "…" : part.output
+        var shown = "", start = line.startIndex
+        for part in Self.parts(line) where all.contains(part.value) {
+            shown += line[start..<part.place.lowerBound]
+            shown += part.isText ? "\"…\"" : "…"
+            start = part.place.upperBound
         }
+        return shown + line[start...]
     }
 
-    func isSeen(in line: String) -> Bool { hidden(in: line) != line }
+    func isSeen(in line: String) -> Bool { Self.parts(line).contains { all.contains($0.value) } }
 
-    /// A text with the colon that makes it a name, or anything else between the signs.
-    private static var part: Regex<Substring> { /"(?:[^"\\]|\\.)*"(?:\s*:)?|[^\s"\[\]{},:]+/ }
+    private static func counts(_ lines: [String]) -> [String: Int] {
+        lines.reduce(into: [:]) { all, line in for part in parts(line) { all[part.value, default: 0] += 1 } }
+    }
 
-    /// Every value, with the letters of each place it stands at.
-    private static func parts(_ lines: [String]) -> [String: [String]] {
-        lines.reduce(into: [:]) { all, line in
-            for part in line.matches(of: Self.part) where !part.output.hasSuffix(":") {
-                let isText = part.output.count > 1 && part.output.hasPrefix("\"") && part.output.hasSuffix("\"")
-                all[value(part.output), default: []].append(String(isText ? part.output.dropFirst().dropLast() : part.output))
+    private struct Part {
+        let place: Range<String.Index>
+        let value: String
+        let isText: Bool
+    }
+
+    /// The values of one line of JSON. A text before a colon is a name. It goes by bytes, because a quote and a sign that joins it are
+    /// one letter to a string and two things to JSON.
+    private static func parts(_ line: String) -> [Part] {
+        let bytes = line.utf8, end = bytes.endIndex
+        func isSpace(_ byte: UInt8) -> Bool { byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
+        var found: [Part] = [], at = bytes.startIndex
+        while at < end {
+            let start = at, isText = bytes[at] == UInt8(ascii: "\"")
+            if isText {
+                at = bytes.index(after: at)
+                while at < end, bytes[at] != UInt8(ascii: "\"") { at = bytes.index(at, offsetBy: bytes[at] == UInt8(ascii: "\\") ? 2 : 1, limitedBy: end) ?? end }
+                if at < end { at = bytes.index(after: at) }
+                if bytes[at...].first(where: { !isSpace($0) }) == UInt8(ascii: ":") { continue }
+            } else if isSpace(bytes[at]) || "[]{},:".utf8.contains(bytes[at]) {
+                at = bytes.index(after: at)
+                continue
+            } else {
+                while at < end, !isSpace(bytes[at]), !"[]{},:\"".utf8.contains(bytes[at]) { at = bytes.index(after: at) }
             }
+            // The same letters can be written in several ways.
+            let value = try? JSONSerialization.jsonObject(with: Data(bytes[start..<at]), options: .fragmentsAllowed)
+            found.append(Part(place: start..<at, value: value.map { "\($0)" } ?? String(line[start..<at]), isText: isText))
         }
-    }
-
-    /// The same letters can be written in several ways.
-    private static func value(_ part: Substring) -> String {
-        (try? JSONSerialization.jsonObject(with: Data(part.utf8), options: .fragmentsAllowed)).map { "\($0)" } ?? String(part)
+        return found
     }
 
     /// Too short for a key, or written by Lilt.
     private static func givesNothingAway(_ value: String) -> Bool {
-        value.count < 5 || value == "command" || value.wholeMatch(of: /('[^']*\/lilt'|([^\s'"]*\/)?lilt)\s+hook(\s+--agent\s+[\w-]+|\s+--listen)*/) != nil
+        guard value.count >= 5, value != "command" else { return true }
+        guard let own = value.wholeMatch(of: /(?:'[^']*\/lilt'|(?:[^\s'"]*\/)?lilt) hook --agent ([a-z]+)(?: --listen)?/) else { return false }
+        return AgentHookTarget.allCases.contains { $0.argument == own.1 }
     }
 }

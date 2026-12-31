@@ -208,7 +208,7 @@ struct AgentSettingsChangeTests {
     @Test func aFileWithLinesIsShownAsItIs() throws {
         let home = try Home()
         for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .readLimits(false, cliPath: Self.cli), .disconnect] {
-            #expect(try !home.change(edit).preview.isTakenApart)
+            #expect(try home.change(edit).preview.note == nil)
             try home.apply(edit)
         }
     }
@@ -270,29 +270,31 @@ struct AgentSettingsChangeTests {
         }
     }
 
-    /// A file that is no JSON can only be put back, and what the two have in common stays hidden as well.
-    @Test func aBrokenFileShowsNoKeyEither() throws {
-        let own = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"1"},"list":["sk-one","sk-two"]}"#
-        for broken in [String(own.dropLast()), own.replacingOccurrences(of: "\"opus\"", with: "opus\""), own.replacingOccurrences(of: ":{", with: ": {\n  ").replacingOccurrences(of: "\"1\"}", with: "")] {
+    /// In a file that can be read in more than one way, nobody can say what stays. So the preview says that, and shows no line.
+    @Test func aFileThatIsNotPlainShowsNoLine() throws {
+        let own = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"X-Key: sk-two, more"},"list":["sk-one"]}"#
+        let broken: [Data] = [Data(own.dropLast().utf8), Data(own.replacingOccurrences(of: "\"opus\"", with: "opus\"").utf8), Data("// mine\n\(own)".utf8),
+                              Data(own.replacingOccurrences(of: "{\"model\":\"opus\"", with: "{\"model\":\"opus\",\"model\":\"haiku\"").utf8), own.data(using: .utf16)!, Data(own.utf8) + [0xFF]]
+        for text in broken {
             let home = try Home(own)
             try home.apply(Self.connect)
-            try home.write(broken)
+            try text.write(to: home.file)
             let back = try home.change(.restore(try #require(home.copies.first)))
-            #expect(back.changesSomething && !back.text.contains("sk-"), "\(back.text)")
+            #expect(back.changesSomething && back.preview.rows.isEmpty && back.text.contains("not plain JSON") && !back.text.contains("sk-") && !back.text.contains("0 added"), "\(back.text)")
+            try home.apply(.restore(try #require(home.copies.first)))
+            #expect(home.text == own)
         }
-        // Written with a sign that JSON does not need, or that only one of the two has.
-        for other in [#"alpha\/bravo"#, "alpha/bravo"] {
-            let home = try Home(#"{"mode":"plain","env":{"API_KEY":"alpha\/bravo"}}"#)
+    }
+
+    /// A sign that joins the letter before it makes one letter with a quote, but not in JSON.
+    @Test func aSignOnAQuoteHidesNothingFromTheReader() throws {
+        for sign in ["\u{301}", "\u{200D}", "\u{FE0F}"] {
+            let home = try Home("{\"a\":\"\(sign)x\",\"KEY\":\"Bearer sk-secret two\"}")
             try home.apply(Self.connect)
-            try home.write(#"{"mode":"other","env":{"API_KEY":"\#(other)"}"#)
+            try home.write("{\"a\":\"\(sign)x\",\"API_KEY\":\"Bearer sk-secret two\"}")
             let text = try home.change(.restore(try #require(home.copies.first))).text
-            #expect(!text.contains("bravo") && text.contains("plain") && text.contains("other"), "\(text)")
+            #expect(!text.contains("sk-") && text.contains("API_KEY"), "\(text)")
         }
-        // The key went behind the two others, whose colons stand elsewhere, and the last brace is gone.
-        let home = try Home("{\n  \"API_KEY\": \"sk-secret\",\n  \"one\": \"first\",\n  \"two\": \"second\"\n}\n")
-        try home.apply(Self.connect)
-        try home.write("{\n  \"one\" : \"first\",\n  \"two\" : \"second\",\n  \"API_KEY\": \"sk-secret\"\n")
-        #expect(try !home.change(.restore(try #require(home.copies.first))).text.contains("sk-"))
     }
 
     /// Three values change places, so two of them go and come.
@@ -324,7 +326,7 @@ struct AgentSettingsChangeTests {
         let home = try Home(minified)
         for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .disconnect] {
             let change = try home.change(edit)
-            #expect(change.changesSomething && change.preview.isTakenApart && !change.text.contains("sk-"), "\(change.text)")
+            #expect(change.changesSomething && change.preview.note != nil && !change.text.contains("sk-"), "\(change.text)")
             #expect(change.text.contains("lilt"))
             try home.apply(edit)
         }
@@ -383,7 +385,7 @@ struct AgentSettingsChangeTests {
         func isRefused(_ home: Home, _ change: AgentSettingsChange, _ save: () throws -> Void) throws {
             let copies = home.copies.count
             #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) {
-                try AgentHookInstaller.apply(change, home: home.url, now: Date(), atTheLastMoment: save)
+                try AgentHookInstaller.apply(change, home: home.url, now: Date()) { if $0 == .change { try save() } }
             }
             #expect(home.copies.count == copies)
             #expect(try home.leftovers().isEmpty)
@@ -408,6 +410,19 @@ struct AgentSettingsChangeTests {
         try none.apply(Self.connect)
         try isRefused(none, none.change(.restore(try #require(none.copies.first)))) { try none.write(theirs) }
         #expect(none.text == theirs)
+        // Two saves in a row, the second while the first goes back. Whoever saved last wins.
+        let twice = try Home(), third = theirs.replacingOccurrences(of: "haiku", with: "sonnet"), change = try twice.change(Self.connect)
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(twice.file.path)) {
+            var saves = [Data(theirs.utf8), Data(third.utf8)]
+            try AgentHookInstaller.apply(change, home: twice.url, now: Date()) { _ in if !saves.isEmpty { try saves.removeFirst().write(to: twice.file, options: .atomic) } }
+        }
+        #expect(try twice.text == third && twice.leftovers().isEmpty)
+        // A save, and then the file is taken away before it goes back.
+        let away = try Home(), other = try away.change(Self.connect)
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(away.file.path)) {
+            try AgentHookInstaller.apply(other, home: away.url, now: Date()) { if $0 == .change { try away.write(theirs) } else { try FileManager.default.removeItem(at: away.file) } }
+        }
+        #expect(try away.text == theirs && away.leftovers().isEmpty)
         // They deleted it.
         let gone = try Home()
         try isRefused(gone, gone.change(Self.connect)) { try FileManager.default.removeItem(at: gone.file) }
@@ -481,6 +496,30 @@ struct AgentSettingsChangeTests {
         #expect(!files.fileExists(atPath: half.path) && files.fileExists(atPath: new.path))
         #expect(try home.leftovers() == [])
         #expect(home.copies.count == 1)
+    }
+
+    /// What Lilt cannot have written is no copy. It neither pushes out a good one nor stops a way back.
+    @Test func aCopyWithAnImpossibleDateOrModeIsLeftOut() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        let own = try #require(home.copies.first), place = own.folder.deletingLastPathComponent()
+        for (index, (date, mode)) in [("-1e12", "420"), ("1e18", "420"), ("800000000", "-1"), ("800000000", "99999999")].enumerated() {
+            let folder = place.appendingPathComponent("planted \(index)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"savedAt": \#(date), "reason": "connect", "path": "/x", "name": "settings.json", "mode": \#(mode)}"#.utf8).write(to: folder.appendingPathComponent("about.json"))
+        }
+        #expect(home.copies == [own])
+        for _ in 0..<7 { try home.apply(.disconnect); try home.apply(Self.connect) }
+        #expect(home.copies.last == own && home.copies.count == 5)
+    }
+
+    /// The usual way to keep settings in a folder of dotfiles, where the end of both paths is the same.
+    @Test func aLinkToAPathWithTheSameEndIsSaid() throws {
+        let home = try Home(nil), real = home.url.appendingPathComponent("dotfiles/.claude/settings.json")
+        try FileManager.default.createDirectory(at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(Self.own.utf8).write(to: real)
+        try FileManager.default.createSymbolicLink(at: home.file, withDestinationURL: real)
+        #expect(try home.change(Self.connect).path.contains("a link to"))
     }
 
     @Test func aFolderThatIsNoCopyIsNotTouched() throws {
