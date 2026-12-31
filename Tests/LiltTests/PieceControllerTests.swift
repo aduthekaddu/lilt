@@ -343,8 +343,8 @@ struct PieceControllerTests {
         let rig = Rig()
         defer { rig.close() }
         var session = AgentSession(key: AgentSessionKey(agent: .claude, id: "a"), project: "site", startedAt: Date())
-        func tell(_ asks: String) {
-            session.requests = [AgentRequest(id: asks, subject: .plan("Go"))]
+        func tell(_ asks: String...) {
+            session.requests = asks.map { AgentRequest(id: $0, subject: .plan("Go")) }
             rig.host.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
                                      content: .agents(AgentBoard(sessions: [session], focus: session.key)), startedAt: Date()), alert: true)
         }
@@ -356,7 +356,13 @@ struct PieceControllerTests {
         rig.pieces.setForm(piece, .card)
         tell("two")
         #expect(piece.state.form == .card)
+        tell("three", "four")
+        #expect(piece.state.form == .full)
+        // Another takes the place of one that was answered behind it.
+        rig.pieces.setForm(piece, .card)
         tell("three")
+        #expect(piece.state.form == .card)
+        tell("three", "five")
         #expect(piece.state.form == .full)
     }
 

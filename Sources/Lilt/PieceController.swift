@@ -228,6 +228,8 @@ final class PieceController {
             controller.buttonsChanged()
             if activity.content.asks == nil { piece.isAsked = false }
         }
+        // One that was answered leaves room for the next to be new.
+        if let seen = piece.seen { piece.seen?.waiting = min(seen.waiting, activity.content.waiting) }
         let page = ExpandedPage.activity(activity.id)
         let change = { piece.state.activity = activity }
         if Presentation.expanded(page: page, activity: activity).needsContentAnimation(from: .expanded(page: page, activity: old)) {
