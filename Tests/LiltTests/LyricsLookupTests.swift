@@ -74,10 +74,20 @@ struct LyricsLookupTests {
         }
     }
 
-    @Test(arguments: [(429, "{}"), (500, "oops"), (200, "<html>"), (200, String(repeating: " ", count: 2 << 20))])
+    @Test(arguments: [(429, "{}"), (500, "oops"), (200, "<html>"), (200, String(repeating: " ", count: 9 << 20))])
     func aServerInTroubleIsAFailure(status: Int, body: String) async throws {
         try await withLibrary(["get": (status, body), "search": (status, body)]) { library, _ in
             #expect(await library.look(song) == .failed)
+        }
+    }
+
+    /// Twenty records of a song with many words are more than a megabyte, since each has them three times over.
+    @Test func aLongAnswerIsRead() async throws {
+        let other = #"{"trackName":"Another","artistName":"Somebody","duration":200,"plainLyrics":"\#(String(repeating: "la ", count: 40_000))"}"#
+        let answer = "[" + (Array(repeating: other, count: 19) + [Self.synced]).joined(separator: ",") + "]"
+        #expect(answer.utf8.count > 2 << 20)
+        try await withLibrary(["get": (404, "{}"), "search": (200, answer)]) { library, _ in
+            guard case .synced = await library.look(song) else { Issue.record("no words"); return }
         }
     }
 
