@@ -78,8 +78,21 @@ struct NowPlayingSessionTests {
             h.send(.launched, at: at(now))
         }
         #expect(now == 1 + 2 + 4 + 8 + 16 + 32 + 60 + 60, "never faster than once a minute in the end")
+        h.send(.helperSpoke, at: at(now))
         h.send(.helperDied, at: at(now + 31))
         #expect(h.session.health == .restarting(failures: 1), "it had run for a while")
+    }
+
+    /// It hangs as it starts, so it is replaced after a while. That it ran that long is no sign of health.
+    @Test func aHelperThatNeverSaysAWordEarnsNoFastRestart() {
+        var h = Harness(), now = 0.0
+        for failure in 1...4 {
+            h.send(.helperDied, at: at(now + 40))
+            #expect(h.session.health == .restarting(failures: failure))
+            now = h.timers[.restart]!.timeIntervalSince(Self.t0)
+            h.fire(.restart, at: at(now))
+            h.send(.launched, at: at(now))
+        }
     }
 
     @Test func aHelperThatDoesNotAnswerIsReplaced() {
@@ -363,6 +376,7 @@ struct NowPlayingSessionTests {
             h.send(.launched, at: at(now))
         }
         #expect(delays == [1, 2, 4, 8, 16, 32, 60, 60])
+        h.send(.helperSpoke, at: at(now))
         h.send(.helperDied, at: at(now + 31))
         #expect(h.timers[.restart] == at(now + 32))
     }

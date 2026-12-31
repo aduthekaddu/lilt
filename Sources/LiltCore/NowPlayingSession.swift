@@ -80,7 +80,7 @@ public struct NowPlayingSession: Equatable, Sendable {
     }
 
     public static let staleAfter: TimeInterval = 5
-    /// A helper that ran this long before dying earns a fast restart again.
+    /// A helper that worked and ran this long before dying earns a fast restart again.
     public static let healthyRun: TimeInterval = 30
     public static let maximumRestartDelay: TimeInterval = 60
     /// macOS seldom changes its mind, and asking it costs a new process each time.
@@ -212,8 +212,8 @@ public struct NowPlayingSession: Equatable, Sendable {
             set(.presence, presence.deadline, &actions)
 
         case .helperDied:
-            // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
-            if let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { (failures, restartDelay) = (0, 1) }
+            // Only a helper that worked for a while earns a fast restart; one that keeps dying backs off.
+            if hasSpoken, let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { (failures, restartDelay) = (0, 1) }
             launchedAt = nil
             ignored = nil
             set(.answer, nil, &actions)
