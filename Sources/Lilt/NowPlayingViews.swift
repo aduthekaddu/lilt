@@ -307,7 +307,7 @@ struct Scrubber: View {
                             .padding(.vertical, openSize.scale(1.5))
                             .background(Capsule().fill(Color.black.opacity(0.86)))
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
-                            .position(x: clampedX, y: -openSize.scale(7))
+                            .position(x: clampedX, y: -openSize.scale(10))
                             .allowsHitTesting(false)
                     }
                 }
@@ -339,7 +339,7 @@ struct Scrubber: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(LiltStyle.track).frame(height: activeHeight)
                     if let hoverFraction, dragging == nil, canSeek {
-                        Capsule().fill(Color.white.opacity(0.16))
+                        Capsule().fill(Color.white.opacity(0.06))
                             .frame(width: max(activeHeight, proxy.size.width * hoverFraction), height: activeHeight)
                     }
                     Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.88) : tint)
@@ -347,7 +347,8 @@ struct Scrubber: View {
                 }
                 .frame(maxHeight: .infinity)
                 .jumpsWithReduceMotion()
-                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: activeHeight)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: dragging == nil)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: hovering)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
                 .contentTransition(reduce ? .identity : .numericText())

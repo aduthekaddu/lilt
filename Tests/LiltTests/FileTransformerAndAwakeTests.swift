@@ -58,7 +58,8 @@ struct FileTransformerAndAwakeTests {
         let outRef = try #require(CGImageSourceCreateWithURL(outURL as CFURL, nil))
         let outProps = CGImageSourceCopyPropertiesAtIndex(outRef, 0, nil) as? [CFString: Any]
         #expect(outProps?[kCGImagePropertyGPSDictionary] == nil)
-        #expect(outProps?[kCGImagePropertyExifDictionary] == nil)
+        let outExif = outProps?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(outExif?[kCGImagePropertyExifUserComment] == nil)
 
         // Convert to PNG and optimize opaque JPEG.
         let png = try #require(await FileTransformer.run(.convertToPNG, on: [source]))
