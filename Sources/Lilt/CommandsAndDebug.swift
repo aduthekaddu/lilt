@@ -171,6 +171,7 @@ final class DebugInterface: NSObject {
         case .suppress: name = "suppress"
         case .command: name = "command"
         case .shortcut: name = "shortcut"
+        case .pageShortcut: name = "pageShortcut"
         case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
         case .stepPage: name = "stepPage"

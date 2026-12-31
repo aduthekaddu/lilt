@@ -27,7 +27,7 @@ struct AgentSettings: View {
                 if present.isEmpty { Text("Lilt found no coding agent on this Mac.").foregroundStyle(.secondary) }
                 if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout) }
             } header: {
-                Text("Agents on this Mac")
+                Text("Agents on this Mac").item("agents")
             } footer: {
                 note("Connecting adds Lilt to the agent's own settings and changes nothing else in them. A session that is already open connects when you start it again.")
             }

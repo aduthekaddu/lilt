@@ -217,10 +217,18 @@ public struct Toolbox: Equatable, Sendable {
                   chosenTools: tools.map { Self.once($0.compactMap(HomeTool.init)) } ?? HomeTool.atFirst)
     }
 
+    public var storedOrder: [String] { order.map(\.stored) }
+    public var storedHidden: [String] { hidden.map(\.stored).sorted() }
+    public var storedTools: [String] { chosenTools.map(\.rawValue) }
+
+    /// The same, with other lists than its own where they are given.
+    public func with(order: [String]? = nil, hidden: [String]? = nil, tools: [String]? = nil) -> Toolbox {
+        Toolbox(isOn: isOn, order: order ?? storedOrder, hidden: hidden ?? storedHidden, tools: tools ?? storedTools)
+    }
+
     /// Every value to store, by its key.
     public var stored: [String: Any] {
-        var values: [String: Any] = [Self.orderKey: order.map(\.stored), Self.hiddenKey: hidden.map(\.stored).sorted(),
-                                     Self.toolsKey: chosenTools.map(\.rawValue)]
+        var values: [String: Any] = [Self.orderKey: storedOrder, Self.hiddenKey: storedHidden, Self.toolsKey: storedTools]
         for part in LiltPart.allCases { values[part.key] = isOn(part) }
         return values
     }

@@ -12,7 +12,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
-    private let hotKey: GlobalHotKey
+    private let hotKeys: HotKeys
     private let loginItems: LoginItemActions
     let state = SettingsState()
 
@@ -21,10 +21,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static let initialHeight: CGFloat = 640
     private static let frameName = "Settings"
 
-    init(preferences: Preferences, hudReplacement: SystemHUDReplacement, hotKey: GlobalHotKey) {
+    init(preferences: Preferences, hudReplacement: SystemHUDReplacement, hotKeys: HotKeys) {
         self.preferences = preferences
         self.hudReplacement = hudReplacement
-        self.hotKey = hotKey
+        self.hotKeys = hotKeys
         self.loginItems = .live(debugInterface: preferences.debugInterface)
     }
 
@@ -33,6 +33,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let page { state.page = page }
         // A permission granted since the window last opened takes effect now.
         hudReplacement.refresh()
+        // Keys another app or macOS gave up since then.
+        hotKeys.retry()
         // A login item changed in System Settings since the window last opened.
         refreshLoginStatus()
         let window = window ?? makeWindow()
@@ -48,11 +50,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// The window, off screen until it is ordered front.
     func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement,
-                                                                 hotKey: hotKey, state: state, loginItems: loginItems))
+                                                                 hotKeys: hotKeys, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
-        let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        let window = SettingsWindow(state: state, contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                     backing: .buffered, defer: false)
         window.contentViewController = hosting
         window.setContentSize(NSSize(width: SettingsView.width, height: Self.initialHeight))
@@ -78,7 +80,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Keys now go to another window, so a shortcut being recorded would wait for ever.
     func windowDidResignKey(_ notification: Notification) {
-        hotKey.stopRecording()
+        hotKeys.stopRecording()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -90,12 +92,43 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// Lilt has no menu bar of its own, so the window answers the standard window shortcuts itself.
+/// Lilt has no menu bar of its own, so the window answers the standard window shortcuts itself, and those of a window
+/// with pages: Command-F for the search, Command-[ and Command-] or the mouse's side buttons for back and forward.
 private final class SettingsWindow: NSWindow {
+    private let state: SettingsState
+
+    init(state: SettingsState, contentRect: NSRect, styleMask: StyleMask, backing: BackingStoreType, defer flag: Bool) {
+        self.state = state
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .otherMouseDown {
+            switch event.buttonNumber {
+            case 3: return state.goBack()
+            case 4: return state.goForward()
+            default: break
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    private func search() {
+        func field(in view: NSView) -> NSSearchField? {
+            if let field = view as? NSSearchField { return field }
+            for inner in view.subviews { if let found = field(in: inner) { return found } }
+            return nil
+        }
+        if let contentView, let search = field(in: contentView) { makeFirstResponder(search) }
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
         switch event.charactersIgnoringModifiers {
+        case "f": search()
+        case "[": state.goBack()
+        case "]": state.goForward()
         case "w": performClose(nil)
         case "m": performMiniaturize(nil)
         default: return false
