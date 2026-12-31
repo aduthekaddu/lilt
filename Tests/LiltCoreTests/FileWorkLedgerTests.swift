@@ -68,6 +68,12 @@ struct FileWorkLedgerTests {
         #expect(!ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg"]), now: now).isEmpty)
         _ = ledger.reduce(.finished(1, .made(["/p/a-cutout.png"], summary: "")), now: now)
         #expect(!ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg", "/p/b.jpg"]), now: now).isEmpty)
+        // The pages of a PDF, and the words that are read, come in the order of the files.
+        for kind in [FileTransformKind.mergePDF, .copyText] {
+            #expect(!ledger.reduce(.start(kind, files: ["/p/1.pdf", "/p/2.pdf"]), now: now).isEmpty)
+            #expect(!ledger.reduce(.start(kind, files: ["/p/2.pdf", "/p/1.pdf"]), now: now).isEmpty)
+            #expect(ledger.reduce(.start(kind, files: ["/p/1.pdf", "/p/2.pdf"]), now: now).isEmpty)
+        }
     }
 
     @Test func progressOnlyGoesForwardAndInWholePercents() throws {
@@ -97,6 +103,9 @@ struct FileWorkLedgerTests {
         let first = try #require(deadline(ledger.reduce(.finished(1, .read(FileReading(text: "Hello there", areas: [], codes: []))), now: now)))
         #expect(ledger.reduce(.viewed(1, true), now: now).isEmpty)
         #expect(ledger.reduce(.expired(1, deadline: first), now: now).isEmpty)
+        // From the page to half of Duo: one view is there before the other is gone.
+        #expect(ledger.reduce(.viewed(1, true), now: now).isEmpty)
+        #expect(ledger.reduce(.viewed(1, false), now: now).isEmpty)
         // It counts again from when the page is left. The old deadline ends nothing.
         let second = try #require(deadline(ledger.reduce(.viewed(1, false), now: now)))
         #expect(ledger.reduce(.expired(1, deadline: first), now: now).isEmpty)

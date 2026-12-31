@@ -173,13 +173,16 @@ public struct FileReading: Equatable, Sendable {
     /// Where the words of the first picture or page are.
     public let areas: [PictureArea]
     public let codes: [ReadCode]
+    /// Files that nothing could be read from, beside those that gave something.
+    public let leftOut: Int
 
     /// More of them would only hide the picture.
     public static let mostAreas = 80
     static let previewLength = 240
 
-    public init(text: String, areas: [PictureArea], codes: [ReadCode]) {
+    public init(text: String, areas: [PictureArea], codes: [ReadCode], leftOut: Int = 0) {
         self.text = text
+        self.leftOut = leftOut
         words = text.split(whereSeparator: \.isWhitespace).count
         preview = String(AgentText.visible(text.split(whereSeparator: \.isWhitespace).prefix(80).joined(separator: " ")).prefix(Self.previewLength))
         self.areas = Array(areas.prefix(Self.mostAreas))
@@ -200,7 +203,7 @@ public struct FileReading: Equatable, Sendable {
     public var code: ReadCode? { codes.count == 1 ? codes[0] : nil }
 
     public var title: String {
-        guard let code else { return codes.isEmpty ? copiedWords : "\(codes.count) codes" }
+        guard let code else { return codes.isEmpty ? copiedWords + missing : "\(codes.count) codes" }
         return switch code.content {
         case .link(_, let host): AgentText.visible(host)
         case .wifi: code.shown
@@ -217,7 +220,13 @@ public struct FileReading: Equatable, Sendable {
     }
 
     /// What is on the clipboard, where `title` and `detail` speak of the codes.
-    public var note: String? { codes.isEmpty || copied == nil ? nil : text.isEmpty ? "Copied" : copiedWords }
+    public var note: String? {
+        guard !codes.isEmpty else { return nil }
+        guard copied != nil else { return leftOut == 0 ? nil : left }
+        return (text.isEmpty ? "Copied" : copiedWords) + missing
+    }
 
+    private var left: String { leftOut == 1 ? "1 file left out" : "\(leftOut) files left out" }
+    private var missing: String { leftOut == 0 ? "" : ", \(left)" }
     private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }
