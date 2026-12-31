@@ -95,6 +95,25 @@ struct PeekHoverTests {
         #expect(rig.controller.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
+    /// The open page hears of no moves. Closed again, the island is covered by a window for a moment.
+    @Test func aPointerThatMovedOnTheOpenPageAndLiesStillSinceDoesNotOpenIt() async throws {
+        let rig = try PointerRig()
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.05, haptics: false)))
+        rig.host.behaviorChanged()
+        let start = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY), place = NSPoint(x: start.x + 40, y: start.y)
+        rig.jump(to: start)
+        rig.press()
+        #expect(rig.controller.model.isExpanded)
+        rig.cross(to: place)
+        rig.controller.send(.command(.collapse))
+        rig.cross(to: NSPoint(x: place.x, y: place.y - 300))
+        rig.cross(to: place)
+        #expect(rig.controller.model.pointer == .inside)
+        try await Task.sleep(for: .seconds(0.2))
+        #expect(!rig.controller.model.isExpanded)
+    }
+
     /// Opening would take the button away just before it is pressed.
     @Test func restingOnThePeeksButtonLeavesItThereToPress() throws {
         let rig = try PointerRig(below: 20)
