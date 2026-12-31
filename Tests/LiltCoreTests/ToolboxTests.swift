@@ -328,6 +328,27 @@ struct ArrangedIslandTests {
         #expect(model.expansion.page != .activity("music"))
     }
 
+    /// Also when the row is put in order again: for something new, or because the user moves a page.
+    @Test func aHiddenPageThatWasOpenedKeepsItsPlaceInAnOrderedRow() {
+        var toolbox = Toolbox()
+        toolbox.keepOrder()
+        toolbox.setHidden(.part(.nowPlaying), true)
+        var model = island(toolbox, three)
+        _ = model.reduce(.upsert(activity("music", "nowplaying"), alert: true), now: start)
+        _ = model.reduce(.command(.expand), now: start)
+        _ = model.reduce(.selectPage(.home), now: start)
+        _ = model.reduce(.upsert(activity("eggs", "timer", age: -1), alert: false), now: start)
+        #expect(Set(model.pages) == [.activity("tea"), .activity("eggs"), .activity("files"), .home, .activity("music")])
+        #expect(model.pages.last == .activity("music"))
+        toolbox.move(.home, to: 0)
+        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
+        #expect(model.pages.first == .home && model.pages.last == .activity("music"))
+        // A page that is hidden only now goes at once.
+        toolbox.setHidden(.part(.shelf), true)
+        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
+        #expect(!model.pages.contains(.activity("files")) && model.pages.last == .activity("music"))
+    }
+
     @Test func aHiddenPageIsNotHalfOfAPair() {
         var toolbox = Toolbox()
         let two = [activity("music", "nowplaying"), activity("tea", "timer")]

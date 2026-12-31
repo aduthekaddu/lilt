@@ -580,7 +580,7 @@ public struct IslandModel: Equatable, Sendable {
             let (stored, previous) = activities.upsert(activity)
             if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
             if previous == nil, openPages != nil, !behavior.toolbox.hidesPage(of: stored) {
-                if behavior.toolbox.order.isEmpty { openPages?.append(.activity(stored.id)) } else { openPages = behavior.toolbox.pages(of: activities.ranked) }
+                if behavior.toolbox.order.isEmpty { openPages?.append(.activity(stored.id)) } else { openPages = row(with: hiddenOpenPages) }
             }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
@@ -754,13 +754,12 @@ public struct IslandModel: Equatable, Sendable {
             }
 
         case .setBehavior(let newBehavior):
-            let isRearranged = newBehavior.toolbox != behavior.toolbox
+            let isRearranged = newBehavior.toolbox != behavior.toolbox, brought = hiddenOpenPages
             behavior = newBehavior
             if isRearranged {
                 for activity in activities.ranked where !behavior.toolbox.shows(activity) { removeActivity(activity.id, &effects) }
                 // The pages take their new places at once. Those of an open island otherwise keep theirs until it closes.
-                openPages = nil
-                if isExpanded { openPages = pages }
+                openPages = isExpanded ? row(with: brought) : nil
             }
         }
 
@@ -855,6 +854,15 @@ public struct IslandModel: Equatable, Sendable {
         case .dropZone, nil: return
         }
         if openPages?.contains(page) == false { openPages?.append(page) }
+    }
+
+    /// The hidden pages that have a place because they were opened from somewhere else.
+    private var hiddenOpenPages: [ExpandedPage] { (openPages ?? []).filter(isHidden) }
+
+    /// The pages in their places, and at the end those hidden ones that keep one until the island closes.
+    private func row(with hidden: [ExpandedPage]) -> [ExpandedPage] {
+        let row = behavior.toolbox.pages(of: activities.ranked)
+        return row + hidden.filter { !row.contains($0) && pageExists($0) }
     }
 
     /// The activity as the island shows it: on the open agents' page, with the agent the user went to in front.
