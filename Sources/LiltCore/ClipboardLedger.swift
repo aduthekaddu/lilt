@@ -53,6 +53,15 @@ public struct ClipboardItem: Equatable, Hashable, Sendable, Codable, Identifiabl
     /// Content digest (such as SHA-256 hex for images) used to deduplicate copies across distinct cached file paths.
     public var contentHash: String?
 
+    /// What VoiceOver reads: what kind of clip it is, and what is in it, each once.
+    public var spokenName: String {
+        switch kind {
+        case .image: preview
+        case .color(let hex, _): "Colour \(hex)"
+        case .text, .link, .code, .file: "\(kind.label), \(preview)"
+        }
+    }
+
     public init(id: UUID = UUID(), kind: ClipboardItemKind, text: String, preview: String? = nil,
                 sourceApp: String? = nil, sourceBundleID: String? = nil, copiedAt: Date,
                 isPinned: Bool = false, contentHash: String? = nil) {

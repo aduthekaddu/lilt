@@ -39,5 +39,37 @@ extension PointerTests {
             #expect(!(island.pointer.panel.firstResponder is NSText))
             #expect(note == "Buy milk")
         }
+
+        /// AppKit's scroll view, once it hears of a gesture, takes it and the next one for itself: in the running app
+        /// the page stopped under the fingers. So it hears of none, and a long note is still read with them.
+        @Test func aLongNoteIsReadAndStillSwipedAway() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            let note = (1...20).map { "Line \($0)" }.joined(separator: "\n")
+            island.controller.send(.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
+                                                    content: .clipboard(ClipboardContent(scratchpad: note, mode: .scratchpad)), startedAt: Date()), alert: false))
+            await island.open()
+            island.controller.send(.pointerEntered)
+            island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+            await island.pointer.settle(0.4)
+
+            let host = try #require(island.pointer.panel.contentView as? IslandHostView)
+            let text = try #require(host.descendant(NSScrollView.self))
+            let middle = NSPoint(x: host.bounds.midX, y: host.bounds.maxY - 100)
+            var trackpad = Trackpad(naturalScrolling: true)
+            for event in try trackpad.gesture(x: 0, y: -10, steps: 10) { #expect(host.scrolled(event, at: middle)) }
+            #expect(island.controller.model.isExpanded, "reading on closed the island")
+            #expect(text.contentView.bounds.minY > 40)
+            for event in try trackpad.gesture(x: 0, y: 30, steps: 10) { #expect(host.scrolled(event, at: middle)) }
+            #expect(text.contentView.bounds.minY == 0)
+            for event in try trackpad.gesture(x: -30, y: 0, steps: 10) { #expect(host.scrolled(event, at: middle)) }
+            #expect(island.controller.model.expansion.page == .home)
+        }
+    }
+}
+
+private extension NSView {
+    func descendant<V: NSView>(_ type: V.Type) -> V? {
+        (self as? V) ?? subviews.lazy.compactMap { $0.descendant(type) }.first
     }
 }

@@ -200,8 +200,11 @@ final class IslandPanel: NSPanel {
 
     /// Lilt has no menu bar, so there is no Edit menu to give a text field these.
     private static func editCommand(from event: NSEvent) -> Selector? {
-        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return nil }
-        return switch event.charactersIgnoringModifiers {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if modifiers == [.command, .shift] { return key == "z" ? Selector(("redo:")) : nil }
+        guard modifiers == .command else { return nil }
+        return switch key {
         case "x": #selector(NSText.cut(_:))
         case "c": #selector(NSText.copy(_:))
         case "v": #selector(NSText.paste(_:))

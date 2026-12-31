@@ -30,6 +30,7 @@ final class IslandHostView: NSView {
     var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
     private var swipe = SwipeAccumulator()
     private var scrollsText = false
+    private var reading = Reading.byAppKit
     /// The fingers of this gesture go from agent to agent.
     private var slidesAgents = false
     /// The mouse buttons held down. Tests replace it.
@@ -97,7 +98,6 @@ final class IslandHostView: NSView {
                 // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
                 self.updateTrackingAreas()
             } else if self.scrolled(event) {
-                // The faces are in a list of their own, which would scroll under the same fingers.
                 return nil
             }
             return event
@@ -120,20 +120,54 @@ final class IslandHostView: NSView {
         if controller.model.pageSwipe.isHeld { slide(event) { .pageSwipe($0) } }
         if event.phase.contains(.began) {
             let point = point ?? event.locationInWindow
-            scrollsText = scrollsText(at: point)
+            let scroll = scrollView(at: point)
+            scrollsText = scroll.map(hasMore) ?? false
             slidesAgents = slidesAgents(at: point)
+            reading = scroll.map { !scrollsText ? .not : controller.model.pageSwipe.isHeld ? .waits($0) : .goes($0) } ?? .byAppKit
         } else if event.phase.isEmpty, event.momentumPhase.isEmpty {
             // A mouse wheel has no fingers that came down anywhere.
             slidesAgents = false
+            reading = .byAppKit
         }
         if slidesAgents {
             if startsSlide(event) { controller.agentSwipeBegan(at: event.timestamp) }
             if controller.model.agentSwipe.isHeld { slide(event) { .agentSwipe($0) } }
+            // The faces are in a list of their own, which would scroll under the same fingers.
             return event.hasPreciseScrollingDeltas
         }
-        guard !scrollsText else { return false }
-        if let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) { controller.send(.swipe(direction)) }
-        return false
+        if !scrollsText, let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) { controller.send(.swipe(direction)) }
+        return read(event)
+    }
+
+    /// Who moves the text under the fingers. AppKit's own scrolling takes a gesture it hears of for itself, and the
+    /// one after it: the page under it would stop after its first points. So it hears of none, and the text is moved here.
+    private enum Reading {
+        /// A mouse wheel, or nothing under the fingers that scrolls.
+        case byAppKit
+        /// Until the fingers go up or down: sideways they take the page.
+        case waits(NSScrollView)
+        case goes(NSScrollView)
+        case not
+    }
+
+    /// Returns whether the views below must not hear of the event.
+    private func read(_ event: NSEvent) -> Bool {
+        if case .waits(let scroll) = reading, !controller.model.pageSwipe.isHeld {
+            // The page let go. With the fingers still down, they read.
+            reading = event.phase.contains(.changed) ? .goes(scroll) : .not
+            if case .goes = reading { scroll.flashScrollers() }
+        }
+        switch reading {
+        case .byAppKit: return false
+        case .waits, .not: return true
+        case .goes(let scroll):
+            let text = scroll.contentView
+            var place = text.bounds
+            place.origin.y += text.isFlipped ? -event.scrollingDeltaY : event.scrollingDeltaY
+            text.scroll(to: text.constrainBoundsRect(place).origin)
+            scroll.reflectScrolledClipView(text)
+            return true
+        }
     }
 
     /// Whether the fingers are where they go from agent to agent. A long request is read there instead, but not on the faces.
@@ -147,14 +181,19 @@ final class IslandHostView: NSView {
         }
     }
 
-    /// Whether the fingers are on something that has more to show, so that moving them up reads on and does not close the island.
-    private func scrollsText(at point: NSPoint) -> Bool {
-        func search(_ view: NSView) -> Bool {
-            if let scroll = view as? NSScrollView, let text = scroll.documentView,
-               text.frame.height > scroll.contentView.bounds.height + 1, scroll.bounds.contains(scroll.convert(point, from: nil)) { return true }
-            return view.subviews.contains(where: search)
+    /// The scroll view under the fingers, the one with more to show if there are several.
+    private func scrollView(at point: NSPoint) -> NSScrollView? {
+        func search(_ view: NSView) -> [NSScrollView] {
+            let own = (view as? NSScrollView).flatMap { $0.bounds.contains($0.convert(point, from: nil)) ? $0 : nil }
+            return (own.map { [$0] } ?? []) + view.subviews.flatMap(search)
         }
-        return search(hosting)
+        let found = search(hosting)
+        return found.first(where: hasMore) ?? found.first
+    }
+
+    /// Whether moving the fingers up reads on, and so does not close the island.
+    private func hasMore(_ scroll: NSScrollView) -> Bool {
+        (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1
     }
 
     /// Whether fingers come down here to slide something. A button held down drags the track's slider or a file out of the shelf.

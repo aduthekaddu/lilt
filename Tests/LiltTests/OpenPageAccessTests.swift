@@ -204,7 +204,7 @@ struct OpenPageVoiceOverTests {
         case .generic: ["Keep island open", "Backup", "Home", "Dismiss Backup", "Eject"]
         case .shelf: ["Keep island open", "Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
         case .clipboard: ["Keep island open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
-                          "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "#5C9EFF, #5C9EFF"]
+                          "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "Colour #5C9EFF"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])

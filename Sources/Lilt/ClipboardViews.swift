@@ -352,7 +352,7 @@ private struct ClipboardCard: View {
             Button("Delete", action: delete)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(item.kind.label), \(item.preview)"))
+        .accessibilityLabel(Text(item.spokenName))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, onCopy)
         .accessibilityAction(named: Text(item.isPinned ? "Unpin" : "Pin"), togglePin)
@@ -690,6 +690,8 @@ private struct ScratchpadTextView: NSViewRepresentable {
 
         override func becomeFirstResponder() -> Bool {
             let ok = super.becomeFirstResponder()
+            // Undo takes back what was typed this time, or one line of it, and not the whole note.
+            breakUndoCoalescing()
             if ok { onFocusChanged?(true) }
             return ok
         }
@@ -723,9 +725,10 @@ private struct ScratchpadTextView: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            if let tv = notification.object as? NSTextView {
-                onChange(tv.string)
-            }
+            guard let text = notification.object as? NSTextView else { return }
+            onChange(text.string)
+            let end = text.selectedRange().location
+            if end > 0, end <= text.string.utf16.count, (text.string as NSString).character(at: end - 1) == 10 { text.breakUndoCoalescing() }
         }
     }
 }
