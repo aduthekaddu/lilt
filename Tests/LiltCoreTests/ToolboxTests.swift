@@ -182,6 +182,11 @@ struct ToolboxTests {
         var untouched = Toolbox()
         untouched.move(.part(.timers), behind: .part(.nowPlaying), shown: [.part(.nowPlaying), .part(.timers), .part(.timers), .home])
         #expect(untouched == Toolbox())
+        // With a page between them, the second one past that page brings the two together.
+        var apart = Toolbox()
+        apart.move(.part(.timers), behind: nil, shown: [.part(.timers), .part(.nowPlaying), .part(.timers), .home])
+        #expect(apart.pageList.first == .part(.timers))
+        #expect(!apart.order.isEmpty)
     }
 
     /// The last tools lose their words first, and the timers keep their buttons.
