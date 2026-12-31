@@ -50,6 +50,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
         case .shelf(let shelf): !shelf.items.isEmpty
         case .timer(let timer): !timer.isStopped
         case .agents(let board): board.showsWhenClosed
+        case .clipboard: false
         case .nowPlaying, .battery, .generic: true
         }
     }
@@ -62,6 +63,7 @@ public enum ActivityContent: Equatable, Sendable {
     case battery(BatteryContent)
     case generic(GenericContent)
     case agents(AgentBoard)
+    case clipboard(ClipboardContent)
 
     public var template: Template {
         switch self {
@@ -71,6 +73,7 @@ public enum ActivityContent: Equatable, Sendable {
         case .battery: .battery
         case .generic: .generic
         case .agents: .agents
+        case .clipboard: .clipboard
         }
     }
 
@@ -78,7 +81,7 @@ public enum ActivityContent: Equatable, Sendable {
     var hasOwnSound: Bool {
         switch self {
         case .agents, .timer: true
-        case .nowPlaying, .shelf, .battery, .generic: false
+        case .nowPlaying, .shelf, .battery, .generic, .clipboard: false
         }
     }
 
@@ -91,7 +94,7 @@ public enum ActivityContent: Equatable, Sendable {
     public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic, agents
+        case nowPlaying, shelf, timer, battery, generic, agents, clipboard
     }
 }
 

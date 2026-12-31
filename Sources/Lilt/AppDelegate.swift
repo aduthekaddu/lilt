@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
+    private let clipboard = ClipboardSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
@@ -30,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
+    /// Tracks expanded transitions so clipboard captures freshly copied content on open.
+    private var wasExpanded = false
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
     private var upcomingEventsApplied = false
     private let dragWatcher = DragWatcher()
@@ -86,13 +89,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         power.onLowPowerModeChange = { [weak self] in
             self?.updateVisualizerMode()
             self?.updateCompanionContext()
+            if let self { self.clipboard.setLowPowerMode(self.power.isLowPowerMode) }
         }
         power.start()
+        clipboard.setLowPowerMode(power.isLowPowerMode)
         updateVisualizerMode()
         updateCompanionContext()
         wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
+        commands?.openClipboard = { [weak self] in
+            guard let self else { return }
+            self.clipboard.refreshNow()
+            self.controller.send(.command(.expand))
+            if self.preferences.clipboardHistory {
+                self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+            }
+        }
         window.host.contextMenu = makeIslandMenu()
         fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
         if preferences.hideInFullscreen { fullscreen.start() }
@@ -208,7 +221,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onModelChange = { [weak self] model in
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
-            self?.updateCompanionContext(model: model)
+            if let self {
+                if model.isExpanded && !self.wasExpanded {
+                    self.clipboard.refreshNow()
+                }
+                self.wasExpanded = model.isExpanded
+                self.updateCompanionContext(model: model)
+            }
         }
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
@@ -228,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
+        clipboard.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -249,6 +269,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
+        actions.copyClipboardItem = { [weak self] id in self?.clipboard.copy(id) }
+        actions.togglePinClipboardItem = { [weak self] id in self?.clipboard.togglePin(id) }
+        actions.removeClipboardItem = { [weak self] id in self?.clipboard.remove(id) }
+        actions.clearClipboard = { [weak self] in self?.clipboard.clearUnpinned() }
+        actions.undoClipboard = { [weak self] in self?.clipboard.undo() }
+        actions.toggleClipboardStack = { [weak self] id in self?.clipboard.toggleStack(id) }
+        actions.popClipboardStack = { [weak self] in self?.clipboard.popStack() }
+        actions.setClipboardMode = { [weak self] mode in self?.clipboard.setMode(mode) }
+        actions.updateScratchpad = { [weak self] text in self?.clipboard.updateScratchpad(text) }
+        actions.clearScratchpad = { [weak self] in self?.clipboard.clearScratchpad() }
+        actions.undoScratchpad = { [weak self] in self?.clipboard.undoScratchpad() }
+        actions.copyScratchpad = { [weak self] in self?.clipboard.copyScratchpad() }
         window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
         window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
@@ -302,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(drives, preferences.drives)
         setRunning(audioOutput, preferences.audioOutputChanges)
         setRunning(agents, preferences.agentHooksEnabled)
+        setRunning(clipboard, preferences.clipboardHistory)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound

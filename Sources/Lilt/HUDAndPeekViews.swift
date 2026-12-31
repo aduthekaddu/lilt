@@ -254,6 +254,7 @@ struct PeekDetail: View {
         case .generic(let g): (g.title, g.subtitle)
         case .agents(let board): (board.front.project, AgentWords.peek(board.front))
         case .shelf(let s): ("\(s.items.count) on the shelf", s.items.last?.name)
+        case .clipboard(let c): (c.summary, c.items.first?.preview)
         }
     }
 

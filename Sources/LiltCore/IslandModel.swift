@@ -714,6 +714,7 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     public static let shelfID: ActivityID = "shelf"
+    public static let clipboardID: ActivityID = "clipboard"
 
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {

@@ -59,6 +59,14 @@ struct ActivitySettings: View {
                 Text("Shows an event ten minutes before it starts, with a Join button for video calls. Lilt asks for access to your calendars when you turn this on. Nothing leaves your Mac.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Clipboard history and quick scratchpad", isOn: $preferences.clipboardHistory)
+            } header: {
+                Text("Clipboard")
+            } footer: {
+                Text("Keeps your recent clips and quick notes locally in the open island. Items from password managers and concealed pasteboard types are skipped automatically.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

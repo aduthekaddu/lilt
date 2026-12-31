@@ -32,7 +32,7 @@ struct IslandRootView: View {
             return LiltStyle.accent(generic.accent)
         case .agents(let board):
             return LiltStyle.accent(board.focus.agent.tint)
-        case .shelf:
+        case .shelf, .clipboard:
             return LiltStyle.defaultAccent
         }
     }

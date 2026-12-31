@@ -147,6 +147,8 @@ private struct BubbleContent: View {
             SharedElement(activity: activity, role: .symbol, stage: .compact)
         case .shelf:
             ShelfSymbol()
+        case .clipboard:
+            Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         }
     }
 }
@@ -194,6 +196,8 @@ struct CompactLeading: View {
             SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
             ShelfSymbol()
+        case .clipboard:
+            Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         }
     }
 }
@@ -215,6 +219,10 @@ struct CompactTrailing: View {
                 .foregroundStyle(BatteryGlyph.color(for: battery))
         case .shelf(let shelf):
             Text("\(shelf.items.count)")
+                .font(LiltStyle.monoDigits)
+                .foregroundStyle(LiltStyle.secondary)
+        case .clipboard(let clip):
+            Text("\(clip.items.count)")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(LiltStyle.secondary)
         case .generic(let generic):
@@ -332,6 +340,7 @@ enum ActivityText {
         case .timer(let t): t.isFinished ? "\(t.label) finished" : "\(t.label) timer"
         case .battery(let b): "Battery \(Int((b.level * 100).rounded())) percent\(b.isCharging ? ", charging" : "")"
         case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
+        case .clipboard(let c): "Clipboard, \(c.items.count) \(c.items.count == 1 ? "clip" : "clips")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
         case .agents(let board): AgentWords.spoken(board)
         }

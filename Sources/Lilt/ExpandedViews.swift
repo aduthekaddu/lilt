@@ -66,6 +66,7 @@ struct ExpandedView: View {
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
                 case .agents(let board): AgentExpanded(activity: activity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
+                case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
             } else {
                 HomeExpanded()
@@ -113,29 +114,24 @@ struct ExpandedView: View {
                         .id(alert.id)
                         .transition(fade)
                 } else {
-                    HStack(spacing: openSize.scale(4)) {
-                        if page != .dropZone {
-                            PinHeaderButton(isPinned: isPinned) { send(.togglePin) }
+                    // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
+                    InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
+                        HStack(spacing: openSize.scale(5)) {
+                            Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text(label.title)
+                                .font(.system(size: openSize.scale(11), weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .allowsTightening(true)
+                                .minimumScaleFactor(Self.headerMinimumScale)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                // The full page name, including the part an ellipsis hides.
+                                .accessibilityLabel(Text(label.title))
                         }
-                        // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
-                        InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
-                            HStack(spacing: openSize.scale(5)) {
-                                Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
-                                    .accessibilityHidden(true)
-                                Text(label.title)
-                                    .font(.system(size: openSize.scale(11), weight: .semibold))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .allowsTightening(true)
-                                    .minimumScaleFactor(Self.headerMinimumScale)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    // The full page name, including the part an ellipsis hides.
-                                    .accessibilityLabel(Text(label.title))
-                            }
-                        }
-                        .foregroundStyle(LiltStyle.secondary)
-                        .lineLimit(1)
                     }
+                    .foregroundStyle(LiltStyle.secondary)
+                    .lineLimit(1)
                     .frame(width: labelWidth, alignment: .leading)
                     .clipped()
                     .transition(fade)
@@ -143,6 +139,11 @@ struct ExpandedView: View {
             }
             .padding(.leading, inset)
             .frame(maxWidth: .infinity, alignment: .leading)
+            if page != .dropZone && hud == nil && alert == nil {
+                PinHeaderButton(isPinned: isPinned) { send(.togglePin) }
+                    .padding(.leading, openSize.scale(4))
+                    .transition(fade)
+            }
             Group {
                 if page != .dropZone {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {

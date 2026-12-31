@@ -29,6 +29,7 @@ final class CommandReceiver: NSObject {
     private let controller: IslandController
     private let timers: TimerSource
     var openSettings: () -> Void = {}
+    var openClipboard: () -> Void = {}
 
     init(controller: IslandController, timers: TimerSource) {
         self.controller = controller
@@ -56,6 +57,7 @@ final class CommandReceiver: NSObject {
             case "off": controller.send(.command(.unpin))
             default: controller.send(.command(.togglePin))
             }
+        case "clipboard": openClipboard()
         case "settings": openSettings()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {

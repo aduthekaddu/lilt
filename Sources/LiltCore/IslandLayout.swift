@@ -122,6 +122,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: 54
         case .generic: 58
         case .agents: 64
+        case .clipboard: 50
         }
     }
 
@@ -209,6 +210,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: (390, 40)
         // Who works on what, the stage, and the score with the buttons.
         case .agents: (520, 188)
+        // Mode/search bar and rich clipboard cards or inline scratchpad.
+        case .clipboard: (460, 142)
         // Pip, and a word with the date below it.
         case nil: (430, 57)
         }

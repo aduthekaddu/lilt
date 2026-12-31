@@ -287,6 +287,11 @@ public enum LiltCommand {
             }
         case "settings":
             return Delivery(name: notificationName, object: "settings")
+        case "clipboard":
+            guard positional.count == 1 else {
+                throw Refusal(message: "clipboard takes no arguments", status: usageStatus)
+            }
+            return Delivery(name: notificationName, object: "clipboard")
         case "state":
             return Delivery(name: debugNotificationName, object: "state", answer: .state,
                             unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "

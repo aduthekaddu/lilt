@@ -53,6 +53,18 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    var copyClipboardItem: (UUID) -> Void = { _ in }
+    var togglePinClipboardItem: (UUID) -> Void = { _ in }
+    var removeClipboardItem: (UUID) -> Void = { _ in }
+    var clearClipboard: () -> Void = {}
+    var undoClipboard: () -> Void = {}
+    var toggleClipboardStack: (UUID) -> Void = { _ in }
+    var popClipboardStack: () -> Void = {}
+    var setClipboardMode: (ClipboardViewMode) -> Void = { _ in }
+    var updateScratchpad: (String) -> Void = { _ in }
+    var clearScratchpad: () -> Void = {}
+    var undoScratchpad: () -> Void = {}
+    var copyScratchpad: () -> Void = {}
 }
 
 enum MediaCommand: Equatable {
