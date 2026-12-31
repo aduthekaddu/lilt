@@ -619,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return HealthReport(version: AppVersion.display(short: info("CFBundleShortVersionString"), build: info("CFBundleVersion")), process: ProcessInfo.processInfo.processIdentifier, checks: [
             .island(on: screen?.localizedName, hasNotch: placement?.notch.hasNotch == true, hidden: Array(controller.model.suppressions)),
             .nowPlaying(nowPlaying.status.health),
-            .accessibility(isWanted: preferences.replaceSystemHUD, isGranted: hudReplacement.status != .needsAccessibility),
+            .accessibility(isWanted: wantsHUDReplacement, isGranted: hudReplacement.status != .needsAccessibility),
             .calendar(isOn: preferences.upcomingEvents, isGranted: CalendarSource.access == .granted),
             .agents(isOn: preferences.agentHooksEnabled, isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
                     connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
