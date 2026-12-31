@@ -47,7 +47,8 @@ final class NowPlayingSource: ActivitySource {
     /// How the helper is, for Settings.
     let status = MediaBridgeStatus()
     /// Called once the helper has answered, or it is clear that it will not, or it has had its time.
-    private var answered: [() -> Void] = []
+    private var answered: [(check: UInt64, done: () -> Void)] = []
+    private var checks: UInt64 = 0
     /// The program that reads what plays. Tests give their own.
     private let helper: URL
 
@@ -75,21 +76,23 @@ final class NowPlayingSource: ActivitySource {
 
     /// Finds out whether the helper still answers. One that does not is replaced.
     func check(_ done: @escaping () -> Void) {
-        answered.append(done)
+        checks += 1
+        let check = checks
+        answered.append((check, done))
         ask(nil)
         // A new helper may take longer for its first answer than whoever asks here waits.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.checkWithin) { [weak self] in
-            MainActor.assumeIsolated { self?.tellThoseWhoAsked() }
+            MainActor.assumeIsolated { self?.tell { $0 == check } }
         }
     }
 
     /// A little more than a helper that works has for its answer, so that the verdict on one that hangs comes first.
     static let checkWithin = NowPlayingSession.answerWithin + 0.25
 
-    private func tellThoseWhoAsked() {
-        let waiting = answered
-        answered = []
-        waiting.forEach { $0() }
+    private func tell(_ isMeant: (UInt64) -> Bool) {
+        let told = answered.filter { isMeant($0.check) }
+        answered.removeAll { isMeant($0.check) }
+        told.forEach { $0.done() }
     }
 
     func send(_ command: MediaCommand) {
@@ -126,7 +129,7 @@ final class NowPlayingSource: ActivitySource {
     private func perform(_ actions: [NowPlayingSession.Action]) {
         defer {
             if status.health != session.health { status.health = session.health }
-            if session.deadlines[.answer] == nil { tellThoseWhoAsked() }
+            if session.deadlines[.answer] == nil { tell { _ in true } }
         }
         for action in actions {
             switch action {
