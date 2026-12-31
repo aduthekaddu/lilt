@@ -75,7 +75,7 @@ public struct MediaPlan: Equatable, Sendable {
             guard rate <= facts.audioRate * (1 - leastSaving) else { return nil }
             return MediaPlan(width: 0, height: 0, frameRate: 0, videoRate: 0, audioRate: rate, channels: min(2, facts.channels))
         }
-        let frames = min(mostFrames, max(1, facts.frameRate)), sound = facts.hasSound ? min(128_000, max(64_000, facts.audioRate)) : 0
+        let frames = min(mostFrames, max(1, facts.frameRate)), sound = facts.hasSound ? soundRate(facts.audioRate) : 0
         for side in sides where side >= leastSide {
             let size = size(of: facts, side: side)
             let rate = min(Double(size.width * size.height) * frames * goodPicture, facts.videoRate > 0 ? facts.videoRate * mostRate : .infinity)
@@ -86,10 +86,13 @@ public struct MediaPlan: Equatable, Sendable {
         return nil
     }
 
+    /// One of the rates that AAC knows: no more than the sound had, and enough for music.
+    private static func soundRate(_ rate: Double) -> Double { [128_000, 112_000, 96_000, 80_000].first { $0 <= rate } ?? 64_000 }
+
     /// The bits each second below which a picture of this size falls apart. Where the video itself gets by with few, as
     /// a recorded screen does, so does its copy, though a smaller picture needs a little more for each of its pixels.
     private static func least(_ facts: MediaFacts, _ size: (width: Int, height: Int), _ frames: Double) -> Double {
-        let pixels = Double(size.width * size.height) * frames, own = Double(facts.width * facts.height) * max(1, facts.frameRate)
+        let pixels = Double(size.width * size.height) * frames, own = Double(facts.width) * Double(facts.height) * max(1, facts.frameRate)
         guard facts.videoRate > 0 else { return pixels * leastPicture }
         return pixels * min(leastPicture, max(leastStill, facts.videoRate / own * pow(min(1, pixels / own), -0.2)))
     }
@@ -115,14 +118,14 @@ public struct MediaPlan: Equatable, Sendable {
     /// What a video of so many seconds comes to.
     public func bytes(for duration: TimeInterval) -> Double { (videoRate + audioRate) * duration / 8 / (1 - Self.wrapping) }
 
-    /// The least that this video can be brought to.
-    public static func leastBytes(_ facts: MediaFacts) -> Double {
-        facts.duration / longest(facts, in: 1_000_000) * 1_000_000
+    /// The least that this video can be brought to with its longer side at `side`.
+    static func leastBytes(_ facts: MediaFacts, side: Int) -> Double {
+        facts.duration / longest(facts, in: 1_000_000, side: side) * 1_000_000
     }
 
     /// The longest video of this shape that fits in `bytes`, in seconds.
-    public static func longest(_ facts: MediaFacts, in bytes: Int64) -> TimeInterval {
-        let size = size(of: facts, side: sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
+    public static func longest(_ facts: MediaFacts, in bytes: Int64, side: Int? = nil) -> TimeInterval {
+        let size = size(of: facts, side: side ?? sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
         let bits = least(facts, size, frames) + (facts.hasSound ? 40_000 : 0)
         return Double(bytes) * 8 * (1 - wrapping) / bits
     }
@@ -160,7 +163,7 @@ public struct GIFPlan: Equatable, Sendable {
         duration = min(Self.longest, facts.duration)
         // A long one gets fewer frames and fewer pixels, as every frame is written out whole.
         step = duration <= 6 ? 0.06 : duration <= 10 ? 0.08 : 0.10
-        if facts.frameRate > 0 { step = max(step, (100 / facts.frameRate).rounded(.up) / 100) }
+        if facts.frameRate > 0 { step = max(step, (100 / max(1, facts.frameRate)).rounded(.up) / 100) }
         (width, height) = MediaPlan.size(of: facts, side: duration <= 6 ? 640 : duration <= 10 ? 540 : 480)
         frames = max(1, Int((duration / step).rounded(.down)))
     }

@@ -9,7 +9,7 @@ struct SizeChoiceTests {
 
     @Test func theSliderRunsFromTheLeastToTheMostThatMakesSense() throws {
         let sizes = try #require(SizeChoice(recording))
-        #expect(sizes.smallest < 1_500_000 && sizes.largest > 30_000_000 && sizes.largest <= 65_160_000)
+        #expect(sizes.smallest < 2_500_000 && sizes.largest > 30_000_000 && sizes.largest <= 65_160_000)
         #expect(sizes.bytes(at: 0) == sizes.smallest && sizes.bytes(at: 1) == sizes.largest)
         #expect(sizes.bytes(at: -3) == sizes.smallest && sizes.bytes(at: 7) == sizes.largest)
         // Every place on it can be made, and further along is never smaller.
@@ -29,7 +29,7 @@ struct SizeChoiceTests {
     @Test func eachSizeSaysWhatIsLeftOfThePicture() throws {
         let sizes = try #require(SizeChoice(recording))
         #expect(sizes.words(for: 25_000_000) == "1920 × 1246" && sizes.words(for: 10_000_000) == "960 × 624")
-        #expect(sizes.words(for: sizes.smallest) == "320 × 208, 15 frames a second")
+        #expect(sizes.words(for: sizes.smallest) == "640 × 416, 15 frames a second")
     }
 
     @Test func aVideoThatIsSmallAlreadyHasNothingToChoose() {

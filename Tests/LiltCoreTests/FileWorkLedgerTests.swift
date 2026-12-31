@@ -166,6 +166,15 @@ struct FileWorkLedgerTests {
         #expect(ledger.work(1)?.limit == sizes.smallest)
         _ = ledger.reduce(.finished(1, .made(["/a-1.7MB.mp4"], summary: "")), now: now)
         #expect(ledger.work(1)?.sizes == sizes && ledger.work(1)?.made == ["/a-1.7MB.mp4"])
+        // One that cannot be made says so, beside the copy that is still there.
+        _ = ledger.reduce(.resize(1, 10_000_000), now: now)
+        let failed = try #require(shown(ledger.reduce(.finished(1, .nothing([.noSpace])), now: now))).work
+        #expect(failed.made == ["/a-1.7MB.mp4"] && failed.detail == "Not enough space on the disk for another size.")
+        _ = ledger.reduce(.resize(1, 10_000_000), now: now)
+        #expect(ledger.work(1)?.detail == "a.mov")
+        _ = ledger.reduce(.dismiss(1), now: now)
+        // Without its copy there is nothing to make in another size.
+        #expect(try #require(shown(ledger.reduce(.keptChanged(1), now: now))).work.sizes == nil)
         // Closing the page now ends it.
         #expect(ledger.reduce(.dismiss(1), now: now) == [.end(FileWork.activityID(1))])
     }
@@ -178,6 +187,20 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["song.wav"]) == "song-small.m4a")
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"]) == "Clip-small.mp4")
+    }
+
+    /// A disk takes 255 bytes for a name, and three of them can be one letter.
+    @Test func aLongNameLeavesRoomForWhatIsAdded() {
+        let long = String(repeating: "長", count: 82) + ".jpg"
+        for kind in FileTransformKind.allCases { #expect(FileTransformPlan.outputFilename(for: kind, inputs: [long]).utf8.count <= 240, "\(kind)") }
+        #expect(FileTransformPlan.outputFilename(for: .removeBackground, inputs: ["cat.jpg"]) == "cat-cutout.png")
+    }
+
+    /// The name of a file somebody sent can hold signs that turn the direction of writing.
+    @Test func signsHiddenInANameAreWrittenOut() {
+        let work = FileWork(number: 1, kind: .copyText, files: ["/p/invoice\u{202E}gnp.exe"])
+        #expect(work.detail == #"invoice\u{202E}gnp.exe"#)
+        #expect(!FileTransformPlan.refusal(.copyText, of: ["a\u{202E}b.png"], because: [.failed]).title.unicodeScalars.contains("\u{202E}"))
     }
 
     @Test func oneOfManyReasonsIsSaid() {

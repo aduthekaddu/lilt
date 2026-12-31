@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import LiltCore
 import PDFKit
+import UniformTypeIdentifiers
 import Vision
 
 /// Reads the words, QR codes and barcodes in pictures and PDFs with Vision, on this Mac. The words a PDF already
@@ -47,13 +48,33 @@ enum TextReader {
     // MARK: - Pictures
 
     private static func readPicture(_ url: URL, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Result<Sheet, FileTransformRefusal> {
-        guard let picture = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(UprightPicture.read) else { return .failure(.failed) }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
+        // A fax or a scan can hold a page in each of its pictures. In any other format they are frames or sizes of one.
+        let isPages = (CGImageSourceGetType(source) as String?) == UTType.tiff.identifier
+        let count = isPages ? max(1, CGImageSourceGetCount(source)) : 1
+        var whole = Sheet(), texts: [String] = [], isRead = false
+        for index in 0..<count {
+            guard !control.isStopped else { return .success(Sheet()) }
+            autoreleasepool {
+                guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return }
+                let sheet = read(picture, control) { progress((Double(index) + $0) / Double(count)) }
+                isRead = true
+                texts.append(sheet.text)
+                if index == 0 { whole.areas = sheet.areas }
+                whole.codes += sheet.codes.filter { new in !whole.codes.contains { $0.payload == new.payload } }
+            }
+        }
+        whole.text = texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return isRead ? .success(whole) : .failure(.failed)
+    }
+
+    private static func read(_ picture: CGImage, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Sheet {
         // Vision takes what is transparent for black. The words on it can be black themselves, or white.
         for paper in picture.hasTransparency ? [CGFloat(1), 0] : [1] {
             let sheet = look(at: raster(of: picture, on: paper), for: [.words, .codes], control, progress)
-            if !sheet.text.isEmpty || !sheet.codes.isEmpty || control.isStopped { return .success(sheet) }
+            if !sheet.text.isEmpty || !sheet.codes.isEmpty || control.isStopped { return sheet }
         }
-        return .success(Sheet())
+        return Sheet()
     }
 
     private static func raster(of picture: CGImage, on paper: CGFloat) -> Raster {
@@ -126,7 +147,9 @@ enum TextReader {
         let size = page.rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
         // Letters of a printed page are then as high as Vision reads them best.
         let scale = min(4, 2000 / max(1, size.width))
-        let width = max(1, Int(size.width * scale)), height = max(1, Int(size.height * scale))
+        // A file can claim any size for its pages.
+        func pixels(_ length: CGFloat) -> Int { (length * scale).isFinite ? max(1, Int(min(100_000, length * scale))) : 1 }
+        let width = pixels(size.width), height = pixels(size.height)
         return Raster(width: width, height: height) { rows in
             draw(width: width, rows: rows, of: height, on: 1) { context in
                 context.scaleBy(x: scale, y: scale)
@@ -160,25 +183,27 @@ enum TextReader {
         let cuts = PictureSlices(width: raster.width, height: raster.height)
         var lines: [ReadLine] = [], codes: [ReadCode] = []
         for index in cuts.slices.indices {
-            guard !control.isStopped, let slice = raster.rows(cuts.slices[index]) else { continue }
-            let words = VNRecognizeTextRequest(), barcodes = VNDetectBarcodesRequest()
-            words.recognitionLevel = .accurate
-            words.usesLanguageCorrection = true
-            words.automaticallyDetectsLanguage = true
-            words.progressHandler = { _, share, _ in progress((Double(index) + share) / Double(cuts.slices.count)) }
-            var requests: [VNRequest] = []
-            if wanted.contains(.codes) { requests.append(barcodes) }
-            if wanted.contains(.words) { requests.append(words) }
-            control.step(cancel: { [requests] in requests.forEach { $0.cancel() } }) { try? VNImageRequestHandler(cgImage: slice).perform(requests) }
+            autoreleasepool {
+                guard !control.isStopped, let slice = raster.rows(cuts.slices[index]) else { return }
+                let words = VNRecognizeTextRequest(), barcodes = VNDetectBarcodesRequest()
+                words.recognitionLevel = .accurate
+                words.usesLanguageCorrection = true
+                words.automaticallyDetectsLanguage = true
+                words.progressHandler = { _, share, _ in progress((Double(index) + share) / Double(cuts.slices.count)) }
+                var requests: [VNRequest] = []
+                if wanted.contains(.codes) { requests.append(barcodes) }
+                if wanted.contains(.words) { requests.append(words) }
+                control.step(cancel: { [requests] in requests.forEach { $0.cancel() } }) { try? VNImageRequestHandler(cgImage: slice).perform(requests) }
 
-            for line in words.results ?? [] {
-                guard let best = line.topCandidates(1).first, best.confidence >= leastConfidence,
-                      let area = cuts.area(PictureArea(line.boundingBox), in: index) else { continue }
-                lines.append(ReadLine(text: best.string, area: area))
-            }
-            for code in barcodes.results ?? [] {
-                guard let payload = code.payloadStringValue, !payload.isEmpty, !codes.contains(where: { $0.payload == payload }) else { continue }
-                codes.append(ReadCode(payload: payload, isQR: [.qr, .microQR].contains(code.symbology), area: cuts.whole(PictureArea(code.boundingBox), in: index)))
+                for line in words.results ?? [] {
+                    guard let best = line.topCandidates(1).first, best.confidence >= leastConfidence,
+                          let area = cuts.area(PictureArea(line.boundingBox), in: index) else { continue }
+                    lines.append(ReadLine(text: best.string, area: area))
+                }
+                for code in barcodes.results ?? [] {
+                    guard let payload = code.payloadStringValue, !payload.isEmpty, !codes.contains(where: { $0.payload == payload }) else { continue }
+                    codes.append(ReadCode(payload: payload, isQR: [.qr, .microQR].contains(code.symbology), area: cuts.whole(PictureArea(code.boundingBox), in: index)))
+                }
             }
         }
         return Sheet(text: ReadLine.text(of: lines), areas: lines.map(\.area), codes: codes)

@@ -15,6 +15,7 @@ public struct SizeChoice: Equatable, Sendable {
     /// How near on the slider a landmark catches the pointer.
     private static let catching = 0.025
     private static let leastRoom = 1.6
+    private static let leastSide = 640
     /// Whatever takes this can take a little more.
     private static let leastWorthIt: Int64 = 200_000
 
@@ -22,7 +23,7 @@ public struct SizeChoice: Equatable, Sendable {
     public init?(_ facts: MediaFacts) {
         guard facts.hasPicture, facts.duration > 0, let best = MediaPlan.fitting(facts, in: facts.bytes) else { return nil }
         self.facts = facts
-        smallest = Self.round(MediaPlan.leastBytes(facts), .up)
+        smallest = Self.round(MediaPlan.leastBytes(facts, side: Self.leastSide), .up)
         largest = Self.round(min(best.bytes(for: facts.duration), Double(facts.bytes) * 0.9), .down)
         guard largest >= Self.leastWorthIt, Double(largest) >= Double(smallest) * Self.leastRoom else { return nil }
     }

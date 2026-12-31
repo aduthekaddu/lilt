@@ -173,6 +173,18 @@ struct PictureActionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: disk.url.path).filter { !$0.hasPrefix(".") }.sorted() == ["plant.png", "rest"])
     }
 
+    /// As it is while it is still being downloaded, or on a card that was pulled out. What is missing would come out grey.
+    @Test(arguments: [UTType.jpeg, .png]) func halfAPictureIsNotTakenForAWholeOne(type: UTType) async throws {
+        let folder = try Folder()
+        let whole = try folder.write(try picture(FilePicture.poster), "whole", type), half = folder.url.appendingPathComponent("half.\(type.preferredFilenameExtension ?? "")")
+        let data = try Data(contentsOf: whole)
+        try data.prefix(data.count / 2).write(to: half)
+        for kind in [FileTransformKind.optimizeImage, .convertToPNG, .convertToJPEG, .stripMetadata, .mergePDF] {
+            #expect(await FileTransformer.run(kind, on: [half]) == .nothing([.failed]), "\(kind)")
+        }
+        #expect(folder.names == [half.lastPathComponent, "whole"])
+    }
+
     /// Also what comes out of an archive, which is a folder more often than not.
     @Test func aFolderFromALockedPlaceIsOnTheShelf() async throws {
         let folder = try Folder(), shelf = try Folder()
@@ -264,6 +276,16 @@ struct PictureActionTests {
             ("Fresh bread every morning" as NSString).draw(at: NSPoint(x: 60, y: 120), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 56), .foregroundColor: NSColor(white: shade, alpha: 1)])
         }
         #expect(try await text([try folder.write(words, "sign.png")]).text == "Fresh bread every morning")
+    }
+
+    /// A fax is one file with a picture for each page.
+    @Test func everyPageOfAFaxIsRead() async throws {
+        let folder = try Folder(), fax = folder.url.appendingPathComponent("fax.tiff")
+        let destination = try #require(CGImageDestinationCreateWithURL(fax as CFURL, UTType.tiff.identifier as CFString, 2, nil))
+        for page in [FilePicture.letter, FilePicture.poster] { CGImageDestinationAddImage(destination, try picture(page), nil) }
+        try #require(CGImageDestinationFinalize(destination))
+        let reading = try await text([fax])
+        #expect(reading.text.contains("outer islands") && reading.text.contains("menu") && reading.codes.count == 1)
     }
 
     @Test func aCodeIsReadWithTheWordsAroundIt() async throws {

@@ -68,7 +68,9 @@ final class FilePictures {
     private nonisolated static func draw(_ url: URL) -> CGImage? {
         let name = url.lastPathComponent
         if FileTransformPlan.isImage(name) {
-            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { UprightPicture.read($0, side: side) }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                UprightPicture.pixels(of: $0) <= UprightPicture.mostPixels ? UprightPicture.read($0, side: side) : nil
+            }
         }
         if FileTransformPlan.isVideo(name) { return MediaShrinker.poster(url, side: side) }
         guard FileTransformPlan.isPDF(name), let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
@@ -141,7 +143,9 @@ struct FileWorkPicture: View {
                 .opacity(work.isWorking || work.isDone ? 1 : 0.45)
                 .overlay {
                     if isOpen, work.isWorking, !work.isWaiting { Sweep() }
-                    if isOpen, work.kind == .makeGIF, let made = work.made.first { MovingPicture(path: made) }
+                    if isOpen, work.kind == .makeGIF, let made = work.made.first {
+                        MovingPicture(path: made).clipShape(RoundedRectangle(cornerRadius: openSize.scale(5), style: .continuous))
+                    }
                     if isOpen, let reading = work.reading { FoundPlaces(reading: reading, tint: tint, size: size, isShown: isRevealed) }
                 }
         }
@@ -378,7 +382,8 @@ struct FileWorkExpanded: View {
                         Text(saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
                             .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(LiltStyle.secondary)
-                            .frame(width: openSize.scale(32), alignment: .trailing)
+                            .lineLimit(1)
+                            .frame(width: openSize.scale(38), alignment: .trailing)
                             .accessibilityHidden(true)
                     }
                     .padding(.bottom, openSize.scale(11))
@@ -417,7 +422,7 @@ private struct SizeBar: View {
         let place = sizes?.position(of: wanted ?? size) ?? share, spring = (motion ?? MotionSystem()).spring(.micro)
         GeometryReader { proxy in
             let room = max(1, proxy.size.width - knob)
-            ProgressBar(progress: sizes == nil ? place : Double((knob / 2 + room * place) / max(1, proxy.size.width)), color: color)
+            ProgressBar(progress: sizes == nil ? place : Double((knob / 2 + room * place) / max(1, proxy.size.width)), color: color, isHeld: wanted != nil)
                 .overlay(alignment: .leading) {
                     if sizes != nil {
                         Circle().fill(LiltStyle.primary)

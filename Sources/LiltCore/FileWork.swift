@@ -27,6 +27,8 @@ public struct FileWork: Equatable, Sendable {
     public var sizes: SizeChoice?
     /// The one that was chosen on the slider, in bytes.
     public var limit: Int64?
+    /// Why the size that was asked for last could not be made.
+    public var remark: String?
 
     public init(number: Int, kind: FileTransformKind, files: [String], phase: Phase = .working(nil)) {
         self.number = number
@@ -70,7 +72,9 @@ public struct FileWork: Equatable, Sendable {
     public var detail: String {
         switch phase {
         case .working: subject
-        case .made(let files, let summary): files.count == 1 ? "\(Self.name(files[0])) · \(summary)" : summary
+        case .made where remark != nil: remark ?? ""
+        // How much was saved is what counts, and there is not room for the name too.
+        case .made(let files, let summary): files.count == 1 && saving == nil ? "\(Self.name(files[0])) · \(summary)" : summary
         case .read(let reading): reading.detail
         case .failed(_, let reason): reason
         }
@@ -98,13 +102,14 @@ public struct FileWork: Equatable, Sendable {
             case .link: return [button(.openLink, "Open", "safari")] + (reading.text.isEmpty ? [] : [button(.copy, "Copy Link", "link")])
             case .wifi(_, password: _?): return [button(.copy, "Copy Password", "key.fill")]
             case .words where !reading.text.isEmpty: return [button(.copy, "Copy Code", "doc.on.doc")]
+            case .signIn: return [button(.copy, "Copy Secret", "key.fill")]
             case .words, .wifi, nil: return []
             }
         case .failed: return []
         }
     }
 
-    static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+    static func name(_ path: String) -> String { AgentText.visible((path as NSString).lastPathComponent) }
     /// "3.4 MB"
     public static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
 }
@@ -189,10 +194,13 @@ public struct FileWorkLedger: Sendable {
         var deadline = 0
         /// The result that is there while it is made in another size.
         var former: FileWork?
+        /// Its place among those that wait.
+        var turn: Int
     }
 
     private var entries: [Int: Entry] = [:]
     private var last = 0
+    private var lastTurn = 0
 
     public init() {}
 
@@ -213,7 +221,7 @@ public struct FileWorkLedger: Sendable {
             var work = FileWork(number: nextNumber, kind: kind, files: files)
             work.isWaiting = kind.isHeavy && running.contains { $0.kind.isHeavy }
             last = work.number
-            entries[last] = Entry(work: work, startedAt: now, isShown: kind.hasPage || work.isWaiting)
+            entries[last] = Entry(work: work, startedAt: now, isShown: kind.hasPage || work.isWaiting, turn: nextTurn())
             return publish(last, alert: false) + (work.isWaiting ? [] : [.run(work)]) + (kind.hasPage || work.isWaiting ? [] : [.tellIfLong(last, after: Self.patience)])
 
         case .progressed(let number, let share):
@@ -232,7 +240,7 @@ public struct FileWorkLedger: Sendable {
             guard let entry = entries[number], entry.work.isWorking else { return [] }
             entries[number]?.work.saving = saving
             entries[number]?.work.sizes = sizes ?? entry.work.sizes
-            entries[number]?.former = nil
+            defer { entries[number]?.former = nil }
             switch outcome {
             case .made(let files, let summary):
                 guard entry.isShown else {
@@ -242,6 +250,9 @@ public struct FileWorkLedger: Sendable {
                 entries[number]?.work.phase = .made(files, summary: summary)
             case .read(let reading):
                 entries[number]?.work.phase = .read(reading)
+            case .nothing(let refusals) where entry.former != nil:
+                entries[number]?.work = entry.former ?? entry.work
+                entries[number]?.work.remark = refusals.contains(.noSpace) ? "Not enough space on the disk for another size." : "It could not be made in that size."
             case .nothing(let refusals):
                 let words = FileTransformPlan.refusal(entry.work.kind, of: entry.work.files.map { ($0 as NSString).lastPathComponent }, because: refusals)
                 entries[number]?.work.phase = .failed(title: words.title, reason: words.reason)
@@ -253,11 +264,13 @@ public struct FileWorkLedger: Sendable {
             guard let entry = entries[number], entry.work.isDone, let sizes = entry.work.sizes, bytes != entry.work.limit ?? entry.work.kind.limit else { return [] }
             var work = entry.work
             work.phase = .working(nil)
-            (work.saving, work.isCopied) = (nil, false)
+            (work.saving, work.isCopied, work.remark) = (nil, false, nil)
             work.limit = min(sizes.largest, max(sizes.smallest, bytes))
             work.isWaiting = running.contains { $0.kind.isHeavy }
             entries[number]?.former = entry.work
             entries[number]?.work = work
+            let turn = nextTurn()
+            entries[number]?.turn = turn
             return publish(number, alert: false) + (work.isWaiting ? [] : [.run(work)])
 
         case .dismiss(let number):
@@ -278,6 +291,8 @@ public struct FileWorkLedger: Sendable {
             guard let work = entries[number]?.work, work.isDone else { return [] }
             entries[number]?.work.phase = .failed(title: work.made.count == 1 ? "\(FileWork.name(work.made[0])) stays" : "The changed files stay",
                                                   reason: "Something was changed since it was made.")
+            entries[number]?.work.saving = nil
+            entries[number]?.work.sizes = nil
             return publish(number, alert: false) + startDeadline(number)
 
         case .viewed(let number, let isViewed):
@@ -292,10 +307,15 @@ public struct FileWorkLedger: Sendable {
         }
     }
 
+    private mutating func nextTurn() -> Int {
+        lastTurn += 1
+        return lastTurn
+    }
+
     /// The first of those that wait, once nothing keeps the encoder.
     private mutating func startNext() -> [FileWorkEffect] {
-        let working = running
-        guard !working.contains(where: { $0.kind.isHeavy && !$0.isWaiting }), let next = working.first(where: \.isWaiting) else { return [] }
+        guard !running.contains(where: { $0.kind.isHeavy && !$0.isWaiting }),
+              let next = entries.values.filter({ $0.work.isWorking && $0.work.isWaiting }).min(by: { $0.turn < $1.turn })?.work else { return [] }
         entries[next.number]?.work.isWaiting = false
         return publish(next.number, alert: false) + (entries[next.number].map { [.run($0.work)] } ?? [])
     }

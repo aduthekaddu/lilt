@@ -74,7 +74,8 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     /// Makes a finished video once more, in so many bytes.
     func resize(_ id: ActivityID, to bytes: Int64) {
-        if let number = FileWork.number(of: id) { send(.resize(number, bytes)) }
+        // Not while Undo is taking the copy away.
+        if let number = FileWork.number(of: id), jobs[number]?.made.isEmpty == false { send(.resize(number, bytes)) }
     }
 
     // MARK: - ActionHandling
@@ -100,7 +101,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func copy(_ work: FileWork) {
         if let reading = work.reading {
             guard let code = reading.code else { return }
-            if case .wifi(_, let password?) = code.content { put(password, isSecret: true) } else { put(code.payload) }
+            switch code.content {
+            case .wifi(_, let password?): put(password, isSecret: true)
+            case .signIn, .wifi: put(code.payload, isSecret: true)
+            case .link, .words: put(code.payload)
+            }
             send(.copied(work.number))
         } else if let path = work.made.first {
             // A cutout itself too, for apps that take no files.
@@ -210,36 +215,32 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     private func finish(_ work: FileWork, _ originals: [URL], _ control: FileWorkControl, _ result: FileTransformResult) async {
         let number = work.number, isWanted = jobs[number]?.control === control
-        // Off the main thread, as the disk may take its time.
-        let (made, saving, sizes) = await Task.detached(priority: .userInitiated) { () -> ([MadeFile], FileSaving?, SizeChoice?) in
-            guard case .made(let urls, _) = result else { return ([], nil, nil) }
-            guard isWanted else {
-                urls.forEach { try? FileManager.default.removeItem(at: $0) }
-                return ([], nil, nil)
-            }
-            let made = urls.compactMap(MadeFile.init)
-            guard work.kind.shrinks, made.count == originals.count else { return (made, nil, nil) }
-            func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
-            let sizes = originals.count == 1 && work.sizes == nil ? MediaShrinker.facts(originals[0]).flatMap { SizeChoice($0.facts) } : nil
-            return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)), sizes)
-        }.value
+        let (made, saving, sizes) = await withCheckedContinuation { continuation in
+            // Off the main thread, as the disk may take its time, and on a thread that may wait (`MediaShrinker.facts`).
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: Self.look(at: result, of: work, originals, isWanted: isWanted)) }
+        }
         if work.kind.hasPage, let first = made.first { await FilePictures.shared.load(first.url, for: work) }
         guard let job = jobs[number], job.control === control else {
             // Stopped in just this moment.
             if isWanted { made.forEach { try? FileManager.default.removeItem(at: $0.url) } }
             return
         }
-        jobs[number]?.made = made
+        if !made.isEmpty { jobs[number]?.made = made }
         jobs[number]?.whenDone = []
         jobs[number]?.control = nil
 
         switch result {
         case .made(let urls, let summary):
-            let isAllKept = keep(urls).count == urls.count
-            send(.finished(number, .made(urls.map(\.path), summary: summary), saving: saving, sizes: sizes))
+            let kept = keep(urls), missed = urls.filter { !kept.contains($0) }
+            // What found no place beside its original is only on the shelf. Without one there, nothing would ever take it away.
+            let lost = missed.filter { $0.deletingLastPathComponent().path == ClipboardShelf.cacheDirectory.path }
+            lost.forEach { try? FileManager.default.removeItem(at: $0) }
+            let left = urls.filter { !lost.contains($0) }.map(\.path)
+            let words = lost.isEmpty ? summary : FileTransformPlan.summary(summary, leaving: lost.map { _ in .failed })
+            send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left, summary: words), saving: lost.isEmpty ? saving : nil, sizes: sizes))
             // The copy in the size it had before.
-            if !job.made.isEmpty { Task { _ = await takeAway(job.made) } }
-            if ledger.work(number) == nil, isAllKept { onQuietResult() }
+            if !left.isEmpty, !job.made.isEmpty { Task { _ = await takeAway(job.made) } }
+            if ledger.work(number) == nil, missed.isEmpty { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }
             send(.finished(number, .read(reading)))
@@ -248,6 +249,20 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         if ledger.work(number) == nil { jobs[number] = nil }
         updateAssertion()
         job.whenDone.forEach { $0(result) }
+    }
+
+    /// The files that were made, and what there is to say about them. Those of work that was stopped go.
+    private nonisolated static func look(at result: FileTransformResult, of work: FileWork, _ originals: [URL], isWanted: Bool) -> ([MadeFile], FileSaving?, SizeChoice?) {
+        guard case .made(let urls, _) = result else { return ([], nil, nil) }
+        guard isWanted else {
+            urls.forEach { try? FileManager.default.removeItem(at: $0) }
+            return ([], nil, nil)
+        }
+        let made = urls.compactMap(MadeFile.init)
+        guard work.kind.shrinks, made.count == originals.count else { return (made, nil, nil) }
+        func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
+        let sizes = originals.count == 1 && work.sizes == nil ? MediaShrinker.facts(originals[0]).flatMap { SizeChoice($0.facts) } : nil
+        return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)), sizes)
     }
 
     private func updateAssertion() {
