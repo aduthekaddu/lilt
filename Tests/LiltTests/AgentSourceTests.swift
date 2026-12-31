@@ -179,6 +179,62 @@ struct AgentSourceTests {
         #expect(rig.board == nil)
     }
 
+    // MARK: - The tune of a turn
+
+    /// A turn of one call, over and ready to be heard.
+    private func finishTurn(_ rig: Rig) async throws -> AgentSessionKey {
+        let call: [String: Any] = ["session_id": "s", "tool_name": "Bash", "tool_use_id": "1", "tool_input": ["command": "ls"]]
+        for hook in [["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"], call.merging(["hook_event_name": "PreToolUse"]) { $1 },
+                     call.merging(["hook_event_name": "PostToolUse"]) { $1 }, ["session_id": "s", "hook_event_name": "Stop"]] {
+            _ = try await answer(rig.hook(hook))
+        }
+        #expect(await until(looks: 200) { rig.board?.tuneAction != nil })
+        return try #require(rig.board?.focus)
+    }
+
+    @Test func aRequestStopsTheTuneAndTheMusicGoesOn() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var listening: [Bool] = []
+        rig.source.onListening = { listening.append($0) }
+        let agent = try await finishTurn(rig)
+        #expect(listening.isEmpty && rig.board?.playback == nil, "Nothing plays by itself.")
+        rig.act(.play(agent))
+        #expect(rig.board?.playback != nil && listening == [true])
+        let waiting = try rig.hook(Self.asks)
+        defer { close(waiting) }
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        #expect(rig.board?.playback == nil && listening == [true, false])
+    }
+
+    @Test func aStoppedTuneStaysStopped() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let agent = try await finishTurn(rig)
+        rig.act(.play(agent))
+        rig.act(.hush(agent))
+        rig.act(.play(agent))
+        let second = try #require(rig.board?.playback?.id)
+        // The first one's sound was still being made. Its start and end mean nothing to the second.
+        rig.source.tunes.onStart(second - 1, .distantPast)
+        rig.source.tunes.onEnd(second - 1)
+        #expect(rig.board?.playback?.id == second && rig.board?.playback?.startedAt != .distantPast)
+        rig.act(.hush(agent))
+        #expect(rig.board?.playback == nil && rig.board?.tuneAction?.symbol == "play.fill")
+    }
+
+    @Test func withTheIslandsSoundsOffThereIsNoTune() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let agent = try await finishTurn(rig)
+        rig.source.tuneRules = AgentTuneRules(isOn: false)
+        #expect(rig.board?.tuneAction == nil)
+        rig.act(.play(agent))
+        #expect(rig.board?.playback == nil)
+    }
+
+    // MARK: - The end
+
     @Test func quittingLetsEveryAgentGoOn() async throws {
         let rig = Rig()
         let waiting = try rig.hook(Self.asks)

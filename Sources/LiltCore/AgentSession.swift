@@ -27,6 +27,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public var headline = "Ready"
     public var stage: AgentStage = .idle
     public var steps: [AgentStep] = []
+    /// All of the turn's calls, for its tune.
+    public internal(set) var run = AgentRun()
     public var diff = AgentDiffStats()
     public var tasks: AgentTasks?
     /// How many agents work for it at the moment.
@@ -81,7 +83,7 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         if steps.count > Self.maximumSteps { steps.removeFirst() }
     }
 
-    mutating func finish(_ call: AgentToolCall, failed: Bool) {
+    mutating func finish(_ call: AgentToolCall, failed: Bool, isHelper: Bool = false, at date: Date) {
         let match = steps.lastIndex { step in
             step.outcome == .running && (call.id != nil ? step.callID == call.id : step.work == call.work)
         }
@@ -90,15 +92,29 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
             if let id = call.id, steps.contains(where: { $0.callID == id }) { return }
             begin(call)
             steps[steps.count - 1].outcome = failed ? .failed : .done
+            run.record(steps[steps.count - 1], isHelper: isHelper, start: turnStartedAt, end: date)
             return
         }
         steps[match].outcome = failed ? .failed : .done
         steps[match].weight = max(steps[match].weight, AgentStep.weight(of: call))
+        run.record(steps[match], isHelper: isHelper, start: turnStartedAt, end: date)
     }
 
     /// The turn is over, so nothing runs any more.
-    mutating func settle() {
-        for index in steps.indices where steps[index].outcome == .running { steps[index].outcome = .done }
+    mutating func settle(at date: Date) {
+        for index in steps.indices where steps[index].outcome == .running {
+            steps[index].outcome = .done
+            run.record(steps[index], isHelper: false, start: turnStartedAt, end: date)
+        }
+    }
+
+    /// Nothing of the last turn is shown or heard as if it were this one's.
+    mutating func startTurn(at date: Date) {
+        steps = []
+        run = AgentRun()
+        diff = AgentDiffStats()
+        turnStartedAt = date
+        turnEndedAt = nil
     }
 
     /// How long the turn has taken so far, or took.
@@ -110,18 +126,25 @@ public struct AgentBoard: Equatable, Sendable {
     public var sessions: [AgentSession]
     public var focus: AgentSessionKey
     public var limits: [AgentLimits]
+    public var tunes: AgentTuneRules
+    /// The tune that plays, always one of the session in front.
+    public var playback: AgentPlayback?
 
-    public init(sessions: [AgentSession], focus: AgentSessionKey, limits: [AgentLimits] = []) {
+    public init(sessions: [AgentSession], focus: AgentSessionKey, limits: [AgentLimits] = [], tunes: AgentTuneRules = AgentTuneRules(), playback: AgentPlayback? = nil) {
         self.sessions = sessions
         self.focus = focus
         self.limits = limits
+        self.tunes = tunes
+        self.playback = playback
     }
 
     /// Never empty: a board without sessions is not published.
     public var front: AgentSession { sessions.first { $0.key == focus } ?? sessions[0] }
     /// The same board with another session in front.
-    public func showing(_ key: AgentSessionKey) -> AgentBoard { AgentBoard(sessions: sessions, focus: key, limits: limits) }
-    public var showsWhenClosed: Bool { sessions.contains { !$0.isQuiet } }
+    public func showing(_ key: AgentSessionKey) -> AgentBoard {
+        AgentBoard(sessions: sessions, focus: key, limits: limits, tunes: tunes, playback: playback?.agent == key ? playback : nil)
+    }
+    public var showsWhenClosed: Bool { playback != nil || sessions.contains { !$0.isQuiet } }
     public var waiting: Int { sessions.reduce(0) { $0 + $1.requests.count } }
     public var busy: Int { sessions.count { $0.phase.isBusy } }
     /// The limits of the agent in front.
@@ -142,7 +165,7 @@ public struct AgentBoard: Equatable, Sendable {
         sessions.flatMap { session in
             [ActivityAction(id: AgentAction.focus(session.key).id, title: "Show \(session.project)", symbol: nil, role: .normal),
              ActivityAction(id: AgentAction.dismiss(session.key).id, title: "Put \(session.project) away", symbol: "xmark", role: .normal)]
-        } + (answerElsewhere.map { [$0] } ?? [])
+        } + [answerElsewhere, tuneAction].compactMap(\.self)
     }
 
     /// The way to the agent's own window, unless it is among `actions`.
@@ -162,6 +185,8 @@ public enum AgentAction: Equatable, Sendable {
     case pick(String, Int)
     case send(String)
     case jump(AgentSessionKey), focus(AgentSessionKey), dismiss(AgentSessionKey)
+    /// The tune of the session's last turn.
+    case play(AgentSessionKey), hush(AgentSessionKey)
 
     public var id: String {
         switch self {
@@ -173,6 +198,8 @@ public enum AgentAction: Equatable, Sendable {
         case .jump(let key): "jump:\(key.rawValue)"
         case .focus(let key): "focus:\(key.rawValue)"
         case .dismiss(let key): "dismiss:\(key.rawValue)"
+        case .play(let key): "play:\(key.rawValue)"
+        case .hush(let key): "hush:\(key.rawValue)"
         }
     }
 
@@ -188,6 +215,8 @@ public enum AgentAction: Equatable, Sendable {
         case "jump": guard let key else { return nil }; self = .jump(key)
         case "focus": guard let key else { return nil }; self = .focus(key)
         case "dismiss": guard let key else { return nil }; self = .dismiss(key)
+        case "play": guard let key else { return nil }; self = .play(key)
+        case "hush": guard let key else { return nil }; self = .hush(key)
         default:
             guard verb.hasPrefix("pick"), let option = Int(verb.dropFirst(4)) else { return nil }
             self = .pick(rest, option)

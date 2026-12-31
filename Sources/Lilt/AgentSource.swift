@@ -15,6 +15,13 @@ final class AgentSource: ActivitySource, ActionHandling {
     var onSound: ((SoundCue) -> Void)?
     var onCompanionEvent: ((CompanionEvent) -> Void)?
     var onJump: (AgentPlace, String?) -> Void = AppJump.go
+    let tunes = TunePlayer()
+    /// A tune begins, or is over.
+    var onListening: (Bool) -> Void = { _ in }
+    var isListening: Bool { ledger.playback != nil }
+    /// The user's music plays. The end of a turn then has its chime, and no tune over the music.
+    var isMusicPlaying: () -> Bool = { false }
+    var tuneRules = AgentTuneRules() { didSet { if tuneRules != oldValue { send(.tuneRules(tuneRules)) } } }
     /// The app the user looks at.
     var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 
@@ -25,6 +32,8 @@ final class AgentSource: ActivitySource, ActionHandling {
         server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }
         server.onGone = { [weak self] request in MainActor.assumeIsolated { self?.send(.requestGone(request)) } }
         server.start()
+        tunes.onStart = { [weak self] id, date in self?.send(.tuneStarted(id, at: date)) }
+        tunes.onEnd = { [weak self] id in self?.send(.tuneEnded(id)) }
     }
 
     func stop() {
@@ -50,6 +59,7 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     private func take(_ event: AgentHookEvent, request: String?) {
+        if case .finished = event.kind, tuneRules.playsWhenDone { send(.tuneRules(AgentTuneRules(isOn: tuneRules.isOn, playsWhenDone: !isMusicPlaying()))) }
         send(.hook(event, requestID: request, isInFront: isInFront(event)))
         switch event.kind {
         case .started, .prompt, .finished: readBranch(event)
@@ -89,6 +99,8 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     private func send(_ event: AgentLedgerEvent) {
+        let wasListening = ledger.playback != nil
+        defer { if (ledger.playback != nil) != wasListening { onListening(!wasListening) } }
         for effect in ledger.reduce(event, now: Date()) {
             switch effect {
             case .publish(let activity, let alert): host?.upsert(activity, alert: alert)
@@ -99,6 +111,8 @@ final class AgentSource: ActivitySource, ActionHandling {
             case .companion(let event): onCompanionEvent?(event)
             case .watch(let process): watch(process)
             case .sweep(let delay): wake(after: delay)
+            case .play(let playback): tunes.play(playback)
+            case .hush: tunes.stop()
             }
         }
     }
