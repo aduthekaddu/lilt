@@ -75,8 +75,7 @@ public enum FileTransformPlan {
         }
         let allImages = names.allSatisfy(isImage)
         if allImages {
-            // Most move, and carry no camera data. Both would leave only their first frame.
-            if names.allSatisfy({ fileExtension(of: $0) == "gif" }) { return [.convertToJPEG, .convertToPNG, .mergePDF, .compress] }
+            // A name does not tell whether a GIF moves. One that does is left as it is, and the island says why (`refusal`).
             return [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
         }
         let allPDFOrImage = names.allSatisfy { isPDF($0) || isImage($0) }

@@ -133,7 +133,6 @@ struct ExpandedView: View {
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
                     .frame(width: labelWidth, height: notch.height, alignment: .leading)
-                    .contentShape(Rectangle())
                     .onHover { isLabelHovered = $0 }
                     .transition(fade)
                 }

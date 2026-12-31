@@ -184,9 +184,8 @@ struct FocusAwakeTransformTests {
 
     @Test func fileTransformPlanSelectsActionsNamingAndSavings() {
         #expect(FileTransformPlan.availableTransforms(for: ["photo.png"]) == [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress])
-        // Most GIFs move, and both of those would keep only the first frame.
-        #expect(FileTransformPlan.availableTransforms(for: ["loop.gif", "B.GIF"]) == [.convertToJPEG, .convertToPNG, .mergePDF, .compress])
-        #expect(FileTransformPlan.availableTransforms(for: ["loop.gif", "photo.png"]).contains(.optimizeImage))
+        // A GIF of one frame is a picture like any other.
+        #expect(FileTransformPlan.availableTransforms(for: ["still.gif"]) == FileTransformPlan.availableTransforms(for: ["photo.png"]))
         #expect(FileTransformPlan.availableTransforms(for: ["a.pdf", "b.pdf"]) == [.mergePDF, .compress])
         #expect(FileTransformPlan.availableTransforms(for: ["cover.png", "doc.pdf"]) == [.mergePDF, .compress])
         #expect(FileTransformPlan.availableTransforms(for: ["bundle.zip"]) == [.extractArchive])

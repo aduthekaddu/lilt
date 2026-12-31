@@ -132,8 +132,8 @@ struct HeaderLabelWidthTests {
     }
 
     @Test func aFocusBlockItsBreakAndATimerAreToldApart() {
-        let symbols = [nil, FocusSession.Kind.focus, .shortBreak, .longBreak].map { kind in
-            let timer = Activity(id: "timer.1", source: "timer", content: .timer(TimerContent(
+        let symbols = [FocusSession.Kind?.none, .focus, .shortBreak, .longBreak].map { kind in
+            let timer = Activity(id: "timer.1", source: "timer", priority: .active, content: .timer(TimerContent(
                 label: "Focus", duration: 1500, endsAt: Date(timeIntervalSince1970: 1500), focus: kind.map { FocusSession(kind: $0) })), startedAt: .distantPast)
             return PageLabel(page: .activity(timer.id), activity: timer).symbol
         }
