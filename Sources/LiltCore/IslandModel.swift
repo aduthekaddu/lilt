@@ -20,7 +20,7 @@ public struct IslandBehavior: Equatable, Sendable {
     public var voiceOver: Bool
     /// Show a third live activity in a bubble beside the left wing.
     public var dualBubbles: Bool
-    /// Open directly into Duo split view when two live activities are running and no page was remembered.
+    /// Show the first two activities side by side where the island would open on the page of one of them.
     public var autoDuo: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
@@ -999,10 +999,11 @@ public struct IslandModel: Equatable, Sendable {
     /// Home when nothing is live.
     private func openingPage(now: Date) -> ExpandedPage? {
         if let peek, activities[peek] != nil { return .activity(peek) }
-        if let new = activities.ranked.first(where: { newActivities.contains($0.id) }) { return .activity(new.id) }
-        if let remembered = rememberedPage(now: now) { return remembered }
-        if behavior.autoDuo, let pair = activities.duoPair { return .duo(pair.primary.id, pair.secondary.id) }
-        return topActivityPage
+        let new = activities.ranked.first { newActivities.contains($0.id) }
+        let page = new.map { .activity($0.id) } ?? rememberedPage(now: now) ?? topActivityPage
+        guard behavior.autoDuo, case .activity(let id)? = page, activities[id]?.asksSomething == false,
+              let pair = activities.duoPair, pair.primary.id == id || pair.secondary.id == id else { return page }
+        return .duo(pair.primary.id, pair.secondary.id)
     }
 
     private func rememberedPage(now: Date) -> ExpandedPage? {
@@ -1051,9 +1052,9 @@ public struct IslandModel: Equatable, Sendable {
         viewedPage = page
         newActivities = []
         if case .activity(let id) = page { see(id) }
+        // Half a page does not show all that is asked, so that still has to be seen.
         if case .duo(let first, let second) = page {
-            see(first)
-            see(second)
+            for id in [first, second] where activities[id]?.asksSomething == false { see(id) }
         }
     }
 

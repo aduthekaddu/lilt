@@ -28,6 +28,12 @@ extension Activity {
         if case .agents(let board) = content, board.front.request != nil { [] } else { actions }
     }
 
+    /// Whether it asks something. Allow and every other answer is offered only where all of it is shown: on its page or its pop-up.
+    public var asksSomething: Bool { holdsPeek || content.asks != nil }
+
+    /// The buttons in half of the open island (`ExpandedPage.duo`), where words are cut.
+    public var halfPageActions: [ActivityAction] { asksSomething ? [] : Array(actions.prefix(2)) }
+
     /// What its open page offers beside its buttons.
     var sideActions: [ActivityAction] {
         if case .agents(let board) = content { board.sideActions } else { [] }

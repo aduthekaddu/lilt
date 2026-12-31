@@ -168,7 +168,7 @@ The closed island shows at most three activities. The first has the notch and th
 - A HUD and the open island have no bubbles. They go behind their wings and come back after them.
 - The bubbles have no bars. Nothing in them moves by itself but a running timer's ring, once a second.
 
-The open island can show the two first activities next to each other (`ExpandedPage.duo`, Duo in the interface). `Command-D` and the split button in the header go there and back, and with `IslandBehavior.autoDuo` the island opens there. `ActivityStore.duoPair` picks the two. The clipboard is never one of them: it is there for as long as its setting is on. When one of the two ends, the page of the other takes its place. Two fingers slide the pair like any page, from the place of its first activity.
+The open island can show the two first activities next to each other (`ExpandedPage.duo`, Duo in the interface). `Command-D` and the split button in the header go there and back, and with `IslandBehavior.autoDuo` the island opens there ([Opening the island](#opening-the-island)). `ActivityStore.duoPair` picks the two. The clipboard is never one of them: it is there for as long as its setting is on. When one of the two ends, the page of the other takes its place. Two fingers slide the pair like any page, from the place of its first activity. Half a page cuts long words, so it answers nothing (`Activity.asksSomething`): a question or an agent's request has one button there, which opens its page, and its pop-up still comes when the island closes.
 
 The pair is wider than most pages, so a pointer that pressed the split button can be beside the page that comes. It has not left the island (`.pointerLeftBehind`), and gets 2.8 s to come to the page before the island closes. The same goes for any page that no longer reaches a pointer that lay still.
 
@@ -191,6 +191,8 @@ However it is opened, except by a drag or from the bubble, it shows the first of
 3. the page last viewed, if the island closed less than five minutes ago;
 4. the highest-ranked activity;
 5. Home.
+
+With `IslandBehavior.autoDuo`, rules 2 to 4 show the two first activities side by side when the page they pick belongs to one of them and that one asks nothing.
 
 What counts as new:
 

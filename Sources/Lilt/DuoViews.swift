@@ -75,11 +75,11 @@ private struct DuoPane: View {
         case .timer(let timer):
             DuoTimerPane(activity: activity, timer: timer)
         case .agents(let board):
-            DuoAgentsPane(activity: activity, board: board)
+            DuoAgentsPane(activity: activity, board: board, send: send)
         case .battery(let battery):
             DuoBatteryPane(battery: battery)
         case .generic(let generic):
-            DuoGenericPane(activity: activity, content: generic)
+            DuoGenericPane(activity: activity, content: generic, send: send)
         case .shelf(let shelf):
             DuoShelfPane(shelf: shelf)
         case .clipboard:
@@ -208,6 +208,7 @@ private struct DuoTimerPane: View {
 private struct DuoAgentsPane: View {
     let activity: Activity
     let board: AgentBoard
+    let send: (IslandEvent) -> Void
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
@@ -220,26 +221,35 @@ private struct DuoAgentsPane: View {
                         .font(.system(size: openSize.scale(13), weight: .semibold))
                         .foregroundStyle(LiltStyle.primary)
                         .lineLimit(1)
-                    Text(detailText(for: session))
+                    Text(session.request == nil && session.headline.isEmpty ? session.phase.statusWord : AgentWords.status(session))
                         .font(.system(size: openSize.scale(11), weight: .medium))
                         .foregroundStyle(LiltStyle.secondary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
-            if !activity.actions.isEmpty {
-                HStack(spacing: openSize.scale(6)) {
-                    ForEach(activity.actions.prefix(2)) { action in
-                        ActionButton(activityID: activity.id, action: action, compact: true)
-                    }
-                }
-            }
+            DuoActions(activity: activity, send: send)
         }
     }
+}
 
-    private func detailText(for session: AgentSession) -> String {
-        if let asks = session.request?.asks { return asks }
-        return session.headline.isEmpty ? session.phase.statusWord : session.headline
+/// The buttons of half a page. What asks something is cut there, so its button leads to its page, which shows all of it.
+private struct DuoActions: View {
+    let activity: Activity
+    let send: (IslandEvent) -> Void
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        if activity.asksSomething {
+            Button { send(.selectPage(.activity(activity.id))) } label: {
+                Label("Open to answer", systemImage: "arrow.up.left.and.arrow.down.right").lineLimit(1)
+            }
+            .buttonStyle(ActionPillStyle(destructive: false, compact: true))
+        } else if !activity.halfPageActions.isEmpty {
+            HStack(spacing: openSize.scale(6)) {
+                ForEach(activity.halfPageActions) { ActionButton(activityID: activity.id, action: $0, compact: true) }
+            }
+        }
     }
 }
 
@@ -278,6 +288,7 @@ private struct DuoBatteryPane: View {
 private struct DuoGenericPane: View {
     let activity: Activity
     let content: GenericContent
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
@@ -318,13 +329,7 @@ private struct DuoGenericPane: View {
                 ProgressBar(progress: progress, color: accent ?? LiltStyle.accent(content.accent))
                     .frame(height: openSize.scale(4.5))
             }
-            if !activity.actions.isEmpty {
-                HStack(spacing: openSize.scale(6)) {
-                    ForEach(activity.actions.prefix(2)) { action in
-                        ActionButton(activityID: activity.id, action: action, compact: true)
-                    }
-                }
-            }
+            DuoActions(activity: activity, send: send)
         }
     }
 }

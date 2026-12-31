@@ -95,6 +95,25 @@ struct DuoViewTests {
         }
     }
 
+    /// Half a page cuts what an agent asks, so it leads to the page and holds no Allow.
+    @Test func anAgentThatAsksIsAnsweredOnItsPage() async throws {
+        let key = AgentSessionKey(agent: .claude, id: "s")
+        var session = AgentSession(key: key, project: "site", startedAt: t0)
+        session.requests = [AgentRequest(id: "r", subject: .plan("Go"))]
+        let island = PointedIsland()
+        defer { island.close() }
+        island.controller.send(.upsert(Self.music, alert: false))
+        island.controller.send(.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                                                content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: t0), alert: false))
+        island.controller.send(.command(.expand))
+        island.controller.send(.toggleDuo)
+        await island.pointer.settle(0.1)
+        let spoken = await island.pointer.spoken()
+        #expect(!spoken.contains { ["Start", "Keep planning", "Allow", "Deny"].contains($0.words) })
+        try #require(spoken.first { $0.words == "Open to answer" }).press()
+        #expect(island.controller.model.expansion.page == .activity(AgentLedger.activityID))
+    }
+
     @Test func newPreferencesPersistAndPropagateToBehavior() {
         let defaults = MemoryDefaults()
         let prefs = Preferences(defaults: defaults)

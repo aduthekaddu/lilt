@@ -166,16 +166,67 @@ struct DualBubbleAndDuoTests {
         #expect(!model.canShowDuo)
     }
 
-    @Test func autoDuoOpensSplitViewWhenEnabledAndTwoRun() {
+    private static func autoDuo(_ activities: Activity...) -> IslandModel {
         var model = IslandModel(behavior: IslandBehavior(autoDuo: true))
-        _ = model.reduce(.upsert(music(startedAt: 0), alert: false), now: t0)
-        _ = model.reduce(.upsert(timer(startedAt: 5), alert: false), now: t0)
-        // Clear newActivities by toggling once before testing fresh open without memory.
+        for activity in activities { _ = model.reduce(.upsert(activity, alert: false), now: t0) }
+        return model
+    }
+
+    @Test func autoDuoShowsTheTwoEveryTimeTheIslandOpens() {
+        var model = Self.autoDuo(music(), timer())
+        for opening in 0..<3 {
+            _ = model.reduce(.command(.expand), now: t0.addingTimeInterval(TimeInterval(opening)))
+            #expect(model.isDuo, "opening \(opening)")
+            // Also after a look at the page of one of them.
+            _ = model.reduce(.selectPage(.activity("music")), now: t0.addingTimeInterval(TimeInterval(opening)))
+            _ = model.reduce(.command(.collapse), now: t0.addingTimeInterval(TimeInterval(opening)))
+        }
+    }
+
+    @Test func autoDuoKeepsAPageThatIsNeitherOfTheTwo() {
+        var model = Self.autoDuo(music(), timer(), build("build", startedAt: 10))
+        for page in [ExpandedPage.home, .activity("music")] {
+            _ = model.reduce(.command(.expand), now: t0)
+            _ = model.reduce(.selectPage(page), now: t0)
+            _ = model.reduce(.command(.collapse), now: t0)
+            _ = model.reduce(.command(.expand), now: t0.addingTimeInterval(5))
+            #expect(model.expansion.page == page)
+            _ = model.reduce(.command(.collapse), now: t0.addingTimeInterval(5))
+        }
+    }
+
+    private static func question() throws -> Activity {
+        try QuestionRequest(title: "Deploy to production?", buttons: ["Now", "Tonight", "Never"], process: 1).activity(for: "q", now: t0)
+    }
+
+    @Test func halfAPageAnswersNothing() throws {
+        let question = try Self.question()
+        #expect(question.actions.count == 3 && question.halfPageActions.isEmpty)
+
+        let key = AgentSessionKey(agent: .claude, id: "s")
+        var session = AgentSession(key: key, project: "site", startedAt: t0)
+        session.requests = [AgentRequest(id: "r", subject: .plan("Go"))]
+        let asking = Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                              content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: t0)
+        #expect(!asking.actions.isEmpty && asking.halfPageActions.isEmpty)
+    }
+
+    @Test func whatAsksOpensOnItsOwnPageAndStaysUnseenBesideAnother() throws {
+        let question = try Self.question()
+        var model = Self.autoDuo(music())
+        _ = model.reduce(.upsert(question, alert: true), now: t0)
         _ = model.reduce(.command(.expand), now: t0)
-        _ = model.reduce(.command(.collapse), now: t0)
-        // After memory expires (> 5 min), opening with autoDuo enters Duo automatically.
-        _ = model.reduce(.command(.expand), now: t0.addingTimeInterval(IslandModel.pageMemoryDuration + 5))
+        #expect(model.expansion.page == .activity(question.id))
+
+        // Beside another it is cut, so its pop-up comes back when the island closes.
+        model = IslandModel()
+        _ = model.reduce(.upsert(music(), alert: false), now: t0)
+        _ = model.reduce(.upsert(question, alert: true), now: t0)
+        _ = model.reduce(.toggleDuo, now: t0)
         #expect(model.isDuo)
+        _ = model.reduce(.command(.collapse), now: t0)
+        guard case .peek(let shown, _, _) = model.presentation else { Issue.record("no pop-up"); return }
+        #expect(shown.id == question.id)
     }
 
     @Test func keyboardShortcutRecognizesCommandDOnly() {

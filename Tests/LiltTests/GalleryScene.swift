@@ -275,6 +275,11 @@ extension GalleryScene {
         GalleryScene(name: "three-compact", look: .compact) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
         GalleryScene(name: "duo", look: .duo) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
         GalleryScene(name: "duo-build", look: .duo) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
+        GalleryScene(name: "duo-asking", look: .duo) { rig in
+            music(rig)
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": "git fetch --all --prune && git log --oneline -20 && swift build -c release && swift test --parallel && rm -rf ~/Documents"])
+        },
         GalleryScene(name: "line-music", look: .compact) { rig in
             rig.controller.updateProgressLine(true)
             music(rig)
