@@ -623,6 +623,7 @@ struct IslandEnvironment: View {
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })
             .environment(\.islandOpenSize, state.openSize)
             .environment(\.islandPinned, state.isPinned)
+            .environment(\.islandKeepAwake, state.isKeepAwakeActive)
     }
 }
 

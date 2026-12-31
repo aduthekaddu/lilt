@@ -65,6 +65,11 @@ final class IslandActions {
     var clearScratchpad: () -> Void = {}
     var undoScratchpad: () -> Void = {}
     var copyScratchpad: () -> Void = {}
+    var startFocus: (FocusSession) -> Void = { _ in }
+    var advanceFocus: (ActivityID) -> Void = { _ in }
+    var toggleKeepAwake: () -> Void = {}
+    var startKeepAwake: (TimeInterval?) -> Void = { _ in }
+    var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
 }
 
 enum MediaCommand: Equatable {
@@ -89,6 +94,10 @@ private struct AgendaKey: EnvironmentKey {
 
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
+}
+
+private struct IslandKeepAwakeKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 extension EnvironmentValues {
@@ -116,6 +125,11 @@ extension EnvironmentValues {
     var artwork: ArtworkProvider? {
         get { self[ArtworkProviderKey.self] }
         set { self[ArtworkProviderKey.self] = newValue }
+    }
+
+    var islandKeepAwake: Bool {
+        get { self[IslandKeepAwakeKey.self] }
+        set { self[IslandKeepAwakeKey.self] = newValue }
     }
 }
 

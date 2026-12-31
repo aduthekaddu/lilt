@@ -218,6 +218,95 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Pomodoro focus/break cycle metadata carried by a focus timer.
+public struct FocusSession: Equatable, Hashable, Sendable, Codable {
+    public enum Kind: String, Equatable, Hashable, Sendable, Codable {
+        case focus
+        case shortBreak
+        case longBreak
+    }
+
+    public var kind: Kind
+    /// Number of completed focus blocks so far in this streak.
+    public var completedFocusBlocks: Int
+    public var focusDuration: TimeInterval
+    public var shortBreakDuration: TimeInterval
+    public var longBreakDuration: TimeInterval
+    public var blocksBeforeLongBreak: Int
+
+    public static let defaultFocusDuration: TimeInterval = 25 * 60
+    public static let defaultShortBreakDuration: TimeInterval = 5 * 60
+    public static let defaultLongBreakDuration: TimeInterval = 15 * 60
+    public static let defaultBlocksBeforeLongBreak = 4
+
+    public init(kind: Kind = .focus,
+                completedFocusBlocks: Int = 0,
+                focusDuration: TimeInterval = defaultFocusDuration,
+                shortBreakDuration: TimeInterval = defaultShortBreakDuration,
+                longBreakDuration: TimeInterval = defaultLongBreakDuration,
+                blocksBeforeLongBreak: Int = defaultBlocksBeforeLongBreak) {
+        self.kind = kind
+        self.completedFocusBlocks = max(0, completedFocusBlocks)
+        self.focusDuration = max(60, focusDuration)
+        self.shortBreakDuration = max(60, shortBreakDuration)
+        self.longBreakDuration = max(60, longBreakDuration)
+        self.blocksBeforeLongBreak = max(1, blocksBeforeLongBreak)
+    }
+
+    public var label: String {
+        switch kind {
+        case .focus: "Focus"
+        case .shortBreak: "Short Break"
+        case .longBreak: "Long Break"
+        }
+    }
+
+    public var duration: TimeInterval {
+        switch kind {
+        case .focus: focusDuration
+        case .shortBreak: shortBreakDuration
+        case .longBreak: longBreakDuration
+        }
+    }
+
+    /// Short cycle status shown beside the timer name (e.g. "Block 1/4" or "2 done").
+    public var cycleBadge: String {
+        switch kind {
+        case .focus:
+            let blockInCycle = (completedFocusBlocks % blocksBeforeLongBreak) + 1
+            return "Block \(blockInCycle)/\(blocksBeforeLongBreak)"
+        case .shortBreak, .longBreak:
+            return completedFocusBlocks == 1 ? "1 block done" : "\(completedFocusBlocks) blocks done"
+        }
+    }
+
+    /// Advances to the next Pomodoro phase when this timer finishes.
+    public func next() -> FocusSession {
+        switch kind {
+        case .focus:
+            let done = completedFocusBlocks + 1
+            let nextKind: Kind = done.isMultiple(of: blocksBeforeLongBreak) ? .longBreak : .shortBreak
+            return FocusSession(kind: nextKind, completedFocusBlocks: done, focusDuration: focusDuration,
+                                shortBreakDuration: shortBreakDuration, longBreakDuration: longBreakDuration,
+                                blocksBeforeLongBreak: blocksBeforeLongBreak)
+        case .shortBreak, .longBreak:
+            return FocusSession(kind: .focus, completedFocusBlocks: completedFocusBlocks, focusDuration: focusDuration,
+                                shortBreakDuration: shortBreakDuration, longBreakDuration: longBreakDuration,
+                                blocksBeforeLongBreak: blocksBeforeLongBreak)
+        }
+    }
+
+    /// Action label offered on a finished focus/break timer.
+    public var nextActionTitle: String {
+        let upcoming = next()
+        let mins = Int((upcoming.duration / 60).rounded())
+        switch upcoming.kind {
+        case .focus: return "Next Focus"
+        case .shortBreak, .longBreak: return "Start \(mins)m Break"
+        }
+    }
+}
+
 public struct TimerContent: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case running(endsAt: Date)
@@ -230,18 +319,21 @@ public struct TimerContent: Equatable, Sendable {
     public var label: String
     public var duration: TimeInterval
     public var phase: Phase
+    /// Non-nil when this timer is part of a Focus Studio Pomodoro cycle.
+    public var focus: FocusSession?
     /// Only the alert names the other timers. Each page keeps its own label.
     public internal(set) var groupTitle: String?
 
-    public init(label: String, duration: TimeInterval, phase: Phase) {
+    public init(label: String, duration: TimeInterval, phase: Phase, focus: FocusSession? = nil) {
         self.label = label
         self.duration = duration
         self.phase = phase
+        self.focus = focus
     }
 
     /// A running timer.
-    public init(label: String, duration: TimeInterval, endsAt: Date) {
-        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt))
+    public init(label: String, duration: TimeInterval, endsAt: Date, focus: FocusSession? = nil) {
+        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt), focus: focus)
     }
 
     public var isFinished: Bool { phase == .finished }

@@ -68,6 +68,10 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
                                  settling or idle, and what leads from one to the next
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
+  MagneticField                  hover 3D tilt, pull, spotlight, and live swipe-indicator track math
+  ClipboardLedger                local clipboard history, classification, privacy filter, Copy Stack, and scratchpad
+  KeepAwakeLedger                Stay Awake display-sleep assertion state and timed wake-up rules
+  FileTransform                  local image/PDF/archive transform rules, output naming, and savings math
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
   CompanionEngine                Pip's moods: what each event does to it, and when a mood is over
   AgentHookProtocol              what each agent's hook says -> one AgentHookEvent, and the answer in the agent's own form
@@ -85,9 +89,10 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubble and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), compact wings, peek, HUD, expanded pages, Pip, AgentScore, AgentExpanded
-  Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer, External,
+  Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, ClipboardViews, Pip, AgentScore, AgentExpanded
+  Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
+  FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
   AppJump                        brings an app, a terminal's tab or a tmux pane in front
   ClipboardShelf                 Command-V to shelf files

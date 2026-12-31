@@ -29,6 +29,7 @@ usage:
   lilt hook --agent <name>                what a connected agent runs: takes its report from the
                                          standard input and prints the person's answer, if any
   lilt open | close | toggle | pin [on|off] | clipboard | settings
+  lilt awake [duration|indefinite|off]    keeps the display awake (default 1h toggle)
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
   lilt version                            the version of this command

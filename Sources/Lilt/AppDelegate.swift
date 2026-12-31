@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let clipboard = ClipboardSource()
+    private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
@@ -45,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
-                                                              hotKey: hotKey)
+                                                             hotKey: hotKey)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -77,9 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
-        sources = [timers, external, questions, nowPlaying, battery, shelf, calendar, welcome]
+        sources = [timers, keepAwake, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
+        keepAwake.playsSound = preferences.timerSound
         for source in sources { source.start(host) }
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
@@ -105,6 +107,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if self.preferences.clipboardHistory {
                 self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             }
+        }
+        commands?.keepAwake = { [weak self] arg in
+            guard let self else { return .accepted() }
+            switch arg {
+            case nil:
+                self.keepAwake.toggle()
+            case "off":
+                self.keepAwake.stopAwake()
+            case "indefinite":
+                self.keepAwake.startAwake(duration: nil)
+            case let value?:
+                guard let seconds = TimeInterval(value), seconds >= 1, seconds <= KeepAwakeLedger.maximumDuration else {
+                    return .refused(reason: "awake duration must be from 1 second to 24 hours, indefinite, or off")
+                }
+                self.keepAwake.startAwake(duration: seconds)
+            }
+            return .accepted()
         }
         window.host.contextMenu = makeIslandMenu()
         fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
@@ -248,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
         clipboard.stop()
+        keepAwake.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -257,6 +277,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.startTimer = { [weak self] seconds, label in
             guard let self, let id = self.timers.startTimer(duration: seconds, label: label) else { return }
             self.controller.send(.selectPage(.activity(id)))
+        }
+        actions.startFocus = { [weak self] session in
+            guard let self, let id = self.timers.startFocus(session) else { return }
+            self.controller.send(.selectPage(.activity(id)))
+        }
+        actions.advanceFocus = { [weak self] id in
+            guard let self, let next = self.timers.advanceFocus(id) else { return }
+            self.controller.send(.selectPage(.activity(next)))
+        }
+        timers.onFocusCompleted = { [weak self] in
+            self?.companion.agentFinished()
+        }
+        actions.toggleKeepAwake = { [weak self] in self?.keepAwake.toggle() }
+        actions.startKeepAwake = { [weak self] duration in self?.keepAwake.startAwake(duration: duration) }
+        keepAwake.onActiveChange = { [weak self] active in
+            self?.controller.state.isKeepAwakeActive = active
+        }
+        actions.transformShelfItems = { [weak self] kind, urls in
+            Task { @MainActor [weak self] in
+                guard let self, let result = await FileTransformer.run(kind, on: urls) else { return }
+                if self.keep(result.outputs) {
+                    SoundEngine.shared.play(.drop)
+                }
+            }
         }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
@@ -319,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
         [
+            KeepAwakeLedger.source: keepAwake,
             DriveSource.source: drives,
             CalendarSource.source: calendar,
             QuestionRequest.source: questions,
@@ -338,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound
+        keepAwake.playsSound = preferences.timerSound
 
         let wantsEvents = preferences.upcomingEvents
         guard wantsEvents != upcomingEventsApplied else { return }

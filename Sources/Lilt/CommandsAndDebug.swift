@@ -30,6 +30,7 @@ final class CommandReceiver: NSObject {
     private let timers: TimerSource
     var openSettings: () -> Void = {}
     var openClipboard: () -> Void = {}
+    var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
 
     init(controller: IslandController, timers: TimerSource) {
         self.controller = controller
@@ -58,6 +59,7 @@ final class CommandReceiver: NSObject {
             default: controller.send(.command(.togglePin))
             }
         case "clipboard": openClipboard()
+        case "awake": return keepAwake(parts.dropFirst().first)
         case "settings": openSettings()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {

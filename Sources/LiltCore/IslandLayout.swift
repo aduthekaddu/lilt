@@ -212,8 +212,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .agents: (520, 188)
         // Mode/search bar and rich clipboard cards or inline scratchpad.
         case .clipboard: (460, 142)
-        // Pip, and a word with the date below it.
-        case nil: (430, 57)
+        // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
+        case nil: (450, 86)
         }
     }
 

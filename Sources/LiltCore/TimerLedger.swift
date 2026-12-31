@@ -14,12 +14,14 @@ public struct SavedTimer: Equatable, Sendable {
     public var duration: TimeInterval
     public var startedAt: Date
     public var clock: Clock
+    public var focus: FocusSession?
 
-    public init(label: String, duration: TimeInterval, startedAt: Date, clock: Clock) {
+    public init(label: String, duration: TimeInterval, startedAt: Date, clock: Clock, focus: FocusSession? = nil) {
         self.label = label
         self.duration = duration
         self.startedAt = startedAt
         self.clock = clock
+        self.focus = focus
     }
 
     /// Far past anything Lilt can start or extend to. A damaged duration beyond it would
@@ -40,7 +42,18 @@ public struct SavedTimer: Equatable, Sendable {
         case (nil, let remaining?) where remaining > 0: clock = .paused(remaining: min(remaining, duration))
         default: return nil
         }
-        self.init(label: label, duration: duration, startedAt: startedAt, clock: clock)
+        var focus: FocusSession?
+        if let rawKind = entry["focusKind"] as? String, let kind = FocusSession.Kind(rawValue: rawKind) {
+            focus = FocusSession(
+                kind: kind,
+                completedFocusBlocks: entry["focusBlocks"] as? Int ?? 0,
+                focusDuration: entry["focusDuration"] as? TimeInterval ?? FocusSession.defaultFocusDuration,
+                shortBreakDuration: entry["shortBreakDuration"] as? TimeInterval ?? FocusSession.defaultShortBreakDuration,
+                longBreakDuration: entry["longBreakDuration"] as? TimeInterval ?? FocusSession.defaultLongBreakDuration,
+                blocksBeforeLongBreak: entry["blocksBeforeLongBreak"] as? Int ?? FocusSession.defaultBlocksBeforeLongBreak
+            )
+        }
+        self.init(label: label, duration: duration, startedAt: startedAt, clock: clock, focus: focus)
     }
 
     public var propertyList: [String: Any] {
@@ -49,7 +62,52 @@ public struct SavedTimer: Equatable, Sendable {
         case .running(let endsAt): entry["endsAt"] = endsAt
         case .paused(let remaining): entry["remaining"] = remaining
         }
+        if let focus {
+            entry["focusKind"] = focus.kind.rawValue
+            entry["focusBlocks"] = focus.completedFocusBlocks
+            entry["focusDuration"] = focus.focusDuration
+            entry["shortBreakDuration"] = focus.shortBreakDuration
+            entry["longBreakDuration"] = focus.longBreakDuration
+            entry["blocksBeforeLongBreak"] = focus.blocksBeforeLongBreak
+        }
         return entry
+    }
+}
+
+/// Parses quick custom timer input such as "15m tea", "45m", "1h30m bake", or "90s".
+public enum CustomTimerInput {
+    /// Returns duration in seconds (1s...24h) and a clean display label, or nil when invalid.
+    public static func parse(_ raw: String) -> (duration: TimeInterval, label: String)? {
+        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard let first = parts.first, !first.isEmpty else { return nil }
+        let token = first.lowercased()
+        let seconds: TimeInterval?
+        if let plainMinutes = Double(token), plainMinutes.isFinite, plainMinutes > 0 {
+            // Bare numbers typed in the quick timer input mean minutes (e.g. "12" -> 12m).
+            seconds = plainMinutes * 60
+        } else {
+            seconds = CommandDuration.parse(token)
+        }
+        guard let duration = seconds, duration >= 1, duration <= 86_400 else { return nil }
+        let customLabel = parts.count > 1
+            ? String(parts[1].split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(TimerLedger.maximumNameLength))
+            : ""
+        let label = customLabel.isEmpty ? defaultLabel(for: duration) : customLabel
+        return (duration, label)
+    }
+
+    private static func defaultLabel(for duration: TimeInterval) -> String {
+        let total = Int(duration.rounded())
+        if total >= 3600, total.isMultiple(of: 3600) {
+            let h = total / 3600
+            return h == 1 ? "1 hr" : "\(h) hr"
+        }
+        if total >= 60, total.isMultiple(of: 60) {
+            return "\(total / 60) min"
+        }
+        return "\(total)s"
     }
 }
 
@@ -58,6 +116,10 @@ public enum TimerEvent: Equatable, Sendable {
     /// The app launched with these saved timers, oldest first.
     case launch(saved: [SavedTimer])
     case start(duration: TimeInterval, label: String)
+    /// Starts a Focus Studio Pomodoro timer (focus, short break, or long break).
+    case startFocus(FocusSession)
+    /// Advances a finished or active Focus Studio timer to the next Pomodoro phase.
+    case advanceFocus(ActivityID)
     /// Pauses a running timer and resumes a paused one.
     case toggle(ActivityID)
     case extend(ActivityID, by: TimeInterval)
@@ -133,7 +195,7 @@ public struct TimerLedger: Sendable {
         /// What the island shows.
         func activity(_ phase: TimerContent.Phase, until: Date? = nil) -> Activity {
             Activity(id: id, source: "timer", priority: phase == .finished ? .urgent : .active,
-                     content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase)),
+                     content: .timer(TimerContent(label: timer.label, duration: timer.duration, phase: phase, focus: timer.focus)),
                      startedAt: timer.startedAt, expiresAt: until)
         }
 
@@ -221,6 +283,32 @@ public struct TimerLedger: Sendable {
             add(SavedTimer(label: label, duration: duration, startedAt: now, clock: .running(endsAt: now.addingTimeInterval(duration))))
             if entries.count == Self.maximumTimers { return endOffer() }
 
+        case .startFocus(let session):
+            let duration = session.duration
+            add(SavedTimer(label: session.label, duration: duration, startedAt: now,
+                           clock: .running(endsAt: now.addingTimeInterval(duration)), focus: session))
+            if entries.count == Self.maximumTimers { return endOffer() }
+
+        case .advanceFocus(let id):
+            let previous: FocusSession?
+            var endEffects: [TimerEffect] = []
+            if let index = finished.firstIndex(where: { $0.entry.id == id }) {
+                previous = finished.remove(at: index).entry.timer.focus
+                endEffects.append(.end(id))
+            } else if let index = entries.firstIndex(where: { $0.id == id }) {
+                previous = entries.remove(at: index).timer.focus
+                endEffects.append(.end(id))
+            } else {
+                previous = nil
+            }
+            guard let previous else { return endEffects }
+            let nextSession = previous.next()
+            let duration = nextSession.duration
+            add(SavedTimer(label: nextSession.label, duration: duration, startedAt: now,
+                           clock: .running(endsAt: now.addingTimeInterval(duration)), focus: nextSession))
+            if entries.count == Self.maximumTimers { endEffects += endOffer() }
+            return endEffects
+
         case .toggle(let id):
             guard let index = entries.firstIndex(where: { $0.id == id }) else { break }
             switch entries[index].timer.clock {
@@ -307,7 +395,12 @@ public struct TimerLedger: Sendable {
 }
 
 extension TimerEvent {
-    fileprivate var isStart: Bool { if case .start = self { true } else { false } }
+    fileprivate var isStart: Bool {
+        switch self {
+        case .start, .startFocus: true
+        default: false
+        }
+    }
 }
 
 extension SavedTimer {

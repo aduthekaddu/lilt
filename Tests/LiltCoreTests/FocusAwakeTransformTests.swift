@@ -1,0 +1,177 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("Focus Studio, Stay Awake, and file transform planning")
+struct FocusAwakeTransformTests {
+    private let baseTime = Date(timeIntervalSinceReferenceDate: 2_000_000)
+
+    // MARK: - KeepAwakeLedger
+
+    @Test func keepAwakeStartsExtendsExpiresAndReleasesAssertion() {
+        var ledger = KeepAwakeLedger()
+
+        // Toggle on starts a 1h session, acquires assertion, publishes activity, and schedules wake.
+        let startEffects = ledger.reduce(.toggle(defaultDuration: KeepAwakeLedger.defaultDuration), now: baseTime)
+        #expect(ledger.state.isActive)
+        #expect(ledger.state.endsAt == baseTime.addingTimeInterval(3600))
+        #expect(startEffects.contains(.setAssertion(true)))
+        #expect(startEffects.contains(.wake(at: baseTime.addingTimeInterval(3600))))
+        #expect(startEffects.contains(where: {
+            if case .publish(let activity, let alert) = $0 {
+                return activity.id == KeepAwakeLedger.activityID && alert
+            }
+            return false
+        }))
+
+        // Extending adds 30 minutes and moves the wake-up without re-acquiring assertion.
+        let extendEffects = ledger.reduce(.extend(by: 1800), now: baseTime.addingTimeInterval(600))
+        #expect(!extendEffects.contains(.setAssertion(true)))
+        #expect(ledger.state.endsAt == baseTime.addingTimeInterval(5400))
+        #expect(extendEffects.contains(.wake(at: baseTime.addingTimeInterval(5400))))
+
+        // Natural expiry releases assertion, ends activity, clears wake, and chimes.
+        let expireEffects = ledger.reduce(.checkClock, now: baseTime.addingTimeInterval(5401))
+        #expect(!ledger.state.isActive)
+        #expect(expireEffects.contains(.setAssertion(false)))
+        #expect(expireEffects.contains(.end(KeepAwakeLedger.activityID)))
+        #expect(expireEffects.contains(.wake(at: nil)))
+        #expect(expireEffects.contains(.chime))
+    }
+
+    @Test func keepAwakeIndefiniteSchedulesNoWakeAndStopsCleanly() {
+        var ledger = KeepAwakeLedger()
+        let startEffects = ledger.reduce(.start(duration: nil), now: baseTime)
+        #expect(ledger.state.isActive)
+        #expect(ledger.state.endsAt == nil)
+        #expect(startEffects.contains(.setAssertion(true)))
+        #expect(!startEffects.contains(where: {
+            if case .wake(let date) = $0 { return date != nil }
+            return false
+        }))
+        // Indefinite mode offers only "Turn Off" (no "+30m" action).
+        let activity = startEffects.compactMap { effect -> Activity? in
+            if case .publish(let a, _) = effect { return a }
+            return nil
+        }.first
+        #expect(activity?.actions.map(\.id) == [KeepAwakeLedger.stopActionID])
+
+        let stopEffects = ledger.reduce(.stop, now: baseTime.addingTimeInterval(120))
+        #expect(!ledger.state.isActive)
+        #expect(stopEffects.contains(.setAssertion(false)))
+        #expect(stopEffects.contains(.end(KeepAwakeLedger.activityID)))
+        #expect(!stopEffects.contains(.chime))
+    }
+
+    // MARK: - Focus Studio & Custom Timer Shorthand
+
+    @Test func focusSessionCyclesThroughShortAndLongBreaks() {
+        var session = FocusSession()
+        #expect(session.kind == .focus)
+        #expect(session.cycleBadge == "Block 1/4")
+        #expect(session.nextActionTitle == "Start 5m Break")
+
+        for block in 1...3 {
+            let brk = session.next()
+            #expect(brk.kind == .shortBreak)
+            #expect(brk.completedFocusBlocks == block)
+            #expect(brk.nextActionTitle == "Next Focus")
+            session = brk.next()
+            #expect(session.kind == .focus)
+        }
+
+        // 4th completed focus block earns a 15-minute long break.
+        #expect(session.cycleBadge == "Block 4/4")
+        let longBreak = session.next()
+        #expect(longBreak.kind == .longBreak)
+        #expect(longBreak.completedFocusBlocks == 4)
+        #expect(longBreak.duration == FocusSession.defaultLongBreakDuration)
+        #expect(session.nextActionTitle == "Start 15m Break")
+    }
+
+    @Test func timerLedgerRunsFocusCycleAndRoundTripsSavedPropertyList() throws {
+        var ledger = TimerLedger()
+        let firstID = try #require(ledger.nextID)
+        let session = FocusSession(kind: .focus, completedFocusBlocks: 0, focusDuration: 600, shortBreakDuration: 180, longBreakDuration: 900)
+
+        let startEffects = ledger.reduce(.startFocus(session), now: baseTime)
+        let savedList = startEffects.compactMap { effect -> [SavedTimer]? in
+            if case .save(let list) = effect { return list }
+            return nil
+        }.first
+        let saved = try #require(savedList?.first)
+        #expect(saved.focus == session)
+
+        // Property list round-trip preserves FocusSession metadata AND remains backward-compatible.
+        let reloaded = try #require(SavedTimer(propertyList: saved.propertyList))
+        #expect(reloaded == saved)
+
+        // Finish focus block, then advance directly to the Short Break.
+        _ = ledger.reduce(.checkClock, now: baseTime.addingTimeInterval(601))
+        let nextID = try #require(ledger.nextID)
+        let advanceEffects = ledger.reduce(.advanceFocus(firstID), now: baseTime.addingTimeInterval(602))
+        #expect(advanceEffects.contains(.end(firstID)))
+        let nextActivity = advanceEffects.compactMap { effect -> Activity? in
+            if case .publish(let a, _) = effect { return a }
+            return nil
+        }.first
+        #expect(nextActivity?.id == nextID)
+        if case .timer(let content)? = nextActivity?.content {
+            #expect(content.label == "Short Break")
+            #expect(content.duration == 180)
+            #expect(content.focus?.kind == .shortBreak)
+            #expect(content.focus?.completedFocusBlocks == 1)
+        } else {
+            Issue.record("Expected short break timer after advancing finished focus block")
+        }
+    }
+
+    @Test func customTimerInputParsesShorthandDurationsAndLabels() {
+        let tea = CustomTimerInput.parse("15m tea")
+        #expect(tea?.duration == 900 && tea?.label == "tea")
+
+        let bare = CustomTimerInput.parse("12")
+        #expect(bare?.duration == 720 && bare?.label == "12 min")
+
+        let combo = CustomTimerInput.parse("1h30m Roast veggies")
+        #expect(combo?.duration == 5400 && combo?.label == "Roast veggies")
+
+        let seconds = CustomTimerInput.parse("45s")
+        #expect(seconds?.duration == 45 && seconds?.label == "45s")
+
+        #expect(CustomTimerInput.parse("") == nil)
+        #expect(CustomTimerInput.parse("0m") == nil)
+        #expect(CustomTimerInput.parse("99h") == nil)
+        #expect(CustomTimerInput.parse("nonsense") == nil)
+    }
+
+    // MARK: - FileTransformPlan & CLI
+
+    @Test func fileTransformPlanSelectsActionsNamingAndSavings() {
+        #expect(FileTransformPlan.availableTransforms(for: ["photo.png"]) == [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["a.pdf", "b.pdf"]) == [.mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["cover.png", "doc.pdf"]) == [.mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["bundle.zip"]) == [.extractArchive])
+        #expect(FileTransformPlan.availableTransforms(for: ["notes.txt"]) == [.compress])
+        #expect(FileTransformPlan.shouldExtractArchive(for: ["archive.ZIP"]))
+        #expect(!FileTransformPlan.shouldExtractArchive(for: ["a.zip", "b.zip"]))
+
+        #expect(FileTransformPlan.outputFilename(for: .optimizeImage, inputs: ["hero.png"], prefersPNGForOptimize: false) == "hero-optimized.jpg")
+        #expect(FileTransformPlan.outputFilename(for: .optimizeImage, inputs: ["logo.png"], prefersPNGForOptimize: true) == "logo-optimized.png")
+        #expect(FileTransformPlan.outputFilename(for: .mergePDF, inputs: ["a.pdf", "b.pdf"]) == "Merged.pdf")
+        #expect(FileTransformPlan.outputFilename(for: .extractArchive, inputs: ["release.zip"]) == "release")
+
+        #expect(FileTransformPlan.savingsSummary(originalBytes: 1_000_000, outputBytes: 420_000) == "Saved 58%")
+        #expect(FileTransformPlan.savingsSummary(originalBytes: 1_000, outputBytes: 1_200) == "Optimized")
+    }
+
+    @Test func cliParsesAwakeCommandVariants() throws {
+        #expect(try LiltCommand.parse(positional: ["awake"], options: [:], now: baseTime).object == "awake")
+        #expect(try LiltCommand.parse(positional: ["awake", "off"], options: [:], now: baseTime).object == "awake:off")
+        #expect(try LiltCommand.parse(positional: ["awake", "indefinite"], options: [:], now: baseTime).object == "awake:indefinite")
+        #expect(try LiltCommand.parse(positional: ["awake", "30m"], options: [:], now: baseTime).object == "awake:1800")
+        #expect(throws: LiltCommand.Refusal.self) {
+            _ = try LiltCommand.parse(positional: ["awake", "bogus"], options: [:], now: baseTime)
+        }
+    }
+}

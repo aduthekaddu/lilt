@@ -77,6 +77,8 @@ final class TimerSource: ActivitySource {
     private static let key = "timers"
     /// Plays a chime when a timer finishes (a setting).
     var playsSound = true
+    /// Fires when a Focus Studio focus block finishes so Pip can celebrate.
+    var onFocusCompleted: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -105,6 +107,22 @@ final class TimerSource: ActivitySource {
         guard let id = ledger.nextID else { return nil }
         send(.start(duration: duration, label: label))
         return id
+    }
+
+    /// Starts a Focus Studio Pomodoro timer (default 25m Focus block).
+    @discardableResult
+    func startFocus(_ session: FocusSession = FocusSession()) -> ActivityID? {
+        guard let id = ledger.nextID else { return nil }
+        send(.startFocus(session))
+        return id
+    }
+
+    /// Advances a finished or active Focus Studio timer to the next Pomodoro phase.
+    @discardableResult
+    func advanceFocus(_ id: ActivityID) -> ActivityID? {
+        let nextID = ledger.nextID
+        send(.advanceFocus(id))
+        return nextID.flatMap { ledger.ids.contains($0) ? $0 : nil }
     }
 
     func toggle(_ id: ActivityID) {
@@ -144,6 +162,9 @@ final class TimerSource: ActivitySource {
         switch effect {
         case .publish(let activity, let alert):
             host?.upsert(activity, alert: alert)
+            if alert, case .timer(let content) = activity.content, content.isFinished, content.focus?.kind == .focus {
+                onFocusCompleted?()
+            }
         case .end(let id):
             host?.end(id)
         case .chime:

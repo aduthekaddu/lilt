@@ -69,7 +69,7 @@ struct ExpandedView: View {
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
             } else {
-                HomeExpanded()
+                HomeExpanded(send: send)
             }
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
@@ -401,59 +401,135 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 struct HomeExpanded: View {
+    let send: (IslandEvent) -> Void
     @Environment(\.agenda) private var agenda
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.companion) private var companion
+    @Environment(\.islandKeepAwake) private var isKeepAwake
+    @LocalState private var isTypingCustomTimer = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            if let companion {
-                Button { companion.poke() } label: {
-                    PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, openSize.scale(12))
-            }
-            TimelineView(.everyMinute) { context in
-                VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
-                    InPlaceSwap(key: words, alignment: .leading) {
-                        Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
+        VStack(alignment: .leading, spacing: openSize.scale(10)) {
+            HStack(alignment: .center, spacing: 0) {
+                if let companion {
+                    Button { companion.poke() } label: {
+                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                            .contentShape(Rectangle())
                     }
-                    Group {
-                        if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
-                            HStack(spacing: openSize.scale(5)) {
-                                Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
-                                    .accessibilityHidden(true)
-                                Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
-                                Text(event.title)
+                    .buttonStyle(.plain)
+                    .padding(.trailing, openSize.scale(12))
+                }
+                TimelineView(.everyMinute) { context in
+                    VStack(alignment: .leading, spacing: openSize.scale(2)) {
+                        let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
+                        InPlaceSwap(key: words, alignment: .leading) {
+                            Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
+                        }
+                        Group {
+                            if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
+                                HStack(spacing: openSize.scale(5)) {
+                                    Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
+                                        .accessibilityHidden(true)
+                                    Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
+                                    Text(event.title)
+                                }
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
                             }
-                            .accessibilityElement(children: .combine)
-                        } else {
-                            Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                        }
+                        .font(.system(size: openSize.scale(12), weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: openSize.scale(10))
+                HStack(spacing: openSize.scale(6)) {
+                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                        .accessibilityHidden(true)
+                    ForEach([5, 10, 25], id: \.self) { minutes in
+                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                            .help("Start a timer for \(minutes) minutes")
+                            .accessibilityLabel("\(minutes) minute timer")
+                    }
+                }
+                .layoutPriority(1)
+            }
+            .frame(height: openSize.scale(50))
+
+            HStack(spacing: openSize.scale(6)) {
+                Button { actions?.startFocus(FocusSession()) } label: {
+                    HStack(spacing: openSize.scale(4)) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text("Focus 25m")
+                    }
+                }
+                .buttonStyle(PillButtonStyle())
+                .fixedSize()
+                .help("Start a 25 minute Focus Studio cycle with automatic breaks")
+                .accessibilityLabel("Start focus session")
+
+                Button { actions?.toggleKeepAwake() } label: {
+                    HStack(spacing: openSize.scale(4)) {
+                        Image(systemName: isKeepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
+                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text(isKeepAwake ? "Awake" : "Stay Awake")
+                    }
+                }
+                .buttonStyle(PillButtonStyle(tint: isKeepAwake ? LiltStyle.timer : nil))
+                .fixedSize()
+                .help(isKeepAwake ? "Turn off Stay Awake (right-click for durations)" : "Keep display awake for 1 hour (right-click for durations)")
+                .accessibilityLabel(isKeepAwake ? "Turn off stay awake" : "Stay awake")
+                .contextMenu {
+                    ForEach(KeepAwakePreset.allCases, id: \.self) { preset in
+                        Button(preset.title) { actions?.startKeepAwake(preset.duration) }
+                    }
+                    if isKeepAwake {
+                        Divider()
+                        Button("Turn Off") { actions?.toggleKeepAwake() }
+                    }
+                }
+
+                if isTypingCustomTimer {
+                    CustomTimerField { typed in
+                        isTypingCustomTimer = false
+                        send(.editing(false))
+                        if let typed, let parsed = CustomTimerInput.parse(typed) {
+                            actions?.startTimer(parsed.duration, parsed.label)
                         }
                     }
-                    .font(.system(size: openSize.scale(12), weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
+                    .frame(width: openSize.scale(140), height: openSize.scale(26))
+                    .padding(.horizontal, openSize.scale(10))
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                } else {
+                    Button {
+                        isTypingCustomTimer = true
+                        send(.editing(true))
+                    } label: {
+                        HStack(spacing: openSize.scale(4)) {
+                            Image(systemName: "plus")
+                                .font(.system(size: openSize.scale(10.5), weight: .bold))
+                                .accessibilityHidden(true)
+                            Text("Timer")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle())
+                    .fixedSize()
+                    .help("Type a custom timer like 15m tea or 45m")
+                    .accessibilityLabel("Custom timer")
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: openSize.scale(10))
-            HStack(spacing: openSize.scale(6)) {
-                Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                    .accessibilityHidden(true)
-                ForEach([5, 10, 25], id: \.self) { minutes in
-                    Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                        .buttonStyle(PillButtonStyle())
-                        .fixedSize()
-                        .help("Start a timer for \(minutes) minutes")
-                        .accessibilityLabel("\(minutes) minute timer")
-                }
-            }
-            .layoutPriority(1)
+            .frame(height: openSize.scale(26))
         }
         .onContinuousHover { phase in
             guard let companion else { return }
@@ -463,6 +539,70 @@ struct HomeExpanded: View {
             case .ended:
                 companion.pointerLeft()
             }
+        }
+    }
+}
+
+/// Non-activating single-line input for custom timer shorthand ("15m tea", "45m", "1h30m").
+private struct CustomTimerField: NSViewRepresentable {
+    let done: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeNSView(context: Context) -> FocusField {
+        let field = FocusField()
+        field.placeholderString = "15m tea…"
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: context.environment.islandOpenSize.scale(12), weight: .medium)
+        field.textColor = NSColor(LiltStyle.primary)
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("Custom timer duration")
+        return field
+    }
+
+    func updateNSView(_ field: FocusField, context: Context) {}
+
+    static func dismantleNSView(_ field: FocusField, coordinator: Coordinator) {
+        coordinator.finish(nil)
+    }
+
+    final class FocusField: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        private var done: ((String?) -> Void)?
+
+        init(done: @escaping (String?) -> Void) { self.done = done }
+
+        func finish(_ value: String?) {
+            guard let callback = done else { return }
+            done = nil
+            callback(value)
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            finish(nil)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.insertNewline(_:)) {
+                finish(control.stringValue)
+                return true
+            }
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                finish(nil)
+                return true
+            }
+            return false
         }
     }
 }
@@ -675,7 +815,11 @@ struct TimerExpanded: View {
             case .paused:
                 adjusting(name, isRunning: false)
             case .finished:
-                EmptyView()
+                if let focus = timer.focus {
+                    Button(focus.nextActionTitle) { actions?.advanceFocus(activity.id) }
+                        .buttonStyle(PillButtonStyle(tint: LiltStyle.timer))
+                        .fixedSize()
+                }
             case .stopped:
                 Button("Undo") { actions?.undoTimer() }
                     .buttonStyle(PillButtonStyle())
@@ -709,12 +853,16 @@ struct TimerExpanded: View {
 
     /// What follows the name, unless the timer simply runs.
     private var state: String {
-        switch timer.phase {
+        let phaseSuffix: String = switch timer.phase {
         case .running: ""
         case .paused: " · Paused"
         case .finished: " · Finished"
         case .stopped: " · Stopped"
         }
+        if let focus = timer.focus {
+            return " · \(focus.cycleBadge)\(phaseSuffix)"
+        }
+        return phaseSuffix
     }
 }
 
@@ -1401,6 +1549,21 @@ struct ShelfItemView: View {
                 }
             } else {
                 Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+                if item.isAvailable && !item.isDirectory {
+                    let targets = (selected && files.count > 1) ? files : [item]
+                    let transforms = FileTransformPlan.availableTransforms(for: targets.map(\.name))
+                    if !transforms.isEmpty {
+                        Menu("Transform") {
+                            ForEach(transforms) { kind in
+                                Button {
+                                    actions?.transformShelfItems(kind, targets.map(\.url))
+                                } label: {
+                                    Label(kind.title, systemImage: kind.symbol)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
             Divider()

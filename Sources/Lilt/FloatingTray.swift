@@ -4,25 +4,29 @@ import SwiftUI
 
 /// What a tile on the floating tray does with the files dropped on it.
 enum TrayAction: String, CaseIterable, Identifiable {
-    case keep, airDrop, mail, compress
+    case keep, optimize, toPDF, compress, airDrop, mail
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .keep: "Keep"
+        case .optimize: "Optimize"
+        case .toPDF: "To PDF"
+        case .compress: "Zip / Unzip"
         case .airDrop: "AirDrop"
         case .mail: "Mail"
-        case .compress: "Compress"
         }
     }
 
     var symbol: String {
         switch self {
         case .keep: "tray.and.arrow.down.fill"
+        case .optimize: "wand.and.stars"
+        case .toPDF: "doc.richtext"
+        case .compress: "doc.zipper"
         case .airDrop: "antenna.radiowaves.left.and.right"
         case .mail: "envelope.fill"
-        case .compress: "doc.zipper"
         }
     }
 
@@ -30,7 +34,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
         switch self {
         case .airDrop: .sendViaAirDrop
         case .mail: .composeEmail
-        case .keep, .compress: nil
+        case .keep, .optimize, .toPDF, .compress: nil
         }
     }
 
@@ -40,7 +44,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
 
     var isAvailable: Bool {
         switch self {
-        case .keep: true
+        case .keep, .optimize, .toPDF: true
         case .airDrop, .mail: sharingService.flatMap(NSSharingService.init(named:)) != nil
         case .compress: FileManager.default.isExecutableFile(atPath: FileCompressor.ditto)
         }
@@ -75,7 +79,7 @@ final class TrayState {
 /// pointer and reused for every summon.
 @MainActor
 final class FloatingTray {
-    static let cardSize = CGSize(width: 230, height: 210)
+    static let cardSize = CGSize(width: 296, height: 214)
     /// Room around the card for its shadow.
     static let margin: CGFloat = 30
 
@@ -252,10 +256,38 @@ final class FloatingTray {
             if action == .airDrop { NSApp.activate(ignoringOtherApps: true) }
             service.perform(withItems: urls)
             finish(action, ticket, ok: true)
-        case .compress:
+        case .optimize:
             Task {
-                let ok = await FileCompressor.zip(urls)
-                self.finish(action, ticket, ok: ok)
+                if let result = await FileTransformer.run(.optimizeImage, on: urls) {
+                    _ = self.keep(result.outputs)
+                    SoundEngine.shared.play(.drop)
+                    self.finish(action, ticket, ok: true, note: result.summary)
+                } else {
+                    self.finish(action, ticket, ok: false, reason: "Images only")
+                }
+            }
+        case .toPDF:
+            Task {
+                if let result = await FileTransformer.run(.mergePDF, on: urls) {
+                    _ = self.keep(result.outputs)
+                    SoundEngine.shared.play(.drop)
+                    self.finish(action, ticket, ok: true, note: result.summary)
+                } else {
+                    self.finish(action, ticket, ok: false, reason: "PDFs or images")
+                }
+            }
+        case .compress:
+            let kind: FileTransformKind = FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
+                ? .extractArchive
+                : .compress
+            Task {
+                if let result = await FileTransformer.run(kind, on: urls) {
+                    _ = self.keep(result.outputs)
+                    SoundEngine.shared.play(.drop)
+                    self.finish(action, ticket, ok: true, note: result.summary)
+                } else {
+                    self.finish(action, ticket, ok: false)
+                }
             }
         }
     }
@@ -433,19 +465,24 @@ enum FileCompressor {
     /// many run, since each is a drop the user made and one stuck volume must not hold up the next.
     static func zip(_ urls: [URL]) async -> Bool {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(urls)) }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(urls) != nil) }
         }
+    }
+
+    /// Synchronous zip helper used by `FileTransformer` off the main thread; returns the published archive URL.
+    static func zipReturningURL(_ urls: [URL]) -> URL? {
+        run(urls)
     }
 
     /// One file or folder becomes `Name.zip`. Several are cloned into an `Archive` folder first
     /// (`ditto` archives one source), each under a distinct name, which becomes `Archive.zip`.
     /// `--keepParent` keeps a folder's own name at the top of the archive; for a single file it
     /// would add the file's parent folder instead, so a file is archived without it.
-    private static func run(_ urls: [URL]) -> Bool {
-        guard let first = urls.first else { return false }
+    private static func run(_ urls: [URL]) -> URL? {
+        guard let first = urls.first else { return nil }
         let fileManager = FileManager.default
         let folder = first.deletingLastPathComponent()
-        guard let work = privateDirectory(near: folder) else { return false }
+        guard let work = privateDirectory(near: folder) else { return nil }
         // Staging, partial output and an archive that could not be placed all go with it.
         defer { try? fileManager.removeItem(at: work) }
 
@@ -465,7 +502,7 @@ enum FileCompressor {
                     try fileManager.copyItem(at: url, to: source.appendingPathComponent(name))
                 }
             } catch {
-                return false
+                return nil
             }
         }
 
@@ -478,16 +515,16 @@ enum FileCompressor {
         do {
             try process.run()
         } catch {
-            return false
+            return nil
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return false }
-        return place(archive, in: folder, as: "\(base).zip")
+        guard process.terminationStatus == 0 else { return nil }
+        return placeURL(archive, in: folder, as: "\(base).zip")
     }
 
     /// A folder only this user can read, on the destination's volume when possible so the
-    /// finished archive can be renamed into place.
-    private static func privateDirectory(near folder: URL) -> URL? {
+    /// finished file can be renamed into place.
+    static func privateDirectory(near folder: URL) -> URL? {
         let fileManager = FileManager.default
         if let url = try? fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) {
             do {
@@ -507,17 +544,39 @@ enum FileCompressor {
         case placed, otherVolume, failed
     }
 
-    private static func place(_ archive: URL, in folder: URL, as name: String) -> Bool {
-        switch publish(archive.path, in: folder, as: name) {
-        case .placed:
-            return true
-        case .failed:
-            return false
-        case .otherVolume:
-            guard let job = PartialArchiveLedger.shared.copy(archive, into: folder) else { return false }
-            defer { job.finish() }
-            return job.publish(as: name) == .placed
+    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, returning its final URL.
+    static func placeURL(_ staged: URL, in folder: URL, as name: String) -> URL? {
+        for n in 1...10_000 {
+            let destination = folder.appendingPathComponent(FileNaming.numbered(name, n))
+            if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                return destination
+            }
+            switch errno {
+            case EEXIST:
+                continue
+            case EXDEV:
+                let isDir = (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                if !isDir {
+                    guard let job = PartialArchiveLedger.shared.copy(staged, into: folder) else { return nil }
+                    defer { job.finish() }
+                    return job.publish(as: name) == .placed ? destination : nil
+                }
+                for m in n...10_000 {
+                    let target = folder.appendingPathComponent(FileNaming.numbered(name, m))
+                    guard !FileManager.default.fileExists(atPath: target.path) else { continue }
+                    do {
+                        try FileManager.default.copyItem(at: staged, to: target)
+                        return target
+                    } catch {
+                        return nil
+                    }
+                }
+                return nil
+            default:
+                return nil
+            }
         }
+        return nil
     }
 
     /// Renames `path` to the first name in `folder` that does not exist at the moment of the rename.
