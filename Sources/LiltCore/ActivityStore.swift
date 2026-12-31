@@ -38,6 +38,9 @@ public struct ActivityStore: Equatable, Sendable {
     /// The ranked activities that are in the island. One that floats is not there as well.
     public var housed: [Activity] { loose.isEmpty ? ranked : ranked.filter { !loose.contains($0.id) } }
 
+    /// Whether it is live and in the island.
+    func houses(_ id: ActivityID) -> Bool { byID[id] != nil && !loose.contains(id) }
+
     /// All of them, wherever they are.
     public var ranked: [Activity] {
         byID.values.sorted { a, b in

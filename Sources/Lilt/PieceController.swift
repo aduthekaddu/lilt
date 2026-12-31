@@ -269,7 +269,13 @@ final class PieceController {
             let isHidden = byUser || byApp && desk.room(at: piece.motion.center)?.display == desk.home
             guard isHidden != piece.isHidden else { continue }
             piece.isHidden = isHidden
-            if isHidden { piece.panel.orderOut(nil) } else { piece.panel.orderFrontRegardless() }
+            if isHidden {
+                piece.panel.orderOut(nil)
+                piece.neckPanel?.orderOut(nil)
+                piece.neckPanel = nil
+            } else {
+                piece.panel.orderFrontRegardless()
+            }
         }
     }
 
@@ -431,7 +437,7 @@ final class PieceController {
         piece.panel.setFrameOrigin(NSPoint(x: center.x - size.width / 2, y: desk.top - center.y - size.height / 2))
         let scale = isCalm ? 1 : piece.motion.scale
         if piece.state.scale != scale { piece.state.scale = scale }
-        guard !isCalm else { return }
+        guard !isCalm, !piece.isHidden else { return }
         let neck = piece.motion.neck, edge = piece.motion.edge
         piece.host.draw(tail: neck.tail(from: edge, at: piece.motion.center, radius: piece.motion.radius), around: piece.motion.center)
         guard let outline = neck.outline(from: edge, to: piece.motion.center, radius: piece.motion.radius, stretch: piece.motion.stretch) else {

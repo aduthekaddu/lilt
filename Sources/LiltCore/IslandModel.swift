@@ -554,7 +554,7 @@ public struct IslandModel: Equatable, Sendable {
             guard !isDragging, !isSuppressed else { break }
             if case .expanded(let current, let origin) = expansion {
                 if case .duo(let primary, _) = current {
-                    let target: ExpandedPage = activities[primary] != nil ? .activity(primary) : (topActivityPage ?? .home)
+                    let target: ExpandedPage = activities.houses(primary) ? .activity(primary) : (topActivityPage ?? .home)
                     view(target, origin: origin)
                     effects.append(.feedback(.pageTurn))
                 } else if let pair = activities.duoPair {
@@ -1022,7 +1022,7 @@ public struct IslandModel: Equatable, Sendable {
 
     private func pageExists(_ page: ExpandedPage) -> Bool {
         if case .duo(let first, let second) = page {
-            return activities[first] != nil && activities[second] != nil
+            return activities.houses(first) && activities.houses(second)
         }
         return pages.contains(page)
     }
@@ -1173,7 +1173,7 @@ public struct IslandModel: Equatable, Sendable {
             expansion = .expanded(page: topActivityPage ?? .home, origin: origin)
         } else if case .expanded(.duo(let first, let second), let origin) = expansion, first == id || second == id {
             let survivor = first == id ? second : first
-            let next: ExpandedPage = activities[survivor] != nil ? .activity(survivor) : (topActivityPage ?? .home)
+            let next: ExpandedPage = activities.houses(survivor) ? .activity(survivor) : (topActivityPage ?? .home)
             expansion = .expanded(page: next, origin: origin)
         }
     }
