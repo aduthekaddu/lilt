@@ -338,6 +338,71 @@ struct PieceControllerTests {
         #expect(rig.pieces.pieces.isEmpty && rig.island.model.activities.loose.isEmpty)
     }
 
+    /// What was put away stays small when something else happens, and a new request opens it again.
+    @Test func aRequestPutAwayStaysAway() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var session = AgentSession(key: AgentSessionKey(agent: .claude, id: "a"), project: "site", startedAt: Date())
+        func tell(_ asks: String) {
+            session.requests = [AgentRequest(id: asks, subject: .plan("Go"))]
+            rig.host.upsert(Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                                     content: .agents(AgentBoard(sessions: [session], focus: session.key)), startedAt: Date()), alert: true)
+        }
+        tell("one")
+        floating(rig, AgentLedger.activityID)
+        let piece = try #require(rig.pieces.pieces.first)
+        tell("two")
+        #expect(piece.state.form == .full)
+        rig.pieces.setForm(piece, .card)
+        tell("two")
+        #expect(piece.state.form == .card)
+        tell("three")
+        #expect(piece.state.form == .full)
+    }
+
+    /// A timer that ended while Lilt was closed, and an agent whose first word is a request.
+    @Test func theFirstNewsAfterARelaunchIsShownByThePiece() {
+        let defaults = MemoryDefaults(), first = Rig(defaults: defaults), start = Date(timeIntervalSince1970: 1_800_000_000)
+        var session = AgentSession(key: AgentSessionKey(agent: .claude, id: "a"), project: "site", startedAt: start)
+        func agents() -> Activity {
+            Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent, content: .agents(AgentBoard(sessions: [session], focus: session.key)), startedAt: start)
+        }
+        first.timer(startedAt: start)
+        first.host.upsert(agents())
+        for id in ["tea", AgentLedger.activityID] {
+            floating(first, id)
+            first.pieces.setForm(first.pieces.pieces.last!, .drop)
+        }
+        first.close()
+
+        let second = Rig(defaults: defaults)
+        defer { second.close() }
+        session.requests = [AgentRequest(id: "r", subject: .plan("Go"))]
+        second.host.upsert(agents(), alert: true)
+        second.host.upsert(Activity(id: "tea-2", source: "timer", priority: .urgent,
+                                    content: .timer(TimerContent(label: "Tea", duration: 240, phase: .finished)), startedAt: start), alert: true)
+        #expect(second.pieces.pieces.map(\.form) == [.drop, .drop])
+        #expect(second.pieces.pieces.map(\.state.form) == [.full, .card])
+        #expect(second.island.model.presentation == .dormant)
+    }
+
+    /// The first request after all agents had left while their piece floated opens it at once.
+    @Test func anAgentThatComesBackAskingIsSeen() {
+        let rig = Rig()
+        defer { rig.close() }
+        var session = AgentSession(key: AgentSessionKey(agent: .claude, id: "a"), project: "site", startedAt: Date())
+        func agents() -> Activity {
+            Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent, content: .agents(AgentBoard(sessions: [session], focus: session.key)), startedAt: Date())
+        }
+        rig.host.upsert(agents())
+        floating(rig, AgentLedger.activityID)
+        rig.host.end(AgentLedger.activityID)
+        #expect(rig.pieces.pieces.isEmpty)
+        session.requests = [AgentRequest(id: "r", subject: .plan("Go"))]
+        rig.host.upsert(agents(), alert: true)
+        #expect(rig.pieces.pieces.map(\.state.form) == [.full])
+    }
+
     @Test func aHiddenPieceIsQuiet() {
         let rig = Rig()
         defer { rig.close() }

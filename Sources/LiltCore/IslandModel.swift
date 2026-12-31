@@ -622,7 +622,8 @@ public struct IslandModel: Equatable, Sendable {
             removeActivity(id, &effects)
 
         case .float(let id):
-            guard let activity = activities[id], activity.canFloat, !activities.loose.contains(id) else { break }
+            // One that there is only one of can also be told to before it is live.
+            guard activities[id]?.canFloat ?? Activity.standing.contains(id), !activities.loose.contains(id) else { break }
             activities.release(id)
             openPages?.removeAll { $0 == .activity(id) }
             newActivities.remove(id)
@@ -854,6 +855,17 @@ public struct IslandModel: Equatable, Sendable {
         guard var activity = activities[id] else { return nil }
         if isExpanded, let viewedAgent, case .agents(let board) = activity.content, board.sessions.contains(where: { $0.key == viewedAgent }) {
             activity.content = .agents(board.showing(viewedAgent))
+        }
+        return activity
+    }
+
+    /// The activity as it is where `action` was pressed. The piece of agents that float has a pick of its own; an action
+    /// names the session or the request it is for, so it is never another one's.
+    public func shown(_ id: ActivityID, offering action: String) -> Activity? {
+        guard var activity = shown(id) else { return nil }
+        if activities.loose.contains(id), case .agents(let board) = activity.content {
+            let boards = board.sessions.map { board.showing($0.key) }
+            activity.content = .agents(boards.first { $0.actions.contains { $0.id == action } || $0.answerElsewhere?.id == action } ?? board)
         }
         return activity
     }

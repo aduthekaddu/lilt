@@ -4,6 +4,8 @@ import SwiftUI
 /// What a piece's view reads (`PieceController`).
 @MainActor @Observable
 final class PieceState {
+    /// As `IslandViewState`: a cover that turns over flushes updates while the song is being stored.
+    @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     var activity: Activity
     /// The form on screen, which a pointer or news can make larger than the one the piece keeps.
     var form = PieceForm.drop
@@ -230,6 +232,7 @@ private struct MusicPiece: View {
     let piece: PieceState
     let song: NowPlayingContent
     let commands: PieceCommands
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.islandMotion) private var motion
     @Environment(\.artwork) private var artwork
     @Environment(\.islandAccent) private var accent
@@ -285,7 +288,8 @@ private struct MusicPiece: View {
     }
 
     private var full: some View {
-        let shows = piece.isUnderPointer
+        // VoiceOver has no pointer to bring them up with.
+        let shows = piece.isUnderPointer || voiceOver
         return ZStack(alignment: .bottom) {
             LinearGradient(stops: [.init(color: .clear, location: shows ? 0 : 0.45), .init(color: .black.opacity(shows ? 0.6 : 0.5), location: shows ? 0.5 : 0.75), .init(color: .black.opacity(0.86), location: 1)],
                            startPoint: .top, endPoint: .bottom)
@@ -474,7 +478,7 @@ private struct AgentPiece: View {
     let commands: PieceCommands
     let actions: IslandActions
     /// The agent picked on the page, which may not be the one in front while another waits. As on the open island.
-    @State private var viewed: AgentSessionKey?
+    @LocalState private var viewed: AgentSessionKey?
     @Environment(\.islandMotion) private var motion
 
     private var session: AgentSession { board.front }

@@ -10,7 +10,7 @@ import SwiftUI
 final class IslandViewState {
     /// Current Swift 6 compilers use a declared `_$observationRegistrar` instead of generating
     /// one. That is observed macro behaviour, not a documented extension point. This object and
-    /// `ArtworkProvider` are the two that declare `StoreThenNotifyRegistrar`, so a view rendered
+    /// `ArtworkProvider`, with `PieceState`, are those that declare `StoreThenNotifyRegistrar`, so a view rendered
     /// during a notification reads the value just stored.
     @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     var presentation: Presentation = .dormant
