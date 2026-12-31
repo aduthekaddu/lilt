@@ -128,6 +128,21 @@ struct AgentSettingsChangeTests {
         #expect(try copies.last?.read().data == Data(Self.own.utf8))
     }
 
+    /// Going back and forth makes copies too. They push out neither the one that Undo puts back nor the first.
+    @Test func undoGoesToTheSameCopyAfterManyWaysBack() throws {
+        let home = try Home(nil), start = Date(timeIntervalSince1970: 1_800_000_000)
+        try home.apply(Self.connect, at: start)
+        try home.write(Self.own)
+        try home.apply(Self.connect, at: start + 60)
+        try home.apply(.disconnect, at: start + 120)
+        let undo = try #require(AgentHookInstaller.lastCopy(.claude, home: home.url))
+        for turn in 0..<8 {
+            try home.apply(.restore(try #require(home.copies.first)), at: start + 180 + Double(turn) * 60)
+            #expect(AgentHookInstaller.lastCopy(.claude, home: home.url) == undo)
+        }
+        #expect(home.copies.count == 6 && home.copies.last?.savedAt == start)
+    }
+
     @Test func aClockThatWasSetBackLosesNoCopy() throws {
         let home = try Home(), now = Date(timeIntervalSince1970: 1_800_000_000)
         try home.apply(Self.connect, at: now)
@@ -264,6 +279,14 @@ struct AgentSettingsChangeTests {
             try home.write(broken)
             let back = try home.change(.restore(try #require(home.copies.first)))
             #expect(back.changesSomething && !back.text.contains("sk-"), "\(back.text)")
+        }
+        // Written with a sign that JSON does not need, or that only one of the two has.
+        for other in [#"alpha\/bravo"#, "alpha/bravo"] {
+            let home = try Home(#"{"mode":"plain","env":{"API_KEY":"alpha\/bravo"}}"#)
+            try home.apply(Self.connect)
+            try home.write(#"{"mode":"other","env":{"API_KEY":"\#(other)"}"#)
+            let text = try home.change(.restore(try #require(home.copies.first))).text
+            #expect(!text.contains("bravo") && text.contains("plain") && text.contains("other"), "\(text)")
         }
         // The key went behind the two others, whose colons stand elsewhere, and the last brace is gone.
         let home = try Home("{\n  \"API_KEY\": \"sk-secret\",\n  \"one\": \"first\",\n  \"two\": \"second\"\n}\n")
