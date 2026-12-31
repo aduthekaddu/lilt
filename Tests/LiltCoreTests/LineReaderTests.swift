@@ -59,7 +59,10 @@ import Testing
         ("remind me to ship at 5pm PST", 59_400, "Ship"), ("remind me at 8am tomorrow in London to call", 84_600, "Call"), ("remind me at 9 am UTC+1 to call", 84_600, "Call"),
         ("remind me at 9am in WET", 1800, "2:30 PM"), ("remind me at 9am WET to call", 1800, "Call"), ("remind me at 8am London tomorrow", 84_600, "1:30 PM"),
         ("remind me at 9am pst standup", 30_600, "Standup"), ("remind me at 9am utc+1 tomorrow", 84_600, "1:30 PM"),
+        ("remind me on fri at 9am to ship", 68_400, "Ship"), ("remind me on the 1st of january at 9am", 68_400, "9:00 AM"),
         // These are about the thing to do.
+        ("remind me to ship 1.2.3 at 5pm", 10_800, "Ship 1.2.3"), ("remind me to sit in the sun at 5pm", 10_800, "Sit in the sun"),
+        ("remind me to call 555-123-4567 at 5pm", 10_800, "Call 555-123-4567"), ("remind me at 5pm to read 3/4 of it", 10_800, "Read 3/4 of it"),
         ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"), ("remind me at 6pm PT session", 14_400, "PT session"),
         ("remind me at 5pm GST filing", 10_800, "GST filing"), ("remind me at 5pm wet the plants", 10_800, "Wet the plants"),
     ] as [(String, TimeInterval, String)])
@@ -67,10 +70,25 @@ import Testing
         #expect(first(line)?.act == .startTimer(seconds, label: label))
     }
 
+    @Test("Where a zone can be the name of the thing to do, both are there", arguments: [
+        ("remind me at 9am ET standup", [.startTimer(19_800, label: "Standup"), .startTimer(68_400, label: "ET standup")]),
+        ("remind me at 6pm PT session", [.startTimer(14_400, label: "PT session"), .startTimer(63_000, label: "Session")]),
+        ("remind me at 5pm Paris trip", [.startTimer(10_800, label: "Paris trip"), .startTimer(27_000, label: "Trip")]),
+        ("remind me at 5pm nice dinner", [.startTimer(10_800, label: "Nice dinner")]),
+        ("remind me at 9am PST time", [.startTimer(30_600, label: "10:30 PM")]),
+    ] as [(String, [LineAct])])
+    func eitherClock(line: String, acts: [LineAct]) {
+        #expect(LineReader.read(line, in: Self.context()).filter { $0.kind == .timer }.map(\.act) == acts)
+    }
+
     @Test("What a timer cannot do is said, and nothing rings at another time", arguments: [
         "remind me on saturday at 5pm to ship", "remind me at 5pm on 25 dec to call", "remind me next friday at 5pm", "remind me every day at 9", "remind me to stand every 20 min",
         "remind me friday at 5pm to ship", "remind me today at 9am", "call mum saturday at 5pm", "timer for two thirds of an hour", "timer an hour and three fifths",
         "timer for 25 hours", "remind me daily at 9", "remind me at 9am London tomorrow",
+        "remind me at 5pm on 2027-02-30", "remind me at 5pm on 30 feb", "remind me on feb 30 at 5pm to call", "remind me on the 5th at 5pm", "remind me on the 5th of january at 5pm",
+        "remind me on fri at 5pm to ship", "remind me sat at 5pm", "remind me next month at 5pm", "remind me this weekend at 5pm", "remind me in march at 5pm to file",
+        "remind me the day after tomorrow at 9am to call", "remind me a week from tomorrow at 9am", "remind me at 5pm on 5/1", "remind me at 5pm on 12/3/27",
+        "remind me every sat at 9", "remind me two days after tomorrow at 9am",
     ])
     func refusedTimers(line: String) {
         let readings = LineReader.read(line, in: Self.context())

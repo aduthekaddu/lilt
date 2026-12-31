@@ -167,7 +167,7 @@ struct LineZone: Equatable {
         return LineZone(zone: zone, name: place.name)
     }
 
-    /// Letters that stand for a zone and nothing else. A PT session and a GST return are things to do.
+    /// Letters that stand for a zone and nothing else. A GST filing is something to do.
     var isSure: Bool { name == name.uppercased() && name.count > 2 && !["GST", "EAT", "WET", "WEST", "WAT", "NYC", "UAE"].contains(name) }
 
     /// utc+5:30, gmt-3, utc
@@ -344,13 +344,13 @@ struct LineMoment {
         if words.count == 1 {
             switch last {
             case "tonight": return Day(date: calendar.startOfDay(for: now), half: .night)
-            case "daily", "weekly", "monthly", "everyday", "weekdays", "yesterday": return Day(isUnsure: true)
+            case "yesterday": return Day(isUnsure: true)
             case "now": return nil
             default: break
             }
         }
         if ["every", "each", "next", "last"].contains(words[0]) {
-            guard words.count == 2, last == "day" || last == "week" || last == "weekday" || last == "morning" || last == "evening" || last == "night" || self.day([last]) != nil else { return nil }
+            guard words.count == 2, ["day", "week", "weekday", "weekend", "month", "year", "morning", "evening", "night"].contains(last) || self.day([last]) != nil else { return nil }
             return Day(isUnsure: true)
         }
         if let half = Self.dayHalves[last] {
@@ -362,26 +362,56 @@ struct LineMoment {
             return day
         }
         if words.count > 1, ["on", "this", "coming"].contains(words[0]) { words.removeFirst() }
+        // On the 5th, but not in the sun.
+        if words.count > 1, words[0] == "the", words[1] != "sun" { words.removeFirst() }
+        if words.count == 1 {
+            if ["daily", "weekly", "monthly", "everyday", "weekday", "weekdays", "weekend", "weekends"].contains(words[0]) { return Day(isUnsure: true) }
+            words[0] = Self.shortWeekdays[words[0]] ?? words[0]
+        }
         return date(words).map { Day(date: $0) }
+    }
+
+    private static let shortWeekdays = ["sun": "sunday", "mon": "monday", "tue": "tuesday", "tues": "tuesday", "wed": "wednesday", "thu": "thursday",
+                                        "thur": "thursday", "thurs": "thursday", "fri": "friday", "sat": "saturday"]
+
+    /// Words that are written like a day, also where there is no such day or it cannot be told which: "30 feb", "on the 5th", "on 5/1",
+    /// "2027-02-30" and "in march".
+    static func isLikeDay(_ words: some Collection<String>) -> Bool {
+        var words = words.filter { $0 != "the" && $0 != "of" }
+        let link = words.first == "on" || words.first == "in" ? words.removeFirst() : ""
+        let isNumber = { (word: String) in word.first?.isNumber == true && ["", "st", "nd", "rd", "th"].contains(word.drop { $0.isNumber }) }
+        if words.count(where: { month($0) != nil }) == 1 {
+            return words.count == 1 ? !link.isEmpty : words.count < 4 && words.allSatisfy { month($0) != nil || isNumber($0) }
+        }
+        guard words.count == 1 else { return false }
+        if link == "on", isNumber(words[0]) { return true }
+        // Not a phone number, and 1.2.3 is a version unless "on" is before it.
+        let parts = words[0].split(omittingEmptySubsequences: false) { "/-.".contains($0) }
+        guard parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return false }
+        let short = parts.count { $0.count < 3 }
+        if parts.count == 3, short == 2 { return parts[0].count == 4 || parts[2].count == 4 }
+        return short == parts.count && (link == "on" && parts.count == 2 || parts.count == 3 && (link == "on" || !words[0].contains(".")))
     }
 
     private static let dayHalves: [String: Half] = ["morning": .morning, "afternoon": .later, "evening": .later, "night": .night]
 
-    /// The zone at the start of `words`, and how many of them it takes: "UTC", "Tokyo time", "in New York". Nil where they can be about
-    /// something else, as in "at 5pm Paris trip". `names` are the same words as they were typed.
-    func zone(in words: some Collection<String>, _ names: some Collection<String>) -> (zone: LineZone, count: Int)? {
+    /// The zone at the start of `words`, and how many of them it takes: "UTC", "Tokyo time", "in New York". It is not sure where they can
+    /// be about something else: "at 9am ET standup" is likely on another clock, and "at 6pm PT session" and "at 5pm Paris trip" are not.
+    /// `names` are the same words as they were typed.
+    func zone(in words: some Collection<String>, _ names: some Collection<String>) -> (zone: LineZone, count: Int, isSure: Bool, isLikely: Bool)? {
         let words = Array(words), names = Array(names), start = words.first == "in" ? 1 : 0
         for count in (1...3).reversed() where start + count <= words.count {
             let end = start + count
             guard let zone = LineZone.named(words[start..<end]) else { continue }
-            let next = end < words.count ? words[end] : nil
-            if next == "time" { return (zone, end + 1) }
-            if start == 1 || zone.isSure { return (zone, end) }
             // These are zones in capitals and nowhere else.
-            if ["eat", "west", "wet"].contains(words[start]), names[start] != names[start].uppercased() { return nil }
-            let isAlone = next.map { ["to", "for", "about", "that", "and"].contains($0) } ?? true
+            if start == 0, ["eat", "west", "wet"].contains(words[0]), names[0] != names[0].uppercased() { return nil }
+            let next = end < words.count ? words[end] : ""
+            if next == "time" { return (zone, end + 1, true, true) }
+            let isAlone = ["", "to", "for", "about", "that", "and"].contains(next)
             let isBeforeDay = (1...4).contains { end + $0 <= words.count && day(words[end..<(end + $0)]) != nil }
-            return isAlone || isBeforeDay ? (zone, end) : nil
+            if start == 1 || zone.isSure || isAlone || isBeforeDay { return (zone, end, true, true) }
+            if ["ET", "PT", "CT", "MT"].contains(zone.name) { return (zone, end, false, !["session", "sessions", "scan", "appointment", "visit", "exam"].contains(next)) }
+            return names[0].first?.isUppercase == true ? (zone, end, false, false) : nil
         }
         return nil
     }
@@ -610,13 +640,22 @@ struct LineMoment {
         "new year's": (1, 1), "new year's day": (1, 1), "new year's eve": (12, 31), "halloween": (10, 31), "valentine's day": (2, 14), "valentines day": (2, 14),
     ]
 
+    private static func month(_ word: String) -> Int? {
+        (months.firstIndex(of: word) ?? longMonths.firstIndex(of: word) ?? (word == "sept" ? 8 : nil)).map { $0 + 1 }
+    }
+
     /// The day that all of `words` name. Without a year it is the next one, or the last one with `isPast`.
     /// 3/4 is no day, because it is a different one in different places and a share everywhere.
-    private func date(_ words: [String], isPast: Bool = false) -> Date? {
+    private func date(_ typed: [String], isPast: Bool = false) -> Date? {
+        // "the 5th of january"
+        var words = typed
+        if words.count > 1, words[0] == "the" { words.removeFirst() }
+        if words.count > 2, words[1] == "of" { words.remove(at: 1) }
         let name = words.joined(separator: " "), today = calendar.startOfDay(for: now)
         switch name {
         case "today", "now": return today
         case "tomorrow": return calendar.date(byAdding: .day, value: 1, to: today)
+        case "day after tomorrow": return calendar.date(byAdding: .day, value: 2, to: today)
         case "yesterday": return calendar.date(byAdding: .day, value: -1, to: today)
         default: break
         }
@@ -632,13 +671,12 @@ struct LineMoment {
         }
         if let feast = Self.feasts[name] { return nearest(feast.month, feast.day, isPast: isPast) }
         guard (2...3).contains(words.count) else { return nil }
-        let month = { (word: String) in (Self.months.firstIndex(of: word) ?? Self.longMonths.firstIndex(of: word) ?? (word == "sept" ? 8 : nil)).map { $0 + 1 } }
         let dayNumber = { (word: String) -> Int? in
             let digits = word.prefix(while: \.isDigit)
             return ["", "st", "nd", "rd", "th"].contains(word.dropFirst(digits.count)) && digits.count <= 2 ? Int(digits) : nil
         }
-        let found = month(words[0]).flatMap { month in dayNumber(words[1]).map { (month, $0) } }
-            ?? month(words[1]).flatMap { month in dayNumber(words[0]).map { (month, $0) } }
+        let found = Self.month(words[0]).flatMap { month in dayNumber(words[1]).map { (month, $0) } }
+            ?? Self.month(words[1]).flatMap { month in dayNumber(words[0]).map { (month, $0) } }
         guard let found else { return nil }
         if words.count == 2 { return nearest(found.0, found.1, isPast: isPast) }
         guard words[2].count == 4, words[2].allSatisfy(\.isDigit), let year = Int(words[2]) else { return nil }

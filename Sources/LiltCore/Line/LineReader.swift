@@ -75,7 +75,7 @@ private struct LineWords {
         result += own
         result.append((900, notes + snippetToSave + focus + awake + runActs + timerActs + media))
         let timers = self.timers
-        result.append((timers.isSure ? 850 : 650, timers.reading.map { [$0] } ?? []))
+        result.append((timers.isSure ? 850 : 650, timers.readings))
         let moments = self.moments
         result.append((840, moments))
         // 12/3/2027 and 2026-12-25 are days and nothing to divide or take away.
@@ -201,7 +201,7 @@ private struct LineWords {
     }
 
     /// "15m tea", "tea 15m", "timer 20", "call mum in 20 min", "remind me to ship at 5pm". `isSure` where a length or the word itself says so.
-    private var timers: (reading: LineReading?, isSure: Bool) {
+    private var timers: (readings: [LineReading], isSure: Bool) {
         var rest = typed[...], isAsked = false, isAlarm = false, isTimer = false, begins = false
         for start in ["set a timer", "start a timer", "set timer", "start timer", "timer", "remind me", "reminder", "set an alarm", "alarm", "wake me up", "wake me"] {
             if let after = self.rest(after: [start]) {
@@ -211,7 +211,7 @@ private struct LineWords {
         }
         if !isAsked, rest.count > 1, rest.last?.lowercased() == "timer" { rest = rest.dropLast(); (isAsked, isTimer) = (true, true) }
         let words = rest.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",")) }, names = Array(rest)
-        guard !words.isEmpty else { return (nil, false) }
+        guard !words.isEmpty else { return ([], false) }
 
         func label(_ names: some Collection<String>, _ words: some Collection<String>) -> [String] {
             var names = Array(names), words = Array(words)
@@ -220,8 +220,51 @@ private struct LineWords {
             return names
         }
         /// What was asked for and cannot be done is said. Words that nobody asked a timer for are something else.
-        func refused(_ why: String, _ more: String) -> (LineReading?, Bool) {
-            isAsked ? (LineReading(.timer, why, reading: more, state: .refused), true) : (nil, false)
+        func refused(_ why: String, _ more: String) -> ([LineReading], Bool) {
+            isAsked ? ([LineReading(.timer, why, reading: more, state: .refused)], true) : ([], false)
+        }
+        /// A timer for a time of day, from the words on both sides of it. Nil if they are about something else.
+        func ring(_ clock: LineMoment.Clock, _ first: (words: [String], names: [String]), _ last: (words: [String], names: [String]), in zone: LineZone? = nil) -> ([LineReading], Bool)? {
+            var before = first.words, beforeNames = first.names, after = last.words, afterNames = last.names, there = moment
+            if let zone { there.calendar.timeZone = zone.zone }
+            // The day stands right beside the time, as in "on friday at 5pm" and "at 9 tomorrow", or first of all.
+            var day = LineMoment.Day()
+            func take(_ found: LineMoment.Day) {
+                day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure)
+            }
+            for _ in 0..<2 {
+                // "in the sun at 5pm" is about no Sunday.
+                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }),
+                   !(count == 1 && before.count > 1 && ["sun", "sat"].contains(before.last)) {
+                    take(there.day(before.suffix(count))!)
+                    before.removeLast(count)
+                    beforeNames.removeLast(count)
+                }
+                if let count = (1...6).reversed().first(where: { $0 <= after.count && there.day(after.prefix($0)) != nil }) {
+                    take(there.day(after.prefix(count))!)
+                    after.removeFirst(count)
+                    afterNames.removeFirst(count)
+                }
+            }
+            if isAsked, day.date == nil, let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.prefix($0)) != nil }) {
+                take(there.day(before.prefix(count))!)
+                before.removeFirst(count)
+                beforeNames.removeFirst(count)
+            }
+            // A day that is there and cannot be placed is asked about. It would ring today instead.
+            if day.date != nil && ["after", "from", "before"].contains(before.last)
+                || (1...6).contains(where: { LineMoment.isLikeDay(after.prefix($0)) || LineMoment.isLikeDay(before.suffix($0)) || LineMoment.isLikeDay(before.prefix($0)) }) {
+                return refused("Which day is that?", "For example tomorrow, or 5 Jan")
+            }
+            guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { return nil }
+            let isSure = isAsked || before.isEmpty
+            if day.isUnsure { return refused("Timers go up to 24 hours", "") }
+            guard let date = there.next(clock, on: day.date, half: day.half) else {
+                return ([LineReading(.timer, "That time has passed", state: .refused)], isSure)
+            }
+            var reading = timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date)
+            if let zone, reading.state == .ready { reading.reading = "\(there.time(date)) in \(zone.name)" }
+            return ([reading], isSure)
         }
         if isRepeated(words) { return refused("Timers ring once", "Lilt has no reminders that come again") }
 
@@ -234,7 +277,7 @@ private struct LineWords {
             let asks = ["in", "to", "as", "into", "from", "before", "after", "ago", "later", "of", "per", "is", "+", "-", "*", "/", "x", "×", "÷", "="]
             let isPlain = skipped == 1 || Self.startsWithNumber(words[0])
             if isAsked || after.isEmpty || (isPlain && !(asks.contains(after.first!) || after.first!.first?.isLetter != true)) {
-                if isAsked || length.seconds <= LineReader.longestTimer { return (timer(length.seconds, label(names.dropFirst(used), after)), true) }
+                if isAsked || length.seconds <= LineReader.longestTimer { return ([timer(length.seconds, label(names.dropFirst(used), after))], true) }
             }
         }
         // The length last: "tea 15m", "call mum in 20 min".
@@ -244,13 +287,13 @@ private struct LineWords {
             let isAfterIn = before.last == "in" || before.last == "for"
             let isPlain = isAfterIn || Self.startsWithNumber(own.first!)
             if isAsked || (isPlain && length.seconds <= LineReader.longestTimer && Self.isName(before)) {
-                return (timer(length.seconds, label(names.dropLast(length.count), before)), isAsked || isAfterIn || before.count == 1)
+                return ([timer(length.seconds, label(names.dropLast(length.count), before))], isAsked || isAfterIn || before.count == 1)
             }
         }
         // "timer 5:00" is five minutes. "timer until 5:00" is a time of day.
         if isTimer, case let parts = words[min(skipped, words.count - 1)].split(separator: ":", omittingEmptySubsequences: false), parts.count == 2,
            parts[0].count <= 2, parts[1].count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]), seconds < 60 {
-            return (timer(TimeInterval(minutes * 60 + seconds), label(names.dropFirst(skipped + 1), words.dropFirst(skipped + 1))), true)
+            return ([timer(TimeInterval(minutes * 60 + seconds), label(names.dropFirst(skipped + 1), words.dropFirst(skipped + 1)))], true)
         }
         // A time of day: "until 5pm", "ship v2 at 17:00", "alarm 7am". Only an alarm can do with a bare 7, and only where nothing says more.
         for isLoose in (isAlarm ? [false, true] : [false]) {
@@ -258,60 +301,29 @@ private struct LineWords {
                 let link = index > 0 ? words[index - 1] : "", isLinked = ["at", "until", "till", "by"].contains(link)
                 guard link != "in", let clock = LineMoment.clock(words[index...], allowsBare: isLinked || isLoose, allowsDigits: isLoose || (isAsked && link == "at")),
                       clock.minutes != nil, isLinked || isAsked || clock.words == words.count || moment.day(words[(index + clock.words)...]) != nil else { continue }
-                var before = Array(words[..<index]), beforeNames = Array(names[..<index])
-                var after = Array(words[(index + clock.words)...]), afterNames = Array(names[(index + clock.words)...])
-                if isLinked { before.removeLast(); beforeNames.removeLast() }
-                // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day.
-                var there = moment, zone: LineZone?
-                for start in 0...min(4, after.count) where isAsked && zone == nil && (start == 0 || moment.day(after.prefix(start)) != nil) {
+                let start = isLinked ? index - 1 : index, end = index + clock.words
+                let before = Array(words[..<start]), beforeNames = Array(names[..<start]), after = Array(words[end...]), afterNames = Array(names[end...])
+                // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day. Where a line can be meant either way, both are there.
+                for start in 0...min(4, after.count) where isAsked && (start == 0 || moment.day(after.prefix(start)) != nil) {
                     guard let found = moment.zone(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
-                    zone = found.zone
-                    there.calendar.timeZone = found.zone.zone
-                    after.removeSubrange(start..<(start + found.count))
-                    afterNames.removeSubrange(start..<(start + found.count))
+                    let end = start + found.count
+                    let away = ring(clock, (before, beforeNames), (Array(after[..<start] + after[end...]), Array(afterNames[..<start] + afterNames[end...])), in: found.zone)
+                    let here = found.isSure ? nil : ring(clock, (before, beforeNames), (after, afterNames))
+                    return ((found.isLikely ? [away, here] : [here, away]).compactMap { $0?.0 }.flatMap(\.self), true)
                 }
-                // The day stands right beside the time, as in "on friday at 5pm" and "at 9 tomorrow", or first of all.
-                var day = LineMoment.Day()
-                func take(_ found: LineMoment.Day) {
-                    day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure)
-                }
-                for _ in 0..<2 {
-                    if let count = (1...4).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }) {
-                        take(there.day(before.suffix(count))!)
-                        before.removeLast(count)
-                        beforeNames.removeLast(count)
-                    }
-                    if let count = (1...4).reversed().first(where: { $0 <= after.count && there.day(after.prefix($0)) != nil }) {
-                        take(there.day(after.prefix(count))!)
-                        after.removeFirst(count)
-                        afterNames.removeFirst(count)
-                    }
-                }
-                if isAsked, day.date == nil, let count = (1...4).reversed().first(where: { $0 <= before.count && there.day(before.prefix($0)) != nil }) {
-                    take(there.day(before.prefix(count))!)
-                    before.removeFirst(count)
-                    beforeNames.removeFirst(count)
-                }
-                guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { continue }
-                let isSure = isAsked || before.isEmpty
-                if day.isUnsure { return refused("Timers go up to 24 hours", "") }
-                guard let date = there.next(clock, on: day.date, half: day.half) else {
-                    return (LineReading(.timer, "That time has passed", state: .refused), isSure)
-                }
-                var reading = timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date)
-                if let zone, reading.state == .ready { reading.reading = "\(there.time(date)) in \(zone.name)" }
-                return (reading, isSure)
+                guard let here = ring(clock, (before, beforeNames), (after, afterNames)) else { continue }
+                return here
             }
         }
         // "timer 20" is in minutes, as on Home. "alarm 20" is not.
         let bare = Array(names.dropFirst(skipped)), plain = words.dropFirst(skipped)
         if isAsked, !isAlarm || skipped == 1, let parsed = CustomTimerInput.parse(bare.joined(separator: " ")) {
             let isFirst = bare.first.flatMap { Double($0) } != nil
-            return (timer(parsed.duration, label(isFirst ? bare.dropFirst() : bare.dropLast(), isFirst ? plain.dropFirst() : plain.dropLast())), true)
+            return ([timer(parsed.duration, label(isFirst ? bare.dropFirst() : bare.dropLast(), isFirst ? plain.dropFirst() : plain.dropLast()))], true)
         }
         // "remind me to call mum": the time is still missing.
-        guard begins else { return (nil, false) }
-        return (LineReading(.timer, isTimer ? "How long?" : "When?", reading: isTimer ? "For example 12 min" : "For example in 20 min, or at 5 pm", state: .partial), true)
+        guard begins else { return ([], false) }
+        return ([LineReading(.timer, isTimer ? "How long?" : "When?", reading: isTimer ? "For example 12 min" : "For example in 20 min, or at 5 pm", state: .partial)], true)
     }
 
     /// 15, 15m, ½ and half, but not "a" or "one", which words that are no length begin with too.
