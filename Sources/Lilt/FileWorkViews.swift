@@ -68,7 +68,9 @@ final class FilePictures {
     private nonisolated static func draw(_ url: URL) -> CGImage? {
         let name = url.lastPathComponent
         if FileTransformPlan.isImage(name) {
-            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { UprightPicture.read($0, side: side) }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                UprightPicture.pixels(of: $0) <= UprightPicture.mostPixels ? UprightPicture.read($0, side: side) : nil
+            }
         }
         guard FileTransformPlan.isPDF(name), let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
         return page.thumbnail(of: CGSize(width: side, height: side), for: .cropBox).cgImage(forProposedRect: nil, context: nil, hints: nil)

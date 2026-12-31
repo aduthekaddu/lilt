@@ -93,7 +93,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func copy(_ work: FileWork) {
         if let reading = work.reading {
             guard let code = reading.code else { return }
-            if case .wifi(_, let password?) = code.content { put(password, isSecret: true) } else { put(code.payload) }
+            switch code.content {
+            case .wifi(_, let password?): put(password, isSecret: true)
+            case .signIn, .wifi: put(code.payload, isSecret: true)
+            case .link, .words: put(code.payload)
+            }
             send(.copied(work.number))
         } else if let path = work.made.first {
             // The picture itself too, for apps that take no files.
@@ -214,9 +218,14 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
         switch result {
         case .made(let urls, let summary):
-            let isAllKept = keep(urls).count == urls.count
-            send(.finished(number, .made(urls.map(\.path), summary: summary)))
-            if ledger.work(number) == nil, isAllKept { onQuietResult() }
+            let kept = keep(urls), missed = urls.filter { !kept.contains($0) }
+            // What found no place beside its original is only on the shelf. Without one there, nothing would ever take it away.
+            let lost = missed.filter { $0.deletingLastPathComponent().path == ClipboardShelf.cacheDirectory.path }
+            lost.forEach { try? FileManager.default.removeItem(at: $0) }
+            let left = urls.filter { !lost.contains($0) }.map(\.path)
+            let words = lost.isEmpty ? summary : FileTransformPlan.summary(summary, leaving: lost.map { _ in .failed })
+            send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left, summary: words)))
+            if ledger.work(number) == nil, missed.isEmpty { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }
             send(.finished(number, .read(reading)))

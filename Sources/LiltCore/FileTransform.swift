@@ -130,6 +130,13 @@ public enum FileTransformPlan {
         return base.isEmpty ? name : base
     }
 
+    /// The start of a name for something new, with room for what comes after it. A disk takes 255 bytes for the whole.
+    private static func shortStem(of name: String) -> String {
+        var base = stem(of: name)
+        while base.utf8.count > 220 { base.removeLast() }
+        return base
+    }
+
     public static func isImage(_ name: String) -> Bool {
         imageExtensions.contains(fileExtension(of: name))
     }
@@ -181,7 +188,7 @@ public enum FileTransformPlan {
     /// Output file or folder name before non-clobbering numbering (`FileNaming.numbered`).
     public static func outputFilename(for kind: FileTransformKind, inputs: [String], prefersPNGForOptimize: Bool = false) -> String {
         let first = inputs.first ?? "File"
-        let base = stem(of: first)
+        let base = shortStem(of: first)
         switch kind {
         case .removeBackground:
             return "\(base)-cutout.png"
@@ -237,7 +244,7 @@ public enum FileTransformPlan {
 
     /// What the island says when a transform made nothing.
     public static func refusal(_ kind: FileTransformKind, of names: [String], because refusals: [FileTransformRefusal]) -> (title: String, reason: String) {
-        let what = names.count == 1 ? names[0] : "\(names.count) files"
+        let what = names.count == 1 ? AgentText.visible(names[0]) : "\(names.count) files"
         // The reason comes first: beside an open page there is only room for the title.
         let animated = refusals.count { $0 == .animated }
         if animated > 0 {

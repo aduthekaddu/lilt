@@ -90,13 +90,14 @@ public struct FileWork: Equatable, Sendable {
             case .link: return [button(.openLink, "Open", "safari")] + (reading.text.isEmpty ? [] : [button(.copy, "Copy Link", "link")])
             case .wifi(_, password: _?): return [button(.copy, "Copy Password", "key.fill")]
             case .words where !reading.text.isEmpty: return [button(.copy, "Copy Code", "doc.on.doc")]
+            case .signIn: return [button(.copy, "Copy Secret", "key.fill")]
             case .words, .wifi, nil: return []
             }
         case .failed: return []
         }
     }
 
-    static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+    static func name(_ path: String) -> String { AgentText.visible((path as NSString).lastPathComponent) }
 }
 
 /// How a transform ended.

@@ -104,6 +104,8 @@ public struct ReadCode: Equatable, Sendable {
         case link(URL, host: String)
         /// Without a name when the code does not give one.
         case wifi(name: String?, password: String?)
+        /// What an authenticator app is set up with. Whoever has it can sign in.
+        case signIn
         case words(String)
     }
 
@@ -119,19 +121,31 @@ public struct ReadCode: Equatable, Sendable {
         content = Self.content(of: payload)
     }
 
-    /// What may stand on the screen of it: everything but the password of a network.
+    /// What may stand on the screen of it: everything but a secret.
     var shown: String {
-        guard case .wifi(let name, _) = content else { return AgentText.visible(payload) }
-        return name.map { "Wi-Fi: \(AgentText.visible($0))" } ?? "Wi-Fi code"
+        switch content {
+        case .wifi(let name, _): name.map { "Wi-Fi: \(AgentText.visible($0))" } ?? "Wi-Fi code"
+        case .signIn: "Sign-in code"
+        case .link, .words: AgentText.visible(payload)
+        }
+    }
+
+    /// Its payload holds something that nobody else should see.
+    var isSecret: Bool {
+        switch content {
+        case .wifi, .signIn: true
+        case .link, .words: false
+        }
     }
 
     private static func content(of payload: String) -> Content {
         let text = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         // Foundation writes an address in other letters as its `xn--` form, so a look-alike is told apart by its host.
         if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-           let host = url.host, !host.isEmpty {
+           let host = url.host, !host.isEmpty, host.allSatisfy(\.isASCII) {
             return .link(url, host: host)
         }
+        if ["otpauth:", "otpauth-migration:"].contains(where: text.lowercased().hasPrefix) { return .signIn }
         if let wifi = wifi(text) { return wifi }
         return .words(text)
     }
@@ -191,11 +205,11 @@ public struct FileReading: Equatable, Sendable {
 
     public var isEmpty: Bool { text.isEmpty && codes.isEmpty }
 
-    /// What goes to the clipboard at once: the words, or what the codes hold in a picture without any. Not the password
-    /// of a network, which waits for a press.
+    /// What goes to the clipboard at once: the words, or what the codes hold in a picture without any. Not a secret,
+    /// which waits for a press.
     public var copied: String? {
         guard text.isEmpty else { return text }
-        let open = codes.filter { if case .wifi = $0.content { false } else { true } }
+        let open = codes.filter { !$0.isSecret }
         return open.isEmpty ? nil : open.map(\.payload).joined(separator: "\n")
     }
 
@@ -205,8 +219,8 @@ public struct FileReading: Equatable, Sendable {
     public var title: String {
         guard let code else { return codes.isEmpty ? copiedWords + missing : "\(codes.count) codes" }
         return switch code.content {
-        case .link(_, let host): AgentText.visible(host)
-        case .wifi: code.shown
+        case .link(_, let host): Self.shortHost(host)
+        case .wifi, .signIn: code.shown
         case .words: code.isQR ? "QR code" : "Barcode"
         }
     }
@@ -215,8 +229,17 @@ public struct FileReading: Equatable, Sendable {
         guard let code else {
             return codes.isEmpty ? preview : codes.map(\.shown).joined(separator: ", ")
         }
-        if case .wifi(_, let password) = code.content { return password == nil ? "No password" : "The code holds its password" }
-        return code.shown
+        return switch code.content {
+        case .wifi(_, let password): password == nil ? "No password" : "The code holds its password"
+        case .signIn: "Scan it with an authenticator app"
+        case .link, .words: code.shown
+        }
+    }
+
+    /// The end of a host tells whose it is, so that is what stays of a long one.
+    static func shortHost(_ host: String) -> String {
+        let shown = AgentText.visible(host)
+        return shown.count <= 26 ? shown : "…\(shown.suffix(25))"
     }
 
     /// What is on the clipboard, where `title` and `detail` speak of the codes.

@@ -80,6 +80,24 @@ struct FileReadingTests {
         }
         guard case .link(_, let host) = code("https://apple.com@evil.example/login").content else { return #expect(Bool(false), "no link") }
         #expect(host == "evil.example")
+        // The end of a long one is what counts, so that is what is left of it.
+        let long = FileReading(text: "", areas: [], codes: [code("https://accounts.google.com.security-check.verify.evil.example/a")])
+        #expect(long.title.hasSuffix(".verify.evil.example") && long.title.first == "…" && long.title.count == 26)
+        // With a Cyrillic letter it is another host: shown as its real name, or not opened at all.
+        switch code("https://\u{0430}pple.com").content {
+        case .link(_, let host): #expect(host.hasPrefix("xn--"))
+        case .words: break
+        default: Issue.record("neither")
+        }
+    }
+
+    /// Whoever sees one can sign in with it from then on.
+    @Test func aCodeForSigningInStaysHidden() {
+        for payload in ["otpauth://totp/Mail:sam?secret=JBSWY3DPEHPK3PXP", "OTPAUTH-MIGRATION://offline?data=JBSWY3DP"] {
+            let reading = FileReading(text: "", areas: [], codes: [code(payload)])
+            #expect(reading.copied == nil && !(reading.title + reading.detail).contains("JBSWY"))
+            #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(reading)).actions.map(\.title) == ["Copy Secret"])
+        }
     }
 
     @Test func aNetworkCodeOffersItsPasswordWithoutShowingIt() {
