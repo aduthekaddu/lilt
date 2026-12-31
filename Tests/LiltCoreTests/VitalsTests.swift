@@ -73,6 +73,18 @@ struct VitalsLedgerTests {
         return ledger
     }
 
+    /// Everything since the Mac started would look like a huge download in the next reading.
+    @Test func aLookWithoutTheNetworkIsNoSpike() {
+        var broken = sample(at: 2, busy: 1, total: 20)
+        (broken.bytesIn, broken.bytesOut) = (nil, nil)
+        let ledger = ledger([sample(at: 1, total: 10, down: 9_000_001_000, up: 1_000_000_000), broken]
+            + (3...6).map { sample(at: Double($0), busy: UInt64($0), total: UInt64($0) * 10, down: 9_000_000_000 + UInt64($0) * 1000, up: 1_000_000_000) })
+        #expect(ledger.count == 5)
+        #expect(ledger.download.values.max().map { $0 <= 1000 } == true)
+        #expect(ledger.download.values.last == 1000)
+        #expect(ledger.upload.values.max() == 0)
+    }
+
     /// The page is laid out for what the Mac has before there are any figures, and also after it was closed.
     @Test func whatTheMacHasIsKnownFromTheFirstLook() {
         var ledger = VitalsLedger()
