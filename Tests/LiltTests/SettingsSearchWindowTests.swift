@@ -66,8 +66,12 @@ struct SettingsNavigationTests {
         let state = SettingsState()
         #expect(!state.canGoBack && !state.canGoForward)
         state.show("surfaceStyle")
-        #expect(state.page == .appearance && state.found == "surfaceStyle")
+        #expect(state.page == .appearance && state.found == "surfaceStyle" && state.lit == "surfaceStyle")
+        // The light goes out, and the result stays chosen until another page comes.
+        state.lit = nil
+        #expect(state.found == "surfaceStyle")
         state.page = .motion
+        #expect(state.found == nil)
         state.goBack()
         #expect(state.page == .appearance)
         state.goBack()

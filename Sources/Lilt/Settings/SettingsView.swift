@@ -21,8 +21,8 @@ struct SettingsView: View {
         } detail: {
             ScrollViewReader { scroll in
                 SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, hotKeys: hotKeys, state: state, loginItems: loginItems)
-                    .environment(\.foundItem, state.found)
-                    .task(id: state.found) { await lead(to: state.found, in: scroll) }
+                    .environment(\.foundItem, state.lit)
+                    .task(id: state.lit) { await lead(to: state.lit, in: scroll) }
             }
             .navigationTitle(state.page.title)
         }
@@ -34,7 +34,7 @@ struct SettingsView: View {
         do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
         withAnimation(preferences.motion.reduceMotion ? nil : .easeInOut(duration: 0.25)) { scroll.scrollTo(found, anchor: .center) }
         do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-        state.found = nil
+        state.lit = nil
     }
 }
 
@@ -81,6 +81,7 @@ final class SettingsState {
             visits.append(newValue)
             if visits.count > Self.mostVisits { visits.removeFirst() }
             place = visits.count - 1
+            found = nil
         }
     }
     private var visits = [SettingsPage.island]
@@ -88,8 +89,10 @@ final class SettingsState {
     private static let mostVisits = 50
     /// What is typed into the search.
     var query = ""
-    /// The control the user was just led to, by its id.
-    var found: String?
+    /// The control the user was led to on this page, by its id. The search keeps it chosen.
+    private(set) var found: String?
+    /// The same for as long as it shines.
+    var lit: String?
     /// Some part of the window can be seen: false while it is closed, minimised or covered.
     var isOnScreen = false
     /// The "Open Lilt at login" switch: the login item's last read, and why its last change failed.
@@ -97,14 +100,20 @@ final class SettingsState {
 
     var canGoBack: Bool { place > 0 }
     var canGoForward: Bool { place < visits.count - 1 }
-    func goBack() { if canGoBack { place -= 1 } }
-    func goForward() { if canGoForward { place += 1 } }
+    func goBack() { if canGoBack { go(to: place - 1) } }
+    func goForward() { if canGoForward { go(to: place + 1) } }
+
+    private func go(to place: Int) {
+        self.place = place
+        found = nil
+    }
 
     /// Goes to a control and lights it up.
     func show(_ item: String) {
         guard let page = SettingsItem.withID(item)?.page else { return }
         self.page = page
         found = item
+        lit = item
     }
 }
 
