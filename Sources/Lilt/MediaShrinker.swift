@@ -81,31 +81,29 @@ enum MediaShrinker {
         guard writer.startWriting(), reader.startReading() else { return false }
         writer.startSession(atSourceTime: .zero)
 
-        let isRead = control.step(cancel: { reader.cancelReading() }) { () -> Bool in
-            let group = DispatchGroup()
-            for (index, line) in lines.enumerated() {
-                group.enter()
-                let queue = DispatchQueue(label: "dev.lilt.media.\(index)", qos: .userInitiated)
-                var isOver = false
-                line.input.requestMediaDataWhenReady(on: queue) {
-                    guard !isOver else { return }
-                    while line.input.isReadyForMoreMediaData {
-                        guard !control.isStopped, reader.status == .reading, let sample = line.output.copyNextSampleBuffer(), line.input.append(sample) else {
-                            isOver = true
-                            line.input.markAsFinished()
-                            group.leave()
-                            return
-                        }
-                        if line.isPicture || !hasPicture {
-                            progress(min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / duration.seconds))
-                        }
+        let group = DispatchGroup()
+        for (index, line) in lines.enumerated() {
+            group.enter()
+            let queue = DispatchQueue(label: "dev.lilt.media.\(index)", qos: .userInitiated)
+            var isOver = false
+            line.input.requestMediaDataWhenReady(on: queue) {
+                guard !isOver else { return }
+                while line.input.isReadyForMoreMediaData {
+                    // Asked before every frame, as a reader must not be cancelled while it reads one.
+                    guard !control.isStopped, reader.status == .reading, let sample = line.output.copyNextSampleBuffer(), line.input.append(sample) else {
+                        isOver = true
+                        line.input.markAsFinished()
+                        group.leave()
+                        return
+                    }
+                    if line.isPicture || !hasPicture {
+                        progress(min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / duration.seconds))
                     }
                 }
             }
-            group.wait()
-            return reader.status == .completed
         }
-        guard isRead, !control.isStopped, writer.status == .writing else {
+        group.wait()
+        guard reader.status == .completed, !control.isStopped, writer.status == .writing else {
             reader.cancelReading()
             writer.cancelWriting()
             return false
