@@ -301,7 +301,7 @@ private struct QuickLineFoot: View {
     }
 }
 
-/// Under an empty line: what can be undone, the last answers, and lines to try.
+/// Under an empty line: what runs and can be stopped, what can be undone, the last answers, and lines to try.
 private struct QuickLineStart: View {
     let line: QuickLine
     @Environment(\.islandOpenSize) private var openSize
@@ -309,13 +309,16 @@ private struct QuickLineStart: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach((1...6).reversed(), id: \.self) { count in
-                HStack(spacing: openSize.scale(6)) { ForEach(pills.prefix(count), id: \.words) { $0 } }
+                HStack(spacing: openSize.scale(6)) { ForEach(Array(pills.prefix(count).enumerated()), id: \.offset) { $0.element } }
             }
         }
     }
 
     private var pills: [LinePill] {
         var pills: [LinePill] = []
+        pills += line.runs.prefix(2).map { run in
+            LinePill(reading: run.stopping, words: run.stopping.answer, help: run.stopping.reading) { line.stop(run) }
+        }
         if let undo = line.undoName {
             pills.append(LinePill(reading: LineReading(.undo, undo), words: "Undo \(undo)", help: "") { line.undo() })
         }
@@ -481,7 +484,7 @@ private struct LineField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? Field else { return }
-            line.type(field.stringValue, isComposing: field.editor.isComposing || field.editor.hasMarkedText())
+            line.type(field.stringValue, isComposing: field.editor.isComposing, isPasted: field.editor.isPasting)
         }
 
         func controlTextDidEndEditing(_ notification: Notification) { send(.editing(false)) }
@@ -519,6 +522,8 @@ private final class LineCell: NSTextFieldCell {
 private final class LineEditor: NSTextView {
     /// True during the change that puts such a word in.
     private(set) var isComposing = false
+    /// True during a paste, a drop, and anything else that comes from another place.
+    private(set) var isPasting = false
     /// The word that is being composed has changed.
     var onMark: () -> Void = {}
 
@@ -529,8 +534,16 @@ private final class LineEditor: NSTextView {
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        isComposing = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isComposing = false
         onMark()
+    }
+
+    override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        isPasting = true
+        defer { isPasting = false }
+        return super.readSelection(from: pasteboard, type: type)
     }
 }
 

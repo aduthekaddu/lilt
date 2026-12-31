@@ -25,6 +25,8 @@ final class QuickLine {
     private(set) var book = LineBook()
     /// What Undo would take back.
     private(set) var undoName: String?
+    /// The user's commands that still run, for as long as there is one to stop.
+    private(set) var runs: [LineContext.Run] = []
     /// The line was closed with these words on it, and nothing was typed since.
     private(set) var isKept = false
 
@@ -69,6 +71,7 @@ final class QuickLine {
 
     func show(_ book: LineBook) { if self.book != book { self.book = book } }
     func show(undoName: String?) { if self.undoName != undoName { self.undoName = undoName } }
+    func show(_ runs: [LineContext.Run]) { if self.runs != runs { self.runs = runs } }
 
     // MARK: Opening and closing
 
@@ -97,7 +100,7 @@ final class QuickLine {
     // MARK: Typing
 
     /// The field reads `new` now.
-    func type(_ new: String, isComposing: Bool = false) {
+    func type(_ new: String, isComposing: Bool = false, isPasted: Bool = false) {
         guard new != text else { return }
         rewind = nil
         isKept = false
@@ -107,7 +110,7 @@ final class QuickLine {
             self.closed = nil
             return write(String(key))
         }
-        typing.type(new, isComposing: isComposing)
+        typing.type(new, isComposing: isComposing, isPasted: isPasted)
         // "=" closes the sum.
         if new == old + "=", let sum, sum.state == .ready, sum.kind == .sum || sum.kind == .unit, case .copy(let digits, let shown) = sum.act {
             let entry = LineBook.Entry(line: old, answer: shown, copied: digits)
@@ -120,9 +123,9 @@ final class QuickLine {
         read()
     }
 
-    private func write(_ line: String) {
+    private func write(_ line: String, isForeign: Bool = false) {
         isKept = false
-        typing.put(line)
+        typing.put(line, isForeign: isForeign)
         field?.show(line)
         read()
     }
@@ -163,7 +166,9 @@ final class QuickLine {
 
     /// Tab: finishes the word, or else goes to the next reading.
     func tab() {
-        if ghost.isEmpty { choose(forward: true) } else { write(text + ghost) }
+        guard !ghost.isEmpty else { return choose(forward: true) }
+        // An app and a page can have any name, also that of a command.
+        write(text + ghost, isForeign: chosen?.kind == .app || chosen?.kind == .page)
     }
 
     func choose(forward: Bool) {
@@ -182,7 +187,7 @@ final class QuickLine {
         let next = (rewind ?? -1) + (up ? 1 : -1)
         guard next < tape.count else { return }
         guard next >= 0 else { return clear() }
-        write(tape[next].line)
+        write(tape[next].line, isForeign: true)
         rewind = next
     }
 
@@ -214,6 +219,8 @@ final class QuickLine {
     func copy(_ entry: LineBook.Entry) { take(entry.reading, entry.reading.act) }
 
     func undo() { take(LineReading(.undo, "Undo", act: .undo), .undo) }
+
+    func stop(_ run: LineContext.Run) { take(run.stopping, run.stopping.act) }
 
     private func take(_ reading: LineReading, _ act: LineAct) {
         if case .complete(let line) = act { return write(line) }

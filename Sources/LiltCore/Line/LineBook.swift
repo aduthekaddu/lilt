@@ -77,24 +77,27 @@ public struct LineBook: Equatable, Sendable, Codable {
 /// The text on the line, and whether all of it was typed.
 public struct LineTyping: Equatable, Sendable {
     public private(set) var text = ""
-    /// Some of it came in one piece, pasted, dropped or spoken, and may be someone else's words. It stays so until the line is empty.
+    /// Some of it came in one piece, pasted or dropped, and may be someone else's words. It stays so until none of it is left.
     public private(set) var holdsPaste = false
 
     public init() {}
 
     /// The line reads `new` now. An input method puts whole words in place of the keys typed for them (`isComposing`).
-    public mutating func type(_ new: String, isComposing: Bool = false) {
+    public mutating func type(_ new: String, isComposing: Bool = false, isPasted: Bool = false) {
         let old = text
         let start = zip(old, new).prefix { $0 == $1 }.count
         let end = zip(old.dropFirst(start).reversed(), new.dropFirst(start).reversed()).prefix { $0 == $1 }.count
-        if new.count - start - end > 1, !isComposing { holdsPaste = true }
+        if start + end == 0 { holdsPaste = false }
+        if isPasted || (new.count - start - end > 1 && !isComposing) { holdsPaste = true }
         text = new
         if new.isEmpty { holdsPaste = false }
     }
 
-    /// Lilt wrote this itself: an example, the end of a word, or a sum from the tape.
-    public mutating func put(_ new: String) {
+    /// Lilt wrote this itself: an example or the end of a word. With `isForeign` the words are not the user's, such as the
+    /// name of an app, or can have been pasted once, as a line on the tape.
+    public mutating func put(_ new: String, isForeign: Bool = false) {
         text = new
+        if isForeign { holdsPaste = true }
         if new.isEmpty { holdsPaste = false }
     }
 
@@ -102,18 +105,59 @@ public struct LineTyping: Equatable, Sendable {
 }
 
 extension LineCommand {
-    /// Whether the script says where the typed words go. If not, they go to its end.
-    var placesWords: Bool { ["$@", "$*", "$1", "${@", "${*", "${1"].contains(where: script.contains) }
-
-    /// What the shell is given. The words are its arguments, never part of the script.
-    public func script(takes words: Bool) -> String {
-        words && !placesWords ? script + " \"$@\"" : script
+    /// What a script says about the typed words, read the way a shell reads it.
+    private struct Shape {
+        /// It says where they go: "$@", "$1" or "${1:-x}".
+        var placesWords = false
+        /// It does not work without one: "$1".
+        var needsWords = false
+        /// Words after the end would not reach the last command: they would be lost in a comment, or run as a command.
+        var isClosed = false
     }
 
-    /// The command and the words as the line shows them.
+    private var shape: Shape {
+        let script = Array(script.trimmingCharacters(in: .whitespacesAndNewlines))
+        var shape = Shape(), quote: Character?, isEscaped = false, before: Character = " "
+        for (index, mark) in script.enumerated() {
+            defer { before = mark }
+            guard !isEscaped else { isEscaped = false; continue }
+            switch mark {
+            case "\\" where quote != "'": isEscaped = true
+            case "'" where quote != "\"", "\"" where quote != "'": quote = quote == nil ? mark : nil
+            case "$" where quote != "'":
+                let rest = script[(index + 1)...].prefix(3), name = rest.first == "{" ? rest.dropFirst() : rest
+                guard let word = name.first, "@*123456789".contains(word) else { continue }
+                shape.placesWords = true
+                if word.isNumber, rest.first != "{" || name.dropFirst().first == "}" { shape.needsWords = true }
+            case "#" where quote == nil && before.isWhitespace: shape.isClosed = true
+            case "<" where quote == nil && before == "<": shape.isClosed = true
+            default: break
+            }
+        }
+        let last = script.split(whereSeparator: \.isWhitespace).last.map { String($0) } ?? ""
+        if script.contains(where: \.isNewline) || last.last.map { ";&|(){}\\".contains($0) } == true || ["fi", "done", "esac", "then", "do", "else"].contains(last) {
+            shape.isClosed = true
+        }
+        return shape
+    }
+
+    /// Whether words can be typed after the name.
+    public var takesWords: Bool { shape.placesWords || !shape.isClosed }
+    var needsWords: Bool { shape.needsWords }
+
+    /// What the shell is given. The words are its arguments, never part of the script. Without a place of their own they
+    /// go to the end.
+    public func script(takes words: Bool) -> String {
+        let script = script.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words && !shape.placesWords ? script + " \"$@\"" : script
+    }
+
+    /// The command and the words as the line shows them. A script of many lines keeps its line breaks in sight.
     func shown(with words: [String]) -> String {
+        let lines = script.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).joined(separator: " ⏎ ")
+        let script = lines.count > 1000 ? String(lines.prefix(1000)) + "…" : lines
         guard !words.isEmpty else { return script }
-        return ([script] + (placesWords ? ["←"] : []) + words.map(Self.quoted)).joined(separator: " ")
+        return ([script] + (shape.placesWords ? ["←"] : []) + words.map(Self.quoted)).joined(separator: " ")
     }
 
     /// What was typed as a script, without the curly quotes and long dashes that a Mac can put in place of the typed ones.

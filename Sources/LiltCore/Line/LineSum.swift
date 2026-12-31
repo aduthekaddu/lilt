@@ -348,11 +348,10 @@ private struct SumReader {
     // MARK: Quantities
 
     private mutating func quantity(_ number: Decimal) throws -> Part {
-        let amount = try multiplier(of: number)
-        guard let unit = takeUnit() else {
-            return Part(number: amount, text: numbers.show(amount, digits: 15).text, isBare: true)
-        }
-        var whole = Part(number: amount, unit: unit, text: unit.write(numbers.show(amount, digits: 15).text))
+        let share = takeFraction(after: number), amount = try multiplier(of: share?.value ?? number)
+        let text = share.flatMap { $0.value == amount ? $0.text : nil } ?? numbers.show(amount, digits: 15).text
+        guard let unit = takeUnit() else { return Part(number: amount, text: text, isBare: true) }
+        var whole = Part(number: amount, unit: unit, text: unit.write(text))
         // 5 ft 11 in, 1 h 30 min, 12 lb 4 oz: each smaller than the one before.
         var smallest = unit
         while [.length, .time, .mass].contains(unit.measures) {
@@ -370,6 +369,26 @@ private struct SumReader {
             smallest = part
         }
         return whole
+    }
+
+    /// "3/4 inch", "1/2 million" and "1 1/2 cups": a share, and not a number divided by an amount.
+    private mutating func takeFraction(after first: Decimal) -> (value: Decimal, text: String)? {
+        /// The two numbers around the "/" at `slash`, with nothing between them.
+        func below(_ slash: Int) -> Decimal? {
+            guard slash + 1 < tokens.endIndex, tokens[slash].mark == "/", tokens[slash].isAttached, tokens[slash + 1].isAttached,
+                  let number = tokens[slash + 1].number, number > 0, number.isWhole else { return nil }
+            return number
+        }
+        guard first.isWhole, first >= 0 else { return nil }
+        if let top = next?.number, next?.isAttached == false, top.isWhole, top > 0, let bottom = below(at + 1), top < bottom {
+            at += 3
+            return (first + top / bottom, "\(numbers.show(first).text) \(numbers.show(top).text)/\(numbers.show(bottom).text)")
+        }
+        guard let bottom = below(at), at + 2 < tokens.endIndex else { return nil }
+        let after = tokens[at + 2]
+        guard unit(at: at + 2, measuring: measuring) != nil || after.word.map({ Self.multipliers[$0] != nil }) == true || (after.mark == "%" && first < bottom) else { return nil }
+        at += 2
+        return (first / bottom, "\(numbers.show(first).text)/\(numbers.show(bottom).text)")
     }
 
     /// 5k, 2.5 million, 3 lakh, 2 dozen.
@@ -407,7 +426,12 @@ private struct SumReader {
 
     /// The unit named here, in up to three words, or with a second one after a "/" as in km/h.
     private func unit(at start: Int, measuring dimension: LineDimension?) -> (unit: LineUnit, end: Int)? {
-        guard start < tokens.endIndex, let first = tokens[start].typedWord, first.lowercased() != "x" else { return nil }
+        guard start < tokens.endIndex else { return nil }
+        // 50 €, the way much of Europe writes it. In "5 * €20" the sign belongs to what follows.
+        if let sign = tokens[start].mark, let money = LineUnits.named(String(sign)).first(where: { $0.measures == .money }) {
+            return start + 1 < tokens.endIndex && tokens[start + 1].number != nil ? nil : (money, start + 1)
+        }
+        guard let first = tokens[start].typedWord, first.lowercased() != "x" else { return nil }
         let choose = { (units: [LineUnit]) in units.first { $0.measures == dimension } ?? units.first }
         let isPer = start + 2 < tokens.endIndex && (tokens[start + 1].mark == "/" || tokens[start + 1].word == "per")
         if isPer, let second = tokens[start + 2].typedWord, let unit = choose(LineUnits.named("\(first)/\(second)")) { return (unit, start + 3) }
@@ -500,7 +524,9 @@ private struct SumReader {
         } else {
             values.append(try power())
         }
-        guard function.takesList || values.count == 1 else { throw Stop.notASum }
+        // round(2.567, 2) and log(8, 2)
+        let second = !function.takesList && values.count == 2 && [.round, .log].contains(function) ? values[1] : nil
+        guard function.takesList || values.count == 1 || second != nil, second?.unit == nil else { throw Stop.notASum }
         let first = values[0]
         let text = "\(name)(\(values.map(\.text).joined(separator: numbers.decimal == "," ? "; " : ", ")))"
         if function.takesList {
@@ -516,7 +542,10 @@ private struct SumReader {
         }
         switch function {
         case .abs: return try checked(abs(first.number), first.unit, text)
-        case .round: return try checked(first.number.rounded(places: 0), first.unit, text)
+        case .round:
+            let places = second?.number ?? 0
+            guard places.isWhole, (0...20).contains(places) else { throw Stop.notASum }
+            return try checked(first.number.rounded(places: NSDecimalNumber(decimal: places).intValue), first.unit, text)
         case .floor: return try checked(first.number.roundedDown, first.unit, text)
         case .ceil: return try checked(-(-first.number).roundedDown, first.unit, text)
         default: break
@@ -537,7 +566,7 @@ private struct SumReader {
         case .acos: Foundation.acos(input)
         case .atan: Foundation.atan(input)
         case .ln: Foundation.log(input)
-        case .log: Foundation.log10(input)
+        case .log: second.map { Foundation.log(input) / Foundation.log($0.number.double) } ?? Foundation.log10(input)
         case .log2: Foundation.log2(input)
         default: Foundation.exp(input)
         }

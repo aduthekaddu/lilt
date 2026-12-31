@@ -27,15 +27,15 @@ enum LineLexer {
         guard line.count <= longestLine else { return nil }
         let text = Array(line)
         var tokens: [LineToken] = [], at = 0, isAttached = false
-        /// For each open bracket, whether commas in it stand between numbers.
-        var brackets: [Bool] = []
+        /// What each open bracket belongs to.
+        var brackets: [LineFunction?] = []
 
         func add(_ kind: LineToken.Kind) { tokens.append(LineToken(kind: kind, isAttached: isAttached && !tokens.isEmpty)) }
 
         while at < text.count {
             let character = text[at]
             if character.isWhitespace || character == "\u{200B}" { isAttached = false; at += 1; continue }
-            if let number = numbers.read(text, at: at, commaSeparates: brackets.last == true && numbers.decimal != ",") {
+            if let number = number(text, at: at, in: brackets.last ?? nil, numbers) {
                 add(.number(number.value))
                 at = number.end
             } else if let part = fractions[character] {
@@ -50,8 +50,9 @@ enum LineLexer {
                 var end = at + 1
                 while end < text.count, text[end].isLetter { end += 1 }
                 var word = String(text[at..<end])
-                // m2, ft³ and km^2 are units of their own.
-                if let power = power(text, at: end), !LineUnits.named("\(word)\(power.digit)").isEmpty {
+                // m2, ft³ and km^2 are units of their own. 5ft2 is a height, and 100ft2 is not.
+                let isHeight = word.lowercased() == "ft" && isAttached && tokens.last?.number.map { $0.isWhole && (1...8).contains($0) } == true
+                if let power = power(text, at: end), !(isHeight && end < text.count && text[end].isDigit), !LineUnits.named("\(word)\(power.digit)").isEmpty {
                     word += String(power.digit)
                     end = power.end
                 }
@@ -86,7 +87,8 @@ enum LineLexer {
                 default: add(.mark(character))
                 }
                 if tokens.last?.mark == "(" {
-                    brackets.append(tokens.dropLast().last?.word.map(LineFunction.takesList) ?? brackets.last ?? false)
+                    let own = tokens.dropLast().last?.word.flatMap { LineFunction(rawValue: $0) }
+                    brackets.append(own ?? (brackets.last ?? nil))
                 } else if tokens.last?.mark == ")" {
                     _ = brackets.popLast()
                 }
@@ -95,6 +97,18 @@ enum LineLexer {
             isAttached = true
         }
         return tokens
+    }
+
+    /// The number at `at`. In max(1,234) the comma parts two numbers, and in round(2.567,2) too, but not in sqrt(1,234).
+    private static func number(_ text: [Character], at: Int, in function: LineFunction?, _ numbers: LineNumbers) -> (value: Decimal, end: Int)? {
+        guard let function, numbers.decimal != "," else { return numbers.read(text, at: at) }
+        if function.takesList { return numbers.read(text, at: at, commaSeparates: true) }
+        guard let number = numbers.read(text, at: at) else { return numbers.read(text, at: at, commaSeparates: true) }
+        let marks = text[at..<number.end]
+        guard let comma = marks.lastIndex(of: ",") else { return number }
+        // It groups digits where three of them follow, up to the point or the end.
+        let isGroup = marks[(comma + 1)...].prefix(while: \.isDigit).count == 3 && !marks[..<comma].contains(".")
+        return isGroup ? number : numbers.read(text, at: at, commaSeparates: true)
     }
 
     private static let fractions: [Character: Decimal] = [
@@ -111,7 +125,7 @@ enum LineLexer {
         if text[index] == "³" { return ("3", index + 1) }
         let digit = text[index] == "^" ? index + 1 : index
         guard digit < text.count, text[digit] == "2" || text[digit] == "3" else { return nil }
-        if digit + 1 < text.count, text[digit + 1].isDigit || ".,".contains(text[digit + 1]) { return nil }
+        if digit + 1 < text.count, text[digit + 1].isDigit || ".,".contains(text[digit + 1]) || text[digit + 1].isLetter { return nil }
         return (text[digit], digit + 1)
     }
 }

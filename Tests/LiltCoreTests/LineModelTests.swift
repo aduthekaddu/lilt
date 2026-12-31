@@ -47,6 +47,22 @@ import Testing
         #expect(model.expansion.page == .home, "a page button cannot name it")
     }
 
+    @Test func theIslandComesBackToThePageBeforeIt() {
+        var model = model(.upsert(build, alert: false), .shortcut)
+        #expect(model.expansion.page == .activity("build"))
+        for event: IslandEvent in [.openLine, .command(.collapse), .shortcut] { _ = model.reduce(event, now: now) }
+        #expect(model.expansion.page == .activity("build"))
+    }
+
+    @Test func itsShortcutBringsTheKeysBackToAPinnedLine() {
+        var model = model(.openLine, .setPinned(true), .editing(false))
+        #expect(model.isExpanded && !model.isEditing)
+        #expect(model.reduce(.lineShortcut, now: now).contains(.claimKeyboardFocus))
+        #expect(model.isPinned && model.isEditing && model.expansion.page == .line)
+        _ = model.reduce(.lineShortcut, now: now)
+        #expect(!model.isExpanded)
+    }
+
     @Test func itOpensNeitherOnAHiddenIslandNorDuringADrag() {
         #expect(!model(.suppress(.userHidden, true), .openLine).isExpanded)
         #expect(!model(.suppress(.fullscreen, true), .lineShortcut).isExpanded)
@@ -141,10 +157,37 @@ import Testing
 
     @Test("Words go to a command as its arguments", arguments: [
         ("make deploy", true, "make deploy \"$@\""), ("make deploy", false, "make deploy"), ("open \"https://x.test/$1\"", true, "open \"https://x.test/$1\""),
-        ("for f in \"$@\"; do echo $f; done", true, "for f in \"$@\"; do echo $f; done"),
+        ("for f in \"$@\"; do echo $f; done", true, "for f in \"$@\"; do echo $f; done"), ("make clean\n", true, "make clean \"$@\""), ("awk '{print $1}'", true, "awk '{print $1}' \"$@\""),
+        ("echo \\$1", true, "echo \\$1 \"$@\""), ("open ${1:-.}", false, "open ${1:-.}"),
     ])
     func scripts(script: String, takes: Bool, shell: String) {
         #expect(LineCommand(name: "x", script: script).script(takes: takes) == shell)
+    }
+
+    @Test("Words that would be lost, or run by themselves, are not taken", arguments: [
+        "make clean;", "serve &", "cat log |", "make a\nmake b", "make # all of it", "bash -s <<EOF", "if true; then x; fi", "(cd x && make)", "echo a \\",
+    ])
+    func closedScripts(script: String) {
+        #expect(!LineCommand(name: "x", script: script).takesWords)
+    }
+
+    @Test func aScriptSaysWhetherItNeedsAWord() {
+        for script in ["rm $1", "rm \"${1}\"", "cp $2 x"] { #expect(LineCommand(name: "x", script: script).needsWords, "\(script)") }
+        for script in ["ls \"$@\"", "open ${1:-.}", "awk '{print $1}'", "echo \\$1", "echo $HOME", "echo $"] { #expect(!LineCommand(name: "x", script: script).needsWords, "\(script)") }
+        #expect(LineCommand(name: "x", script: "echo 'a # b' \"# c\"").takesWords)
+    }
+
+    @Test func whatACommandWroteIsWords() {
+        #expect(LineOutput.plain("\u{1B}[1;32mok\u{1B}[0m\r\n") == "ok")
+        #expect(LineOutput.plain("10%\r50%\r100%\ndone\n") == "100%\ndone")
+        #expect(LineOutput.plain("\u{1B}]0;title\u{07}a\u{1B}]8;;https://x.test\u{1B}\\b") == "ab")
+        // Taking one code out must not leave another.
+        #expect(!LineOutput.plain("\u{1B}[\u{1B}[0m201~x\u{9B}5Dy\u{08}").unicodeScalars.contains { $0.properties.generalCategory == .control })
+        #expect(LineOutput.plain("a\tb\n\nc") == "a\tb\n\nc")
+        #expect(LineOutput.lastLine(of: "one\n  two words 2 \n\n") == "two words 2")
+        #expect(LineOutput.lastLine(of: "ghx_16C7e42F292c6912E7710c838347Ae178B4a") == nil)
+        #expect(LineOutput.lastLine(of: "/Users/ada/report-2026-12-31.pdf") != nil)
+        #expect(LineOutput.lastLine(of: "") == nil)
     }
 
     @Test func aScriptHasPlainQuotesAndDashes() {
@@ -179,6 +222,18 @@ import Testing
         #expect(typing.holdsPaste)
         typing.clear()
         #expect(!typing.holdsPaste)
+        // A key typed over all of it.
+        #expect(!type("deploy", "x").holdsPaste)
+    }
+
+    @Test func oneLetterCanBePastedAndLiltsOwnWordsCanBeForeign() {
+        var typing = LineTyping()
+        typing.type("a", isPasted: true)
+        #expect(typing.holdsPaste)
+        typing.clear()
+        typing.put("time in Tokyo", isForeign: true)
+        typing.type("time in Toky")
+        #expect(typing.holdsPaste)
     }
 
     @Test func anInputMethodTypes() {

@@ -24,13 +24,15 @@ final class QuickLineSource: ActionHandling {
     private let host: ActivityHost
     private let reach: Reach
     private let file: URL
-    private let pasteboard: NSPasteboard
     private let appList: LineApps
     private let openFile: (URL) -> Void
     private var apps: [LineContext.Place] = []
     private var numbers: (locale: Locale, numbers: LineNumbers)?
     /// Takes the last act back. False when that is no longer possible.
     private var undoing: (() -> Bool)?
+    private var offeredAt = Date.distantPast
+    /// Later than this an Undo would be a surprise.
+    private static let undoDuration: TimeInterval = 600
     private var runs: [ActivityID: LineRun] = [:]
     private var runCount = 0
     /// The file is there and could not be read. It is put aside before anything takes its place.
@@ -40,7 +42,7 @@ final class QuickLineSource: ActionHandling {
 
     init(line: QuickLine, host: ActivityHost, reach: Reach,
          file: URL = ClipboardSource.storageDirectory(bundleID: Bundle.main.bundleIdentifier).appendingPathComponent("quick-line.json"),
-         pasteboard: NSPasteboard = .general, apps: LineApps = LineApps(),
+         apps: LineApps = LineApps(),
          openFile: @escaping (URL) -> Void = { url in
              if url.pathExtension == "app" {
                  NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -52,20 +54,30 @@ final class QuickLineSource: ActionHandling {
         self.host = host
         self.reach = reach
         self.file = file
-        self.pasteboard = pasteboard
         self.openFile = openFile
         appList = apps
-        let data = try? Data(contentsOf: file)
-        let book = data.flatMap { try? JSONDecoder().decode(LineBook.self, from: $0) }
+        let book = Self.read(file).flatMap { try? JSONDecoder().decode(LineBook.self, from: $0) }
         isUnreadable = book == nil && FileManager.default.fileExists(atPath: file.path)
         line.show(book ?? LineBook())
         line.gather = { [weak self] in self?.context() ?? LineContext(now: Date(), calendar: .current) }
         line.perform = { [weak self] in self?.perform($0, $1) }
         line.remember = { [weak self] entry in self?.change { $0.remember(entry) } }
-        line.opened = { [weak self] in self?.listApps() }
+        line.opened = { [weak self] in
+            self?.listApps()
+            self?.forgetOldUndo()
+        }
     }
 
     // MARK: The book
+
+    /// Nil for anything but a file of a size that snippets have. A pipe or a disk image in its place would hold up the launch.
+    private static func read(_ file: URL) -> Data? {
+        let file = file.resolvingSymlinksInPath()
+        guard let found = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), found.isRegularFile == true, found.fileSize ?? 0 < 10_000_000 else { return nil }
+        // A copy that came back from somewhere else can be open to others.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return try? Data(contentsOf: file)
+    }
 
     /// Changes what is kept, and saves it. False when it could not be saved; it is then kept until Lilt quits.
     @discardableResult
@@ -111,6 +123,7 @@ final class QuickLineSource: ActionHandling {
         context.keepsNotes = model.activities[IslandModel.clipboardID] != nil
         context.clips = context.keepsNotes ? reach.clipboard.content.items : []
         context.undo = undoing == nil ? nil : line.undoName
+        context.runs = line.runs
         for activity in model.activities.ranked {
             switch activity.content {
             case .timer(let timer) where !timer.isFinished && !timer.isStopped:
@@ -133,7 +146,7 @@ final class QuickLineSource: ActionHandling {
             return nil
 
         case .copy(let text, let shown):
-            guard copy(text) else { return "Could not copy" }
+            guard reach.clipboard.copyOwn(text) else { return "Could not copy" }
             finish()
             receipt(shown, "Copied", symbol: "doc.on.doc.fill")
 
@@ -150,8 +163,10 @@ final class QuickLineSource: ActionHandling {
         case .toggleTimer(let id):
             finish()
             reach.timers.toggle(id)
-            offerUndo("that") { [timers = reach.timers] in
-                guard timers.owns(id) else { return false }
+            let after = phase(id)
+            offerUndo("that") { [weak self, timers = reach.timers] in
+                // A timer that was touched since is as the user wants it.
+                guard let after, self?.phase(id) == after else { return false }
                 timers.toggle(id)
                 return true
             }
@@ -164,9 +179,9 @@ final class QuickLineSource: ActionHandling {
         case .stopTimer(let id):
             finish()
             guard reach.timers.cancel(id) else { return nil }
-            offerUndo("the stopped timer") { [timers = reach.timers] in
+            offerUndo("the stopped timer") { [weak self, timers = reach.timers] in
                 // It is on offer for a few seconds, and gone from the island after that.
-                guard timers.owns(id) else { return false }
+                guard case .stopped? = self?.phase(id) else { return false }
                 timers.undo()
                 return true
             }
@@ -175,14 +190,16 @@ final class QuickLineSource: ActionHandling {
             let before = reach.keepAwake.state
             finish()
             reach.keepAwake.startAwake(duration: duration)
-            offerUndo("Stay Awake") { [weak self] in self?.restoreAwake(before) ?? false }
+            let after = reach.keepAwake.state
+            offerUndo("Stay Awake") { [weak self] in self?.restoreAwake(before, after: after) ?? false }
 
         case .letSleep:
             let before = reach.keepAwake.state
             finish()
             reach.keepAwake.stopAwake()
+            let after = reach.keepAwake.state
             receipt("The display may sleep", "Stay Awake is off", symbol: "moon.zzz.fill", undo: "turning off Stay Awake") { [weak self] in
-                self?.restoreAwake(before) ?? false
+                self?.restoreAwake(before, after: after) ?? false
             }
 
         case .media(let command):
@@ -204,27 +221,36 @@ final class QuickLineSource: ActionHandling {
             }
 
         case .copySnippet(let snippet):
-            guard copy(snippet.text) else { return "Could not copy" }
+            guard reach.clipboard.copyOwn(snippet.text) else { return "Could not copy" }
             finish()
-            receipt(LineReader.oneLine(snippet.text), "Copied \(snippet.name)", symbol: "text.quote")
+            // Its name and not its text: the closed island is there for everyone who sees the screen.
+            receipt(snippet.name, "Copied", symbol: "text.quote")
 
         case .saveSnippet(let snippet):
             var old: LineSnippet?
             guard change({ old = $0.keep(snippet) }) else { return "Could not save it" }
             finish()
             receipt(snippet.name, old == nil ? "Snippet saved" : "Snippet replaced", symbol: "text.quote", undo: "saving \(snippet.name)") { [weak self] in
-                self?.change { book in
-                    book.snippets.removeAll { $0.id == snippet.id }
-                    if let old { book.keep(old) }
-                } ?? false
+                guard let self, self.book.snippets.contains(snippet) else { return false }
+                return self.change { book in
+                    if let old { book.keep(old) } else { book.snippets.removeAll { $0.id == snippet.id } }
+                }
             }
 
         case .run(let command, let words):
             // The reading came from typed keys alone. Asked again here, where it counts.
             guard !line.typing.holdsPaste else { return "Not from pasted text" }
+            guard words.isEmpty || command.takesWords else { return "It takes no words" }
             finish()
             run(command, words)
             offerUndo(nil)
+
+        case .stopRun(let id):
+            guard let run = runs[id], run.isRunning else { return "It is not running any more" }
+            let isHidden = host.activity(id) == nil, name = line.runs.first { $0.id == id }?.name ?? ""
+            finish()
+            run.stop()
+            if isHidden { receipt(name, "Stopped", symbol: "stop.fill") }
 
         case .open(let path):
             guard FileManager.default.fileExists(atPath: path) else { return "It is not there any more" }
@@ -242,7 +268,7 @@ final class QuickLineSource: ActionHandling {
         case .copyClip(let id):
             guard reach.clipboard.copy(id) else { return "Could not copy" }
             finish()
-            receipt(reading.answer, "Copied", symbol: "doc.on.clipboard")
+            receipt("Clip copied", reading.reading, symbol: "doc.on.clipboard")
 
         case .undo:
             guard let undoing else { return "Nothing to undo" }
@@ -261,11 +287,8 @@ final class QuickLineSource: ActionHandling {
         if !reach.model().isPinned { reach.send(.command(.collapse)) }
     }
 
-    private func copy(_ text: String) -> Bool {
-        pasteboard.clearContents()
-        guard pasteboard.setString(text, forType: .string) else { return false }
-        SoundEngine.shared.play(.drop)
-        return true
+    private func phase(_ id: ActivityID) -> TimerContent.Phase? {
+        if case .timer(let timer)? = host.activity(id)?.content { timer.phase } else { nil }
     }
 
     /// A new timer peeks by itself.
@@ -274,7 +297,8 @@ final class QuickLineSource: ActionHandling {
         offerUndo("the \(label) timer") { [timers = reach.timers] in timers.cancel(id) }
     }
 
-    private func restoreAwake(_ state: KeepAwakeState) -> Bool {
+    private func restoreAwake(_ state: KeepAwakeState, after: KeepAwakeState) -> Bool {
+        guard reach.keepAwake.state == after else { return false }
         if state.isActive {
             guard state.endsAt.map({ $0 > Date() }) ?? true else { return false }
             reach.keepAwake.startAwake(duration: state.endsAt?.timeIntervalSinceNow)
@@ -288,9 +312,16 @@ final class QuickLineSource: ActionHandling {
 
     private func offerUndo(_ name: String?, _ undo: (() -> Bool)? = nil) {
         undoing = undo
+        offeredAt = Date()
         line.show(undoName: name)
         // The one before cannot be undone any more.
         if host.activity(Self.receiptID) != nil { host.end(Self.receiptID) }
+    }
+
+    private func forgetOldUndo() {
+        guard undoing != nil, !(0...Self.undoDuration).contains(Date().timeIntervalSince(offeredAt)) else { return }
+        undoing = nil
+        line.show(undoName: nil)
     }
 
     /// Says on the closed island what was done, with Undo where there is one.
@@ -312,13 +343,13 @@ final class QuickLineSource: ActionHandling {
         case Self.stopAction:
             runs[id]?.stop()
         case Self.copyAction:
-            if let output = runs[id]?.output, copy(output) { dismiss(id) }
+            if let output = runs[id]?.output, reach.clipboard.copyOwn(output) { dismiss(id) }
         default: break
         }
     }
 
     func dismiss(_ id: ActivityID) {
-        // A command that still runs goes on without its place on the island.
+        // A command that still runs goes on without its place on the island. The line can stop it.
         if runs[id]?.isRunning != true { runs[id] = nil }
         host.end(id)
     }
@@ -334,21 +365,26 @@ final class QuickLineSource: ActionHandling {
             title: command.name, subtitle: "Running", symbol: "terminal.fill",
             actions: [ActivityAction(id: Self.stopAction, title: "Stop", symbol: "stop.fill")])), startedAt: Date())
         guard let run = LineRun(command, words: words, onEnd: { [weak self] run, end, duration in
-            guard let self, self.runs[id] === run, self.host.activity(id) != nil else { return }
-            self.host.upsert(Self.result(of: running, end: end, after: duration, output: run.output), alert: true)
+            guard let self, self.runs[id] === run else { return }
+            self.line.show(self.line.runs.filter { $0.id != id })
+            guard self.host.activity(id) != nil else {
+                self.runs[id] = nil
+                return
+            }
+            self.host.upsert(Self.result(of: running, end: end, after: duration, output: run.output, wroteTooMuch: run.wroteTooMuch), alert: true)
         }) else {
             return receipt(command.name, "Could not start", symbol: "xmark.circle.fill")
         }
         runs[id] = run
+        line.show([LineContext.Run(id: id, name: command.name)] + line.runs)
         host.upsert(running, alert: false)
     }
 
     /// The last line a command wrote says more than that it is done.
-    static func result(of running: Activity, end: ProcessEnd, after duration: TimeInterval, output: String?, now: Date = Date()) -> Activity {
+    static func result(of running: Activity, end: ProcessEnd, after duration: TimeInterval, output: String?, wroteTooMuch: Bool = false, now: Date = Date()) -> Activity {
         var result = CommandRun.result(of: running, end: end, after: duration, now: now)
-        guard case .generic(var content) = result.content, let output,
-              let last = output.split(whereSeparator: \.isNewline).last(where: { !$0.allSatisfy(\.isWhitespace) }) else { return result }
-        if end == .exited(0) { content.subtitle = LineReader.oneLine(String(last)) }
+        guard case .generic(var content) = result.content, let output else { return result }
+        if wroteTooMuch { content.subtitle = "Stopped, it wrote too much" } else if end == .exited(0), let last = LineOutput.lastLine(of: output) { content.subtitle = last }
         content.actions = [ActivityAction(id: copyAction, title: "Copy Output", symbol: "doc.on.doc")]
         result.content = .generic(content)
         return result
@@ -363,9 +399,12 @@ final class LineRun {
     private(set) var isRunning = true
     /// What it wrote, up to a size worth copying. Nil if it wrote nothing.
     private(set) var output: String?
+    private(set) var wroteTooMuch = false
     private static let mostOutput = 200_000
+    /// Looks at how much was written, while the command runs and no longer.
+    private var watch: DispatchSourceTimer?
 
-    init?(_ command: LineCommand, words: [String], shell: String = LineRun.userShell,
+    init?(_ command: LineCommand, words: [String], shell: String = LineRun.userShell, mostWritten: Int64 = 100_000_000, watchEvery: TimeInterval = 2,
           onEnd: @escaping @MainActor (LineRun, ProcessEnd, TimeInterval) -> Void) {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-run-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: path.path, contents: nil, attributes: [.posixPermissions: 0o600]),
@@ -388,12 +427,30 @@ final class LineRun {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.isRunning = false
+                    self.watch?.cancel()
                     self.readOutput()
                     onEnd(self, end, duration)
                 }
             }
         }
         guard (try? process.run()) != nil else { return nil }
+        // Nobody sees the file, so nobody would see it fill the disk.
+        let watch = DispatchSource.makeTimerSource(queue: .main)
+        watch.schedule(deadline: .now() + watchEvery, repeating: watchEvery, leeway: .milliseconds(Int(watchEvery * 200)))
+        watch.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, !self.wroteTooMuch, self.hasWritten(moreThan: mostWritten) else { return }
+                self.wroteTooMuch = true
+                self.stop()
+            }
+        }
+        watch.resume()
+        self.watch = watch
+    }
+
+    private func hasWritten(moreThan size: Int64) -> Bool {
+        var found = stat()
+        return fstat(written.fileDescriptor, &found) == 0 && Int64(found.st_blocks) * 512 > size
     }
 
     /// Asks the command to stop, with everything it started if they are a group of their own.
@@ -408,8 +465,7 @@ final class LineRun {
         // The end of a long log is the part worth having.
         try? written.seek(toOffset: end > UInt64(Self.mostOutput) ? end - UInt64(Self.mostOutput) : 0)
         guard let data = try? written.readToEnd() else { return }
-        // Colours and other codes for a terminal are no words.
-        let text = String(decoding: data, as: UTF8.self).replacing(#/\u{1B}\[[0-9;?]*[ -/]*[@-~]/#, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = LineOutput.plain(String(decoding: data, as: UTF8.self))
         output = text.isEmpty ? nil : text
     }
 

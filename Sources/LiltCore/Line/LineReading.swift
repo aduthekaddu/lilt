@@ -18,6 +18,8 @@ public enum LineAct: Equatable, Sendable {
     case saveSnippet(LineSnippet)
     /// Runs a command the user set up, with these words after it.
     case run(LineCommand, words: [String])
+    /// Stops a command that runs.
+    case stopRun(ActivityID)
     /// Opens an app or a file.
     case open(path: String)
     case show(ExpandedPage)
@@ -165,6 +167,19 @@ public struct LineContext: Sendable {
         }
     }
 
+    /// A command of the user's that runs.
+    public struct Run: Equatable, Sendable, Identifiable {
+        public var id: ActivityID
+        public var name: String
+
+        public init(id: ActivityID, name: String) {
+            self.id = id
+            self.name = name
+        }
+
+        public var stopping: LineReading { LineReading(.command, "Stop \(name)", reading: "It is running", verb: "Stop", act: .stopRun(id)) }
+    }
+
     public var now: Date
     /// With the locale and the time zone.
     public var calendar: Calendar
@@ -176,6 +191,8 @@ public struct LineContext: Sendable {
     public var commands: [LineCommand] = []
     /// False while the line holds text that was pasted. Someone else may have written that, so it must not end in a command.
     public var mayRunCommands = true
+    /// Newest first.
+    public var runs: [Run] = []
     public var clips: [ClipboardItem] = []
     public var pages: [Page] = []
     /// Newest first.

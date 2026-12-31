@@ -208,6 +208,29 @@ struct QuickLineTests {
         #expect(desk.done == [.run(LineCommand(name: "deploy", script: "make deploy"), words: [])])
     }
 
+    @Test func aPartOfACommandsNameIsFinishedAndRunsNothing() {
+        let desk = Desk()
+        desk.type("dep")
+        desk.line.accept()
+        #expect(desk.line.text == "deploy " && desk.done.isEmpty)
+        desk.line.accept()
+        #expect(desk.done == [.run(LineCommand(name: "deploy", script: "make deploy"), words: [])])
+    }
+
+    @Test func aLineFromTheTapeAndANameFromOutsideEndInNoCommand() {
+        let desk = Desk()
+        desk.line.remember(.init(line: "deploy now", answer: "1", copied: "1"))
+        desk.line.arrow(up: true)
+        #expect(desk.line.text == "deploy now")
+        #expect(desk.line.chosen?.state == .refused)
+        desk.line.accept()
+        #expect(desk.done.isEmpty)
+        desk.line.clear()
+        desk.type("saf")
+        desk.line.tab()
+        #expect(desk.line.typing.holdsPaste)
+    }
+
     @Test func anExampleIsPutOnTheLineAndNotDone() {
         let desk = Desk()
         desk.line.tryOut("15m tea")
