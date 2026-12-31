@@ -120,7 +120,9 @@ struct FileTransformerAndAwakeTests {
         var releases: [IOPMAssertionID] = []
         var activeEvents: [Bool] = []
 
-        let controller = IslandController(notch: .simulated(menuBarHeight: 24))
+        let controller = IslandController(notch: .simulated(menuBarHeight: 24),
+                                          behavior: IslandBehavior(haptics: false),
+                                          motion: MotionSystem())
         let host = ActivityHost(controller: controller)
         let source = KeepAwakeSource(
             acquireAssertion: {
