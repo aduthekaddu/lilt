@@ -94,6 +94,13 @@ struct NowPlayingSessionTests {
         #expect(h.session.current?.title == "Unnamed")
     }
 
+    @Test func anotherAppOnTheListLeavesAPausedTrackItsTime() {
+        var h = Harness()
+        h.send(.state(track("Song", from: "music", playing: false)), at: at(0))
+        h.send(.rules(NowPlayingRules(ignored: ["browser"])), at: at(19))
+        #expect(h.timers[.presence] == at(20))
+    }
+
     @Test func aPausedTrackStaysAsLongAsTheUserWants() {
         var h = Harness()
         h.send(.rules(NowPlayingRules(pausedLinger: 60)), at: at(0))

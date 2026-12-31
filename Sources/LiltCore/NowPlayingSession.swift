@@ -100,6 +100,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             return [.launchHelper]
         }
         if case .rules(let rules) = input { self.rules = rules }
+        let hasNewLinger = presence.pausedLinger != rules.pausedLinger
         presence.pausedLinger = rules.pausedLinger
         guard isRunning else { return [] }
 
@@ -119,7 +120,7 @@ public struct NowPlayingSession: Equatable, Sendable {
                 end(&actions)
             } else if let ignored, !rules.ignores(ignored) {
                 actions += handle(.state(ignored), at: now)
-            } else if let current, !current.isPlaying, !reportedEmpty {
+            } else if hasNewLinger, let current, !current.isPlaying, !reportedEmpty {
                 presence.received(playing: false, at: now)
                 set(.presence, presence.deadline, &actions)
             }

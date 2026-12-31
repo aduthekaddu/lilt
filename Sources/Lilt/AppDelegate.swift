@@ -511,8 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Another app may have begun to play while the menu was open, so it is the one the menu named.
     @objc private func ignorePlayer(_ item: NSMenuItem) {
-        guard let bundleID = item.representedObject as? String, !preferences.ignoredPlayers.contains(bundleID) else { return }
-        preferences.ignoredPlayers.append(bundleID)
+        if let bundleID = item.representedObject as? String { preferences.ignorePlayer(bundleID) }
     }
 
     @objc func openSettings() {

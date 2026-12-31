@@ -83,6 +83,10 @@ final class Preferences {
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
     let isFirstLaunch: Bool
 
+    func ignorePlayer(_ bundleID: String) {
+        if !ignoredPlayers.contains(bundleID) { ignoredPlayers.append(bundleID) }
+    }
+
     init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         self.defaults = defaults
         self.macReducesMotion = macReducesMotion

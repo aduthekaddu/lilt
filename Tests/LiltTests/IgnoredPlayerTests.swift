@@ -29,6 +29,13 @@ struct IgnoredPlayerTests {
         #expect(CoverShown(island.artwork) != cover)
     }
 
+    /// Two builds of one app can be chosen together.
+    @Test func anAppIsOnTheListOnce() {
+        let preferences = Preferences(defaults: MemoryDefaults())
+        for app in ["browser", "music", "browser"] { preferences.ignorePlayer(app) }
+        #expect(preferences.ignoredPlayers == ["browser", "music"])
+    }
+
     @Test func theChoiceIsKept() {
         let defaults = MemoryDefaults()
         let preferences = Preferences(defaults: defaults)

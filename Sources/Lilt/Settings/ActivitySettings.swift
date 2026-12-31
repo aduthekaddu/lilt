@@ -53,8 +53,7 @@ struct MediaSettings: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.prompt = "Never Show"
         guard panel.runModal() == .OK else { return }
-        let chosen = panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
-        preferences.ignoredPlayers += chosen.filter { !preferences.ignoredPlayers.contains($0) }
+        panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.forEach(preferences.ignorePlayer)
     }
 }
 
