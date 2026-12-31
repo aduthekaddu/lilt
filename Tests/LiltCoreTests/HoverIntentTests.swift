@@ -311,12 +311,14 @@ struct DeliberateHoverTests {
         #expect(p.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
-    /// A window that comes over the island and goes again makes AppKit report the pointer gone and back.
+    /// A window that comes over the island and goes again makes AppKit report the pointer gone and back. The island
+    /// is smaller without the pointer, so the host looks where it is.
     @Test func aPointerThatWasOnlyCoveredHasNotMoved() {
         var p = HoverRig()
         p.enter()
         p.move(speed: 40, for: 0.1)
         p.exit()
+        p.replaceArea(pointerInside: true)
         p.enter()
         p.wait(5)
         #expect(!p.model.isExpanded)

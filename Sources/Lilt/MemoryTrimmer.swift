@@ -18,14 +18,18 @@ final class MemoryTrimmer {
     deinit { timer?.invalidate() }
 
     func look(at model: IslandModel) {
-        guard idle.look(isOpen: model.isExpanded, now: now()) else { return }
+        if idle.look(isOpen: model.isExpanded, now: now()) { setTimer() }
+    }
+
+    private func setTimer() {
         timer?.invalidate()
         timer = idle.deadline.map { deadline in
-            let timer = Timer(timeInterval: max(0, deadline.timeIntervalSince(now())), repeats: false) { [weak self] _ in
+            let wait = max(0, deadline.timeIntervalSince(now()))
+            let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.timerFired() }
             }
             // The system may do it along with something else it has to wake up for.
-            timer.tolerance = 60
+            timer.tolerance = wait / 10
             RunLoop.main.add(timer, forMode: .common)
             return timer
         }
@@ -33,7 +37,8 @@ final class MemoryTrimmer {
 
     func timerFired() {
         timer = nil
-        if idle.check(now: now()) { trim() }
+        // It is early when the clock was set back in the meantime.
+        if idle.check(now: now()) { trim() } else { setTimer() }
     }
 
     func trim() {
