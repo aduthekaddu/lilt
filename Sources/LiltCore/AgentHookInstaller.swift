@@ -284,7 +284,6 @@ public enum AgentHookInstaller {
         return root
     }
 
-    /// A list of hooks, or of groups of hooks, without Lilt's. Nil when nothing else was in it.
     /// What is left without Lilt, where a list of hooks with nothing in it is as good as none.
     private static func withoutLilt(_ target: AgentHookTarget, in all: [String: Any]) -> [String: Any] {
         func isEmpty(_ value: Any) -> Bool { (value as? [Any])?.isEmpty == true || (value as? [String: Any])?.isEmpty == true }
@@ -297,6 +296,7 @@ public enum AgentHookInstaller {
         return root
     }
 
+    /// A list of hooks, or of groups of hooks, without Lilt's. Nil when nothing else was in it.
     private static func withoutLilt(_ value: Any) -> Any? {
         guard let entries = value as? [[String: Any]] else { return value }
         let rest = entries.compactMap { entry -> [String: Any]? in
@@ -410,6 +410,12 @@ public enum AgentHookInstaller {
         var keepsOther = false
         defer { if !keepsOther { try? files.removeItem(at: other) } }
         func failed() -> Error { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // Some disks can neither let two files change places nor promise to replace nothing. A last look comes close to it.
+        func putInPlace() throws {
+            guard errno == ENOTSUP else { throw failed() }
+            guard try look(at: file) == change.before else { throw InstallError.changedMeanwhile(file.path) }
+            guard rename(other.path, file.path) == 0 else { throw failed() }
+        }
         do {
             if case .present(let data, let mode) = change.after {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -423,11 +429,13 @@ public enum AgentHookInstaller {
             case (.missing, _):
                 if renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) == 0 { break }
                 if errno == EEXIST { throw InstallError.changedMeanwhile(file.path) }
-                guard errno == ENOTSUP, rename(other.path, file.path) == 0 else { throw failed() }
+                try putInPlace()
             case (_, .missing):
                 guard rename(file.path, other.path) == 0 else { throw errno == ENOENT ? InstallError.changedMeanwhile(file.path) : failed() }
                 if (try? look(at: other)) == change.before { break }
                 keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) != 0
+                // On such a disk it goes back when there is no file again.
+                if keepsOther, errno == ENOTSUP, !files.fileExists(atPath: file.path) { keepsOther = rename(other.path, file.path) != 0 }
                 throw InstallError.changedMeanwhile(file.path)
             default:
                 if renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 {
@@ -436,8 +444,7 @@ public enum AgentHookInstaller {
                     throw InstallError.changedMeanwhile(file.path)
                 }
                 if errno == ENOENT { throw InstallError.changedMeanwhile(file.path) }
-                // Some disks cannot let two files change places.
-                guard errno == ENOTSUP, rename(other.path, file.path) == 0 else { throw failed() }
+                try putInPlace()
             }
         } catch let error as InstallError {
             throw error

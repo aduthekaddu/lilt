@@ -198,6 +198,19 @@ struct AgentSettingsChangeTests {
         }
     }
 
+    /// The preview takes both files apart, and then they look the same.
+    @Test func anotherSpacingIsSaid() throws {
+        let home = try Home(#"{"a":1,"b":2}"#)
+        try home.apply(Self.connect)
+        try home.write(#"{"b": 2, "a": 1}"#)
+        let back = try home.change(.restore(try #require(home.copies.first)))
+        #expect(back.changesSomething && back.counts == (0, 0))
+        #expect(back.note == "The same values, spaced or ordered in another way.")
+        #expect(back.text.contains("The same values, spaced or ordered in another way."))
+        try home.apply(.restore(try #require(home.copies.first)))
+        #expect(home.text == #"{"a":1,"b":2}"#)
+    }
+
     /// The old text of a minified file is one line, with everything in it.
     @Test func aKeyOnTheSameLineIsNotShown() throws {
         let minified = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"1"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"TOKEN=sk-other say done"}]}]}}"#

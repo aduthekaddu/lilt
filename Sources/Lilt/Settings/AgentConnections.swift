@@ -163,8 +163,8 @@ private struct AgentChangeLines: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("What changes").font(.system(size: 11, weight: .semibold))
-                if change.isTakenApart {
-                    Text("One value to a line here. The file keeps its own lines.").font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
+                if let note = change.note {
+                    Text(note).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer()
                 if counts.added > 0 { Text("+\(counts.added)").foregroundStyle(.green) }

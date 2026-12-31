@@ -48,6 +48,12 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
     /// `rows` has the values one to a line, and the file does not.
     public var isTakenApart: Bool { preview.isTakenApart }
 
+    /// What to know about `rows` when they are not simply the lines of the file.
+    public var note: String? {
+        guard isTakenApart else { return nil }
+        return counts == (0, 0) ? "The same values, spaced or ordered in another way." : "One value to a line here. The file keeps its own lines."
+    }
+
     private var preview: (rows: [Row], isTakenApart: Bool) {
         let rows = Self.rows(from: Self.lines(before), to: Self.lines(after))
         guard target != .opencode, rows.contains(where: Self.holdsMore) else { return (rows, false) }
@@ -189,7 +195,6 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             case .same(let count): "  … \(count) \(count == 1 ? "line stays as it is" : "lines stay as they are")"
             }
         }
-        let note = isTakenApart ? ["(one value to a line here; the file keeps its own lines)"] : []
-        return ([path] + note + lines + ["\(added) added, \(removed) removed"]).joined(separator: "\n")
+        return ([path] + (note.map { ["(\($0))"] } ?? []) + lines + ["\(added) added, \(removed) removed"]).joined(separator: "\n")
     }
 }
