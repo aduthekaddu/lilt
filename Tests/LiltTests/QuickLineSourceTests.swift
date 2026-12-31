@@ -342,6 +342,22 @@ struct QuickLineSourceTests {
 
     @MainActor private final class Ended { var isTrue = false }
 
+    @Test func aCommandThatDoesNotListenIsKeptSmallAndEndsTheSecondTime() async throws {
+        let ended = Ended()
+        let run = try #require(LineRun(LineCommand(name: "flood", script: "trap '' TERM; while :; do echo lilt; done"), words: [], mostWritten: 200_000, watchEvery: 0.05) { _, _, _ in ended.isTrue = true })
+        #expect(await until { run.wroteTooMuch })
+        var last: Int64 = 0
+        #expect(await until {
+            defer { last = run.size }
+            return run.size < last
+        }, "the file only grows")
+        #expect(run.isRunning && !ended.isTrue)
+        #expect(await until {
+            run.stop()
+            return ended.isTrue
+        })
+    }
+
     /// The program a command leaves in the background keeps the file that nobody sees.
     @Test func whatACommandLeavesBehindDoesNotFillTheDisk() async throws {
         let ended = Ended()

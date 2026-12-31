@@ -404,6 +404,8 @@ final class LineRun {
     /// What it wrote, up to a size worth copying. Nil if it wrote nothing.
     private(set) var output: String?
     private(set) var wroteTooMuch = false
+    /// When it was asked to stop.
+    private var askedAt: ContinuousClock.Instant?
     private static let mostOutput = 200_000
     private let mostWritten: Int64
     private let watchEvery: TimeInterval
@@ -473,14 +475,13 @@ final class LineRun {
     }
 
     private func checkSize() {
-        if isRunning {
-            guard !wroteTooMuch, size > mostWritten else { return }
+        if !isRunning, !hasLeft { return Self.left.removeAll { $0 === self } }
+        guard size > mostWritten else { return }
+        if isRunning, !wroteTooMuch {
             wroteTooMuch = true
             stop()
-        } else if !hasLeft {
-            Self.left.removeAll { $0 === self }
-        } else if size > mostWritten {
-            // Nobody reads this any more. The program goes on, and the disk is free again.
+        } else {
+            // A program that was left behind, or a command that does not listen. It goes on, and the disk is free again.
             try? written.truncate(atOffset: 0)
         }
     }
@@ -494,10 +495,17 @@ final class LineRun {
     /// The command is done and something it started is not.
     var hasLeft: Bool { !isRunning && group != 0 && kill(-group, 0) == 0 }
 
-    /// Asks the command to stop, with everything it started if they are a group of their own.
+    /// Asks the command to stop, with everything it started if they are a group of their own. One that has not listened is
+    /// ended the next time. A double click is no next time: the command may be putting things in order.
     func stop() {
-        guard isRunning else { return }
-        if group != 0 { kill(-group, SIGTERM) } else { process.terminate() }
+        guard isRunning, process.isRunning else { return }
+        let id = group != 0 ? -group : process.processIdentifier
+        if let askedAt {
+            if ContinuousClock.now - askedAt > .seconds(2) { kill(id, SIGKILL) }
+        } else {
+            askedAt = .now
+            kill(id, SIGTERM)
+        }
     }
 
     private func readOutput() {
