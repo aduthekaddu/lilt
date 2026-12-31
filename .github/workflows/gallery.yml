@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p "$RUNNER_TEMP/out" && scripts/gallery.sh "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/out/log.txt"; test "${PIPESTATUS[0]}" = 0
+      - run: mkdir -p "$RUNNER_TEMP/out" && LILT_GALLERY="$RUNNER_TEMP/out" swift test --filter TmpGalleryTests 2>&1 | tee "$RUNNER_TEMP/out/log.txt"; test "${PIPESTATUS[0]}" = 0
       - name: Put the pictures on a branch of their own
         if: always()
         run: |
@@ -36,6 +36,7 @@ jobs:
       - run: swift build --build-tests 2>&1 | grep -E "error|warning|Compiling|Build" | tail -60; test "${PIPESTATUS[0]}" = 0
       - run: swift test --skip-build --no-parallel --filter LiltTests
   mine:
+    if: contains(github.event.head_commit.message, 'mine')
     runs-on: macos-26
     timeout-minutes: 15
     steps:

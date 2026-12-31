@@ -40,7 +40,12 @@ struct TmpGalleryTests {
             toolbox.move($0, behind: $1, shown: $2)
             controller.send(.setBehavior(IslandBehavior(haptics: false, toolbox: toolbox)))
         }
-        for name in ["Tea", "Eggs"] { _ = island.timers.startTimer(duration: 600, label: name) }
+        _ = island.timers.startTimer(duration: 600, label: "Tea")
+        let activities = ActivityHost(controller: island.controller)
+        for part in [LiltPart.nowPlaying, .shelf] {
+            activities.upsert(Activity(id: ActivityID(part.rawValue), source: part.sources[0], priority: .active,
+                                       content: .generic(GenericContent(title: part.title, symbol: part.symbol)), startedAt: Date()), alert: false)
+        }
         island.hover()
         island.controller.send(.selectPage(.home))
         await island.until { island.controller.pendingWork == 0 }
@@ -52,10 +57,20 @@ struct TmpGalleryTests {
         await island.pointer.press(start)
         await island.pointer.settle(0.45)
         try save(island.pointer.panel.contentView!, as: "held-button-1")
-        for step in 1...8 { await island.pointer.drag(to: CGPoint(x: start.x - Double(step) * 2.4, y: start.y)) }
-        await island.pointer.settle(0.1)
-        try save(island.pointer.panel.contentView!, as: "held-button-2")
-        await island.pointer.release(start)
+        // Out over both timers, a picture after every step, and then while the others settle.
+        for step in 1...14 {
+            await island.pointer.drag(to: CGPoint(x: start.x - Double(step) * 3.2, y: start.y))
+            try save(island.pointer.panel.contentView!, as: String(format: "glide-%02d", step))
+        }
+        for step in 15...20 {
+            await island.pointer.settle(0.03)
+            try save(island.pointer.panel.contentView!, as: String(format: "glide-%02d", step))
+        }
+        await island.pointer.release(CGPoint(x: start.x - 14 * 3.2, y: start.y))
+        for step in 21...26 {
+            await island.pointer.settle(0.03)
+            try save(island.pointer.panel.contentView!, as: String(format: "glide-%02d", step))
+        }
     }
 
     @Test func realWindow() async throws {

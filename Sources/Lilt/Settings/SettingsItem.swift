@@ -23,9 +23,12 @@ struct SettingsItem: Identifiable, Hashable {
 
     static func withID(_ id: String) -> SettingsItem? { all.first { $0.id == id } }
 
+    /// False for a control that this version of macOS has no use for.
+    var isHere: Bool { id != Preferences.Key.surfaceStyle.rawValue || SurfaceStyle.glassAvailable }
+
     /// Those that `query` names, the best first.
     static func found(for query: String) -> [SettingsItem] {
-        all.compactMap { item in SettingsSearch.rank(query, title: item.title, words: item.words, page: item.page.title).map { (item, $0) } }
+        all.filter(\.isHere).compactMap { item in SettingsSearch.rank(query, title: item.title, words: item.words, page: item.page.title).map { (item, $0) } }
             .enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }.map { $0.element.0 }
     }
 

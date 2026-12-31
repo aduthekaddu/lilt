@@ -124,6 +124,7 @@ private final class SettingsWindow: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
+        if let text = firstResponder as? NSText, let command = IslandPanel.editCommand(from: event), text.tryToPerform(command, with: nil) { return true }
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
         switch event.charactersIgnoringModifiers {
         case "f": search()

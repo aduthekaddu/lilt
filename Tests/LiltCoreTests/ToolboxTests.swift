@@ -170,6 +170,20 @@ struct ToolboxTests {
         #expect(toolbox == before)
     }
 
+    /// Two timers have two pages in the header and one place in the order.
+    @Test func aMovePastSeveralTimersKeepsOnePlaceForAll() {
+        var toolbox = Toolbox()
+        toolbox.move(.home, behind: nil, shown: [.part(.timers), .part(.timers), .home])
+        #expect(toolbox.pageList.count == PageKind.all.count)
+        #expect(toolbox.pageList.first == .home)
+        let timers = ["tea", "eggs"].map { Activity(id: ActivityID($0), source: "timer", priority: .active, content: .generic(GenericContent(title: $0, symbol: "timer")), startedAt: .now) }
+        #expect(toolbox.pages(of: timers) == [.home, .activity("tea"), .activity("eggs")])
+        // One timer past the other moves nothing, and does not end the automatic order.
+        var untouched = Toolbox()
+        untouched.move(.part(.timers), behind: .part(.nowPlaying), shown: [.part(.nowPlaying), .part(.timers), .part(.timers), .home])
+        #expect(untouched == Toolbox())
+    }
+
     /// The last tools lose their words first, and the timers keep their buttons.
     @Test func aFullRowKeepsWhatItCan() {
         let widths: [HomeTool: Double] = [.focus: 70, .stayAwake: 105, .timers: 190, .clipboard: 95, .notes: 70, .settings: 85]
@@ -316,6 +330,27 @@ struct ArrangedIslandTests {
         // Nobody asked for it this time.
         _ = model.reduce(.command(.expand), now: start)
         #expect(model.expansion.page != .activity("music"))
+    }
+
+    /// Also when the row is put in order again: for something new, or because the user moves a page.
+    @Test func aHiddenPageThatWasOpenedKeepsItsPlaceInAnOrderedRow() {
+        var toolbox = Toolbox()
+        toolbox.keepOrder()
+        toolbox.setHidden(.part(.nowPlaying), true)
+        var model = island(toolbox, three)
+        _ = model.reduce(.upsert(activity("music", "nowplaying"), alert: true), now: start)
+        _ = model.reduce(.command(.expand), now: start)
+        _ = model.reduce(.selectPage(.home), now: start)
+        _ = model.reduce(.upsert(activity("eggs", "timer", age: -1), alert: false), now: start)
+        #expect(Set(model.pages) == [.activity("tea"), .activity("eggs"), .activity("files"), .home, .activity("music")])
+        #expect(model.pages.last == .activity("music"))
+        toolbox.move(.home, to: 0)
+        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
+        #expect(model.pages.first == .home && model.pages.last == .activity("music"))
+        // A page that is hidden only now goes at once.
+        toolbox.setHidden(.part(.shelf), true)
+        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
+        #expect(!model.pages.contains(.activity("files")) && model.pages.last == .activity("music"))
     }
 
     @Test func aHiddenPageIsNotHalfOfAPair() {

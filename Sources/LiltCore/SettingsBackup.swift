@@ -21,6 +21,8 @@ public struct SettingsBackup: Equatable, Sendable {
     /// Counts up when an older Lilt could no longer make sense of a file.
     static let version = 1
     static let kind = "lilt-settings"
+    /// Many times what every setting needs. Anything larger is some other file, and is not read to its end.
+    public static let mostBytes = 100_000
 
     /// The version of Lilt that wrote it.
     public var app: String
@@ -45,6 +47,7 @@ public struct SettingsBackup: Equatable, Sendable {
     }
 
     public init(data: Data) throws(Problem) {
+        guard data.count <= Self.mostBytes else { throw .notLilt }
         let decoder = JSONDecoder()
         guard let label = try? decoder.decode(Label.self, from: data), label.kind == Self.kind, label.version > 0 else { throw .notLilt }
         guard label.version <= Self.version else { throw .tooNew }

@@ -38,7 +38,7 @@ struct EverySettingTests {
             window.orderOut(nil)
             window.contentView = nil
         }
-        let expected = SettingsItem.all.filter { $0.page == page }
+        let expected = SettingsItem.all.filter { $0.page == page && $0.isHere }
         await until(looks: 100) { Set(expected.map(\.id)).isSubset(of: marked.ids) }
         let spoken = await SpokenElement.all(in: hosting).map(\.words)
         for item in expected {
@@ -66,8 +66,12 @@ struct SettingsNavigationTests {
         let state = SettingsState()
         #expect(!state.canGoBack && !state.canGoForward)
         state.show("surfaceStyle")
-        #expect(state.page == .appearance && state.found == "surfaceStyle")
+        #expect(state.page == .appearance && state.found == "surfaceStyle" && state.lit == "surfaceStyle")
+        // The light goes out, and the result stays chosen until another page comes.
+        state.lit = nil
+        #expect(state.found == "surfaceStyle")
         state.page = .motion
+        #expect(state.found == nil)
         state.goBack()
         #expect(state.page == .appearance)
         state.goBack()

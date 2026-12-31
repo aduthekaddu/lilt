@@ -17,7 +17,7 @@ struct BackupSettings: View {
     }
 
     var body: some View {
-        let changed = preferences.changedEntries
+        let changed = preferences.changedEntries.filter { SettingsItem.withID($0.key)?.isHere == true }
         Form {
             Section {
                 HStack {
@@ -101,7 +101,10 @@ struct BackupSettings: View {
 
     private func take(_ url: URL) {
         do {
-            let backup = try SettingsBackup(data: Data(contentsOf: url)), before = preferences.backup(app: Self.version)
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let backup = try SettingsBackup(data: file.read(upToCount: SettingsBackup.mostBytes + 1) ?? Data())
+            let before = preferences.backup(app: Self.version)
             outcome = Outcome(words: Self.words(for: preferences.restore(backup)), before: before)
         } catch let problem as SettingsBackup.Problem {
             outcome = Outcome(words: problem == .tooNew ? "A newer Lilt wrote this file. Update Lilt to use it." : "This is not a file with Lilt's settings.", isProblem: true)
