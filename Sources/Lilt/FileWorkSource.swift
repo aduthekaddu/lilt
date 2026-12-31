@@ -198,7 +198,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
                 return ([], nil)
             }
             let made = urls.compactMap(MadeFile.init)
-            guard work.kind.shrinks else { return (made, nil) }
+            guard work.kind.shrinks, made.count == originals.count else { return (made, nil) }
             func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
             return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)))
         }.value

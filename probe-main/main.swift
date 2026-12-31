@@ -1,3 +1,4 @@
+import VideoToolbox
 import AVFoundation
 import AppKit
 import LiltCore
