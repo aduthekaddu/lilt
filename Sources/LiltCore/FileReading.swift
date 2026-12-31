@@ -174,10 +174,12 @@ public struct ReadCode: Equatable, Sendable {
         }
         // The last one can be without its `;`.
         if let key, fields[key] == nil { fields[key] = value }
+        // Some who write one by hand spell them out.
+        let names = ["S", "SSID"], passwords = ["P", "PASS", "PASSWORD"]
         // A sentence can begin with the word as well.
-        guard ["S", "T", "P"].contains(where: { fields[$0] != nil }) else { return nil }
-        func field(_ key: String) -> String? { fields[key].flatMap { $0.isEmpty ? nil : $0 } }
-        return .wifi(name: field("S"), password: field("P"))
+        guard (names + passwords + ["T"]).contains(where: { fields[$0] != nil }) else { return nil }
+        func field(_ keys: [String]) -> String? { keys.compactMap { fields[$0] }.first { !$0.isEmpty } }
+        return .wifi(name: field(names), password: field(passwords))
     }
 }
 

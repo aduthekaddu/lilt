@@ -141,6 +141,7 @@ struct FileWorkLedgerTests {
         #expect(title(["a.jpg", "b.jpg"], [.noSubject, .failed]) == "Couldn't cut out 2 files")
         #expect(title(["a.jpg", "b.jpg"], [.noSpace, .failed]) == "Not enough space on the disk")
         #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.needsPassword]).title == "bank.pdf needs a password")
+        #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.notAllowed]).title == "bank.pdf is protected")
         #expect(FileTransformPlan.summary("3 cutouts", leaving: [.animated, .noSubject, .failed]) == "3 cutouts, 1 animated skipped, 2 left out")
         #expect(FileTransformPlan.summary("3 cutouts", leaving: []) == "3 cutouts")
     }

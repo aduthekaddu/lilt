@@ -116,8 +116,8 @@ enum TextReader {
 
     private static func readPDF(_ url: URL, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Result<Sheet, FileTransformRefusal> {
         guard let document = PDFDocument(url: url), document.pageCount > 0 else { return .failure(.failed) }
-        // One whose owner lets nobody copy from it opens without a password, and is left alone as well.
-        guard !document.isLocked, document.allowsCopying else { return .failure(.needsPassword) }
+        guard !document.isLocked else { return .failure(.needsPassword) }
+        guard document.allowsCopying else { return .failure(.notAllowed) }
         var whole = Sheet()
         for index in 0..<document.pageCount {
             guard !control.isStopped else { return .success(Sheet()) }

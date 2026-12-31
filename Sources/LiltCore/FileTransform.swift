@@ -107,6 +107,8 @@ public enum FileTransformRefusal: Equatable, Hashable, Sendable {
     case noSubject
     case noText
     case needsPassword
+    /// It opens, but its owner does not let this be done with it.
+    case notAllowed
     case noSpace
     /// It cannot be read, or the result has no place.
     case failed
@@ -239,7 +241,12 @@ public enum FileTransformPlan {
             case .compress, .extractArchive: nil
             }
         }
-        return refusals.contains(.needsPassword) ? "Needs a password" : refusals.contains(.noSubject) ? "No subject" : "No text"
+        return switch refusals[0] {
+        case .needsPassword: "Needs a password"
+        case .notAllowed: "Not allowed"
+        case .noSubject: "No subject"
+        case .noText, .animated, .noSpace, .failed: "No text"
+        }
     }
 
     /// What the island says when a transform made nothing.
@@ -257,6 +264,7 @@ public enum FileTransformPlan {
         case .noSubject: return ("No subject in \(what)", "No person, animal or thing stands out from the background.")
         case .noText: return ("No text in \(what)", "There are no words and no codes that can be read.")
         case .needsPassword: return ("\(what) needs a password", "Open it in Preview first, and save it without one.")
+        case .notAllowed: return ("\(what) is protected", "Its owner allows this only to those who have the password for it.")
         case .noSpace: return ("Not enough space on the disk", "Nothing was made of \(what), and nothing was changed.")
         case .failed, .animated, nil: break
         }
