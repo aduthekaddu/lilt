@@ -140,6 +140,8 @@ private struct AgentCard: View {
                             .transition(.textReplace(motion ?? MotionSystem()))
                     }
                 }
+                // The words take the rows they need, and the card has the rest.
+                .layoutPriority(1)
             }
         }
         // The work comes back once the agent asked something, and when the page opens again.

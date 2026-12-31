@@ -82,6 +82,22 @@ struct AgentDeskTests {
         }
     }
 
+    /// The card above gives up the room. The page does not move, and nothing leaves the island.
+    @Test func aLongNoteGrowsUpwards() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.hook(["hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": ["file_path": "/p/lilt/a.swift", "old_string": "a\nb\nc\nd\ne\nf", "new_string": "a\nB\nC\nD\nE\nf"]])
+        rig.open()
+        rig.desk.write(to: rig.session, about: AgentRemark.Line(file: "a.swift", number: nil, text: "E"))
+        #expect(await until(looks: 200) { rig.field != nil })
+        func place() -> NSRect? { rig.field?.enclosingScrollView.map { $0.convert($0.bounds, to: nil) } }
+        try await Task.sleep(for: .milliseconds(600))
+        let short = try #require(place())
+        rig.desk.change(String(repeating: "Say what to do instead, please. ", count: 7), for: rig.session)
+        #expect(await until(looks: 200) { place().map { abs($0.height - 3 * short.height) < 1 && abs($0.minY - short.minY) < 1 } == true }, "\(short) became \(String(describing: place()))")
+    }
+
     @Test func typingOnThePageOpensTheFieldWithEveryLetter() async throws {
         let rig = Rig()
         defer { rig.close() }
