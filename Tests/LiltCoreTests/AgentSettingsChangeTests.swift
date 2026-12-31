@@ -498,6 +498,30 @@ struct AgentSettingsChangeTests {
         #expect(home.copies.count == 1)
     }
 
+    /// Something saves again and again, faster than Lilt can put the file back. The newest save is in the file or beside it.
+    @Test func anEndlessRowOfSavesLosesNotTheNewest() throws {
+        let home = try Home(), change = try home.change(Self.connect)
+        var count = 0
+        func save(_: AgentHookInstaller.Moment) throws {
+            count += 1
+            try Data("{\"save\": \(count)}".utf8).write(to: home.file, options: .atomic)
+        }
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) { try AgentHookInstaller.apply(change, home: home.url, now: Date(), meanwhile: save) }
+        let folder = home.file.deletingLastPathComponent(), left = try home.leftovers().map { try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }
+        #expect(count > 50 && ([home.text] + left).contains("{\"save\": \(count)}"))
+    }
+
+    /// The clock of a Mac whose battery was empty starts in 1970 or 2001 and is put right later.
+    @Test func aCopyFromAWrongClockIsThere() throws {
+        for seconds in [60.0, 978_307_260] {
+            let home = try Home()
+            try home.apply(Self.connect, at: Date(timeIntervalSince1970: seconds))
+            #expect(home.copies.count == 1)
+            try home.apply(.disconnect)
+            #expect(home.copies.count == 2 && home.copies.last?.savedAt == Date(timeIntervalSince1970: seconds))
+        }
+    }
+
     /// What Lilt cannot have written is no copy. It neither pushes out a good one nor stops a way back.
     @Test func aCopyWithAnImpossibleDateOrModeIsLeftOut() throws {
         let home = try Home()

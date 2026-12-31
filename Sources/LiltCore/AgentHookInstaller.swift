@@ -444,8 +444,10 @@ public enum AgentHookInstaller {
                 if renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 {
                     if (try? look(at: other)) == change.before { break }
                     // Their file goes back. When another one came out for it, that one is newer and goes back in turn.
+                    // It stays beside the file if that never comes to an end.
                     var last: AgentSettingsFile? = change.after
-                    for _ in 0..<9 {
+                    keepsOther = true
+                    for _ in 0..<99 {
                         try meanwhile(.back)
                         let next = try? look(at: other)
                         guard renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 else {
@@ -453,7 +455,8 @@ public enum AgentHookInstaller {
                             keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) != 0 && errno != EEXIST
                             break
                         }
-                        if (try? look(at: other)) == last { break }
+                        keepsOther = (try? look(at: other)) != last
+                        if !keepsOther { break }
                         last = next
                     }
                     throw InstallError.changedMeanwhile(file.path)
