@@ -48,7 +48,7 @@ struct BackupSettings: View {
                     Text("Everything is as Lilt came.").foregroundStyle(.secondary)
                 }
                 ForEach(changed, id: \.key) { entry in
-                    ChangedSetting(entry: entry, value: entry.read(preferences)) { state.show(entry.key) } reset: {
+                    ChangedSetting(preferences: preferences, entry: entry) { state.show(entry.key) } reset: {
                         reset([entry], words: "“\(SettingsItem.withID(entry.key)?.title ?? entry.key)” is as Lilt came.")
                     }
                 }
@@ -122,8 +122,8 @@ struct BackupSettings: View {
 
 /// One setting that is not as Lilt came with it: where it is, what it is now, and the way back.
 private struct ChangedSetting: View {
+    let preferences: Preferences
     let entry: Preferences.Entry
-    let value: SettingsBackup.Value
     let go: () -> Void
     let reset: () -> Void
 
@@ -133,7 +133,7 @@ private struct ChangedSetting: View {
             Button(action: go) {
                 HStack(spacing: 10) {
                     if let page = item?.page { SettingsIcon(symbol: page.symbol, color: page.color) }
-                    Text(item?.title ?? entry.key)
+                    Text(item?.title ?? entry.key).layoutPriority(1)
                     Spacer(minLength: 8)
                     Text(words).foregroundStyle(.secondary)
                 }
@@ -148,12 +148,33 @@ private struct ChangedSetting: View {
         .lineLimit(1)
     }
 
+    /// What it is now, as its own control says it.
     private var words: String {
-        switch value {
+        switch entry.read(preferences) {
         case .flag(let isOn): isOn ? "On" : "Off"
-        case .number(let number): number.formatted(.number.precision(.fractionLength(0...2)))
-        case .text(let text): IslandShortcut(stored: text)?.title ?? text.prefix(1).uppercased() + text.dropFirst()
-        case .list(let list): list.isEmpty ? "None" : "\(list.count)"
+        case .number(let number):
+            switch Preferences.Key(rawValue: entry.key) {
+            case .pausedLinger: MediaSettings.name(ofLinger: number)
+            case .soundVolume: number.formatted(.percent.precision(.fractionLength(0)))
+            default: String(format: "%.2f s", number)
+            }
+        case .text(let text):
+            switch text {
+            case "ticked": "Efficient"
+            case AccentMode.fixed.rawValue: "Fixed color"
+            default: IslandShortcut(stored: text)?.title ?? text.prefix(1).uppercased() + text.dropFirst()
+            }
+        case .list(let list): names(list).isEmpty ? "None" : names(list).joined(separator: ", ")
+        }
+    }
+
+    private func names(_ stored: [String]) -> [String] {
+        let toolbox = preferences.toolbox
+        return switch entry.key {
+        case Toolbox.orderKey: toolbox.pageList.map(\.title)
+        case Toolbox.hiddenKey: toolbox.pageList.filter(toolbox.hidden.contains).map(\.title)
+        case Toolbox.toolsKey: toolbox.chosenTools.map(\.title)
+        default: stored.map(MediaSettings.name(ofApp:))
         }
     }
 }

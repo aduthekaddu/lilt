@@ -71,7 +71,7 @@ struct ToolboxSettings: View {
                     .disabled(!canUse)
             }
         } header: {
-            header("Home", id: Toolbox.toolsKey, reset: preferences.toolbox.chosenTools == HomeTool.atFirst ? nil : "Reset") {
+            header("Tools on Home", id: Toolbox.toolsKey, reset: preferences.toolbox.chosenTools == HomeTool.atFirst ? nil : "Reset") {
                 preferences.toolbox.forgetTools()
             }
         } footer: {
@@ -226,7 +226,8 @@ struct ToolboxPreview: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            PreviewWallpaper()
+            // This island is large, so of the shapes only what glass shows would be seen, and an edge.
+            PreviewWallpaper(hasShapes: look.surface == .glass)
             if let island {
                 IslandEnvironment(state: island.controller.state, actions: island.actions, artwork: island.artwork, companion: island.companion) { _ in }
                     .allowsHitTesting(false)
@@ -283,6 +284,8 @@ final class PreviewIsland {
             controller.send(.command(.collapse))
             controller.send(.command(.expand))
         }
+        // It is about the pages, and their names need the room.
+        controller.state.canShowDuo = false
     }
 
     /// Without an order of the user's own the pages stand as the list beside the preview has them.

@@ -42,7 +42,7 @@ extension GalleryScene {
                 for isDark in [false, true] {
                     let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
                     arrange(preferences)
-                    let page = ToolboxSettings(preferences: preferences, isOnScreen: false)
+                    let page = ToolboxSettings(preferences: preferences, isOnScreen: true)
                         .formStyle(.grouped)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .environment(\.colorScheme, isDark ? .dark : .light)
@@ -73,6 +73,7 @@ extension GalleryScene {
             }
             let state = SettingsState()
             state.page = .toolbox
+            state.isOnScreen = true
             let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
                                       hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
             group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-window.png")) }

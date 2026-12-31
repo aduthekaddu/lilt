@@ -46,13 +46,21 @@ struct MediaSettings: View {
         }
     }
 
-    private static func name(ofLinger seconds: TimeInterval) -> String {
+    static func name(ofLinger seconds: TimeInterval) -> String {
         switch seconds {
         case 0: "Not at all"
         case ..<60: "\(Int(seconds)) seconds"
         case 60: "1 minute"
         default: "\(Int(seconds / 60)) minutes"
         }
+    }
+
+    /// The app's name without the ending, which Finder adds for a user who chose to see all of them. The identifier
+    /// of an app that is no longer on this Mac.
+    static func name(ofApp bundleID: String) -> String {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        let shown = FileManager.default.displayName(atPath: app.path)
+        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
     }
 
     private func chooseApp() {
@@ -74,7 +82,7 @@ private struct IgnoredPlayer: View {
 
     var body: some View {
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        let name = app.map(Self.name(of:)) ?? bundleID
+        let name = MediaSettings.name(ofApp: bundleID)
         LabeledContent {
             Button("Remove", action: remove).accessibilityLabel("Show \(name) again")
         } label: {
@@ -88,12 +96,6 @@ private struct IgnoredPlayer: View {
                 }
             }
         }
-    }
-
-    /// The app's name without the ending, which Finder adds for a user who chose to see all of them.
-    private static func name(of app: URL) -> String {
-        let shown = FileManager.default.displayName(atPath: app.path)
-        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
     }
 }
 
