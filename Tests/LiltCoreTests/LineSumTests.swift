@@ -73,7 +73,8 @@ import Testing
         ("5 km + 2 kg", "km and kg don't add up"), ("5 km in kg", "km can't become kg"), ("$5 + €3", "Rates need the internet"), ("$5 is what % of €10", "Rates need the internet"),
         ("what % of €200 is $50", "Rates need the internet"), ("% change from €50 to $100", "Rates need the internet"), ("€30/h + $5/h", "Rates need the internet"), ("sum(0, $5, €10)", "Rates need the internet"),
         ("$100 / (€50/h)", "Rates need the internet"), ("20 usd in eur", "Rates need the internet"),
-        ("50 is what % of 0", "Can't divide by zero"), ("2.5 in hex", "Only whole numbers have one"), ("-5 in binary", "Only whole numbers have one"),
+        ("50 is what % of 0", "Can't divide by zero"), ("1e100 is what % of 1e-100", "Too large to work out"), ("% change from 1e-100 to 1e100", "Too large to work out"),
+        ("1e100 is 1e-100% of what", "Too large to work out"), ("2.5 in hex", "Only whole numbers have one"), ("-5 in binary", "Only whole numbers have one"),
     ])
     func refusals(line: String, answer: String) {
         let reading = first(line)

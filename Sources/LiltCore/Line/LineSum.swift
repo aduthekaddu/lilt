@@ -136,8 +136,8 @@ private struct SumReader {
     private mutating func readShare() throws -> LineSum.Answer? {
         let words = tokens.map { $0.word ?? ($0.mark == "%" ? "%" : $0.mark.map(String.init) ?? "#") }
         let percent: Set<String> = ["%", "percent", "percentage"]
-        func answer(_ share: Decimal, _ reading: String) -> LineSum.Answer {
-            LineSum.Answer(number: share * 100, unit: nil, reading: reading, isShare: true)
+        func answer(_ share: Decimal, _ reading: String) throws -> LineSum.Answer {
+            LineSum.Answer(number: try checked(share * 100, nil, reading).number, unit: nil, reading: reading, isShare: true)
         }
         func divide(_ part: Part, by whole: Part) throws -> Decimal {
             try Self.checkScales(part, whole)
@@ -154,25 +154,25 @@ private struct SumReader {
             let gain = Part(number: new.number * (new.unit?.factor ?? 1) - old.number * (old.unit?.factor ?? 1),
                             unit: old.unit.map { LineUnit(symbol: $0.symbol, measures: $0.measures, factor: 1) }, text: "")
             guard new.unit?.measures == old.unit?.measures else { throw Stop.notASum }
-            return answer(try divide(gain, by: old), "Change from \(old.text) to \(new.text)")
+            return try answer(divide(gain, by: old), "Change from \(old.text) to \(new.text)")
         }
         // "what % of 200 is 50"
         if words.count > 3, words[0] == "what", percent.contains(words[1]), words[2] == "of", let link = tokens.lastIndex(where: { $0.word == "is" }) {
             let whole = try inner(tokens[(tokens.startIndex + 3)..<link]), part = try inner(tokens[(link + 1)...])
-            return answer(try divide(part, by: whole), "\(part.text) of \(whole.text)")
+            return try answer(divide(part, by: whole), "\(part.text) of \(whole.text)")
         }
         for link in [["is", "what"], ["as"], ["as", "a"]] {
             guard let start = words.indices.first(where: { $0 > 0 && Array(words[$0...].prefix(link.count)) == link }),
                   words.count > start + link.count + 1, percent.contains(words[start + link.count]), words[start + link.count + 1] == "of" else { continue }
             let part = try inner(tokens[..<(tokens.startIndex + start)])
             let whole = try inner(tokens[(tokens.startIndex + start + link.count + 2)...])
-            return answer(try divide(part, by: whole), "\(part.text) of \(whole.text)")
+            return try answer(divide(part, by: whole), "\(part.text) of \(whole.text)")
         }
         // "30 is 20% of what"
         if words.count > 4, words.last == "what", words[words.count - 2] == "of", let link = tokens.firstIndex(where: { $0.word == "is" }) {
             let part = try inner(tokens[..<link]), share = try inner(tokens[(link + 1)..<(tokens.endIndex - 2)])
             guard share.isPercent, share.number != 0 else { throw share.number == 0 ? LineFault.dividesByZero : Stop.notASum }
-            return LineSum.Answer(number: part.number / share.number, unit: part.unit, reading: "\(part.text) is \(share.text) of this")
+            return LineSum.Answer(number: try checked(part.number / share.number, part.unit, "").number, unit: part.unit, reading: "\(part.text) is \(share.text) of this")
         }
         return nil
     }

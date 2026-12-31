@@ -43,7 +43,10 @@ final class GlobalHotKey {
     func set(_ shortcut: IslandShortcut?) {
         guard shortcut != self.shortcut else { return }
         self.shortcut = shortcut
-        if !isRecording { apply() }
+        guard !isRecording else { return }
+        apply()
+        // The other one may have waited for these keys.
+        if let other, case .failed = other.status { other.apply() }
     }
 
     /// Hands the next shortcut pressed in Lilt to `onRecord`. Escape cancels.

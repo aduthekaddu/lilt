@@ -213,9 +213,11 @@ private struct LineWords {
         let words = rest.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",")) }, names = Array(rest)
         guard !words.isEmpty else { return ([], false) }
 
+        /// They stand between the time and what it is for.
+        let links = ["to", "for", "about", "that", "and"]
         func label(_ names: some Collection<String>, _ words: some Collection<String>) -> [String] {
             var names = Array(names), words = Array(words)
-            while let first = words.first, ["to", "for", "about", "that", "and"].contains(first) { names.removeFirst(); words.removeFirst() }
+            while let first = words.first, links.contains(first) { names.removeFirst(); words.removeFirst() }
             while let last = words.last, ["in", "for", "at", "until", "till", "by", "on"].contains(last) { names.removeLast(); words.removeLast() }
             return names
         }
@@ -232,28 +234,36 @@ private struct LineWords {
             func take(_ found: LineMoment.Day) {
                 day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure)
             }
+            /// The day that `words` begin with. "sat prep" and "sun cream" begin with none.
+            func start(_ words: [String]) -> Int? {
+                let isWord = words.count > 1 && ["sat", "sun"].contains(words[0]) && !links.contains(words[1])
+                return isWord ? nil : (1...6).reversed().first { $0 <= words.count && there.day(words.prefix($0)) != nil }
+            }
+            /// Words that are written like a day and are none. "on 5th" may go on, as in "on 5th avenue".
+            func isUnclear(_ words: [String]) -> Bool {
+                (1...6).contains { $0 <= words.count && LineMoment.isLikeDay(words.prefix($0), isWhole: $0 == words.count || links.contains(words[$0])) }
+            }
             for _ in 0..<2 {
                 // "in the sun at 5pm" is about no Sunday.
-                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }),
-                   !(count == 1 && before.count > 1 && ["sun", "sat"].contains(before.last)) {
+                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }), before.suffix(2) != ["the", "sun"] {
                     take(there.day(before.suffix(count))!)
                     before.removeLast(count)
                     beforeNames.removeLast(count)
                 }
-                if let count = (1...6).reversed().first(where: { $0 <= after.count && there.day(after.prefix($0)) != nil }) {
+                if let count = start(after) {
                     take(there.day(after.prefix(count))!)
                     after.removeFirst(count)
                     afterNames.removeFirst(count)
                 }
             }
-            if isAsked, day.date == nil, let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.prefix($0)) != nil }) {
+            if isAsked, day.date == nil, let count = start(before) {
                 take(there.day(before.prefix(count))!)
                 before.removeFirst(count)
                 beforeNames.removeFirst(count)
             }
             // A day that is there and cannot be placed is asked about. It would ring today instead.
-            if day.date != nil && ["after", "from", "before"].contains(before.last)
-                || (1...6).contains(where: { LineMoment.isLikeDay(after.prefix($0)) || LineMoment.isLikeDay(before.suffix($0)) || LineMoment.isLikeDay(before.prefix($0)) }) {
+            if day.date != nil && ["after", "from", "before"].contains(before.last) || isUnclear(after) || isUnclear(before)
+                || (1...6).contains(where: { LineMoment.isLikeDay(before.suffix($0), isWhole: true) }) {
                 return refused("Which day is that?", "For example tomorrow, or 5 Jan")
             }
             guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { return nil }
@@ -304,7 +314,7 @@ private struct LineWords {
                 let start = isLinked ? index - 1 : index, end = index + clock.words
                 let before = Array(words[..<start]), beforeNames = Array(names[..<start]), after = Array(words[end...]), afterNames = Array(names[end...])
                 // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day. Where a line can be meant either way, both are there.
-                for start in 0...min(4, after.count) where isAsked && (start == 0 || moment.day(after.prefix(start)) != nil) {
+                for start in 0...min(6, after.count) where isAsked && (start == 0 || moment.day(after.prefix(start)) != nil) {
                     guard let found = moment.zone(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
                     let end = start + found.count
                     let away = ring(clock, (before, beforeNames), (Array(after[..<start] + after[end...]), Array(afterNames[..<start] + afterNames[end...])), in: found.zone)
@@ -527,6 +537,7 @@ private struct LineWords {
         let unit = answer.unit ?? target
         // The last places of a long fraction come from cutting it, not from the amount.
         let amount = target.from(base: unit.base(answer.number)).rounded(places: 24)
+        guard !amount.isNaN else { return Self.refusal(.tooLarge, .unit) }
         let shown = target == unit ? numbers.show(amount) : numbers.show(amount, exact: 8, digits: 6)
         let text = target.write(shown.text)
         return LineReading(.unit, text, reading: answer.reading, verb: "Copy", act: .copy(shown.plain, shown: text))

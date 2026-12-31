@@ -71,8 +71,10 @@ struct GlobalHotKeyTests {
         line.record { line.set($0) }
         #expect(line.pressed(try key(37, "l", [.control, .option])))
         #expect(island.status == .active && line.status == .failed(.usedByAnotherApp))
-        line.set(nil)
+        // Once the other gives them up, they answer.
         island.set(nil)
+        #expect(island.status == .off && line.status == .active)
+        line.set(nil)
         #expect(desk.held.isEmpty)
     }
 

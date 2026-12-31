@@ -60,7 +60,9 @@ import Testing
         ("remind me at 9am in WET", 1800, "2:30 PM"), ("remind me at 9am WET to call", 1800, "Call"), ("remind me at 8am London tomorrow", 84_600, "1:30 PM"),
         ("remind me at 9am pst standup", 30_600, "Standup"), ("remind me at 9am utc+1 tomorrow", 84_600, "1:30 PM"),
         ("remind me on fri at 9am to ship", 68_400, "Ship"), ("remind me on the 1st of january at 9am", 68_400, "9:00 AM"),
+        ("remind me at 8am on the 1st of january in London to call", 84_600, "Call"),
         // These are about the thing to do.
+        ("remind me sat prep at 5pm", 10_800, "Sat prep"), ("remind me at 5pm sat prep", 10_800, "Sat prep"), ("remind me at 6pm on 5th avenue", 14_400, "On 5th avenue"),
         ("remind me to ship 1.2.3 at 5pm", 10_800, "Ship 1.2.3"), ("remind me to sit in the sun at 5pm", 10_800, "Sit in the sun"),
         ("remind me to call 555-123-4567 at 5pm", 10_800, "Call 555-123-4567"), ("remind me at 5pm to read 3/4 of it", 10_800, "Read 3/4 of it"),
         ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"), ("remind me at 6pm PT session", 14_400, "PT session"),
@@ -88,7 +90,7 @@ import Testing
         "remind me at 5pm on 2027-02-30", "remind me at 5pm on 30 feb", "remind me on feb 30 at 5pm to call", "remind me on the 5th at 5pm", "remind me on the 5th of january at 5pm",
         "remind me on fri at 5pm to ship", "remind me sat at 5pm", "remind me next month at 5pm", "remind me this weekend at 5pm", "remind me in march at 5pm to file",
         "remind me the day after tomorrow at 9am to call", "remind me a week from tomorrow at 9am", "remind me at 5pm on 5/1", "remind me at 5pm on 12/3/27",
-        "remind me every sat at 9", "remind me two days after tomorrow at 9am",
+        "remind me every sat at 9", "remind me to call mum sat at 5pm", "remind me sat to call at 5pm", "remind me at 5pm sat to call", "remind me two days after tomorrow at 9am",
     ])
     func refusedTimers(line: String) {
         let readings = LineReader.read(line, in: Self.context())

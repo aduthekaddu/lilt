@@ -375,22 +375,22 @@ struct LineMoment {
                                         "thur": "thursday", "thurs": "thursday", "fri": "friday", "sat": "saturday"]
 
     /// Words that are written like a day, also where there is no such day or it cannot be told which: "30 feb", "on the 5th", "on 5/1",
-    /// "2027-02-30" and "in march".
-    static func isLikeDay(_ words: some Collection<String>) -> Bool {
+    /// "2027-02-30" and "in march". With `isWhole` nothing follows them: "on 5th" is one then, and "on 5th avenue" is not.
+    static func isLikeDay(_ words: some Collection<String>, isWhole: Bool) -> Bool {
         var words = words.filter { $0 != "the" && $0 != "of" }
         let link = words.first == "on" || words.first == "in" ? words.removeFirst() : ""
         let isNumber = { (word: String) in word.first?.isNumber == true && ["", "st", "nd", "rd", "th"].contains(word.drop { $0.isNumber }) }
         if words.count(where: { month($0) != nil }) == 1 {
-            return words.count == 1 ? !link.isEmpty : words.count < 4 && words.allSatisfy { month($0) != nil || isNumber($0) }
+            return words.count == 1 ? isWhole && !link.isEmpty : words.count < 4 && words.allSatisfy { month($0) != nil || isNumber($0) }
         }
         guard words.count == 1 else { return false }
-        if link == "on", isNumber(words[0]) { return true }
+        if link == "on", isNumber(words[0]) { return isWhole }
         // Not a phone number, and 1.2.3 is a version unless "on" is before it.
         let parts = words[0].split(omittingEmptySubsequences: false) { "/-.".contains($0) }
         guard parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return false }
         let short = parts.count { $0.count < 3 }
         if parts.count == 3, short == 2 { return parts[0].count == 4 || parts[2].count == 4 }
-        return short == parts.count && (link == "on" && parts.count == 2 || parts.count == 3 && (link == "on" || !words[0].contains(".")))
+        return short == parts.count && (isWhole && link == "on" && parts.count == 2 || parts.count == 3 && (link == "on" || !words[0].contains(".")))
     }
 
     private static let dayHalves: [String: Half] = ["morning": .morning, "afternoon": .later, "evening": .later, "night": .night]
