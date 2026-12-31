@@ -217,8 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         clipboard.refreshNow()
         let isOther = clipboard.content.mode != mode
         if isOther { clipboard.setMode(mode) }
-        guard !isOther || controller.model.expansion.page != .activity(IslandModel.clipboardID) else { return }
-        controller.send(.pageShortcut(.activity(IslandModel.clipboardID)))
+        controller.send(.pageShortcut(.activity(IslandModel.clipboardID), closes: !isOther))
     }
 
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.

@@ -226,8 +226,9 @@ public enum IslandEvent: Equatable, Sendable {
     case command(IslandCommand)
     /// The optional keyboard shortcut. Opens and closes like a command, but opening takes the keyboard.
     case shortcut
-    /// The keyboard shortcut of one page. Goes there from anywhere, and closes the island that is already there.
-    case pageShortcut(ExpandedPage)
+    /// The keyboard shortcut of one page. Goes there from anywhere, and closes the island that is already there, unless
+    /// the keys also changed what the page shows.
+    case pageShortcut(ExpandedPage, closes: Bool = true)
     /// An accessibility client pressed the closed island. Opens it and takes the keyboard.
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
@@ -683,18 +684,17 @@ public struct IslandModel: Equatable, Sendable {
                 expand(origin: .shortcut, now: now, &effects)
             }
 
-        case .pageShortcut(let page):
+        case .pageShortcut(let page, let closes):
             guard !isSuppressed, !isDragging, pageExists(page) else { break }
-            if isExpanded {
-                // The keys that brought the page also send it away.
-                if expansion.page == page { collapse(now: now, &effects) } else {
-                    // Also in an island that only a resting pointer had opened, the next keys are for this page now.
-                    view(page, origin: .shortcut)
-                    cancel(.collapse, &effects)
-                    effects.append(.feedback(.pageTurn))
-                }
-            } else {
+            if !isExpanded {
                 expand(origin: .shortcut, now: now, showing: page, &effects)
+            } else if expansion.page == page, closes {
+                collapse(now: now, &effects)
+            } else {
+                if expansion.page != page { effects.append(.feedback(.pageTurn)) }
+                // Also in an island that only a resting pointer had opened, the next keys are for this page now.
+                view(page, origin: .shortcut)
+                cancel(.collapse, &effects)
             }
 
         case .accessibilityPress:

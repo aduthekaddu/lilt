@@ -56,4 +56,16 @@ struct ShortcutActionTests {
         #expect(model.reduce(.pageShortcut(other), now: now).contains(.claimKeyboardFocus))
         #expect(model.expansion.page == other)
     }
+
+    /// The history and the notes are one page, so the keys of the one lead from the other without closing it.
+    @Test func keysThatChangedWhatThePageShowsKeepItOpen() {
+        var model = island()
+        _ = model.reduce(.pointerEntered, now: now)
+        _ = model.reduce(.pointerRested, now: now)
+        let page = model.expansion.page!
+        #expect(model.reduce(.pageShortcut(page, closes: false), now: now).contains(.claimKeyboardFocus))
+        #expect(model.expansion.page == page)
+        _ = model.reduce(.pageShortcut(page), now: now)
+        #expect(!model.isExpanded)
+    }
 }
