@@ -52,7 +52,7 @@ struct MediaActionTests {
 
     @Test func aVideoThatIsSmallAlreadyIsNotMadeAgain() async throws {
         let folder = try Folder()
-        let clip = try Film(width: 640, height: 360, seconds: 3, rate: 100_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let clip = try Film(width: 640, height: 360, seconds: 3, rate: 100_000, isStill: true).write(to: folder.url.appendingPathComponent("clip.mov"))
         #expect(await FileTransformer.run(.makeSmaller, on: [clip]) == .nothing([.small]))
         #expect(folder.names == ["clip.mov"])
     }
@@ -66,18 +66,18 @@ struct MediaActionTests {
         #expect(await FileTransformer.run(.fit8MB, on: [folder.url.appendingPathComponent("clip-8MB.mp4")]) == .nothing([.small]))
     }
 
-    /// The first try comes out too large on purpose: the encoder needs more than so few bytes for so much that moves.
+    /// So much moves in it that the encoder needs more than it is told to take.
     @Test func whatComesOutTooLargeIsWrittenAgain() async throws {
-        let folder = try Folder()
+        let folder = try Folder(), limit: Int64 = 150_000
         let clip = try Film(width: 1920, height: 1080, seconds: 2, rate: 60_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))
         let (asset, facts) = try #require(MediaShrinker.facts(clip)), file = folder.url.appendingPathComponent("again.mp4")
-        var plan = try #require(MediaPlan.fitting(facts, in: 4_000_000)), sizes: [Int] = []
-        for _ in 0..<2 {
+        var plan = try #require(MediaPlan.fitting(facts, in: limit)), sizes: [Int64] = []
+        for _ in 0..<3 where sizes.last.map({ $0 > limit }) ?? true {
             #expect(MediaShrinker.write(asset, plan, to: file, control: FileWorkControl()) { _ in })
-            sizes.append(try size(file))
-            plan = plan.tighter(Int64(sizes[0]), for: Int64(sizes[0] / 2))
+            sizes.append(Int64(try size(file)))
+            plan = plan.tighter(sizes[sizes.count - 1], for: limit)
         }
-        #expect(sizes[1] < sizes[0] * 3 / 4)
+        #expect(sizes[sizes.count - 1] <= limit, "\(sizes)")
     }
 
     /// Where the sound goes on longer, the copy must not end on black.
@@ -152,6 +152,7 @@ struct Film {
     /// Bits per second.
     var rate: Int
     var isTurned = false
+    var isStill = false
     var hasSound = true
     /// Seconds that the sound goes on without a picture.
     var longerSound = 0.0
@@ -176,7 +177,7 @@ struct Film {
 
         let group = DispatchGroup()
         feed(picture, as: "picture", count: Int(seconds * Double(Self.fps)), group) { index in
-            guard let pool = frames.pixelBufferPool, let buffer = draw(index, in: pool) else { return }
+            guard let pool = frames.pixelBufferPool, let buffer = draw(isStill ? 0 : index, in: pool) else { return }
             frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(Self.fps)))
         }
         if hasSound { feed(sound, as: "sound", count: Int((seconds + longerSound) * 10), group) { index in if let tone = tone(index) { sound.append(tone) } } }

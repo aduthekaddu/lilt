@@ -80,6 +80,10 @@ struct MediaPlanTests {
         let plan = try #require(MediaPlan.fitting(phone, in: 8_000_000)), next = plan.tighter(8_800_000, for: 8_000_000)
         #expect(next.videoRate < plan.videoRate * 0.88 && next.videoRate > plan.videoRate * 0.8)
         #expect(next.audioRate == plan.audioRate && next.width == plan.width)
+        // Twice as large is more than a lower rate can help.
+        let least = plan.tighter(16_000_000, for: 8_000_000)
+        #expect(least.width * least.height < plan.width * plan.height / 2 && least.width % 2 == 0 && least.height % 2 == 0)
+        #expect(abs(Double(least.width) / Double(least.height) - Double(plan.width) / Double(plan.height)) < 0.02)
     }
 
     @Test func aGIFIsShortSmallAndInTime() throws {

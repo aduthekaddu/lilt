@@ -125,17 +125,25 @@ public struct MediaPlan: Equatable, Sendable {
     /// The same once more after it came out as `bytes` where only `limit` fit.
     public func tighter(_ bytes: Int64, for limit: Int64) -> MediaPlan {
         var plan = self
-        let total = (videoRate + audioRate) * Double(limit) / Double(max(1, bytes)) * 0.95
-        plan.videoRate = max(20_000, total - audioRate)
+        let share = Double(limit) / Double(max(1, bytes))
+        guard share < 0.9 else {
+            plan.videoRate = max(20_000, (videoRate + audioRate) * share * 0.95 - audioRate)
+            return plan
+        }
+        // So far off, the encoder has done what it can for a picture where everything moves. Only a smaller one takes less.
+        plan.width = Self.even(Double(width) * (share * 0.8).squareRoot())
+        plan.height = Self.even(Double(height) * (share * 0.8).squareRoot())
+        plan.videoRate = max(20_000, (videoRate + audioRate) * 0.9 - audioRate)
         return plan
     }
 
     /// No side longer than `side`, and even numbers, as the encoder wants them.
     static func size(of facts: MediaFacts, side: Int) -> (width: Int, height: Int) {
         let scale = min(1, Double(side) / Double(max(facts.width, facts.height)))
-        func even(_ length: Int) -> Int { max(2, Int((Double(length) * scale / 2).rounded()) * 2) }
-        return (even(facts.width), even(facts.height))
+        return (even(Double(facts.width) * scale), even(Double(facts.height) * scale))
     }
+
+    private static func even(_ length: Double) -> Int { max(2, Int((length / 2).rounded()) * 2) }
 }
 
 /// The frames of a GIF: small, short and no faster than it plays everywhere.
