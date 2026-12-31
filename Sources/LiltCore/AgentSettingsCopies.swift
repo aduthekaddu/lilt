@@ -96,7 +96,9 @@ struct AgentSettingsCopies {
 
     /// Runs after a change, so a change that fails never costs a copy.
     func prune(at now: Date) {
-        for copy in all.dropFirst(Self.most - 1).dropLast() { remove(copy) }
+        // The one that Undo puts back stays too. After several ways back and forth it is not among the newest.
+        let all = all, undo = all.first { $0.reason != .restore }
+        for copy in all.dropFirst(Self.most - 1).dropLast() where copy != undo { remove(copy) }
         PrivateFile.sweep(folder, prefix: Self.unfinished, at: now)
     }
 

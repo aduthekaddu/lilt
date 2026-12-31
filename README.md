@@ -170,7 +170,7 @@ lilt agent uninstall claude
 
 Connecting adds Lilt's hooks to the agent's own settings file and leaves every other line of it as it is. Settings shows you the change before it is made. Disconnecting takes the hooks out again. Start the agent again afterwards.
 
-Before each change Lilt keeps a copy of the file in `~/Library/Application Support/Lilt/Backups`, which only you can read. **Undo** in Settings and `lilt agent restore` put it back. If you or the agent have changed the file since, Lilt first shows what you would lose. The clock beside an agent in Settings lists its copies: the first one, from before Lilt changed the file at all, and the four newest. Lilt leaves a file alone when it is read-only, is not plain JSON (with comments, for example) or changes while you look.
+Before each change Lilt keeps a copy of the file in `~/Library/Application Support/Lilt/Backups`, which only you can read. **Undo** in Settings and `lilt agent restore` put it back. If you or the agent have changed the file since, Lilt first shows what you would lose. The clock beside an agent in Settings lists its copies: the first one, from before Lilt changed the file at all, the four newest, and the one that **Undo** puts back. Lilt leaves a file alone when it is read-only, is not plain JSON (with comments, for example) or changes while you look.
 
 Two agents need one more step:
 
