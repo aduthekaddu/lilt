@@ -116,7 +116,7 @@ final class IslandController {
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
     /// An activity that floats has news.
-    var onPieceAlert: ((ActivityID) -> Void)?
+    var onPieceAlert: ((ActivityID, HapticKind?) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
     var onSound: ((SoundCue) -> Void)?
     /// Two-finger sideways swipe on closed Now Playing wings requested next or previous track.
@@ -477,7 +477,7 @@ final class IslandController {
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
             case .feedback(let kind): feedback(kind)
-            case .alertPiece(let id): onPieceAlert?(id)
+            case .alertPiece(let id, let kind): onPieceAlert?(id, kind)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:

@@ -514,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.onFloat = { [weak self] id in
             if let id { self?.pieces.float(id) } else { self?.pieces.dockAll() }
         }
-        controller.onPieceAlert = { [weak self] id in self?.pieces.alert(id) }
+        controller.onPieceAlert = { [weak self] id, kind in self?.pieces.alert(id, kind) }
     }
 
     @objc private func floatActivity(_ item: NSMenuItem) {
