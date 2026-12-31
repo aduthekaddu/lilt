@@ -312,7 +312,9 @@ private struct NoteEditor: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
-        ScratchpadTextView(text: text, fontSize: fontSize, onChange: onChange, onFull: onFull) { editing in
+        // The text's margin scrolls with it, and it fades there: at rest no line does.
+        let margin = openSize.scale(8) + 2
+        ScratchpadTextView(text: text, fontSize: fontSize, margin: margin, onChange: onChange, onFull: onFull) { editing in
             isEditing = editing
             onEditingChanged(editing)
         }
@@ -323,13 +325,19 @@ private struct NoteEditor: View {
                     .foregroundStyle(LiltStyle.tertiary)
                     // Where the first letter goes: the text view's inset and its line padding.
                     .padding(.leading, 7)
-                    .padding(.top, 2)
+                    .padding(.top, margin)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: margin)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: margin)
+            }
+        }
         .padding(.horizontal, openSize.scale(7))
-        .padding(.vertical, openSize.scale(8))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(shape.fill(Color.white.opacity(isEditing ? 0.09 : 0.06)))
         .overlay(shape.strokeBorder(Color.white.opacity(isEditing ? 0.22 : 0.07), lineWidth: 0.75))
@@ -667,6 +675,7 @@ private struct ClipboardSearchField: NSViewRepresentable {
 private struct ScratchpadTextView: NSViewRepresentable {
     let text: String
     let fontSize: CGFloat
+    let margin: CGFloat
     let onChange: (String) -> Void
     let onFull: () -> Void
     let onEditingChanged: (Bool) -> Void
@@ -696,7 +705,6 @@ private struct ScratchpadTextView: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 2, height: 2)
         textView.setAccessibilityLabel("Note")
         textView.onFocusChanged = { focused in context.coordinator.setEditing(focused) }
         textView.onEscape = {
@@ -714,6 +722,7 @@ private struct ScratchpadTextView: NSViewRepresentable {
             textView.string = text
         }
         textView.font = .systemFont(ofSize: fontSize, weight: .regular)
+        textView.textContainerInset = NSSize(width: 2, height: margin)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {

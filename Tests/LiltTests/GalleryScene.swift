@@ -292,6 +292,7 @@ extension GalleryScene {
         },
         GalleryScene(name: "clipboard-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, isEmpty: true) },
         GalleryScene(name: "notes", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster\nPaint: warm white, two litres\nAsk Sam for the river photos") },
+        GalleryScene(name: "notes-long", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: (1...30).map { "Line \($0) of a long note" }.joined(separator: "\n")) },
         GalleryScene(name: "notes-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster", isUnsaved: true) },
         GalleryScene(name: "clipboard-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, isUnsaved: true) },
         GalleryScene(name: "notes-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad) },
