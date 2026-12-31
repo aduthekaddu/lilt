@@ -51,11 +51,12 @@ private struct DuoPane: View {
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(hoveringHeader ? LiltStyle.primary : LiltStyle.secondary)
-                .padding(.horizontal, openSize.scale(6))
                 .padding(.vertical, openSize.scale(3))
-                .background(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
-                    .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0)))
                 .contentShape(Rectangle())
+                // The wash reaches past the words, so they start on the same edge as what is below them.
+                .background(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
+                    .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0))
+                    .padding(.horizontal, openSize.scale(-6)))
             }
             .buttonStyle(.plain)
             .onHover { hoveringHeader = $0 }
