@@ -73,27 +73,41 @@ struct ProbeTests {
                     if let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: left + room * share, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(event) }
                 }
-                let from = sizes.position(of: done.saving?.after ?? 0)
-                print("PROBE sizes", sizes, "knob", from, "words", [0.0, 0.25, 0.5, 0.75, 1].map { "\(sizes.bytes(at: $0)) \(sizes.words(for: sizes.bytes(at: $0)))" })
-                count = 0
-                press(.leftMouseDown, from)
-                for step in 1...6 {
-                    press(.leftMouseDragged, from + (0.25 - from) * Double(step) / 6)
-                    try await Task.sleep(for: .milliseconds(60))
-                    if step % 2 == 0 { try snap("d") }
-                }
-                press(.leftMouseUp, 0.25)
-                try await Task.sleep(for: .milliseconds(200))
-                try snap("d")
-                let again = Date()
+                                print("PROBE sizes", sizes, "words", [0.0, 0.25, 0.5, 0.75, 1].map { "\(sizes.bytes(at: $0)) \(sizes.words(for: sizes.bytes(at: $0)))" })
                 func now() -> FileWork? { if case .files(let work)? = rig.controller.model.activities[work.activityID]?.content { work } else { nil } }
-                print("PROBE dragged", now()?.title as Any, now()?.limit as Any)
-                while now()?.isWorking == true, Date().timeIntervalSince(again) < 60 { try await Task.sleep(for: .milliseconds(100)) }
-                for _ in 0..<4 {
+                count = 0
+                for target in [0.6, 0.2] {
+                    let from = sizes.position(of: now()?.saving?.after ?? 0)
+                    press(.leftMouseDown, from)
+                    for step in 1...6 {
+                        press(.leftMouseDragged, from + (target - from) * Double(step) / 6)
+                        try await Task.sleep(for: .milliseconds(60))
+                        if step % 3 == 0 { try snap("d") }
+                    }
+                    press(.leftMouseUp, target)
+                    try await Task.sleep(for: .milliseconds(200))
                     try snap("d")
-                    try await Task.sleep(for: .milliseconds(150))
+                    let again = Date()
+                    print("PROBE dragged", now()?.title as Any, now()?.limit as Any)
+                    while now()?.isWorking == true, Date().timeIntervalSince(again) < 60 { try await Task.sleep(for: .milliseconds(100)) }
+                    for _ in 0..<2 {
+                        try snap("d")
+                        try await Task.sleep(for: .milliseconds(300))
+                    }
+                    print("PROBE resized", now()?.title as Any, now()?.detail as Any, now()?.saving as Any, Date().timeIntervalSince(again), (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) as Any)
                 }
-                print("PROBE resized", now()?.title as Any, now()?.detail as Any, now()?.saving as Any, Date().timeIntervalSince(again), (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) as Any)
+                // What the encoder makes of what it is told.
+                if let (asset, facts) = MediaShrinker.facts(clip) {
+                    let file = folder.appendingPathComponent("try.mp4")
+                    for (width, height) in [(960, 624), (640, 416), (320, 208)] {
+                        for rate in [100_000.0, 300_000, 900_000] {
+                            let plan = MediaPlan(width: width, height: height, frameRate: 30, videoRate: rate)
+                            _ = await Task.detached { MediaShrinker.write(asset, plan, to: file, control: FileWorkControl()) { _ in } }.value
+                            print("PROBE encoder", width, Int(rate), "asked", Int(rate * facts.duration / 8), "got", size(file))
+                        }
+                    }
+                    try? FileManager.default.removeItem(at: file)
+                }
             }
             source.dismiss(work.activityID)
             rig.controller.send(.command(.collapse))

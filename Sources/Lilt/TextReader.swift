@@ -10,7 +10,7 @@ import Vision
 /// carries are taken as they are, and only the pages without any are looked at.
 enum TextReader {
     static func read(_ urls: [URL], control: FileWorkControl) -> FileTransformResult {
-        var texts: [String] = [], areas: [PictureArea] = [], codes: [ReadCode] = [], refusals: [FileTransformRefusal] = []
+        var whole = Sheet(), refusals: [FileTransformRefusal] = []
         for (index, url) in urls.enumerated() {
             let progress = { (share: Double) in control.report((Double(index) + share) / Double(urls.count)) }
             let found = autoreleasepool {
@@ -19,23 +19,30 @@ enum TextReader {
             guard !control.isStopped else { return .nothing([]) }
             switch found {
             case .success(let sheet):
-                texts.append(sheet.text)
-                // The island shows the first file.
-                if index == 0 { areas = sheet.areas }
-                codes += sheet.codes.filter { new in !codes.contains { $0.payload == new.payload } }
+                whole.add(sheet, isFirst: index == 0)
                 if sheet.text.isEmpty, sheet.codes.isEmpty { refusals.append(.noText) }
             case .failure(let refusal): refusals.append(refusal)
             }
         }
-        let reading = FileReading(text: texts.filter { !$0.isEmpty }.joined(separator: "\n\n"), areas: areas, codes: codes, leftOut: refusals.count)
+        let reading = FileReading(text: whole.text, areas: whole.areas, codes: whole.codes, leftOut: refusals.count)
         return reading.isEmpty ? .nothing(refusals) : .read(reading)
     }
 
-    /// What one picture or page holds.
+    /// What one picture or page holds, or several of them together.
     private struct Sheet {
         var text = ""
         var areas: [PictureArea] = []
         var codes: [ReadCode] = []
+
+        /// The island shows the first page of the first file, so only there it matters where something is.
+        mutating func add(_ next: Sheet, isFirst: Bool) {
+            if !next.text.isEmpty { text += (text.isEmpty ? "" : "\n\n") + next.text }
+            if isFirst { areas = next.areas }
+            for var code in next.codes where !codes.contains(where: { $0.payload == code.payload }) {
+                if !isFirst { code.area = nil }
+                codes.append(code)
+            }
+        }
     }
 
     /// A picture as Vision looks at it, given out in rows of pixels.
@@ -52,19 +59,16 @@ enum TextReader {
         // A fax or a scan can hold a page in each of its pictures. In any other format they are frames or sizes of one.
         let isPages = (CGImageSourceGetType(source) as String?) == UTType.tiff.identifier
         let count = isPages ? max(1, CGImageSourceGetCount(source)) : 1
-        var whole = Sheet(), texts: [String] = [], isRead = false
+        var whole = Sheet(), isRead = false
         for index in 0..<count {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
                 guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return }
                 let sheet = read(picture, control) { progress((Double(index) + $0) / Double(count)) }
                 isRead = true
-                texts.append(sheet.text)
-                if index == 0 { whole.areas = sheet.areas }
-                whole.codes += sheet.codes.filter { new in !whole.codes.contains { $0.payload == new.payload } }
+                whole.add(sheet, isFirst: index == 0)
             }
         }
-        whole.text = texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
         return isRead ? .success(whole) : .failure(.failed)
     }
 
@@ -112,9 +116,9 @@ enum TextReader {
 
     private static func readPDF(_ url: URL, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Result<Sheet, FileTransformRefusal> {
         guard let document = PDFDocument(url: url), document.pageCount > 0 else { return .failure(.failed) }
-        // One whose owner lets nobody copy from it opens without a password, and is left alone as well.
-        guard !document.isLocked, document.allowsCopying else { return .failure(.needsPassword) }
-        var whole = Sheet(), texts: [String] = []
+        guard !document.isLocked else { return .failure(.needsPassword) }
+        guard document.allowsCopying else { return .failure(.notAllowed) }
+        var whole = Sheet()
         for index in 0..<document.pageCount {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
@@ -132,13 +136,10 @@ enum TextReader {
                     sheet.text = written
                     sheet.areas = areas(of: page)
                 }
-                texts.append(sheet.text)
-                if index == 0 { whole.areas = sheet.areas }
-                whole.codes += sheet.codes.filter { new in !whole.codes.contains { $0.payload == new.payload } }
+                whole.add(sheet, isFirst: index == 0)
             }
             progress(Double(index + 1) / Double(document.pageCount))
         }
-        whole.text = texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
         return .success(whole)
     }
 

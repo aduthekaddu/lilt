@@ -156,7 +156,7 @@ private struct Job {
                             onCut: () -> Void) -> Result<Staged, FileTransformRefusal> {
         guard let (asset, facts) = MediaShrinker.facts(url) else { return .failure(.failed) }
         let work = file.deletingLastPathComponent(), limit = self.limit ?? kind.limit
-        let name = self.limit.map { FileTransformPlan.fittedName(of: url.lastPathComponent, in: $0) } ?? FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
+        let name = self.limit.map { FileTransformPlan.fittedName(of: url.lastPathComponent, in: $0) } ?? FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent], hasPicture: facts.hasPicture)
         let file = file.appendingPathExtension((name as NSString).pathExtension)
         func write(_ plan: MediaPlan, _ progress: @escaping (Double) -> Void) -> Bool { MediaShrinker.write(asset, plan, to: file, control: control, progress: progress) }
 
@@ -194,7 +194,8 @@ private struct Job {
     }
 
     private func stage(_ kind: FileTransformKind, _ url: URL, as file: URL) -> Result<Staged, FileTransformRefusal> {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), UprightPicture.pixels(of: source) <= UprightPicture.mostPixels else { return .failure(.failed) }
+        guard UprightPicture.isWhole(url), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              UprightPicture.pixels(of: source) <= UprightPicture.mostPixels else { return .failure(.failed) }
         // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
         if FileTransformPlan.keepsEveryFrame(kind), CGImageSourceGetCount(source) > 1 { return .failure(.animated) }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -241,8 +242,6 @@ private struct Job {
         guard CGImageDestinationFinalize(destination), UprightPicture.isWhole(file) else {
             return .failure(reason(in: file.deletingLastPathComponent(), bytes: bytes))
         }
-        // An original that is still being downloaded gives a picture whose rest is grey.
-        guard UprightPicture.isWhole(source) else { return .failure(.failed) }
         return .success(Staged(file: file, folder: url.deletingLastPathComponent(),
                                name: FileTransformPlan.outputFilename(for: kind, inputs: [name], prefersPNGForOptimize: type == .png), originalBytes: bytes))
     }
@@ -287,7 +286,8 @@ private struct Job {
     /// A folder with one PDF for each page, as many files at once would bury the shelf.
     private func splitPDF(_ url: URL) -> FileTransformResult {
         guard let document = PDFDocument(url: url) else { return .nothing([.failed]) }
-        guard !document.isLocked, document.allowsDocumentAssembly else { return .nothing([.needsPassword]) }
+        guard !document.isLocked else { return .nothing([.needsPassword]) }
+        guard document.allowsDocumentAssembly else { return .nothing([.notAllowed]) }
         guard document.pageCount > 1 else { return .nothing([document.pageCount == 1 ? .onePage : .failed]) }
         let folder = url.deletingLastPathComponent(), name = url.lastPathComponent
         guard let work = FileCompressor.privateDirectory(near: folder) else { return .nothing([reason(in: folder, bytes: 0)]) }
@@ -404,12 +404,14 @@ enum UprightPicture {
         ] as CFDictionary)
     }
 
+    /// Not one that is still being downloaded, or that found no room on a disk.
     static func isWhole(_ file: URL) -> Bool {
-        CGImageSourceCreateWithURL(file as CFURL, nil).map(isWhole) ?? false
-    }
-
-    static func isWhole(_ source: CGImageSource) -> Bool {
-        CGImageSourceGetStatus(source) == .statusComplete && CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+        guard let handle = try? FileHandle(forReadingFrom: file), let size = try? handle.seekToEnd() else { return false }
+        defer { try? handle.close() }
+        return !PictureFile.isCutShort(size: Int(size)) { place, count in
+            guard (try? handle.seek(toOffset: UInt64(place))) != nil else { return [] }
+            return [UInt8]((try? handle.read(upToCount: count)) ?? Data())
+        }
     }
 }
 

@@ -83,7 +83,7 @@ enum ClipboardShelf {
 
     /// What Lilt keeps in its own folder goes with its place on the shelf. A folder goes to the Trash, as somebody may
     /// have put more into it.
-    static func discard(_ candidates: Set<String>, in directory: URL, keeping retained: Set<String>) {
+    static func discard(_ candidates: Set<String>, in directory: URL, keeping retained: Set<String>, trash: Trash = putInTrash) {
         let protected = Set(retained.map { $0.lowercased() })
         for path in candidates where !protected.contains(path.lowercased()) {
             let file = URL(fileURLWithPath: path, isDirectory: false)
@@ -92,10 +92,16 @@ enum ClipboardShelf {
             if kind.isRegularFile == true {
                 try? FileManager.default.removeItem(at: file)
             } else if kind.isDirectory == true {
-                try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+                _ = trash(file)
             }
         }
     }
+
+    /// Takes a file or folder away. False when it is still there.
+    typealias Trash = @Sendable (URL) -> Bool
+
+    /// Some disks have no Trash.
+    static let putInTrash: Trash = { (try? FileManager.default.trashItem(at: $0, resultingItemURL: nil)) != nil }
 
     @MainActor
     private static func pngData(from pasteboard: NSPasteboardItem) -> Data? {
