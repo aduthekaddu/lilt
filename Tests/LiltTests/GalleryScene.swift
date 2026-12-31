@@ -438,6 +438,10 @@ extension GalleryScene {
             ask(rig, "Bash", ["command": "npm install left-pad --save && npm run build && npm test -- --watch=false"])
             write(rig, "Use pnpm, the lock file is pnpm-lock.yaml. And do not add left-pad, String(padStart) does the same and is already in the runtime. If a test needs it, change the test, and tell me which one it was so that I can look at it myself.")
         },
+        agents("open-write-line-long") { rig in
+            working(rig)
+            write(rig, "Keep it. The page before the call can be gone by then, and going home is what someone expects who has closed it. If it is still there, go back to it, and say so in the documents too.", line: .init(file: "Sources/LiltCore/IslandModel.swift", number: nil, text: "        send(.collapse)"))
+        },
         agents("open-write-too-long") { rig in working(rig); write(rig, String(repeating: "Say what to do instead, please. ", count: 190) + "And then stop.") },
         agents("open-write-answer") { working($0, isDone: true); ask($0, "AskUserQuestion", question); write($0, "Home, but only when") },
         agents("open-waiting") { rig in

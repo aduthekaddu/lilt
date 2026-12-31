@@ -536,8 +536,10 @@ struct AgentStageCard: View {
                     .transition(.textReplace(motion ?? MotionSystem()))
             } else {
                 InPlaceSwap(key: stage.identity) {
-                    let page = VStack(alignment: .leading, spacing: 0) { content }.padding(insets)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
+                    let page = Group {
+                        // On the page a text field that grows takes room from the card, which then shows fewer whole rows.
+                        if scrolls { GeometryReader { card in page(in: card.size.height) } } else { page(in: nil) }
+                    }
                     if tools.isEmpty { page } else { page.contentShape(Rectangle()).agentToolMenu(tools, actions) }
                 }
                 .transition(.textReplace(motion ?? MotionSystem()))
@@ -557,18 +559,25 @@ struct AgentStageCard: View {
 
     private var isSmall: Bool { if case .tool = stage { true } else { false } }
 
-    @ViewBuilder private var content: some View {
+    private func page(in height: CGFloat?) -> some View {
+        func rows(_ most: Int, _ row: Double) -> Int { height.map { min(most, max(1, Int(($0 - 2 * scale(AgentPeek.cardPadding)) / scale(row) + 0.1))) } ?? most }
+        return VStack(alignment: .leading, spacing: 0) { content(lines: rows(lines, AgentPeek.lineHeight), wordLines: rows(wordLines, AgentPeek.wordHeight)) }
+            .padding(insets)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
+    }
+
+    @ViewBuilder private func content(lines: Int, wordLines: Int) -> some View {
         switch stage {
         case .idle:
-            words("Ready when you are.", color: LiltStyle.tertiary)
+            words("Ready when you are.", color: LiltStyle.tertiary, most: wordLines)
         case .prompt(let text):
             HStack(alignment: .top, spacing: scale(7)) {
                 Text("❯").foregroundStyle(LiltStyle.tertiary)
-                words(text, color: LiltStyle.primary)
+                words(text, color: LiltStyle.primary, most: wordLines)
             }
             .font(.system(size: scale(12.5), weight: .medium))
-        case .message(let text): words(text, color: LiltStyle.primary.opacity(0.88))
-        case .failure(let text): words(text, color: LiltStyle.warning)
+        case .message(let text): words(text, color: LiltStyle.primary.opacity(0.88), most: wordLines)
+        case .failure(let text): words(text, color: LiltStyle.warning, most: wordLines)
         case .tool(let work, let name, let subject):
             HStack(spacing: scale(8)) {
                 Image(systemName: work.symbol).font(.system(size: scale(13), weight: .semibold)).foregroundStyle(work.color).frame(width: scale(18))
@@ -580,9 +589,9 @@ struct AgentStageCard: View {
         }
     }
 
-    private func words(_ text: String, color: Color) -> some View {
+    private func words(_ text: String, color: Color, most: Int) -> some View {
         Text(text).font(.system(size: scale(12.5), weight: .medium)).lineSpacing(scale(1)).foregroundStyle(color)
-            .lineLimit(wordLines)
+            .lineLimit(most)
             .textSelection(.disabled)
     }
 }
@@ -741,10 +750,8 @@ private struct AgentDiffLines: View {
         }.joined(separator: "\n")
     }
 
-    /// Starts where the change starts, with a line before it when the rest still fits.
     private var window: ArraySlice<AgentDiffLine> {
-        guard diff.lines.count > lines, let first = diff.lines.firstIndex(where: { $0.kind != .context }) else { return diff.lines.prefix(lines) }
-        return diff.lines.dropFirst(min(max(0, first - 1), diff.lines.count - lines)).prefix(lines)
+        diff.window(lines, with: linePress?.chosen.flatMap { chosen in diff.lines.firstIndex { linePress?.remark($0) == chosen } })
     }
 }
 

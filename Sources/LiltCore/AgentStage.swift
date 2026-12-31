@@ -79,6 +79,15 @@ public struct AgentDiff: Equatable, Sendable {
         return AgentDiff(path: path, added: added, removed: removed, lines: Array(short.prefix(Self.maximumLines)), files: files)
     }
 
+    /// The lines to show where there is room for so many. They start where the change starts, with a line before it when the rest
+    /// still fits, and move on when the user writes about one further down.
+    public func window(_ count: Int, with chosen: Int? = nil) -> ArraySlice<AgentDiffLine> {
+        let most = max(0, lines.count - count)
+        var start = lines.firstIndex { $0.kind != .context }.map { min(max(0, $0 - 1), most) } ?? 0
+        if let chosen, count > 0 { start = min(max(start, chosen - count + 1), chosen) }
+        return lines.dropFirst(start).prefix(count)
+    }
+
     /// The file of each line in a request that shows the patch of several files as it came. Nil for a line of the first one.
     public var owners: [String?] {
         guard files.count > 1 else { return Array(repeating: nil, count: lines.count) }
