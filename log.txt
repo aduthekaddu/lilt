@@ -1,0 +1,655 @@
+Building for debugging...
+[0/23] /Users/runner/work/lilt/lilt/.build/arm64-apple-macosx/debug/LiltPackageTests.derived/runner.swift
+[1/23] Write sources
+[3/23] Write LiltMediaBridge-entitlement.plist
+[5/23] Write sources
+[5/23] Write LiltCLI-entitlement.plist
+[9/23] Write Lilt-entitlement.plist
+[10/23] Write sources
+[11/23] Write swift-version-7974D3F7F03D5E95.txt
+[13/65] Emitting module LiltCore
+[14/85] Compiling LiltCore CommandLineOptions.swift
+[15/85] Compiling LiltCore CommandReply.swift
+[16/85] Compiling LiltCore CommandRun.swift
+[17/85] Compiling LiltCore Companion.swift
+[18/85] Compiling LiltCore CoverSchedule.swift
+[19/85] Compiling LiltCore DragApproach.swift
+[20/85] Compiling LiltCore Drives.swift
+[21/85] Compiling LiltCore ExternalActivity.swift
+[22/85] Compiling LiltCore FileNaming.swift
+[23/85] Compiling LiltCore FileTransform.swift
+[24/85] Compiling LiltCore Fullscreen.swift
+[25/85] Compiling LiltCore GitFolder.swift
+[26/85] Compiling LiltCore HoverIntent.swift
+[27/85] Compiling LiltCore InstallPlace.swift
+[28/85] Compiling LiltCore IslandKeyboard.swift
+[29/85] Compiling LiltCore IslandLayout.swift
+[30/85] Compiling LiltCore IslandModel.swift
+[31/85] Compiling LiltCore IslandPlacement.swift
+[32/85] Compiling LiltCore IslandShortcut.swift
+[33/85] Compiling LiltCore KeepAwakeLedger.swift
+[34/85] Compiling LiltCore Activity.swift
+[35/85] Compiling LiltCore ActivityActions.swift
+[36/85] Compiling LiltCore ActivityCommand.swift
+[37/85] Compiling LiltCore ActivityStore.swift
+[38/85] Compiling LiltCore AgentFields.swift
+[39/85] Compiling LiltCore AgentHookInstaller.swift
+[40/85] Compiling LiltCore AgentHookProtocol.swift
+[41/85] Compiling LiltCore AgentKind.swift
+[42/85] Compiling LiltCore AgentLedger.swift
+[43/85] Compiling LiltCore AgentLimits.swift
+[44/85] Compiling LiltCore AgentPeek.swift
+[45/85] Compiling LiltCore AgentPlace.swift
+[46/85] Compiling LiltCore AgentRequest.swift
+[47/85] Compiling LiltCore AgentSession.swift
+[48/85] Compiling LiltCore AgentStage.swift
+[49/85] Compiling LiltCore ArtworkHold.swift
+[50/85] Compiling LiltCore AudioOutput.swift
+[51/85] Compiling LiltCore BackgroundWork.swift
+[52/85] Compiling LiltCore Battery.swift
+[53/85] Compiling LiltCore ClipboardLedger.swift
+[54/85] Compiling LiltCore CommandAddress.swift
+[55/105] Compiling LiltCore KeyOwnership.swift
+[56/105] Compiling LiltCore LaunchAtLogin.swift
+[57/105] Compiling LiltCore LiltAudience.swift
+[58/105] Compiling LiltCore LiltCommand.swift
+[59/105] Compiling LiltCore LineScroll.swift
+[60/105] Compiling LiltCore LocalSocket.swift
+[61/105] Compiling LiltCore MagneticField.swift
+[62/105] Compiling LiltCore MediaBridge.swift
+[63/105] Compiling LiltCore MediaKeyPlans.swift
+[64/105] Compiling LiltCore MediaKeys.swift
+[65/105] Compiling LiltCore Morph.swift
+[66/105] Compiling LiltCore Motion.swift
+[67/105] Compiling LiltCore NowPlayingPresence.swift
+[68/105] Compiling LiltCore NowPlayingSession.swift
+[69/105] Compiling LiltCore OpenSize.swift
+[70/105] Compiling LiltCore OutputMenu.swift
+[71/105] Compiling LiltCore PageLabel.swift
+[72/105] Compiling LiltCore PointerTracker.swift
+[73/105] Compiling LiltCore Presentation.swift
+[74/105] Compiling LiltCore ProcessWatch.swift
+[75/105] Compiling LiltCore ProgressLine.swift
+[76/105] Compiling LiltCore Question.swift
+[77/105] Compiling LiltCore RowDrag.swift
+[78/105] Compiling LiltCore SettingsText.swift
+[79/105] Compiling LiltCore ShakeDetector.swift
+[80/105] Compiling LiltCore ShelfLedger.swift
+[81/105] Compiling LiltCore ShelfPage.swift
+[82/105] Compiling LiltCore ShelfThumbnails.swift
+[83/105] Compiling LiltCore ShortCountdown.swift
+[84/105] Compiling LiltCore SoundCue.swift
+[85/105] Compiling LiltCore StoreThenNotifyRegistrar.swift
+[86/105] Compiling LiltCore Swipe.swift
+[87/105] Compiling LiltCore TimerLedger.swift
+[88/105] Compiling LiltCore Toolbox.swift
+[89/105] Compiling LiltCore TrackNames.swift
+[90/105] Compiling LiltCore TrayDrops.swift
+[91/105] Compiling LiltCore UndoOffer.swift
+[92/105] Compiling LiltCore UpcomingEvents.swift
+[93/105] Compiling LiltCore VideoCallLink.swift
+[94/105] Compiling LiltCore Welcome.swift
+[95/155] Compiling LiltCLI main.swift
+[96/155] Compiling LiltCLI AgentCommands.swift
+[97/155] Emitting module LiltCLI
+[97/155] Write Objects.LinkFileList
+[99/155] Emitting module LiltMediaBridge
+[100/155] Compiling LiltMediaBridge main.swift
+[100/155] Write Objects.LinkFileList
+[101/155] Linking LiltCLI
+[102/155] Linking LiltMediaBridge
+[103/155] Applying LiltCLI
+[104/155] Applying LiltMediaBridge
+[106/202] Emitting module LiltCoreTests
+[107/225] Compiling LiltCoreTests DualBubbleAndDuoTests.swift
+[108/225] Compiling LiltCoreTests ExternalActivityTests.swift
+[109/225] Compiling LiltCoreTests FileNamingTests.swift
+[110/225] Compiling LiltCoreTests FocusAwakeTransformTests.swift
+[111/225] Compiling LiltCoreTests FullscreenTests.swift
+[112/225] Compiling LiltCoreTests HeldPeekTests.swift
+[113/225] Compiling LiltCoreTests HoverIntentTests.swift
+[114/225] Compiling LiltCoreTests InstallPlaceTests.swift
+[115/225] Compiling LiltCoreTests IslandModelTests.swift
+[116/225] Compiling LiltCoreTests IslandPlacementTests.swift
+[117/225] Compiling LiltCoreTests IslandShortcutTests.swift
+[118/225] Compiling LiltCoreTests KeyOwnershipTests.swift
+[119/225] Compiling LiltCoreTests KeyboardFocusTests.swift
+[120/225] Compiling LiltCoreTests LaunchAtLoginTests.swift
+[121/225] Compiling LiltCoreTests LayoutAndMotionTests.swift
+[122/225] Compiling LiltCoreTests LiltCommandTests.swift
+[123/225] Compiling LiltCoreTests LineScrollTests.swift
+[124/225] Compiling LiltCoreTests MediaBridgeTests.swift
+[125/225] Compiling LiltCoreTests MediaKeyModelTests.swift
+[126/225] Compiling LiltCoreTests MediaKeyPlansTests.swift
+[127/225] Compiling LiltCoreTests MediaKeysTests.swift
+[128/225] Compiling LiltCoreTests MorphTests.swift
+[129/225] Emitting module Lilt
+[130/225] Compiling LiltCoreTests ActivityActionTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[131/225] Compiling LiltCoreTests ActivityCommandTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[132/225] Compiling LiltCoreTests AgentHookInstallerTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[133/225] Compiling LiltCoreTests AgentHookProtocolTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[134/225] Compiling LiltCoreTests AgentLedgerTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[135/225] Compiling LiltCoreTests AgentReviewTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[136/225] Compiling LiltCoreTests AgentSwipeTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[137/225] Compiling LiltCoreTests AppVersionTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[138/225] Compiling LiltCoreTests ArtworkHoldTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[139/225] Compiling LiltCoreTests AskAndRunBoundaryTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[140/225] Compiling LiltCoreTests AskAndRunTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[141/225] Compiling LiltCoreTests BackgroundWorkTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[142/225] Compiling LiltCoreTests BatteryTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[143/225] Compiling LiltCoreTests ClipboardLedgerTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[144/225] Compiling LiltCoreTests CommandAddressTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[145/225] Compiling LiltCoreTests CommandBoundaryTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[146/225] Compiling LiltCoreTests CommandLineOptionsTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[147/225] Compiling LiltCoreTests CommandReplyTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[148/225] Compiling LiltCoreTests CompanionTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[149/225] Compiling LiltCoreTests CoverScheduleTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[150/225] Compiling LiltCoreTests DragGestureTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[151/225] Compiling LiltCoreTests DrivesTests.swift
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:318:52: error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 316 |                 if held == nil { actions?.tick() }
+ 317 |                 let slot = drag.slot
+ 318 |                 drag.move(by: pointer?.translation.width ?? 0)
+     |                                                    `- error: cannot implicitly convert value of type 'CGFloat?' to expected type 'Double?'
+ 319 |                 var change = Transaction()
+ 320 |                 change.tracksVelocity = true
+
+/Users/runner/work/lilt/lilt/Sources/Lilt/ExpandedViews.swift:591:33: warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 576 |     @LocalState private var refusals = 0
+ 577 |     @LocalState private var isRefused = false
+ 578 |     @Environment(\.islandOpenSize) private var openSize
+     |                                                `- note: property declared here
+ 579 |     @Environment(\.islandMotion) private var motion
+ 580 | 
+     :
+ 589 |             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+ 590 |             .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+ 591 |                 field.offset(x: openSize.scale(shift))
+     |                                 `- warning: main actor-isolated property 'openSize' can not be referenced from a Sendable closure
+ 592 |             } keyframes: { _ in
+ 593 |                 CubicKeyframe(-5, duration: 0.06)
+[152/247] Compiling Lilt QuestionSource.swift
+[153/247] Compiling Lilt RenderMeter.swift
+[154/247] Compiling Lilt ActivitySettings.swift
+[155/247] Compiling Lilt AgentSettings.swift
+[156/247] Compiling Lilt AppearanceSettings.swift
+[157/247] Compiling Lilt AutomationSettings.swift
+[158/247] Compiling Lilt CompanionSettings.swift
+[159/247] Compiling Lilt GeneralSettings.swift
+[160/247] Compiling Lilt IslandSettings.swift
+[161/247] Compiling Lilt MotionSettings.swift
+[162/247] Compiling Lilt ReorderableRows.swift
+[163/247] Compiling Lilt SettingsView.swift
+[164/247] Compiling Lilt SettingsWindow.swift
+[165/247] Compiling Lilt ToolboxSettings.swift
+[166/247] Compiling Lilt ShelfPickup.swift
+[167/247] Compiling Lilt SoundEngine.swift
+[168/247] Compiling Lilt Sources.swift
+[169/247] Compiling Lilt Style.swift
+[170/247] Compiling Lilt SystemSources.swift
+[171/247] Compiling Lilt VisualizerBars.swift
+[172/247] Compiling Lilt WelcomeSource.swift
+[173/247] Compiling Lilt main.swift
+error: fatalError
