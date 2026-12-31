@@ -685,10 +685,12 @@ public struct IslandModel: Equatable, Sendable {
 
         case .pageShortcut(let page):
             guard !isSuppressed, !isDragging, pageExists(page) else { break }
-            if case .expanded(let current, let origin) = expansion {
+            if isExpanded {
                 // The keys that brought the page also send it away.
-                if current == page { collapse(now: now, &effects) } else {
-                    view(page, origin: origin)
+                if expansion.page == page { collapse(now: now, &effects) } else {
+                    // Also in an island that only a resting pointer had opened, the next keys are for this page now.
+                    view(page, origin: .shortcut)
+                    cancel(.collapse, &effects)
                     effects.append(.feedback(.pageTurn))
                 }
             } else {

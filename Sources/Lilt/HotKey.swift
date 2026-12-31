@@ -26,7 +26,10 @@ final class HotKeys {
     subscript(action: ShortcutAction) -> GlobalHotKey { keys[action]! }
 
     func set(_ shortcuts: Shortcuts) {
-        for action in ShortcutAction.allCases { self[action].set(shortcuts[action], owner: shortcuts.owner(insteadOf: action)) }
+        let wanted = ShortcutAction.allCases.map { (key: self[$0], shortcut: shortcuts[$0], owner: shortcuts.owner(insteadOf: $0)) }
+        // Keys can go from one action to another, so all that change are given up before any is asked for.
+        for (key, shortcut, owner) in wanted where !key.has(shortcut, owner: owner) { key.set(nil) }
+        for (key, shortcut, owner) in wanted { key.set(shortcut, owner: owner) }
     }
 
     func stopRecording() {
@@ -84,11 +87,13 @@ final class GlobalHotKey {
 
     /// Replaces the shortcut; nil turns it off. `owner` is another action that has the same keys and keeps them.
     func set(_ shortcut: IslandShortcut?, owner: ShortcutAction? = nil) {
-        guard shortcut != self.shortcut || owner != self.owner else { return }
+        guard !has(shortcut, owner: owner) else { return }
         self.shortcut = shortcut
         self.owner = owner
         if !isRecording { apply() }
     }
+
+    func has(_ shortcut: IslandShortcut?, owner: ShortcutAction?) -> Bool { shortcut == self.shortcut && owner == self.owner }
 
     /// Answers nothing until it is told to go on.
     func rest(_ isResting: Bool) {
