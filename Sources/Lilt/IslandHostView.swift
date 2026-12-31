@@ -492,6 +492,10 @@ final class IslandHostView: NSView {
     private func stepsAside() -> Bool {
         guard controller.state.presentation.kind != .expanded, holdsStepAsideKey else { return false }
         controller.send(.suppress(.steppedAside, true))
+        // The time spent here was not for the island, also if the key is up again in a moment.
+        tracker.withdrawRest()
+        restCheck?.cancel()
+        restCheck = nil
         guard stepAsideCheck == nil else { return true }
         let check = Timer(timeInterval: 0.08, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
