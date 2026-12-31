@@ -159,6 +159,13 @@ struct DualBubbleAndDuoTests {
         #expect(model.expansion.page == .activity("timer"))
     }
 
+    @Test func theClipboardIsNeverOneOfTheTwo() {
+        var model = IslandModel()
+        _ = model.reduce(.upsert(music(), alert: false), now: t0)
+        _ = model.reduce(.upsert(Activity(id: "clipboard", source: "clipboard", priority: .ambient, content: .clipboard(ClipboardContent()), startedAt: t0), alert: false), now: t0)
+        #expect(!model.canShowDuo)
+    }
+
     @Test func autoDuoOpensSplitViewWhenEnabledAndTwoRun() {
         var model = IslandModel(behavior: IslandBehavior(autoDuo: true))
         _ = model.reduce(.upsert(music(startedAt: 0), alert: false), now: t0)

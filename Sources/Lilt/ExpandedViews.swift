@@ -31,7 +31,7 @@ struct ExpandedView: View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
         let layout = IslandLayout(notch: notch, openSize: openSize)
         let shape = slide.map { layout.geometry(for: .expanded(page: page, activity: activity, secondary: secondary), sliding: $0) }
-        let front = PageSlide.Page(page: page, activity: activity, place: 0)
+        let front = PageSlide.Page(page: page, activity: activity, secondary: secondary, place: 0)
         VStack(spacing: 0) {
             // It belongs to the island rather than to a page, so it keeps to the outline.
             header(width: shape?.width ?? size.width, inset: openSize.scale(IslandLayout.pageInset))
@@ -60,7 +60,7 @@ struct ExpandedView: View {
         let inset = openSize.scale(IslandLayout.pageInset)
         let width = size.width - 2 * inset
         return Group {
-            if case .duo = shownPage, let primary = shownActivity, let second = secondary {
+            if case .duo = shownPage, let primary = shownActivity, let second = shown.secondary {
                 DuoExpandedView(primary: primary, secondary: second, send: send)
             } else if shownPage == .dropZone {
                 ShelfExpanded(shelf: shownActivity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),

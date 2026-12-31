@@ -155,7 +155,7 @@ public struct IslandLayout: Equatable, Sendable {
     public static let peekWing: Double = 112
     public static let breathingGrow = (width: 12.0, height: 3.0)
     /// Duo split view dimensions at the Standard open size.
-    public static let duoPage = (width: 540.0, body: 142.0)
+    public static let duoPage = (width: 540.0, body: 114.0)
 
     /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
     /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.

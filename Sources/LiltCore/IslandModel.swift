@@ -372,6 +372,15 @@ public struct IslandModel: Equatable, Sendable {
         openPages ?? (activities.ranked.map { ExpandedPage.activity($0.id) } + [.home])
     }
 
+    /// The pages two fingers go through. Two activities side by side are in the place of the first one, also while they
+    /// slide away.
+    private var slidingPages: [ExpandedPage] {
+        for page in [expansion.page].compactMap(\.self) + pageSwipe.beside {
+            if case .duo(let first, _) = page, pageExists(page) { return pages.map { $0 == .activity(first) ? page : $0 } }
+        }
+        return pages
+    }
+
     /// Timers set together can wake separately within the same countdown second.
     private mutating func includeInRing(_ activity: Activity, now: Date) {
         guard case .timer(let timer) = activity.content, timer.isFinished else {
@@ -406,8 +415,11 @@ public struct IslandModel: Equatable, Sendable {
     public var pageSlide: PageSlide? {
         pageSwipe.view.map { view in
             PageSlide(offset: view.offset, beside: view.beside.sorted { $0.key < $1.key }.map { place, page in
-                let activity: Activity? = if case .activity(let id) = page { shown(id) } else { nil }
-                return PageSlide.Page(page: page, activity: activity, place: place)
+                switch page {
+                case .activity(let id): PageSlide.Page(page: page, activity: shown(id), place: place)
+                case .duo(let first, let second): PageSlide.Page(page: page, activity: shown(first), secondary: shown(second), place: place)
+                case .home, .dropZone: PageSlide.Page(page: page, activity: nil, place: place)
+                }
             })
         }
     }
@@ -518,7 +530,7 @@ public struct IslandModel: Equatable, Sendable {
         case .pageSwipe(let touch):
             if case .began = touch, !pagesCanSwipe { break }
             guard case .expanded(let front, let origin) = expansion else { break }
-            pageSwipe.take(touch, front: front, pages: pages, now: now)
+            pageSwipe.take(touch, front: front, pages: slidingPages, now: now)
             if let page = pageSwipe.page, page != front { view(page, origin: origin) }
 
         case .agentSwipe(let touch):
@@ -878,10 +890,10 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func followSwipes(from oldPages: PageSwipe, _ oldAgents: AgentSwipe, now: Date, _ effects: inout [IslandEffect]) {
         let agents = openAgents
         if !pagesCanSwipe {
-            if let front = expansion.page { pageSwipe.take(.cancelled, front: front, pages: pages, now: now) }
+            if let front = expansion.page { pageSwipe.take(.cancelled, front: front, pages: slidingPages, now: now) }
             if let agents { agentSwipe.take(.cancelled, front: agents.focus, pages: agents.sessions.map(\.key), now: now) }
         }
-        pageSwipe.keep(only: pages, front: expansion.page)
+        pageSwipe.keep(only: slidingPages, front: expansion.page)
         agentSwipe.keep(only: agents?.sessions.map(\.key) ?? [], front: agents?.focus)
         let landed = max(follow(pageSwipe, from: oldPages, .pageSwipe, &effects), follow(agentSwipe, from: oldAgents, .agentSwipe, &effects))
         if oldPages.isHeld || oldAgents.isHeld, pointer == .outside, closesWithoutPointer {

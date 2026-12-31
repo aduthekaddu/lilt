@@ -132,7 +132,7 @@ struct IslandContentView: View {
         // lays out their anchors in the same update, so the source table never names an anchor
         // that did not mount (see `MorphSources`).
         let slide = state.slide
-        let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity) } ?? []
+        let beside = slide?.beside.map { Presentation.expanded(page: $0.page, activity: $0.activity, secondary: $0.secondary) } ?? []
         let sources = state.renderMorphSources(presentation, beside: beside)
         let swapsPage = state.renderSwapsPage(presentation)
         ZStack(alignment: .top) {
