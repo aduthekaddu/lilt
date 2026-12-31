@@ -54,6 +54,38 @@ struct PullTests {
         #expect(peeking.pull == 0)
     }
 
+    /// The pointer lies still under two fingers that hold the island half pulled.
+    @Test func restingThePointerDoesNotOpenAnIslandThatIsBeingPulled() {
+        var model = island(.pointerEntered, .pull(20))
+        _ = model.reduce(.pointerRested, now: t0)
+        #expect(!model.isExpanded && model.pull == 20)
+        _ = model.reduce(.pull(0), now: t0)
+        _ = model.reduce(.pointerRested, now: t0)
+        #expect(model.isExpanded)
+    }
+
+    /// The push was the page's, and not that of the question waiting behind it.
+    @Test func aPushDoesNotGoOnToThePeekThatComesAfterThePage() {
+        let question = Activity(id: "ask", source: "test", priority: .urgent, content: .generic(GenericContent(title: "Deploy?", symbol: "questionmark")),
+                                startedAt: t0, holdsPeek: true)
+        var model = island(.command(.expand), .upsert(question, alert: true), .pull(-30))
+        #expect(model.pull == -30)
+        _ = model.reduce(.escape, now: t0)
+        #expect(model.presentation.kind == .peek)
+        #expect(model.pull == 0)
+    }
+
+    /// The drop would have nowhere to go, and the menu nothing to belong to.
+    @Test func filesOverTheIslandAndAnOpenMenuKeepItOpen() {
+        for hold in [IslandEvent.dragEntered, .menuTracking(true)] {
+            var model = island(.command(.expand), hold)
+            _ = model.reduce(.pull(-20), now: t0)
+            #expect(model.pull == 0, "\(hold)")
+            _ = model.reduce(.swipe(.up), now: t0)
+            #expect(model.isExpanded, "\(hold)")
+        }
+    }
+
     /// Without the event that says the fingers lifted, the island would hang there for good.
     @Test func fingersThatFellSilentHaveLetGo() throws {
         var model = island()

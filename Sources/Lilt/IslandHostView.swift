@@ -141,6 +141,8 @@ final class IslandHostView: NSView {
             return event.hasPreciseScrollingDeltas
         }
         if !scrollsText {
+            // The island let go of them by itself, so they pull again from where they are.
+            if swipe.pull != 0, controller.model.pull == 0 { swipe = SwipeAccumulator() }
             if let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) {
                 controller.send(.swipe(direction))
             } else if swipe.pull != controller.model.pull {
@@ -721,19 +723,17 @@ struct SwipeAccumulator {
         dx += event.scrollingDeltaX * sign
         dy += event.scrollingDeltaY * sign
         switch fired {
-        case nil: break
         // Fingers that did not lift can take it back: they count again from where they turn round.
-        case .down: (dx, dy) = (0, min(0, dy))
-        case .up: (dx, dy) = (0, max(0, dy))
-        case .left, .right: (dx, dy) = (0, 0)
+        case .down where dy > 0, .up where dy < 0, .left, .right: (dx, dy) = (0, 0)
+        case .down, .up, nil: break
         }
         if abs(dy) > Self.reach, isUpright {
             fired = dy > 0 ? .down : .up
-            dy = 0
+            (dx, dy) = (0, 0)
             return fired
         }
         // A sideways gesture belongs to the open pages (`Swipe`), and drift in it can't fire a vertical swipe.
-        if abs(dx) > Self.reach, abs(dx) > abs(dy) * 1.2 {
+        if fired == nil, abs(dx) > Self.reach, abs(dx) > abs(dy) * 1.2 {
             fired = dx < 0 ? .left : .right
             return allowHorizontal ? fired : nil
         }

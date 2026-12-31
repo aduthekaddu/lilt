@@ -439,7 +439,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .pointerRested:
             // A HUD under the pointer is held instead (see `holdsTransients`); a click still opens.
-            if pointer != .outside, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil {
+            if pointer != .outside, pull == 0, restCanOpen, behavior.expandOnHover, !isExpanded, !isSuppressed, hud == nil {
                 expand(origin: .hover, now: now, showing: pointedPage, &effects)
             }
 
@@ -471,8 +471,7 @@ public struct IslandModel: Equatable, Sendable {
             if isExpanded, !isMenuOpen { collapse(now: now, &effects) }
 
         case .swipe(let direction):
-            // Fingers that drift while they slide a page do not also close the island.
-            if behavior.swipeGestures, !pageSwipe.isSliding, !agentSwipe.isSliding { handleSwipe(direction, now: now, &effects) }
+            if takesSwipes { handleSwipe(direction, now: now, &effects) }
             pull = 0
 
         case .pull(let distance):
@@ -695,7 +694,8 @@ public struct IslandModel: Equatable, Sendable {
         }
         if ring?.timers.last != (headerID ?? peek) { ring = nil }
         followSwipes(from: oldSwipe, oldAgentSwipe, now: now, &effects)
-        if !givesWay {
+        // A push that closed the island is over, also when a peek comes after the page.
+        if !givesWay || wasExpanded != isExpanded {
             pull = 0
             cancel(.pull, &effects)
         }
@@ -838,9 +838,15 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
+    /// Whether two fingers going up or down mean the island. Not while they slide a page and only drift, nor while
+    /// files are over the island or its menu is open: what these belong to has to stay.
+    private var takesSwipes: Bool {
+        behavior.swipeGestures && !pageSwipe.isSliding && !agentSwipe.isSliding && !isDragging && !isMenuOpen
+    }
+
     /// Whether two fingers that go on this way will do something: open the island, close it, or put away what it shows.
     private var givesWay: Bool {
-        guard pull != 0, behavior.swipeGestures, !isSuppressed, !pageSwipe.isSliding, !agentSwipe.isSliding else { return false }
+        guard pull != 0, takesSwipes, !isSuppressed else { return false }
         return pull > 0 ? !isExpanded : isExpanded || hud != nil || peek != nil
     }
 

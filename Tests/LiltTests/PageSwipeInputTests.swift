@@ -90,6 +90,33 @@ struct PageSwipeInputTests {
         #expect(!rig.controller.model.isExpanded && rig.controller.state.geometry == closed)
     }
 
+    /// Fingers that opened the island and go on sideways do not close it, however far they drift up.
+    @Test func goingOnSidewaysDoesNotTakeItBack() throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.send(.command(.collapse))
+        var trackpad = Trackpad(naturalScrolling: true)
+        for event in try trackpad.gesture(x: 0, y: 10, steps: 5).dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.model.isExpanded)
+        for event in try trackpad.gesture(x: 16, y: -5, steps: 12).dropFirst(2) { rig.host.scrolled(event) }
+        #expect(rig.controller.model.isExpanded && rig.controller.model.pull == 0)
+    }
+
+    /// The island let go of fingers that lay still for long. They pull again from there.
+    @Test func fingersThatWereLetGoStartAgain() throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.send(.command(.collapse))
+        var trackpad = Trackpad(naturalScrolling: true)
+        for event in try trackpad.gesture(x: 0, y: 5, steps: 7).dropLast() { rig.host.scrolled(event) }
+        #expect(rig.controller.model.pull == 25)
+        // What the timer does after 3 seconds.
+        rig.controller.send(.pull(0))
+        for event in try trackpad.gesture(x: 0, y: 5, steps: 4).dropFirst(2).dropLast() { rig.host.scrolled(event) }
+        #expect(!rig.controller.model.isExpanded)
+        #expect(rig.controller.model.pull == 10)
+    }
+
     @Test func withReduceMotionTheIslandWaitsForTheWholeSwipe() throws {
         let rig = try open()
         defer { rig.close() }
