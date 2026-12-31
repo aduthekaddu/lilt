@@ -8,7 +8,7 @@ import Testing
 @MainActor
 @Suite("Every setting is known", .serialized)
 struct EverySettingTests {
-    private final class Marked { var ids: Set<String> = [] }
+    @MainActor private final class Marked { var ids: Set<String> = [] }
 
     @Test func everySettingIsInTheBackupAndCanBeFound() {
         let keys = Set(Preferences.entries.map(\.key))
