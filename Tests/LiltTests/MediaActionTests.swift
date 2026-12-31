@@ -61,6 +61,19 @@ struct MediaActionTests {
         #expect(await FileTransformer.run(.fit8MB, on: [folder.url.appendingPathComponent("clip-8MB.mp4")]) == .nothing([.small]))
     }
 
+    @Test func aSizeChosenByHandIsKeptTo() async throws {
+        let folder = try Folder()
+        let clip = try Film(width: 1920, height: 1080, seconds: 3, rate: 60_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let sizes = try #require(SizeChoice(try #require(MediaShrinker.facts(clip)).facts))
+        for bytes in [sizes.smallest, sizes.bytes(at: 0.5), sizes.largest] {
+            guard case .made(let made, _) = await FileTransformer.run(.makeSmaller, on: [clip], limit: bytes) else {
+                Issue.record("nothing at \(bytes)")
+                continue
+            }
+            #expect(try size(made[0]) <= bytes)
+        }
+    }
+
     @Test func aGIFPlaysAndTheSoundStandsAlone() async throws {
         let folder = try Folder()
         let clip = try Film(width: 640, height: 360, seconds: 2, rate: 4_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))

@@ -23,12 +23,13 @@ extension FileTransformRefusal: Error {}
 enum FileTransformer {
     /// `fallback` takes what has no place beside its original: in a folder that cannot be written in, such as that of
     /// a locked card, or that went away meanwhile. What is on the shelf from there is there until it is taken off.
-    static func run(_ kind: FileTransformKind, on urls: [URL], control: FileWorkControl = FileWorkControl(),
+    /// `limit` is how many bytes a video may take, where that was chosen by hand.
+    static func run(_ kind: FileTransformKind, on urls: [URL], limit: Int64? = nil, control: FileWorkControl = FileWorkControl(),
                     fallback: URL = ClipboardShelf.cacheDirectory) async -> FileTransformResult {
         guard !urls.isEmpty else { return .nothing([]) }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = Job(control: control, fallback: fallback).run(kind, on: urls)
+                let result = Job(control: control, fallback: fallback, limit: limit).run(kind, on: urls)
                 continuation.resume(returning: result)
             }
         }
@@ -38,6 +39,7 @@ enum FileTransformer {
 private struct Job {
     let control: FileWorkControl
     let fallback: URL
+    let limit: Int64?
 
     func run(_ kind: FileTransformKind, on urls: [URL]) -> FileTransformResult {
         let result: FileTransformResult = switch kind {
@@ -148,7 +150,8 @@ private struct Job {
     private func stageMedia(_ kind: FileTransformKind, _ url: URL, as file: URL, progress: @escaping (Double) -> Void,
                             onCut: () -> Void) -> Result<Staged, FileTransformRefusal> {
         guard let (asset, facts) = MediaShrinker.facts(url) else { return .failure(.failed) }
-        let work = file.deletingLastPathComponent(), name = FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
+        let work = file.deletingLastPathComponent(), limit = self.limit ?? kind.limit
+        let name = self.limit.map { FileTransformPlan.fittedName(of: url.lastPathComponent, in: $0) } ?? FileTransformPlan.outputFilename(for: kind, inputs: [url.lastPathComponent])
         let file = file.appendingPathExtension((name as NSString).pathExtension)
         func write(_ plan: MediaPlan, _ progress: @escaping (Double) -> Void) -> Bool { MediaShrinker.write(asset, plan, to: file, control: control, progress: progress) }
 
@@ -163,7 +166,7 @@ private struct Job {
             isMade = write(MediaPlan(width: 0, height: 0, frameRate: 0, videoRate: 0, audioRate: facts.channels > 1 ? 192_000 : 96_000, channels: min(2, facts.channels)), progress)
         default:
             guard facts.hasPicture || kind == .makeSmaller else { return .failure(.failed) }
-            if let limit = kind.limit {
+            if let limit {
                 guard facts.bytes > limit else { return .failure(.small) }
                 guard var plan = MediaPlan.fitting(facts, in: limit) else { return .failure(.tooLong) }
                 // The encoder keeps to a rate only on the whole, so a file can come out a little over. The bar leaves room for a second try.
@@ -180,7 +183,7 @@ private struct Job {
                 if isMade, Double(fileSize(file)) > Double(facts.bytes) * 0.95 { return .failure(.small) }
             }
         }
-        guard isMade else { return .failure(reason(in: work, bytes: kind.limit ?? facts.bytes / 4)) }
+        guard isMade else { return .failure(reason(in: work, bytes: limit ?? facts.bytes / 4)) }
         return .success(Staged(file: file, folder: url.deletingLastPathComponent(), name: name, originalBytes: facts.bytes))
     }
 

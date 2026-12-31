@@ -82,6 +82,10 @@ final class IslandActions {
     var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
     /// The page of a transform came on screen, or left it.
     var viewFileWork: (ActivityID, Bool) -> Void = { _, _ in }
+    /// Makes a finished video once more, in so many bytes.
+    var resizeFile: (ActivityID, Int64) -> Void = { _, _ in }
+    /// A tap under the finger as something catches.
+    var tick: () -> Void = {}
 }
 
 enum MediaCommand: Equatable {

@@ -329,7 +329,12 @@ struct FileWorkExpanded: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
-    @Environment(\.islandMotion) private var motion
+    /// The size under the finger, while the bar is dragged.
+    @LocalState private var wanted: Int64?
+
+    private var title: String { wanted.map { "Fit in \(FileWork.size($0))" } ?? work.title }
+    private var detail: String { wanted.flatMap { work.sizes?.words(for: $0) } ?? work.detail }
+    private var saving: FileSaving? { work.saving.map { FileSaving(before: $0.before, after: wanted ?? $0.after) } }
 
     var body: some View {
         HStack(spacing: openSize.scale(16)) {
@@ -342,8 +347,9 @@ struct FileWorkExpanded: View {
                 }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: openSize.scale(8)) {
-                    InPlaceSwap(key: work.title) {
-                        Text(work.title).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
+                    // One size gives way to the next at once, as the finger moves.
+                    InPlaceSwap(key: wanted == nil ? work.title : "") {
+                        Text(title).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
                     }
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -353,8 +359,8 @@ struct FileWorkExpanded: View {
                         .help(work.isWorking ? "Stop" : "Dismiss")
                         .accessibilityLabel(work.isWorking ? "Stop \(work.title)" : "Dismiss \(work.title)")
                 }
-                InPlaceSwap(key: work.detail) {
-                    Text(work.detail).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
+                InPlaceSwap(key: wanted == nil ? work.detail : "") {
+                    Text(detail).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
                 }
                 .lineLimit(work.actions.isEmpty ? 4 : work.reading == nil ? 2 : 1)
                 .truncationMode(work.reading?.text.isEmpty == false ? .tail : .middle)
@@ -364,12 +370,12 @@ struct FileWorkExpanded: View {
                 }
                 Spacer(minLength: openSize.scale(4))
                 // Once a file is smaller, the bar that was full goes back to what is left of it.
-                if let share = work.progress ?? work.saving?.share {
+                if let share = work.progress ?? saving?.share {
                     HStack(spacing: openSize.scale(8)) {
-                        ProgressBar(progress: share, color: accent ?? LiltStyle.defaultAccent)
-                            .frame(height: openSize.scale(5))
-                            .accessibilityRepresentation { if work.isWorking { ProgressView(value: share) } }
-                        Text(work.saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
+                        SizeBar(share: share, sizes: work.isWorking ? nil : work.sizes, size: work.saving?.after ?? 0, color: accent ?? LiltStyle.defaultAccent, wanted: $wanted) {
+                            actions?.resizeFile(activity.id, $0)
+                        }
+                        Text(saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
                             .font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(LiltStyle.secondary)
                             .frame(width: openSize.scale(32), alignment: .trailing)
@@ -388,5 +394,76 @@ struct FileWorkExpanded: View {
         }
         .onAppear { actions?.viewFileWork(activity.id, true) }
         .onDisappear { actions?.viewFileWork(activity.id, false) }
+    }
+}
+
+/// How far a transform is, and then how much is left of the file. Where another size can be had, the bar becomes a
+/// slider: a knob comes out at the size the file has, and a drag along the bar makes it that large instead.
+private struct SizeBar: View {
+    let share: Double
+    let sizes: SizeChoice?
+    /// Of the copy that is there.
+    let size: Int64
+    let color: Color
+    @Binding var wanted: Int64?
+    let choose: (Int64) -> Void
+    @LocalState private var isNear = false
+    @Environment(\.islandActions) private var actions
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    private var knob: CGFloat { openSize.scale(12) }
+
+    var body: some View {
+        let place = sizes?.position(of: wanted ?? size) ?? share, spring = (motion ?? MotionSystem()).spring(.micro)
+        GeometryReader { proxy in
+            let room = max(1, proxy.size.width - knob)
+            ProgressBar(progress: sizes == nil ? place : (knob / 2 + room * place) / max(1, proxy.size.width), color: color)
+                .overlay(alignment: .leading) {
+                    if sizes != nil {
+                        Circle().fill(LiltStyle.primary)
+                            .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                            .frame(width: knob, height: knob)
+                            .scaleEffect(wanted != nil ? 1.25 : isNear ? 1.12 : 1)
+                            .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: wanted != nil || isNear)
+                            .offset(x: room * place)
+                            .transition(motion?.reduceMotion == true ? .opacity : .scale(scale: 0.2).combined(with: .opacity))
+                    }
+                }
+                // The bar keeps up with the finger.
+                .transaction { if wanted != nil { $0.animation = nil } }
+                .contentShape(Rectangle().inset(by: -openSize.scale(8)))
+                .onHover { isNear = $0 && sizes != nil }
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        // A press on the knob that stays there changes nothing.
+                        let isHeld = abs(value.startLocation.x - knob / 2 - room * (sizes?.position(of: size) ?? 0)) < knob
+                        guard let sizes, wanted != nil || !isHeld || abs(value.translation.width) > 2 else { return }
+                        let bytes = sizes.bytes(at: (value.location.x - knob / 2) / room)
+                        guard bytes != wanted else { return }
+                        if sizes.isLandmark(bytes) { actions?.tick() }
+                        wanted = bytes
+                    }
+                    .onEnded { _ in
+                        if let wanted { choose(wanted) }
+                        wanted = nil
+                    }, including: sizes == nil ? .none : .all)
+        }
+        .frame(height: openSize.scale(5))
+        // The result is replaced or gone.
+        .onChange(of: sizes == nil) { wanted = nil }
+        .help(sizes == nil ? "" : "Drag for another size")
+        .accessibilityRepresentation {
+            if let sizes {
+                Slider(value: Binding(get: { sizes.position(of: wanted ?? size) }, set: { wanted = sizes.bytes(at: $0) }), in: 0...1, step: 0.05) { Text("Size") }
+                    .accessibilityValue(FileWork.size(wanted ?? size))
+                    .accessibilityAction(named: "Make it this size") {
+                        if let wanted { choose(wanted) }
+                        wanted = nil
+                    }
+            } else {
+                ProgressView(value: share)
+            }
+        }
     }
 }
