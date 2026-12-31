@@ -28,7 +28,7 @@ struct SizeChoiceTests {
 
     @Test func eachSizeSaysWhatIsLeftOfThePicture() throws {
         let sizes = try #require(SizeChoice(recording))
-        #expect(sizes.words(for: 25_000_000) == "1600 × 1040" && sizes.words(for: 40_000_000) == "1920 × 1246")
+        #expect(sizes.words(for: 25_000_000) == "1920 × 1246" && sizes.words(for: 10_000_000) == "960 × 624")
         #expect(sizes.words(for: sizes.smallest) == "320 × 208, 15 frames a second")
     }
 
