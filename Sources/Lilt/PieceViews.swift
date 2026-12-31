@@ -31,6 +31,8 @@ struct PieceCommands {
     var goHome: () -> Void = {}
     /// Opens the piece to read what an agent asks.
     var read: () -> Void = {}
+    /// Another request came into view, so a press meant for the one before must not answer it.
+    var answersChanged: () -> Void = {}
 }
 
 /// A piece in the middle of its window.
@@ -488,6 +490,7 @@ private struct AgentPiece: View {
         }
         .onChange(of: board) { old, new in viewed = viewed.flatMap { new.stillViewed($0, since: old) } }
         .onChange(of: piece.form) { viewed = nil }
+        .onChange(of: page.front.request?.asks) { commands.answersChanged() }
     }
 
     private var drop: some View {
