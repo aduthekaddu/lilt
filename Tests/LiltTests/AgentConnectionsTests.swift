@@ -32,7 +32,7 @@ struct AgentConnectionsTests {
         let rig = try Rig()
         defer { rig.clean() }
         rig.page.connect(.claude)
-        #expect(rig.page.review?.change.counts.added ?? 0 > 0)
+        #expect(rig.page.review?.change.preview.counts.added ?? 0 > 0)
         #expect(try rig.text == Self.own)
         rig.page.confirm()
         #expect(rig.page.review == nil && rig.page.status[.claude] == .current)

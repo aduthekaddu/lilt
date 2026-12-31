@@ -81,14 +81,14 @@ struct AgentSettingsChangeTests {
         let change = try Home().change(Self.connect)
         #expect(!change.text.contains("sk-secret") && !change.text.contains("opus"))
         #expect(change.text.contains("+ ") && !change.text.contains("\n- "))
-        #expect(change.counts.added == AgentHookInstaller.events(.claude).count && change.counts.removed == 0)
+        #expect(change.preview.counts.added == AgentHookInstaller.events(.claude).count && change.preview.counts.removed == 0)
         #expect(change.summary.contains("\(AgentHookInstaller.events(.claude).count) events"))
         // The hook that joins one of the user's shows whose list it is in.
-        let row = try #require(change.rows.firstIndex(of: .around("    \"Stop\": [")))
-        guard case .changed(let line) = change.rows[(row + 1)...].first(where: { if case .changed = $0 { true } else { false } }) else { Issue.record("no change in it"); return }
+        let row = try #require(change.preview.rows.firstIndex(of: .around("    \"Stop\": [")))
+        guard case .changed(let line) = change.preview.rows[(row + 1)...].first(where: { if case .changed = $0 { true } else { false } }) else { Issue.record("no change in it"); return }
         #expect(line.kind == .added && line.text.contains("lilt hook"))
         // All lines of the file are counted.
-        let total = change.rows.reduce(0) { sum, row in switch row { case .same(let count): sum + count; case .around: sum + 1; case .changed: sum } }
+        let total = change.preview.rows.reduce(0) { sum, row in switch row { case .same(let count): sum + count; case .around: sum + 1; case .changed: sum } }
         #expect(total == AgentDiff.split(Self.own).count)
     }
 
@@ -193,35 +193,63 @@ struct AgentSettingsChangeTests {
     @Test func aFileWithLinesIsShownAsItIs() throws {
         let home = try Home()
         for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .readLimits(false, cliPath: Self.cli), .disconnect] {
-            #expect(try !home.change(edit).isTakenApart)
+            #expect(try !home.change(edit).preview.isTakenApart)
             try home.apply(edit)
         }
     }
 
-    /// Every value of a random file is a secret, and its lines break anywhere. Only those that change may show.
+    /// Every value of a random file is a secret, and its lines break anywhere. Only those that change may show, also when the other file
+    /// has its lines and its spaces elsewhere and its names in another order.
     @Test func noValueThatStaysIsEverShown() throws {
+        indirect enum Tree { case value(Int), list([Tree]), object([Tree]) }
         var rng = SplitMix64(seed: 11)
-        func gap(_ spaces: Bool = true) -> String { rng.next() % 3 == 0 ? "\n" + String(repeating: " ", count: Int(rng.next() % 5)) : spaces && rng.next() % 2 == 0 ? " " : "" }
-        for _ in 0..<1500 {
+        for round in 0..<600 {
             var count = 0
-            func value(_ depth: Int) -> String {
+            func tree(_ depth: Int) -> Tree {
                 let size = Int(rng.next() % 4)
                 switch depth > 3 ? 0 : rng.next() % 4 {
-                case 0, 1:
-                    count += 1
-                    return rng.next() % 4 == 0 ? "\(700_000 + count)" : "\"sk-\(count).\""
-                case 2: return "[" + gap() + (0..<size).map { _ in value(depth + 1) + gap() }.joined(separator: "," + gap()) + "]"
-                default: return "{" + gap() + (0..<size).map { "\"k\($0)\"" + gap(false) + ":" + gap() + value(depth + 1) + gap() }.joined(separator: "," + gap()) + "}"
+                case 0, 1: count += 1; return .value(count)
+                case 2: return .list((0..<size).map { _ in tree(depth + 1) })
+                default: return .object((0..<size).map { _ in tree(depth + 1) })
                 }
             }
-            let old = "{" + gap() + "\"a\": " + value(0) + "," + gap() + "\"b\": " + value(1) + "," + gap() + "\"c\": " + value(1) + gap() + "}"
-            let changed = Set((1...max(1, count)).filter { _ in rng.next() % 5 == 0 })
-            var new = old
-            for one in changed { new = new.replacingOccurrences(of: "sk-\(one).", with: "new-\(one).").replacingOccurrences(of: "\(700_000 + one)", with: "\(800_000 + one)") }
+            let all = Tree.object((0..<3).map { _ in tree(0) })
+            let changed = Set((0...count).filter { _ in rng.next() % 5 == 0 })
+            func written(_ tree: Tree, isNew: Bool, _ rng: inout SplitMix64) -> String {
+                func gap(_ rng: inout SplitMix64) -> String { rng.next() % 3 == 0 ? "\n" + String(repeating: " ", count: Int(rng.next() % 5)) : rng.next() % 2 == 0 ? " " : "" }
+                func joined(_ parts: [String], _ rng: inout SplitMix64) -> String { parts.map { gap(&rng) + $0 + gap(&rng) }.joined(separator: ",") }
+                switch tree {
+                case .value(let one):
+                    let change = isNew && changed.contains(one)
+                    return one % 4 == 0 ? "\((change ? 800_000 : 700_000) + one)" : "\"\(change ? "new" : "sk")-\(one).\""
+                case .list(let trees): return "[" + joined(trees.map { written($0, isNew: isNew, &rng) }, &rng) + "]"
+                case .object(let trees):
+                    var members = trees.enumerated().map { "\"k\($0)\"" + (rng.next() % 9 == 0 ? " " : "") + ":" + gap(&rng) + written($1, isNew: isNew, &rng) }
+                    if isNew, round % 3 == 0 { members.reverse() }
+                    return "{" + joined(members, &rng) + "}"
+                }
+            }
+            var layout = rng, other = round % 2 == 0 ? rng : SplitMix64(seed: UInt64(round))
+            let old = written(all, isNew: false, &layout), new = written(all, isNew: true, &other)
+            rng = layout
             let change = AgentSettingsChange(target: .claude, edit: .disconnect, file: URL(fileURLWithPath: "/x"), before: .present(Data(old.utf8), mode: 0o600), after: .present(Data(new.utf8), mode: 0o600))
             let text = change.text
-            for one in 1...max(1, count) where !changed.contains(one) { #expect(!text.contains("sk-\(one).") && !text.contains("\(700_000 + one)"), "\(old)\n\(text)") }
-            for one in changed { #expect(text.contains("new-\(one).") || text.contains("\(800_000 + one)"), "\(old)\n\(text)") }
+            for one in 0..<count + 1 where one > 0 {
+                let (was, now) = one % 4 == 0 ? ("\(700_000 + one)", "\(800_000 + one)") : ("sk-\(one).", "new-\(one).")
+                #expect(text.contains(was) == changed.contains(one) && text.contains(now) == changed.contains(one), "\(one)\n\(old)\n\(new)\n\(text)")
+            }
+        }
+    }
+
+    /// A file that is no JSON can only be put back, and what the two have in common stays hidden as well.
+    @Test func aBrokenFileShowsNoKeyEither() throws {
+        let own = #"{"model":"opus","env":{"API_KEY":"sk-secret","ZED":"1"},"list":["sk-one","sk-two"]}"#
+        for broken in [String(own.dropLast()), own.replacingOccurrences(of: "\"opus\"", with: "opus\""), own.replacingOccurrences(of: ":{", with: ": {\n  ").replacingOccurrences(of: "\"1\"}", with: "")] {
+            let home = try Home(own)
+            try home.apply(Self.connect)
+            try home.write(broken)
+            let back = try home.change(.restore(try #require(home.copies.first)))
+            #expect(back.changesSomething && !back.text.contains("sk-"), "\(back.text)")
         }
     }
 
@@ -231,8 +259,8 @@ struct AgentSettingsChangeTests {
         try home.apply(Self.connect)
         try home.write(#"{"b": 2, "a": 1}"#)
         let back = try home.change(.restore(try #require(home.copies.first)))
-        #expect(back.changesSomething && back.counts == (0, 0))
-        #expect(back.note == "The same values, spaced or ordered in another way.")
+        #expect(back.changesSomething && back.preview.counts == (0, 0))
+        #expect(back.preview.note == "The same values, spaced or ordered in another way.")
         #expect(back.text.contains("The same values, spaced or ordered in another way."))
         try home.apply(.restore(try #require(home.copies.first)))
         #expect(home.text == #"{"a":1,"b":2}"#)
@@ -244,13 +272,13 @@ struct AgentSettingsChangeTests {
         let home = try Home(minified)
         for edit in [Self.connect, .readLimits(true, cliPath: Self.cli), .disconnect] {
             let change = try home.change(edit)
-            #expect(change.changesSomething && change.isTakenApart && !change.text.contains("sk-"), "\(change.text)")
+            #expect(change.changesSomething && change.preview.isTakenApart && !change.text.contains("sk-"), "\(change.text)")
             #expect(change.text.contains("lilt"))
             try home.apply(edit)
         }
         try home.write(minified.replacingOccurrences(of: "opus", with: "haiku"))
         let back = try home.change(.restore(try #require(home.copies.last)))
-        #expect(back.rows.filter { if case .changed = $0 { true } else { false } }.count == 2)
+        #expect(back.preview.rows.filter { if case .changed = $0 { true } else { false } }.count == 2)
         #expect(back.text.contains("haiku") && back.text.contains("opus") && !back.text.contains("sk-"))
         // One value of a list that stands on one line, whole and going on below.
         for list in [#"["--key", "sk-secret", "--mode", "fast"]"#, #"[["sk-secret", "fast"], 1]"#, "[\"sk-secret\", \"fast\",\n    \"more\"]", #"{"run": ["sk-secret", "fast"]}"#] {
@@ -454,7 +482,7 @@ struct AgentSettingsChangeTests {
     @Test(arguments: AgentHookTarget.allCases) func everyAgentCanBePreviewedAndUndone(target: AgentHookTarget) throws {
         let home = try Home(nil).url
         let change = try AgentHookInstaller.change(target, Self.connect, home: home)
-        #expect(change.changesSomething && change.counts.added > 0 && change.counts.removed == 0)
+        #expect(change.changesSomething && change.preview.counts.added > 0 && change.preview.counts.removed == 0)
         #expect(!change.title.isEmpty && !change.summary.isEmpty && change.path.hasPrefix("~/"))
         try AgentHookInstaller.apply(change, home: home)
         try AgentHookInstaller.apply(AgentHookInstaller.change(target, .restore(#require(AgentHookInstaller.lastCopy(target, home: home))), home: home), home: home)
