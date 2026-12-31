@@ -64,7 +64,8 @@ struct LyricsLibrary: Sendable {
     private static let fetch: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await network.data(for: $0) }
 
     func look(_ query: LyricsQuery) async -> LyricsResult {
-        let file = folder.appendingPathComponent(SHA256.hash(data: Data(query.key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() + ".json")
+        // Another server may have other words.
+        let file = folder.appendingPathComponent(SHA256.hash(data: Data("\(server.absoluteString)\n\(query.key)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() + ".json")
         if let kept = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode(LyricsRecord.self, from: $0) }) { return kept.result }
         do {
             guard let (record, isFinal) = try await ask(query) else { return .unknown }

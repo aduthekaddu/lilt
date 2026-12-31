@@ -163,6 +163,8 @@ public struct LyricsSession: Equatable, Sendable {
     private var results: [LyricsQuery: LyricsResult] = [:]
     /// The song that is being looked up.
     private var looking: LyricsQuery?
+    /// A song whose words are shown and may get better ones.
+    private var improving: LyricsQuery?
     /// Songs of one evening. The words themselves are small, and older ones are in the files.
     private var order: [LyricsQuery] = []
     static let kept = 12
@@ -183,19 +185,28 @@ public struct LyricsSession: Equatable, Sendable {
         case .page(let isSeen):
             guard isSeen != self.isSeen else { return [] }
             self.isSeen = isSeen
+            guard isSeen, let query else { break }
+            switch results[query] {
             // A lookup that failed is tried again the next time somebody looks.
-            if isSeen, let query, results[query] == .failed { results[query] = nil }
+            case .failed: results[query] = nil
+            // The server may know the times too, and not have said so in time. Final words come from a file at once.
+            case .plain: improving = query
+            default: break
+            }
         case .track(let query): self.query = query
         case .retry: if let query, results[query] == .failed { results[query] = nil }
         case .found(let result, let query):
             guard looking == query else { break }
             looking = nil
+            if improving == query { improving = nil }
+            // No better ones for now. That is no reason to take away the words that are there.
+            if results[query] != nil, result == .failed || result == .unknown { break }
             results[query] = result
             order.removeAll { $0 == query }
             order.append(query)
             while order.count > Self.kept { results[order.removeFirst()] = nil }
         }
-        let wanted = isWanted && isAllowed && isSeen ? query.flatMap { results[$0] == nil ? $0 : nil } : nil
+        let wanted = isWanted && isAllowed && isSeen ? query.flatMap { results[$0] == nil || improving == $0 ? $0 : nil } : nil
         guard wanted != looking else { return [] }
         let stops: [Action] = looking == nil ? [] : [.cancel]
         looking = wanted
