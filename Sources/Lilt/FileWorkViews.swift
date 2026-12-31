@@ -68,7 +68,9 @@ final class FilePictures {
     private nonisolated static func draw(_ url: URL) -> CGImage? {
         let name = url.lastPathComponent
         if FileTransformPlan.isImage(name) {
-            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { UprightPicture.read($0, side: side) }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                UprightPicture.pixels(of: $0) <= UprightPicture.mostPixels ? UprightPicture.read($0, side: side) : nil
+            }
         }
         if FileTransformPlan.isVideo(name) { return MediaShrinker.poster(url, side: side) }
         guard FileTransformPlan.isPDF(name), let page = PDFDocument(url: url)?.page(at: 0) else { return nil }

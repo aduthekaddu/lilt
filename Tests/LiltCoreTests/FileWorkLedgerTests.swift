@@ -149,6 +149,20 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"]) == "Clip-small.mp4")
     }
 
+    /// A disk takes 255 bytes for a name, and three of them can be one letter.
+    @Test func aLongNameLeavesRoomForWhatIsAdded() {
+        let long = String(repeating: "長", count: 82) + ".jpg"
+        for kind in FileTransformKind.allCases { #expect(FileTransformPlan.outputFilename(for: kind, inputs: [long]).utf8.count <= 240, "\(kind)") }
+        #expect(FileTransformPlan.outputFilename(for: .removeBackground, inputs: ["cat.jpg"]) == "cat-cutout.png")
+    }
+
+    /// The name of a file somebody sent can hold signs that turn the direction of writing.
+    @Test func signsHiddenInANameAreWrittenOut() {
+        let work = FileWork(number: 1, kind: .copyText, files: ["/p/invoice\u{202E}gnp.exe"])
+        #expect(work.detail == #"invoice\u{202E}gnp.exe"#)
+        #expect(!FileTransformPlan.refusal(.copyText, of: ["a\u{202E}b.png"], because: [.failed]).title.unicodeScalars.contains("\u{202E}"))
+    }
+
     @Test func oneOfManyReasonsIsSaid() {
         func title(_ names: [String], _ refusals: [FileTransformRefusal]) -> String { FileTransformPlan.refusal(.removeBackground, of: names, because: refusals).title }
         #expect(title(["sky.jpg"], [.noSubject]) == "No subject in sky.jpg")

@@ -585,7 +585,8 @@ enum FileCompressor {
     static func isFull(_ folder: URL, for bytes: Int64) -> Bool {
         var info = statfs()
         guard statfs(folder.path, &info) == 0 else { return false }
-        return Int64(info.f_bavail) * Int64(info.f_bsize) < max(bytes, 1 << 20)
+        // Some servers name numbers that no whole number holds.
+        return Double(info.f_bavail) * Double(info.f_bsize) < Double(max(bytes, 1 << 20))
     }
 
     /// Moves a finished file or folder into `folder`, or into `fallback` when it finds no place there.
@@ -618,7 +619,8 @@ enum FileCompressor {
                 }
                 // Copied beside its place first: under its own name it is never seen half there.
                 let copy = folder.appendingPathComponent(".lilt-\(UUID().uuidString)", isDirectory: true)
-                defer { try? FileManager.default.removeItem(at: copy) }
+                StagingFolders.shared.opened(copy)
+                defer { StagingFolders.shared.remove(copy) }
                 guard (try? FileManager.default.copyItem(at: staged, to: copy)) != nil else { return nil }
                 return placeURL(copy, in: folder, as: name)
             default:
