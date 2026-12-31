@@ -18,6 +18,8 @@ public struct AgentDiffLine: Equatable, Sendable {
 /// A file an agent changed, and how many lines came and went.
 public struct AgentChangedFile: Equatable, Sendable {
     public var path: String
+    /// Where it was before this change moved it.
+    public var oldPath: String?
     public var added: Int
     public var removed: Int
 
@@ -248,11 +250,12 @@ public struct AgentDiffStats: Equatable, Sendable {
         added += diff.added
         removed += diff.removed
         for file in diff.files where !file.path.isEmpty {
+            if let old = file.oldPath, let known = files.firstIndex(where: { $0.path == old }) { files[known].path = file.path }
             if let known = files.firstIndex(where: { $0.path == file.path }) {
                 files[known].added += file.added
                 files[known].removed += file.removed
             } else if files.count < Self.maximumFiles {
-                files.append(file)
+                files.append(AgentChangedFile(file.path, added: file.added, removed: file.removed))
             }
         }
     }

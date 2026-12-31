@@ -69,6 +69,22 @@ struct AgentHookProtocolTests {
         #expect((diff.path, diff.added, diff.removed) == ("one.txt", 1, 3))
     }
 
+    /// After the change the file is at its new place, and only there.
+    @Test func aMovedFileIsListedWhereItIsNow() throws {
+        let codex = "*** Begin Patch\n*** Update File: Old.swift\n*** Move to: Sources/New.swift\n@@\n-a\n+b\n*** End Patch"
+        let git = "diff --git a/Old.swift b/Sources/New.swift\nrename from Old.swift\nrename to Sources/New.swift\n--- a/Old.swift\n+++ b/Sources/New.swift\n@@ -1 +1 @@\n-a\n+b"
+        for patch in [codex, git] {
+            let file = try #require(AgentHookProtocol.patch(patch, path: nil)?.files.first)
+            #expect((file.path, file.oldPath) == ("Sources/New.swift", "Old.swift"))
+        }
+        let edit = try call(try event("codex", ["hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "apply_patch", "tool_input": ["command": codex]], more: ["cwd": "/p/lilt"]))
+        guard case .diff(let diff) = edit.stage else { Issue.record("no diff"); return }
+        #expect((diff.files.first?.path, diff.files.first?.oldPath) == ("/p/lilt/Sources/New.swift", "/p/lilt/Old.swift"))
+        var stats = AgentDiffStats(added: 4, files: [AgentChangedFile("/p/lilt/Other.swift", added: 1), AgentChangedFile("/p/lilt/Old.swift", added: 3)])
+        stats.record(diff)
+        #expect(stats.files == [AgentChangedFile("/p/lilt/Other.swift", added: 1), AgentChangedFile("/p/lilt/Sources/New.swift", added: 4, removed: 1)])
+    }
+
     @Test func aFailedCommandShowsTheEndOfItsOutput() throws {
         let failed = try #require(try event("claude", [
             "hook_event_name": "PostToolUseFailure", "session_id": "s", "tool_name": "Bash", "tool_input": ["command": "swift test"],

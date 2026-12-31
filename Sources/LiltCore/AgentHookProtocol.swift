@@ -471,7 +471,8 @@ public enum AgentHookProtocol {
     /// The files with their places on the disk, because the folder an agent works in can change.
     private static func located(_ diff: AgentDiff?, in folder: String?) -> AgentDiff? {
         guard var diff else { return nil }
-        for index in diff.files.indices { diff.files[index].path = AgentChangedFile.location(of: diff.files[index].path, in: folder) ?? diff.files[index].path }
+        func place(_ path: String) -> String { AgentChangedFile.location(of: path, in: folder) ?? path }
+        for index in diff.files.indices { (diff.files[index].path, diff.files[index].oldPath) = (place(diff.files[index].path), diff.files[index].oldPath.map(place)) }
         return diff
     }
 
@@ -521,7 +522,12 @@ public enum AgentHookProtocol {
                 if name == "/dev/null" { name = oldName }
                 if shown.isEmpty { if file == nil || mark.hasPrefix("***") { file = name } } else { isFirst = false }
                 files.append(AgentChangedFile(isFirst ? file ?? name : name))
+                if mark == "+++ b/", !oldName.isEmpty, oldName != name, oldName != "/dev/null" { files[files.count - 1].oldPath = oldName }
+                oldName = ""
                 (old, new) = mark.contains("Add") ? (1, 1) : (0, 0)
+            } else if line.hasPrefix("*** Move to: "), let last = files.indices.last {
+                files[last].oldPath = files[last].path
+                files[last].path = String(line.dropFirst(13)).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("@@") {
                 close()
                 // `@@ -10,2 +10,3 @@`. A range of one line has no count.
