@@ -469,6 +469,7 @@ private struct SumReader {
         case (nil, let unit), (let unit, nil):
             return try checked(left.number * right.number, unit, text)
         case (let first?, let second?):
+            try Self.checkScales(left, right)
             return try combined(left.number * right.number, first, second, sign: 1, text)
         }
     }
@@ -492,8 +493,8 @@ private struct SumReader {
         if measures.isNothing { return try checked(number * factor, nil, text) }
         if measures == .money {
             // $50/h × 8 h
-            let symbol = [first, second].first { $0.measures.money == 1 }!.symbol.prefix { $0 != "/" }
-            return try checked(number * factor, LineUnit(symbol: String(symbol), measures: .money, factor: 1), text)
+            guard let currency = first.currency ?? second.currency else { throw Stop.notASum }
+            return try checked(number * factor, LineUnit(symbol: String(currency), measures: .money, factor: 1), text)
         }
         if let unit = LineUnits.measuring(measures, factor: factor, like: first) {
             return try checked(number * factor / unit.factor, unit, text)

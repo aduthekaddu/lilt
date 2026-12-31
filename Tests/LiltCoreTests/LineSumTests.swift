@@ -59,7 +59,7 @@ import Testing
     @Test("Money keeps its sign and two places", arguments: [
         ("20% off $50", "$40"), ("$19.99 * 3", "$59.97"), ("$10 / 3", "$3.33"), ("$20 + 5", "$25"), ("€1,299 - 15%", "€1,104.15"), ("$100 / $20", "5"),
         ("₹500 + 18%", "₹590"), ("50 usd + 5 usd", "$55"), ("$5k * 12", "$60,000"), ("$50/h * 8 h", "$400"), ("$50 per hour * 90 min", "$75"),
-        ("€30/h * 2h", "€60"), ("sum(10, $5)", "$15"), ("max(2, $5, 3)", "$5"), ("$5 - $8", "−$3"), ("$2.5 + 0", "$2.50"),
+        ("€30/h * 2h", "€60"), ("sum(10, $5)", "$15"), ("($2 * $3 * $4) / ($2 * $3)", "$4"), ("$6 / (3 km / $2) * 3 km / $4", "$3"), ("max(2, $5, 3)", "$5"), ("$5 - $8", "−$3"), ("$2.5 + 0", "$2.50"),
         ("$3 / 1000", "$0.003"), ("$0.0125 * 1", "$0.0125"), ("$1 / 30", "$0.0333"), ("50 € + 20%", "€60"), ("100€ - 15%", "€85"), ("50 €/h * 8 h", "€400"),
     ])
     func money(line: String, answer: String) {
@@ -222,5 +222,27 @@ import Testing
         #expect(LineReader.read(String(repeating: "(", count: 399), in: context).allSatisfy { $0.kind != .sum })
         #expect(LineReader.read(String(repeating: "9", count: 300) + "*2", in: context).count >= 0)
         #expect(first("5" + String(repeating: " crore", count: 40) + " + 1")?.answer == "Too large to work out")
+    }
+
+    /// Whole sums, with units where nobody would put them.
+    @Test("Any units can meet", arguments: [1, 2, 3, 4] as [UInt64])
+    func units(seed: UInt64) {
+        var random = SplitMix64(seed: seed)
+        let context = context()
+        let amounts = ["$2", "€3", "$4/h", "5", "0", "0.5", "10%", "3 km", "2 mi", "4 h", "30 min", "2 kg", "20C", "50F", "30°", "8 GB", "60 km/h", "16 px", "1/3"]
+        let signs = [" + ", " - ", " * ", " / ", " mod ", " of ", " per ", "^", " x "], names = ["sum", "avg", "min", "max", "round", "log", "sqrt", "sin", "abs"]
+        func sum(_ depth: Int) -> String {
+            switch depth == 0 ? 0 : Int.random(in: 0...5, using: &random) {
+            case 0: amounts.randomElement(using: &random)!
+            case 1: "(\(sum(depth - 1)))"
+            case 2: "\(names.randomElement(using: &random)!)(\(sum(depth - 1)), \(sum(depth - 1)))"
+            default: sum(depth - 1) + signs.randomElement(using: &random)! + sum(depth - 1)
+            }
+        }
+        let asks = ["", " in $", " in km", " as %", " is what % of $5", " in hex", "="]
+        for _ in 0..<1500 {
+            let line = sum(3) + asks.randomElement(using: &random)!
+            for reading in LineReader.read(line, in: context) { #expect(!reading.answer.isEmpty && !reading.answer.contains("NaN"), "\(line)") }
+        }
     }
 }
