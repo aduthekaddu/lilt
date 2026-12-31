@@ -41,16 +41,17 @@ struct VitalsMonitorTests {
         monitor.setWatching(false)
     }
 
-    @Test func itStopsWhenNobodyHasItAnyMore() async throws {
-        let mac = FakeMac()
-        var monitor: VitalsMonitor? = VitalsMonitor(first: .milliseconds(1), interval: .milliseconds(5)) { await mac.look() }
+    /// The reading holds on to what it looks at, so that goes when the reading ends.
+    @Test func itStopsWhenNobodyHasItAnyMore() async {
+        var mac: FakeMac? = FakeMac()
+        weak let looked = mac
+        var monitor: VitalsMonitor? = VitalsMonitor(first: .milliseconds(1), interval: .milliseconds(5)) { [mac] in await mac!.look() }
+        mac = nil
         monitor?.setWatching(true)
         #expect(await until { (monitor?.ledger.count ?? 0) > 1 })
+        #expect(looked != nil)
         monitor = nil
-        try await Task.sleep(for: .milliseconds(30))
-        let looks = await mac.looks
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(await mac.looks == looks)
+        #expect(await until { looked == nil })
     }
 
     /// The real kernel: this very test uses the processor and memory.
