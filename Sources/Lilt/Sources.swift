@@ -163,6 +163,8 @@ final class TimerSource: ActivitySource {
     func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
     private func send(_ event: TimerEvent) {
+        // While Timers is off the saved ones stay as they are.
+        guard host != nil else { return }
         for effect in ledger.reduce(event, now: Date()) { perform(effect) }
     }
 
@@ -185,7 +187,7 @@ final class TimerSource: ActivitySource {
             }
         case .expireUndo(let number, let delay):
             after(delay) { [weak self, run] in
-                guard let self, self.run == run, self.host != nil else { return }
+                guard let self, self.run == run else { return }
                 self.send(.undoExpired(number: number))
             }
         case .wake(let date):
@@ -434,6 +436,8 @@ final class ShelfSource: ActivitySource {
     }
 
     private func send(_ event: ShelfEvent) {
+        // Its page can still be fading out, with buttons that would clear what is saved.
+        guard !stopped else { return }
         let before = ledger.retainedPaths
         let effects = ledger.reduce(event, now: Date())
         if let captures {

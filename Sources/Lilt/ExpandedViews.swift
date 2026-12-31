@@ -275,7 +275,8 @@ struct PageButtons: View {
             .frame(width: Double(split.direct + (split.overflow ? 1 : 0)) * width, alignment: .leading)
             .coordinateSpace(.named(Self.space))
             .jumpsWithReduceMotion()
-            .animation(slide == nil && held == nil ? slideAnimation : nil, value: slot)
+            // Also while a button is held: the others glide out of its way, and what is under the pointer turns this off itself.
+            .animation(slide == nil ? slideAnimation : nil, value: slot)
             .onChange(of: isHolding) { if !isHolding { letGo() } }
         }
     }
@@ -291,9 +292,10 @@ struct PageButtons: View {
             .accessibilityLabel(Text(label.title))
             .accessibilityAddTraits(label.page == current ? .isSelected : [])
             .accessibilityActions {
-                if label.kind != nil {
-                    if index > 0 { Button("Move Left") { move(label, from: index, to: index - 1, among: direct) } }
-                    if index < direct.count - 1 { Button("Move Right") { move(label, from: index, to: index + 1, among: direct) } }
+                // Past the next page of another part, as those of one part stay together.
+                if let kind = label.kind {
+                    if let left = direct[..<index].lastIndex(where: { $0.kind != kind }) { Button("Move Left") { move(label, from: index, to: left, among: direct) } }
+                    if let right = direct[index...].firstIndex(where: { $0.kind != kind }) { Button("Move Right") { move(label, from: index, to: right, among: direct) } }
                 }
             }
             .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
