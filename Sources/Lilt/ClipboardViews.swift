@@ -15,8 +15,8 @@ struct ClipboardExpanded: View {
     @LocalState private var isSearching = false
     @LocalState private var page = 0
     @LocalState private var copied: Copied?
-    /// The last edit was more than the note holds, and was not taken.
-    @LocalState private var isNoteFull = false
+    /// The note that did not take an edit, because it was more than a note holds. It is said until the note changes.
+    @LocalState private var fullNote: String?
 
     /// What was just put on the clipboard, for as long as the page says so.
     private enum Copied: Equatable {
@@ -176,7 +176,7 @@ struct ClipboardExpanded: View {
     }
 
     @ViewBuilder private var notesBar: some View {
-        if isNoteFull {
+        if fullNote == content.scratchpad {
             warning("This note is full")
         } else if content.isUnsaved {
             unsaved
@@ -287,12 +287,9 @@ struct ClipboardExpanded: View {
 
     private var note: some View {
         NoteEditor(text: content.scratchpad, fontSize: openSize.scale(12.5),
-                   onChange: {
-                       isNoteFull = false
-                       actions?.updateScratchpad($0)
-                   },
+                   onChange: { actions?.updateScratchpad($0) },
                    onFull: {
-                       isNoteFull = true
+                       fullNote = $0
                        AccessibilityNotification.Announcement("This note is full").post()
                    },
                    onEditingChanged: { send(.editing($0)) })
@@ -304,7 +301,7 @@ private struct NoteEditor: View {
     let text: String
     let fontSize: CGFloat
     let onChange: (String) -> Void
-    let onFull: () -> Void
+    let onFull: (String) -> Void
     let onEditingChanged: (Bool) -> Void
     @LocalState private var isEditing = false
     @Environment(\.islandOpenSize) private var openSize
@@ -677,7 +674,7 @@ private struct ScratchpadTextView: NSViewRepresentable {
     let fontSize: CGFloat
     let margin: CGFloat
     let onChange: (String) -> Void
-    let onFull: () -> Void
+    let onFull: (String) -> Void
     let onEditingChanged: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange, onFull: onFull, onEditingChanged: onEditingChanged) }
@@ -755,11 +752,11 @@ private struct ScratchpadTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         let onChange: (String) -> Void
-        let onFull: () -> Void
+        let onFull: (String) -> Void
         let onEditingChanged: (Bool) -> Void
         private var editing = false
 
-        init(onChange: @escaping (String) -> Void, onFull: @escaping () -> Void, onEditingChanged: @escaping (Bool) -> Void) {
+        init(onChange: @escaping (String) -> Void, onFull: @escaping (String) -> Void, onEditingChanged: @escaping (Bool) -> Void) {
             self.onChange = onChange
             self.onFull = onFull
             self.onEditingChanged = onEditingChanged
@@ -775,7 +772,7 @@ private struct ScratchpadTextView: NSViewRepresentable {
             guard let replacementString else { return true }
             let length = textView.string.utf16.count
             let fits = ClipboardContent.noteMayGrow(from: length, to: length - range.length + replacementString.utf16.count)
-            if !fits { onFull() }
+            if !fits { onFull(textView.string) }
             return fits
         }
 

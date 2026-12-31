@@ -67,11 +67,20 @@ extension PointerTests {
             await island.pointer.type("x")
             #expect(text.string == full)
             #expect(saved.isEmpty)
+            #expect(await island.pointer.spoken().contains { $0.words == "This note is full" })
             // A word goes, and there is room for a letter.
             text.setSelectedRange(NSRange(location: 0, length: 4))
             await island.pointer.type("x")
             #expect(text.string == "x" + full.dropFirst(4))
             #expect(saved.last == text.string)
+            #expect(await !island.pointer.spoken().contains { $0.words == "This note is full" })
+            // Clear does not go through the editor.
+            text.setSelectedRange(NSRange(location: 0, length: 0))
+            await island.pointer.type("four")
+            #expect(await island.pointer.spoken().contains { $0.words == "This note is full" })
+            show("")
+            await island.until { text.string.isEmpty }
+            #expect(await !island.pointer.spoken().contains { $0.words == "This note is full" })
         }
 
         /// AppKit's scroll view, once it hears of a gesture, takes it and the next one for itself: in the running app

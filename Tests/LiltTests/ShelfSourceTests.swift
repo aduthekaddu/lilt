@@ -45,16 +45,28 @@ struct ShelfSourceTests {
         #expect(FileManager.default.fileExists(atPath: rig.path("original.txt")))
     }
 
-    /// Lilt has the only copy of what was pasted. A picture made from it must not cost it.
-    @Test func whatWasPastedStaysWhenAFullShelfGetsWhatWasMadeOfIt() async throws {
+    /// Lilt has the only copy of what was pasted, so it is not deleted to make room for something else.
+    @Test func whatWasPastedStaysOnAFullShelf() async throws {
         let rig = try ShelfRig()
         defer { rig.close() }
-        let others = (1..<ShelfContent.maximumItems).map { "\($0).txt" }
-        try await rig.shelve(["Clipboard/Picture.png"] + others)
-        try rig.write("Clipboard/Picture.jpg")
-        #expect(rig.shelf.add([rig.file("Clipboard/Picture.jpg")], from: [rig.file("Clipboard/Picture.png")]))
-        #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/Picture.png")))
-        #expect(rig.items.map(\.name) == ["Picture.png"] + others.dropFirst() + ["Picture.jpg"])
+        let others = (2..<ShelfContent.maximumItems).map { "\($0).txt" }
+        try await rig.shelve(["Clipboard/One.png", "Clipboard/Two.png"] + others)
+        for name in ["Clipboard/One.jpg", "dropped.txt"] {
+            try rig.write(name)
+            #expect(rig.shelf.add([rig.file(name)]))
+        }
+        #expect(rig.items.map(\.name) == ["One.png", "Two.png"] + others.dropFirst(2) + ["One.jpg", "dropped.txt"])
+        for name in ["One.png", "Two.png"] { #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/\(name)"))) }
+    }
+
+    @Test func aShelfFullOfWhatWasPastedTakesNothingMore() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        let pasted = (1...ShelfContent.maximumItems).map { "Clipboard/\($0).txt" }
+        try await rig.shelve(pasted)
+        try rig.write("dropped.txt")
+        #expect(!rig.shelf.add([rig.file("dropped.txt")]))
+        #expect(rig.items.map(\.path) == pasted.map(rig.path))
     }
 
     @Test func aRenamedFileStaysOnTheShelfUnderItsNewName() async throws {

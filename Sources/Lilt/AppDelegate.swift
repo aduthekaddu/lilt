@@ -173,14 +173,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Keeps files dropped on the island or on the tray.
     private func keep(_ urls: [URL]) -> Bool {
-        guard shelf.add(urls) else { return false }
+        guard shelf.add(urls) else {
+            if urls.contains(where: \.isFileURL) { sayShelfIsFull() }
+            return false
+        }
         welcome.send(.fileLanded)
         companion.fileDropped()
         return true
     }
 
+    private func sayShelfIsFull() { warn("The shelf is full", "What was pasted there stays until you take it off.") }
+
     /// In the island, as a drive that did not eject says why.
-    private func sayTransformFailed(_ title: String, _ reason: String) {
+    private func warn(_ title: String, _ reason: String) {
         let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
         host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
@@ -308,15 +313,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return }
                 switch result {
                 case .made(let outputs, _):
-                    if self.shelf.add(outputs, from: urls) {
-                        self.companion.fileDropped()
-                        SoundEngine.shared.play(.drop)
-                    } else {
-                        self.sayTransformFailed("The shelf is full", "Take some files off it and try again.")
-                    }
+                    guard self.keep(outputs) else { return }
+                    if outputs.allSatisfy({ self.shelf.holds($0.path) }) { SoundEngine.shared.play(.drop) } else { self.sayShelfIsFull() }
                 case .nothing(let animatedSkipped):
                     let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
-                    self.sayTransformFailed(words.title, words.reason)
+                    self.warn(words.title, words.reason)
                 }
             }
         }
