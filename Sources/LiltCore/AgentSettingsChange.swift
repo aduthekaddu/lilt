@@ -61,7 +61,7 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
 
     private static func rows(from before: [String], to after: [String]) -> [Row] {
         // The comma that a line gets because another one follows it is no change to that line.
-        let all = AgentDiff.lines(from: before, to: after, firstLine: 1) { withoutComma($0) == withoutComma($1) }
+        let all = AgentDiff.lines(from: before, to: after, firstLine: 1, key: withoutComma)
         var around = Set<Int>()
         for index in all.indices where all[index].kind != .context && (index == 0 || all[index - 1].kind == .context) {
             var depth = depth(all[index].text)

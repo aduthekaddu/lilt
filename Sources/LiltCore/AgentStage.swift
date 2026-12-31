@@ -53,41 +53,16 @@ public struct AgentDiff: Equatable, Sendable {
         self.init(path: path, added: all.count { $0.kind == .added }, removed: all.count { $0.kind == .removed }, lines: Self.near(all, context: context))
     }
 
-    /// Every line of both texts in order. `isSame` says which two lines count as one that stays.
-    static func lines(from before: [String], to after: [String], firstLine: Int?, isSame: (String, String) -> Bool = { $0 == $1 }) -> [AgentDiffLine] {
-        // The lines before and after all changes need no comparing.
-        let head = zip(before, after).prefix { isSame($0, $1) }.count
-        let tail = zip(before.dropFirst(head).reversed(), after.dropFirst(head).reversed()).prefix { isSame($0, $1) }.count
-        let old = Array(before[head..<(before.count - tail)]), new = Array(after[head..<(after.count - tail)])
-        var gone = Set<Int>(), came = Set<Int>()
-        // Comparing long texts line by line takes time that grows with their product.
-        if old.count * new.count > 250_000 {
-            (gone, came) = (Set(old.indices), Set(new.indices))
-        } else {
-            for change in new.difference(from: old, by: isSame) {
-                switch change {
-                case .remove(let offset, _, _): gone.insert(offset)
-                case .insert(let offset, _, _): came.insert(offset)
-                }
-            }
-        }
+    /// Every line of both texts in order. Lines with the same `key` count as one that stays.
+    static func lines(from before: [String], to after: [String], firstLine: Int?, key: (String) -> Substring = { $0[...] }) -> [AgentDiffLine] {
         func line(_ kind: AgentDiffLine.Kind, _ texts: [String], _ index: Int) -> AgentDiffLine { AgentDiffLine(kind, texts[index], number: firstLine.map { $0 + index }) }
-        var all = (0..<head).map { line(.context, after, $0) }
-        var (left, right) = (0, 0)
-        while left < old.count || right < new.count {
-            if left < old.count, gone.contains(left) {
-                all.append(line(.removed, before, head + left))
-                left += 1
-            } else if right < new.count, came.contains(right) {
-                all.append(line(.added, after, head + right))
-                right += 1
-            } else {
-                all.append(line(.context, after, head + right))
-                left += 1
-                right += 1
-            }
+        var all: [AgentDiffLine] = [], (left, right) = (0, 0)
+        for pair in LineMatch.pairs(before.map(key), after.map(key)) + [(before.count, after.count)] {
+            all += (left..<pair.old).map { line(.removed, before, $0) } + (right..<pair.new).map { line(.added, after, $0) }
+            if pair.new < after.count { all.append(line(.context, after, pair.new)) }
+            (left, right) = (pair.old + 1, pair.new + 1)
         }
-        return all + (after.count - tail..<after.count).map { line(.context, after, $0) }
+        return all
     }
 
     /// The changed lines with a few around them.

@@ -212,6 +212,15 @@ struct AgentSettingsChangeTests {
         let back = try home.change(.restore(try #require(home.copies.last)))
         #expect(back.rows.filter { if case .changed = $0 { true } else { false } }.count == 2)
         #expect(back.text.contains("haiku") && back.text.contains("opus") && !back.text.contains("sk-"))
+        // Two changes far apart in a long file, on lines and on one line.
+        let long = "{\n  \"model\": \"opus\",\n  \"env\": {\n" + (0..<900).map { "    \"KEY_\($0)\": \"sk-\($0)\"" }.joined(separator: ",\n") + "\n  },\n  \"theme\": \"dark\"\n}\n"
+        for text in [long, long.replacingOccurrences(of: "\n", with: "")] {
+            let home = try Home(text)
+            try home.apply(Self.connect)
+            try home.write(try #require(home.text).replacingOccurrences(of: "opus", with: "haiku").replacingOccurrences(of: "dark", with: "light"))
+            let back = try home.change(.restore(try #require(home.copies.first))).text
+            #expect(back.contains("opus") && back.contains("dark") && back.contains("lilt") && !back.contains("sk-"))
+        }
         // Half of it on lines, and the hooks on one with a key.
         try home.write("{\n  \"model\": \"opus\",\n  \"apiKey\": \"sk-secret\", \"hooks\": {\n    \"Stop\": []\n  }\n}\n")
         #expect(try !home.change(Self.connect).text.contains("sk-"))
