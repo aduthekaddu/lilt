@@ -179,7 +179,7 @@ struct PictureActionTests {
         let whole = try folder.write(try picture(FilePicture.poster), "whole", type), half = folder.url.appendingPathComponent("half.\(type.preferredFilenameExtension ?? "")")
         let data = try Data(contentsOf: whole)
         try data.prefix(data.count / 2).write(to: half)
-        for kind in [FileTransformKind.optimizeImage, .convertToPNG, .convertToJPEG, .stripMetadata, .mergePDF] {
+        for kind in [FileTransformKind.optimizeImage, .convertToPNG, .convertToJPEG, .stripMetadata, .mergePDF, .copyText] {
             #expect(await FileTransformer.run(kind, on: [half]) == .nothing([.failed]), "\(kind)")
         }
         #expect(folder.names == [half.lastPathComponent, "whole"])

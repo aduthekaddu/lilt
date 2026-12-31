@@ -55,7 +55,7 @@ enum TextReader {
     // MARK: - Pictures
 
     private static func readPicture(_ url: URL, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Result<Sheet, FileTransformRefusal> {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
+        guard UprightPicture.isWhole(url), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
         // A fax or a scan can hold a page in each of its pictures. In any other format they are frames or sizes of one.
         let isPages = (CGImageSourceGetType(source) as String?) == UTType.tiff.identifier
         let count = isPages ? max(1, CGImageSourceGetCount(source)) : 1
