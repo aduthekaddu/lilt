@@ -182,10 +182,10 @@ public struct AgentLedger: Equatable, Sendable {
         case .helpers(let change):
             session.helpers = max(0, session.helpers + change)
 
-        case .asked(let subject, let allowsAlways):
+        case .asked(let subject, let allow):
             guard let requestID else { return false }
             resume(&session, now: now)
-            session.requests.append(AgentRequest(id: requestID, subject: subject, allowsAlways: allowsAlways))
+            session.requests.append(AgentRequest(id: requestID, subject: subject, allow: allow))
             effects.append(.sound(.approval))
             return true
 

@@ -18,7 +18,7 @@ struct AgentLedgerTests {
     }
 
     private func ask(_ command: String) -> AgentHookEvent.Kind {
-        .asked(.permission(AgentToolCall(name: "Bash", subject: command, stage: .command(AgentCommand(command))), warning: nil), allowsAlways: true)
+        .asked(.permission(AgentToolCall(name: "Bash", subject: command, stage: .command(AgentCommand(command))), warning: nil), allow: .always)
     }
 
     private func alerts(_ effects: [AgentLedgerEffect]) -> Bool { effects.contains { if case .publish(_, alert: true) = $0 { true } else { false } } }
@@ -102,12 +102,12 @@ struct AgentLedgerTests {
             let event = try #require(AgentHookProtocol.parse(data: try JSONSerialization.data(withJSONObject: ["agent": "claude", "payload": payload])))
             return ledger.reduce(.hook(event, requestID: nil, isInFront: false), now: t0 + seconds)
         }
-        let marked: [String: Any] = ["tool_name": "mcp__computer-use__request_access", "tool_input": ["apps": ["Notes"]],
-                                     "mcp_server": ["name": "computer-use", "source": "sdk"], "permission_suggestions": [Any]()]
+        // More answers than the island has room for.
+        let question: [String: Any] = ["question": "Which?", "options": ["A", "B", "C", "D", "E"].map { ["label": $0] }]
         let notice = ["notification_type": "permission_prompt", "message": "Claude needs your permission"]
-        #expect(alerts(try take("PermissionRequest", marked, after: 0)))
+        #expect(alerts(try take("PermissionRequest", ["tool_name": "AskUserQuestion", "tool_input": ["questions": [question]]], after: 0)))
         #expect(!alerts(try take("Notification", notice, after: 6)))
-        #expect(ledger.sessions[0].headline == "Asks in its own window to use computer-use request access")
+        #expect(ledger.sessions[0].headline == "Has a question")
         // No request tells about a command that wants to reach the network from the sandbox. The notice is all there is.
         _ = try take("PreToolUse", ["tool_name": "Bash", "tool_input": ["command": "curl example.org"]], after: 20)
         #expect(alerts(try take("Notification", notice, after: 26)))
@@ -151,13 +151,32 @@ struct AgentLedgerTests {
         #expect(replies(send(&ledger, one, ended, after: 3)) == ["r2": .elsewhere])
     }
 
+    /// Claude ignores an Allow for it. The way to the window stands where Allow does, so the keys mean what they mean for any other request.
+    @Test func whatOnlyTheWindowCanAllowIsDeniedHereOrAnsweredThere() throws {
+        let asks = AgentHookEvent.Kind.asked(.permission(AgentToolCall(name: "computer-use request access"), warning: nil), allow: .inItsWindow)
+        var ledger = AgentLedger()
+        #expect(alerts(send(&ledger, one, asks, request: "r1")))
+        let board = try #require(ledger.board)
+        #expect(board.actions.map(\.title) == ["Answer in Terminal", "Deny"])
+        #expect(board.actions.map(\.id) == [AgentAction.jump(one).id, AgentAction.deny("r1").id])
+        // Once is enough.
+        #expect(board.answerElsewhere == nil)
+
+        #expect(replies(ledger.reduce(.action(AgentAction.deny("r1").id), now: t0 + 1)) == ["r1": .deny])
+        #expect(ledger.board?.front.request == nil)
+
+        send(&ledger, one, asks, request: "r2", after: 2)
+        #expect(replies(ledger.reduce(.action(AgentAction.jump(one).id), now: t0 + 3)) == ["r2": .elsewhere])
+        #expect(ledger.sessions[0].phase == .calling)
+    }
+
     @Test func aPlanOrQuestionAnsweredInTheTerminalGoesAway() {
         var ledger = AgentLedger()
-        send(&ledger, one, .asked(.plan("First this."), allowsAlways: false), request: "p")
+        send(&ledger, one, .asked(.plan("First this."), allow: .once), request: "p")
         #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "Read", subject: "a", stage: .idle), failed: false), after: 1)).isEmpty)
         #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "ExitPlanMode", subject: "", stage: .idle), failed: false), after: 2)) == ["p": .elsewhere])
         let question = AgentQuestion(text: "Which?", header: "", options: [.init("A", detail: ""), .init("B", detail: "")], allowsSeveral: false)
-        send(&ledger, one, .asked(.questions([question], picks: [[]], position: 0), allowsAlways: false), request: "q", after: 3)
+        send(&ledger, one, .asked(.questions([question], picks: [[]], position: 0), allow: .once), request: "q", after: 3)
         #expect(replies(send(&ledger, one, .toolEnded(AgentToolCall(name: "AskUserQuestion", subject: "", stage: .idle), failed: false), after: 4)) == ["q": .elsewhere])
     }
 
@@ -172,7 +191,7 @@ struct AgentLedgerTests {
         var ledger = AgentLedger()
         let questions = [AgentQuestion(text: "Which?", options: [.init("A"), .init("B")]),
                          AgentQuestion(text: "What?", options: [.init("C"), .init("D"), .init("E")], allowsSeveral: true)]
-        send(&ledger, one, .asked(.questions(questions, picks: [[], []], position: 0), allowsAlways: false), request: "q")
+        send(&ledger, one, .asked(.questions(questions, picks: [[], []], position: 0), allow: .once), request: "q")
         #expect(ledger.board?.actions.map(\.title) == ["A", "B"])
         #expect(replies(ledger.reduce(.action(AgentAction.pick("q#0", 1).id), now: t0)).isEmpty)
         #expect(ledger.board?.front.request?.question?.text == "What?")
@@ -189,7 +208,7 @@ struct AgentLedgerTests {
     @Test func whatIsHardToTakeBackIsNeverAllowedForGood() {
         var ledger = AgentLedger()
         let call = AgentToolCall(name: "Bash", subject: "rm -rf /tmp/x")
-        send(&ledger, one, .asked(.permission(call, warning: "Deletes files for good"), allowsAlways: true), request: "r")
+        send(&ledger, one, .asked(.permission(call, warning: "Deletes files for good"), allow: .always), request: "r")
         #expect(ledger.board?.actions.map(\.title) == ["Allow", "Deny"])
     }
 

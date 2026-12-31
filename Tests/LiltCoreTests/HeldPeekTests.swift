@@ -162,7 +162,7 @@ struct HeldPeekTests {
                 if case .publish(let activity, let alert) = effect { island.send(.upsert(activity, alert: alert)) }
             }
         }
-        let asks = AgentHookEvent.Kind.asked(.permission(AgentToolCall(name: "Bash", subject: "ls"), warning: nil), allowsAlways: false)
+        let asks = AgentHookEvent.Kind.asked(.permission(AgentToolCall(name: "Bash", subject: "ls"), warning: nil), allow: .once)
         hook("b", .prompt("Go"))
         hook("a", asks, request: "1")
         #expect(island.peeking == AgentLedger.activityID)

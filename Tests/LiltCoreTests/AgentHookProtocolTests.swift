@@ -147,9 +147,9 @@ struct AgentHookProtocolTests {
             try event("claude", ["hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": "Bash", "tool_input": ["command": "npm test"],
                                  "permission_suggestions": suggestions])?.kind
         }
-        guard case .asked(.permission(let call, warning: nil), allowsAlways: true) = try asked([["type": "addRules"]]) else { Issue.record("wrong kind"); return }
+        guard case .asked(.permission(let call, warning: nil), allow: .always) = try asked([["type": "addRules"]]) else { Issue.record("wrong kind"); return }
         #expect(call.subject == "npm test")
-        guard case .asked(_, allowsAlways: false) = try asked([]) else { Issue.record("offers always"); return }
+        guard case .asked(_, allow: .once) = try asked([]) else { Issue.record("offers always"); return }
     }
 
     /// Payloads as Claude Code 2.1.358 writes them. A server can mark a tool so that a hook that allows it is ignored. Its list of rules is there and empty.
@@ -160,20 +160,25 @@ struct AgentHookProtocolTests {
         return payload
     }
 
-    @Test func aToolThatOnlyClaudesOwnWindowCanAllowIsNotAskedHere() throws {
+    /// The hook waits, because Claude does take a Deny.
+    @Test func aToolThatOnlyClaudesOwnWindowCanAllowIsAskedWithoutAllow() throws {
         let asked = try #require(try event("claude", Self.request("mcp__computer-use__request_access", server: "computer-use", [])))
-        #expect(asked.kind == .calling("Asks in its own window to use computer-use request access"))
-        #expect(!asked.isBlocking)
+        guard case .asked(.permission(let call, warning: nil), allow: .inItsWindow) = asked.kind else { Issue.record("\(asked.kind)"); return }
+        #expect(call.name == "computer-use request access")
+        #expect(call.details.contains("reason: to test"))
+        #expect(call.details.last == "Only Claude's own window can allow this.")
+        #expect(asked.isBlocking)
     }
 
     /// An ask rule, a hook that asks and plan mode leave the list out, and a command that is hard to take back has an empty one. Allow works for all of them.
-    @Test func everyOtherToolIsAskedHere() throws {
+    @Test func everyOtherToolCanBeAllowedHere() throws {
         let others = [("claude", Self.request("mcp__computer-use__list_apps", server: "computer-use", [["type": "addRules"]])),
                       ("claude", Self.request("mcp__computer-use__list_apps", server: "computer-use", nil)),
                       ("claude", Self.request("Bash", [])),
                       ("codex", Self.request("mcp__computer-use__list_apps", server: "computer-use", []))]
         for (agent, payload) in others {
-            guard case .asked(.permission, _) = try event(agent, payload)?.kind else { Issue.record("not asked: \(agent) \(payload)"); continue }
+            guard case .asked(.permission, let allow) = try event(agent, payload)?.kind else { Issue.record("not asked: \(agent) \(payload)"); continue }
+            #expect(allow != .inItsWindow, "\(agent) \(payload)")
         }
     }
 
@@ -193,7 +198,7 @@ struct AgentHookProtocolTests {
         ]]])
         #expect(asked?.kind == .asked(.questions([AgentQuestion(text: "Which database?", header: "Database",
                                                                 options: [.init("Postgres", detail: "What you use now"), .init("SQLite")])],
-                                                 picks: [[]], position: 0), allowsAlways: false))
+                                                 picks: [[]], position: 0), allow: .once))
     }
 
     /// The island has room for four answers. The agent's own window takes any number, and words too.
