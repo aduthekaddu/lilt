@@ -114,6 +114,22 @@ struct DuoViewTests {
         #expect(island.controller.model.expansion.page == .activity(AgentLedger.activityID))
     }
 
+    /// The wash behind a title goes a little past the words. What looks like the button is the button.
+    @Test func aTitleIsClickedAtTheEdgeOfItsWash() async {
+        let island = PointedIsland()
+        defer { island.close() }
+        island.controller.send(.upsert(Self.music, alert: false))
+        island.controller.send(.upsert(Self.timer, alert: false))
+        island.controller.send(.command(.expand))
+        island.controller.send(.toggleDuo)
+        await island.pointer.settle(0.1)
+        #expect(island.controller.model.isDuo)
+        // Beside the button the click would close the island.
+        await island.pointer.click(island.body(fromRight: -4, fromTop: 10))
+        #expect(island.controller.model.expansion.page == .activity(Self.music.id))
+        #expect(!island.controller.model.isDuo)
+    }
+
     @Test func newPreferencesPersistAndPropagateToBehavior() {
         let defaults = MemoryDefaults()
         let prefs = Preferences(defaults: defaults)

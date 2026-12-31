@@ -52,13 +52,14 @@ private struct DuoPane: View {
                 }
                 .foregroundStyle(hoveringHeader ? LiltStyle.primary : LiltStyle.secondary)
                 .padding(.vertical, openSize.scale(3))
+                .padding(.horizontal, openSize.scale(6))
                 .contentShape(Rectangle())
-                // The wash reaches past the words, so they start on the same edge as what is below them.
                 .background(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
-                    .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0))
-                    .padding(.horizontal, openSize.scale(-6)))
+                    .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0)))
             }
             .buttonStyle(.plain)
+            // The button reaches past the words, so they start on the same edge as what is below them.
+            .padding(.horizontal, openSize.scale(-6))
             .onHover { hoveringHeader = $0 }
             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hoveringHeader)
             .help("Focus \(label.title)")
