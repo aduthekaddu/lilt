@@ -514,6 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func makeIslandMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Arrange Pages…", action: #selector(arrangePages), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Hide This Page", action: #selector(hidePage(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
@@ -530,6 +533,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func openSettings() {
         settings.show()
+    }
+
+    @objc private func arrangePages() {
+        settings.show(.toolbox)
+    }
+
+    /// The page the menu was opened on, whatever the island shows by now.
+    @objc private func hidePage(_ item: NSMenuItem) {
+        if let page = item.representedObject as? PageKind { preferences.toolbox.setHidden(page, true) }
     }
 
     private func syncSoundEngine() {
@@ -625,6 +637,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.isHidden = nowPlaying.player == nil
             item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""
             item.representedObject = nowPlaying.player?.bundleID
+        }
+        if item.action == #selector(hidePage(_:)) {
+            let page = controller.model.isExpanded ? PageLabel.labels(for: controller.model).first { $0.page == controller.model.expansion.page }?.kind : nil
+            item.isHidden = page == nil
+            item.representedObject = page
         }
         return true
     }

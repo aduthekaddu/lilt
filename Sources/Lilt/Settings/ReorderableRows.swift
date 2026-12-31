@@ -51,7 +51,7 @@ struct ReorderableRows<Item: Hashable, Content: View>: View {
 
     private func row(_ item: Item, at index: Int) -> some View {
         let isHeld = held?.item == item, canMove = index < movable && movable > 1
-        let y = held.flatMap { isHeld ? $0.drag.offset : nil } ?? Double(index) * Self.rowHeight
+        let y = if let held, isHeld { held.drag.offset } else { Double(index) * Self.rowHeight }
         return HStack(spacing: 10) {
             grip(item, at: index, isLit: isHeld || hovered == item).opacity(canMove ? 1 : 0).disabled(!canMove).accessibilityHidden(!canMove)
             content(item)

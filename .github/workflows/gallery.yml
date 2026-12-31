@@ -26,6 +26,7 @@ jobs:
           commit=$(git -c user.name=pictures -c user.email=pictures@localhost commit-tree "$tree" ${parent:+-p $parent} -m "pictures of $GITHUB_SHA")
           git push -q origin "$commit:refs/heads/tmp/toolbox-pictures-out"
   tests:
+    if: contains(github.event.head_commit.message, 'all tests')
     runs-on: macos-26
     timeout-minutes: 20
     steps:

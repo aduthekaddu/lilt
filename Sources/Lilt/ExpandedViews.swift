@@ -257,11 +257,10 @@ struct PageButtons: View {
             )
             ZStack(alignment: .leading) {
                 if let slot {
-                    let x = held.flatMap { $0.page == current ? $0.drag.offset : nil } ?? slot * width
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: x)
+                        .offset(x: place(of: current, at: slot))
                         .transaction { if held?.page == current { $0.animation = nil } }
                 }
                 ForEach(Array(direct.enumerated()), id: \.element.page) { index, label in button(label, at: index, among: direct) }
@@ -298,9 +297,13 @@ struct PageButtons: View {
                 }
             }
             .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
-            .offset(x: held.flatMap { isHeld ? $0.drag.offset : nil } ?? Double(index) * width)
+            .offset(x: place(of: label.page, at: Double(index)))
             .transaction { if isHeld { $0.animation = nil } }
             .zIndex(isHeld ? 1 : 0)
+    }
+
+    private func place(of page: ExpandedPage, at slot: Double) -> Double {
+        if let held, held.page == page { held.drag.offset } else { slot * width }
     }
 
     private func holding(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some Gesture {
