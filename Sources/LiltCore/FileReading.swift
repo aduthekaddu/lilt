@@ -194,14 +194,17 @@ public struct FileReading: Equatable, Sendable {
     public let codes: [ReadCode]
     /// Files that nothing could be read from, beside those that gave something.
     public let leftOut: Int
+    /// The same for single pages of a file.
+    public let pagesLeftOut: Int
 
     /// More of them would only hide the picture.
     public static let mostAreas = 80
     static let previewLength = 240
 
-    public init(text: String, areas: [PictureArea], codes: [ReadCode], leftOut: Int = 0) {
+    public init(text: String, areas: [PictureArea], codes: [ReadCode], leftOut: Int = 0, pagesLeftOut: Int = 0) {
         self.text = text
         self.leftOut = leftOut
+        self.pagesLeftOut = pagesLeftOut
         words = text.split(whereSeparator: \.isWhitespace).count
         preview = String(AgentText.visible(text.split(whereSeparator: \.isWhitespace).prefix(80).joined(separator: " ")).prefix(Self.previewLength))
         self.areas = Array(areas.prefix(Self.mostAreas))
@@ -250,11 +253,13 @@ public struct FileReading: Equatable, Sendable {
     /// What is on the clipboard, where `title` and `detail` speak of the codes.
     public var note: String? {
         guard !codes.isEmpty else { return nil }
-        guard copied != nil else { return leftOut == 0 ? nil : left }
+        guard copied != nil else { return left.isEmpty ? nil : "\(left) left out" }
         return (text.isEmpty ? "Copied" : copiedWords) + missing
     }
 
-    private var left: String { leftOut == 1 ? "1 file left out" : "\(leftOut) files left out" }
-    private var missing: String { leftOut == 0 ? "" : ", \(left)" }
+    private var left: String {
+        [(leftOut, "file"), (pagesLeftOut, "page")].filter { $0.0 > 0 }.map { $0.0 == 1 ? "1 \($0.1)" : "\($0.0) \($0.1)s" }.joined(separator: " and ")
+    }
+    private var missing: String { left.isEmpty ? "" : ", \(left) left out" }
     private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
 }

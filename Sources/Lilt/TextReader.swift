@@ -24,7 +24,7 @@ enum TextReader {
             case .failure(let refusal): refusals.append(refusal)
             }
         }
-        let reading = FileReading(text: whole.text, areas: whole.areas, codes: whole.codes, leftOut: refusals.count)
+        let reading = FileReading(text: whole.text, areas: whole.areas, codes: whole.codes, leftOut: refusals.count, pagesLeftOut: whole.missed)
         return reading.isEmpty ? .nothing(refusals) : .read(reading)
     }
 
@@ -33,11 +33,14 @@ enum TextReader {
         var text = ""
         var areas: [PictureArea] = []
         var codes: [ReadCode] = []
+        /// Pages that could not be read.
+        var missed = 0
 
         /// The island shows the first page of the first file, so only there it matters where something is.
         mutating func add(_ next: Sheet, isFirst: Bool) {
             if !next.text.isEmpty { text += (text.isEmpty ? "" : "\n\n") + next.text }
             if isFirst { areas = next.areas }
+            missed += next.missed
             for var code in next.codes where !codes.contains(where: { $0.payload == code.payload }) {
                 if !isFirst { code.area = nil }
                 codes.append(code)
@@ -63,7 +66,7 @@ enum TextReader {
         for index in 0..<count {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
-                guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return }
+                guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return whole.missed += 1 }
                 let sheet = read(picture, control) { progress((Double(index) + $0) / Double(count)) }
                 isRead = true
                 whole.add(sheet, isFirst: index == 0)
@@ -122,7 +125,7 @@ enum TextReader {
         for index in 0..<document.pageCount {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
-                guard let page = document.page(at: index) else { return }
+                guard let page = document.page(at: index) else { return whole.missed += 1 }
                 let written = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 // A scan can carry a line of words of the app that made it, and the page itself is still a picture.
                 let isWritten = written.count { !$0.isWhitespace } >= fewestWrittenCharacters
