@@ -93,7 +93,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func copy(_ work: FileWork) {
         if let reading = work.reading {
             guard let code = reading.code else { return }
-            if case .wifi(_, let password?) = code.content { put(password) } else { put(code.payload) }
+            if case .wifi(_, let password?) = code.content { put(password, isSecret: true) } else { put(code.payload) }
             send(.copied(work.number))
         } else if let path = work.made.first {
             // The picture itself too, for apps that take no files.
@@ -111,9 +111,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         }
     }
 
-    private func put(_ text: String) {
+    /// A secret is marked as password managers mark theirs, so that no clipboard history keeps it, Lilt's own included.
+    private func put(_ text: String, isSecret: Bool = false) {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        if isSecret { pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
         onCopy()
     }
 
@@ -213,7 +215,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             send(.finished(number, .made(urls.map(\.path), summary: summary)))
             if ledger.work(number) == nil, isAllKept { onQuietResult() }
         case .read(let reading):
-            put(reading.copied)
+            if let copied = reading.copied { put(copied) }
             send(.finished(number, .read(reading)))
         case .nothing(let refusals): send(.finished(number, .nothing(refusals)))
         }

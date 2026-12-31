@@ -117,17 +117,22 @@ struct PictureActionTests {
         #expect(folder.names == ["plant.png"])
     }
 
-    @Test(arguments: [FileTransformKind.removeBackground, .copyText, .convertToJPEG, .mergePDF, .compress])
-    func whatIsStoppedLeavesNothing(kind: FileTransformKind) async throws {
+    @Test(arguments: [FileTransformKind.removeBackground, .copyText, .convertToJPEG, .mergePDF, .compress], [false, true])
+    func whatIsStoppedLeavesNothing(kind: FileTransformKind, halfway: Bool) async throws {
         let folder = try Folder()
-        let photos = try (1...4).map { try folder.write(try picture(FilePicture.plant), "\($0).png") }
-        let control = FileWorkControl()
-        async let result = FileTransformer.run(kind, on: photos, control: control)
-        try await Task.sleep(for: .milliseconds(15))
-        control.stop()
-        #expect(await result == .nothing([]))
+        let photos = try (1...4).map { try folder.write(try picture(FilePicture.letter), "\($0).png") }
+        // `ditto` does not say how far it is.
+        if kind == .compress, halfway { return }
+        let stopper = Stopper()
+        let control = FileWorkControl { _ in stopper.control?.stop() }
+        stopper.control = control
+        if !halfway { control.stop() }
+        #expect(await FileTransformer.run(kind, on: photos, control: control) == .nothing([]))
+        #expect(control.isStopped)
         #expect(folder.names == ["1.png", "2.png", "3.png", "4.png"])
     }
+
+    private final class Stopper: @unchecked Sendable { weak var control: FileWorkControl? }
 
     // MARK: - Text
 
@@ -357,6 +362,18 @@ struct FileWorkSourceTests {
         #expect(bench.shown(work.activityID)?.actions.last?.title == "Copied")
         bench.source.perform("openLink", on: work.activityID)
         #expect(bench.opened.map(\.absoluteString) == ["https://example.com/menu"])
+    }
+
+    @Test func aNetworksPasswordIsCopiedOnAPressAndMarkedAsSecret() async throws {
+        let bench = try Bench()
+        let work = try #require(bench.source.begin(.copyText, [try bench.file("poster.png")]))
+        let code = ReadCode(payload: "WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;", isQR: true, area: PictureArea(x: 0, y: 0, width: 1, height: 1))
+        try await bench.end(.read(FileReading(text: "", areas: [], codes: [code])))
+        try await bench.until { bench.shown(work.activityID)?.isDone == true }
+        #expect(bench.pasteboard.string(forType: .string) == nil)
+        bench.source.perform("copy", on: work.activityID)
+        #expect(bench.pasteboard.string(forType: .string) == "seagull-42")
+        #expect(bench.pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
     }
 
     @Test func aQuickConversionStaysOffTheIsland() async throws {

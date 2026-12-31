@@ -86,9 +86,9 @@ public struct FileWork: Equatable, Sendable {
             return copy + [button(.show, "Show", "folder"), button(.undo, "Undo", "arrow.uturn.backward")]
         case .read(let reading):
             switch reading.code?.content {
-            case .link: return [button(.openLink, "Open", "safari"), button(.copy, "Copy Link", "link")]
-            case .wifi(_, password: _?): return [button(.copy, "Copy Password", "key.fill")]
             // Without any words the code itself is on the clipboard already.
+            case .link: return [button(.openLink, "Open", "safari")] + (reading.text.isEmpty ? [] : [button(.copy, "Copy Link", "link")])
+            case .wifi(_, password: _?): return [button(.copy, "Copy Password", "key.fill")]
             case .words where !reading.text.isEmpty: return [button(.copy, "Copy Code", "doc.on.doc")]
             case .words, .wifi, nil: return []
             }
