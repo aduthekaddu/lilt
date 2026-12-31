@@ -51,6 +51,9 @@ public struct CommandLineOptions: Equatable, Sendable {
         case ("timer", "list"): return ["json"]
         case ("ask", _): return ["button", "subtitle", "symbol", "accent", "timeout"]
         case ("run", _): return ["title", "symbol"]
+        case ("hook", _): return ["agent", "socket"]
+        case ("statusline", _): return ["then", "socket"]
+        case ("agent", _): return ["cli"]
         default: return []
         }
     }

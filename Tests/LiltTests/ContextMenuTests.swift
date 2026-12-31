@@ -60,23 +60,38 @@ struct ContextMenuTests {
         #expect(!rig.panel.isVisible)
     }
 
-    /// A file on the shelf has a menu of its own, which SwiftUI opens from the hosted view.
-    @Test func theIslandStaysOpenUnderAHostedViewsMenu() throws {
+    /// A file on the shelf and a text field show menus of their own, from views the island does not know.
+    @Test func theIslandStaysOpenUnderAViewsOwnMenu() throws {
         let rig = try MenuRig()
         defer { rig.close() }
-        let event = try rig.rightMouseDown()
+        rig.host.menuSource = { rig.panel }
         rig.controller.send(.command(.expand))
         rig.controller.send(.pointerEntered)
-        rig.host.focusTarget.willOpenMenu(NSMenu(), with: event)
+        let menu = NSMenu()
+        rig.track(menu, open: true)
         #expect(rig.controller.model.isMenuOpen)
         #expect(rig.panel.passesKeys)
         // Onto a row, outside the island.
         rig.controller.send(.pointerExited)
-        rig.host.focusTarget.didCloseMenu(NSMenu(), with: nil)
+        rig.track(NSMenu(), open: false)
+        #expect(rig.controller.model.isMenuOpen)
+        rig.track(menu, open: false)
         #expect(!rig.controller.model.isMenuOpen)
         #expect(!rig.panel.passesKeys)
         #expect(rig.controller.model.isExpanded)
         #expect(rig.controller.model.timers[.collapse] == nil)
+    }
+
+    @Test func aMenuInAnotherWindowLeavesTheIslandAlone() throws {
+        let rig = try MenuRig()
+        defer { rig.close() }
+        let settings = NSWindow()
+        settings.isReleasedWhenClosed = false
+        rig.host.menuSource = { settings }
+        rig.controller.send(.command(.expand))
+        rig.track(NSMenu(), open: true)
+        #expect(!rig.controller.model.isMenuOpen)
+        #expect(!rig.panel.passesKeys)
     }
 }
 
@@ -88,6 +103,8 @@ private final class MenuRig {
     let panel: IslandPanel
     let host: IslandHostView
     let choice = MenuChoice()
+    /// The other tests' islands listen to the usual one.
+    private let menus = NotificationCenter()
     private var closed = false
 
     init() throws {
@@ -96,7 +113,7 @@ private final class MenuRig {
             notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
             behavior: IslandBehavior(haptics: false),
             motion: MotionSystem())
-        let host = IslandHostView(controller: controller, actions: IslandActions(), artwork: ArtworkProvider())
+        let host = IslandHostView(controller: controller, actions: IslandActions(), artwork: ArtworkProvider(), menus: menus)
         let size = controller.canvasSize
         let panel = IslandPanel(frame: NSRect(x: -30000, y: -30000, width: size.width, height: size.height))
         panel.isReleasedWhenClosed = false
@@ -120,6 +137,10 @@ private final class MenuRig {
         try #require(!host.islandRect.insetBy(dx: -1, dy: -1).contains(point))
         try #require(panel.frame.minX < -20000 && panel.frame.minY < -20000)
         try #require(!panel.isVisible)
+    }
+
+    func track(_ menu: NSMenu, open: Bool) {
+        menus.post(name: open ? NSMenu.didBeginTrackingNotification : NSMenu.didEndTrackingNotification, object: menu)
     }
 
     func rightClick() throws {

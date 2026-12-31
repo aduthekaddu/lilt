@@ -5,20 +5,7 @@ import SwiftUI
 /// Hosting view that takes the first click. A click on the island acts even when the panel
 /// is not yet key, and an unused key does not beep once the panel is.
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    /// A view's own right-click menu (`contextMenu`) opened or closed, however it was opened.
-    var onMenuTracking: ((Bool) -> Void)?
-
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
-        super.willOpenMenu(menu, with: event)
-        onMenuTracking?(true)
-    }
-
-    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
-        super.didCloseMenu(menu, with: event)
-        onMenuTracking?(false)
-    }
 
     override func noResponder(for eventSelector: Selector) {
         if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
@@ -37,7 +24,12 @@ final class IslandHostView: NSView {
     private var installedAreas: [NSTrackingArea] = []
     private var target: IslandGeometry
     private var eventMonitor: Any?
+    private var presentsMenu = false
+    private var viewMenu: NSMenu?
+    /// The window whose click or key opened a menu; nil when VoiceOver opened it. Tests replace it.
+    var menuSource: () -> NSWindow? = { NSApp.currentEvent?.window }
     private var swipe = SwipeAccumulator()
+    private var scrollsText = false
     /// The mouse buttons held down. Tests replace it.
     var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
@@ -68,14 +60,16 @@ final class IslandHostView: NSView {
         reconcilePointer()
     }
 
-    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil,
+         menus: NotificationCenter = .default) {
         self.controller = controller
         target = controller.state.geometry
-        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork) { [weak controller] event in
+        hosting = FirstMouseHostingView(rootView: IslandEnvironment(state: controller.state, actions: actions, artwork: artwork, companion: companion) { [weak controller] event in
             controller?.send(event)
         })
         super.init(frame: .zero)
-        hosting.onMenuTracking = { [weak self] open in self?.menuTracking(open) }
+        menus.addObserver(self, selector: #selector(viewMenuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
+        menus.addObserver(self, selector: #selector(viewMenuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         // Layer-back the whole content view so updates travel as Core Animation commits
         // instead of redrawing and flushing the window's backing store.
         wantsLayer = true
@@ -117,9 +111,21 @@ final class IslandHostView: NSView {
 
     /// Two fingers moved on the trackpad. Which way they go decides whether they slide the open pages
     /// or open and close the island.
-    func scrolled(_ event: NSEvent) {
+    func scrolled(_ event: NSEvent, at point: NSPoint? = nil) {
         slidePages(event)
+        if event.phase.contains(.began) { scrollsText = scrollsText(at: point ?? event.locationInWindow) }
+        guard !scrollsText else { return }
         if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+    }
+
+    /// Whether the fingers are on something that has more to show, so that moving them up reads on and does not close the island.
+    private func scrollsText(at point: NSPoint) -> Bool {
+        func search(_ view: NSView) -> Bool {
+            if let scroll = view as? NSScrollView, let text = scroll.documentView,
+               text.frame.height > scroll.contentView.bounds.height + 1, scroll.bounds.contains(scroll.convert(point, from: nil)) { return true }
+            return view.subviews.contains(where: search)
+        }
+        return search(hosting)
     }
 
     /// Hands the open pages the fingers' movement. Momentum is not theirs: they have lifted by then.
@@ -334,7 +340,7 @@ final class IslandHostView: NSView {
     private var peekButtonRects: [NSRect] {
         guard case .peek(let activity, _) = controller.state.presentation else { return [] }
         let layout = controller.layout
-        let frames = [layout.peekDismissFrame()] + layout.peekActionFrames(for: activity)
+        let frames = [layout.peekDismissFrame(for: activity)] + layout.peekActionFrames(for: activity)
         return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 
@@ -467,8 +473,27 @@ final class IslandHostView: NSView {
 
     /// Holds the island open around a menu's nested loop. A choice is sent inside `present`.
     private func trackMenu(_ present: () -> Void) {
+        presentsMenu = true
         menuTracking(true)
         present()
+        menuTracking(false)
+        presentsMenu = false
+    }
+
+    /// A menu that a view inside the open island shows by itself: a file on the shelf, a text field.
+    /// AppKit tells only the view that owns the menu, and that can be any view, so this listens to
+    /// every menu and leaves out the ones that belong to another window or to the menu bar.
+    @objc private func viewMenuOpened(_ note: Notification) {
+        guard !presentsMenu, viewMenu == nil, controller.state.presentation.kind == .expanded,
+              let menu = note.object as? NSMenu, menu !== NSApp.mainMenu else { return }
+        if let source = menuSource(), source !== window { return }
+        viewMenu = menu
+        menuTracking(true)
+    }
+
+    @objc private func viewMenuClosed(_ note: Notification) {
+        guard let viewMenu, note.object as? NSMenu === viewMenu else { return }
+        self.viewMenu = nil
         menuTracking(false)
     }
 
@@ -553,14 +578,18 @@ struct IslandEnvironment: View {
     let state: IslandViewState
     let actions: IslandActions
     let artwork: ArtworkProvider
+    var companion: CompanionModel? = nil
     let send: (IslandEvent) -> Void
 
     var body: some View {
         IslandRootView(state: state, send: send)
             .environment(\.islandActions, actions)
             .environment(\.artwork, artwork)
+            .environment(\.companion, state.showsCompanion ? companion : nil)
+            .environment(\.agenda, state.agenda)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedAction, state.selectedAction)
+            .environment(\.shelfSelection, state.shelfSelection)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })

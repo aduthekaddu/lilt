@@ -7,6 +7,32 @@ struct IslandRootView: View {
     let send: (IslandEvent) -> Void
     /// Shared elements are matched within this namespace as they travel between presentations.
     @Namespace private var morph
+    @Environment(\.artwork) private var artwork
+
+    private var ambientTint: Color? {
+        guard state.ambientGlow else { return nil }
+        let activity: Activity? = switch state.presentation {
+        case .expanded(_, let activity): activity
+        case .peek(let activity, _): activity
+        default: nil
+        }
+        if let fixed = state.accent { return LiltStyle.accent(fixed) }
+        guard let activity else { return LiltStyle.defaultAccent }
+        switch activity.content {
+        case .nowPlaying:
+            return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
+        case .timer:
+            return LiltStyle.timer
+        case .battery(let battery):
+            return BatteryGlyph.color(for: battery)
+        case .generic(let generic):
+            return LiltStyle.accent(generic.accent)
+        case .agents(let board):
+            return LiltStyle.accent(board.focus.agent.tint)
+        case .shelf:
+            return LiltStyle.defaultAccent
+        }
+    }
 
     var body: some View {
         let geometry = state.geometry
@@ -16,7 +42,8 @@ struct IslandRootView: View {
             // Under the island, so a bubble on its way out or in is hidden by the wing it comes from.
             BubbleLayer(state: state, send: send)
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
-                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant, highContrast: state.highContrast)
+                          glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant,
+                          highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)
@@ -103,7 +130,7 @@ struct IslandContentView: View {
             }
             if case .expanded(let page, let activity) = presentation {
                 // One identity for the whole time it is open; ExpandedView fades page bodies itself.
-                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, notch: notch, send: send)
+                ExpandedView(page: page, activity: activity, slide: slide, hud: state.openHUD, alert: state.headerAlert, notch: notch, send: send)
                     .id("expanded")
                     .transition(.islandFade(motion))
             }

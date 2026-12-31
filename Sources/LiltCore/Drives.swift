@@ -18,11 +18,14 @@ public struct VolumeFacts: Equatable, Sendable {
     public var isSnapshot: Bool
     /// What `statfs` says is mounted: "/dev/disk4s1" for a drive, "<snapshot>@/dev/disk3s5" for a snapshot.
     public var mountedFrom: String?
+    /// Tells this volume from another one mounted at the same path later. Some volumes have none.
+    public var uuid: String?
 
     public init(path: String, name: String, isRootFileSystem: Bool = false, isInternal: Bool? = false,
                 isRemovable: Bool = false, isEjectable: Bool = false, isLocal: Bool = true, isBrowsable: Bool = true,
-                totalBytes: Int64? = nil, availableBytes: Int64? = nil, isSnapshot: Bool = false, mountedFrom: String? = nil) {
+                totalBytes: Int64? = nil, availableBytes: Int64? = nil, isSnapshot: Bool = false, mountedFrom: String? = nil, uuid: String? = nil) {
         self.path = path
+        self.uuid = uuid
         self.name = name
         self.isRootFileSystem = isRootFileSystem
         self.isInternal = isInternal

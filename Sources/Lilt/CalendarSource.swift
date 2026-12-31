@@ -23,7 +23,11 @@ final class CalendarSource: ActivitySource, ActionHandling {
     private var refreshWork: DispatchWorkItem?
     private var plan = CalendarRefreshPlan()
     /// What the last read found, kept to rebuild activities when the time zone or locale changes.
-    private var events: [CalendarEventFacts] = []
+    private var events: [CalendarEventFacts] = [] {
+        didSet { if events != oldValue { onEvents?(events) } }
+    }
+    /// Home names the next one.
+    var onEvents: (([CalendarEventFacts]) -> Void)?
     private var shown: [ActivityID: UpcomingEvents.Phase] = [:]
     private var links: [ActivityID: URL] = [:]
     /// Events the user closed; they stay closed until they leave on their own.
@@ -143,7 +147,7 @@ final class CalendarSource: ActivitySource, ActionHandling {
         refreshWork = nil
         let now = Date()
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-UpcomingEvents.linger),
-                                                 end: now.addingTimeInterval(UpcomingEvents.window), calendars: nil)
+                                                 end: UpcomingEvents.readsUntil(now), calendars: nil)
         events = store.events(matching: predicate).map(Self.facts)
         publish(at: now)
         schedule(at: plan.read(at: now, events: events))

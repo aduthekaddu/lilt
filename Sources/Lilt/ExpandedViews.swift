@@ -13,6 +13,7 @@ struct ExpandedView: View {
     var slide: PageSlide?
     /// A volume or brightness HUD shown while open, in the header in the title's place.
     var hud: HUDState?
+    var alert: Activity?
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
@@ -55,14 +56,15 @@ struct ExpandedView: View {
         return Group {
             if page == .dropZone {
                 ShelfExpanded(shelf: activity.flatMap { if case .shelf(let s) = $0.content { s } else { nil } } ?? ShelfContent(items: []),
-                              dropping: true, width: width)
+                              dropping: true, width: width, send: send)
             } else if let activity {
                 switch activity.content {
                 case .nowPlaying(let content): NowPlayingExpanded(activity: activity, content: content)
                 case .timer(let timer): TimerExpanded(activity: activity, timer: timer, send: send)
                 case .battery(let battery): BatteryExpanded(activity: activity, battery: battery)
                 case .generic(let generic): GenericExpanded(activity: activity, content: generic)
-                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width)
+                case .agents(let board): AgentExpanded(activity: activity, board: board)
+                case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 }
             } else {
                 HomeExpanded()
@@ -88,7 +90,7 @@ struct ExpandedView: View {
         let buttonCount = page == .dropZone ? 0 : pages.count
         let labelWidth = IslandLayout.headerLabelWidth(pageWidth: width, pageCount: buttonCount, notch: notch,
                                                        openSize: openSize, inset: inset)
-        let buttonInset = IslandLayout.pageButtonTrailingInset(pageWidth: width, notch: notch, openSize: openSize)
+        let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: buttonCount, notch: notch, openSize: openSize)
         let fade = AnyTransition.islandFade(motion ?? MotionSystem())
         return ZStack(alignment: .leading) {
             // A HUD takes the title's place and gives it back when it ends, cross-fading with it;
@@ -97,6 +99,17 @@ struct ExpandedView: View {
                 if let hud {
                     HeaderHUD(hud: hud, width: max(0, wing - inset))
                         .id("hud.\(hud.kind)")
+                        .transition(fade)
+                } else if let alert {
+                    let title = PeekDetail.lines(for: alert).0
+                    Text(title)
+                        .font(.system(size: openSize.scale(11), weight: .semibold))
+                        .foregroundStyle(LiltStyle.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: labelWidth, height: notch.height, alignment: .leading)
+                        .accessibilityLabel(Text(title))
+                        .id(alert.id)
                         .transition(fade)
                 } else {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
@@ -129,9 +142,7 @@ struct ExpandedView: View {
                     PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
                 }
             }
-            .frame(width: max(0, wing - buttonInset), alignment: .trailing)
-            .padding(.trailing, buttonInset)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, row.lowerBound)
         }
         .frame(width: width, height: notch.height)
     }
@@ -195,17 +206,19 @@ struct PageButtons: View {
 }
 
 /// How every button of the island takes a press: it dips. With Reduce Motion it dims where it is.
-private struct PressDip: ViewModifier {
+struct PressDip: ViewModifier {
     let isPressed: Bool
     let scale: CGFloat
     @Environment(\.islandMotion) private var motion
 
     func body(content: Content) -> some View {
-        let reduce = motion?.reduceMotion == true
+        let system = motion ?? MotionSystem()
+        let reduce = system.reduceMotion
+        let micro = system.spring(.micro)
         content
             .scaleEffect(isPressed && !reduce ? scale : 1)
             .opacity(isPressed && reduce ? 0.5 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isPressed)
+            .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isPressed)
     }
 }
 
@@ -231,6 +244,7 @@ private struct PageButtonStyle: ButtonStyle {
         let selected: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
             label
@@ -240,7 +254,7 @@ private struct PageButtonStyle: ButtonStyle {
                 .background(Capsule().fill(Color.white.opacity(hovering && !selected ? 0.08 : 0)))
                 .contentShape(Capsule())
                 .modifier(PressDip(isPressed: isPressed, scale: 0.88))
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
         }
     }
@@ -286,6 +300,7 @@ struct IslandButtonStyle: ButtonStyle {
         let prominent: Bool
         @LocalState private var hovering = false
         @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
 
         var body: some View {
             let size = openSize.scale(size)
@@ -295,7 +310,7 @@ struct IslandButtonStyle: ButtonStyle {
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
                 .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
                 .contentShape(Circle())
         }
@@ -317,39 +332,91 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 struct HomeExpanded: View {
+    @Environment(\.agenda) private var agenda
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.companion) private var companion
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
+            if let companion {
+                Button { companion.poke() } label: {
+                    PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, openSize.scale(12))
+            }
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    Text(context.date, format: .dateTime.hour().minute())
-                        .font(.system(size: openSize.scale(34), weight: .light, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(LiltStyle.primary)
-                    Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                        .font(.system(size: openSize.scale(12), weight: .medium))
-                        .foregroundStyle(LiltStyle.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-            }
-            Spacer(minLength: openSize.scale(12))
-            VStack(alignment: .trailing, spacing: openSize.scale(8)) {
-                Text("Timer")
-                    .font(.system(size: openSize.scale(11), weight: .semibold))
-                    .foregroundStyle(LiltStyle.tertiary)
-                HStack(spacing: openSize.scale(6)) {
-                    ForEach([5, 10, 25], id: \.self) { minutes in
-                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                            .buttonStyle(PillButtonStyle())
-                            .fixedSize()
-                            .accessibilityLabel("\(minutes) minute timer")
+                    let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
+                    InPlaceSwap(key: words, alignment: .leading) {
+                        Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
                     }
+                    Group {
+                        if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
+                            HStack(spacing: openSize.scale(5)) {
+                                Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
+                                    .accessibilityHidden(true)
+                                Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
+                                Text(event.title)
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                        }
+                    }
+                    .font(.system(size: openSize.scale(12), weight: .medium))
+                    .foregroundStyle(LiltStyle.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            }
+            Spacer(minLength: openSize.scale(10))
+            HStack(spacing: openSize.scale(6)) {
+                Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                    .accessibilityHidden(true)
+                ForEach([5, 10, 25], id: \.self) { minutes in
+                    Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                        .help("Start a timer for \(minutes) minutes")
+                        .accessibilityLabel("\(minutes) minute timer")
                 }
             }
             .layoutPriority(1)
+        }
+        .onContinuousHover { phase in
+            guard let companion else { return }
+            switch phase {
+            case .active(let point):
+                companion.setGaze(CompanionGaze.looking(dx: point.x - openSize.scale(21), dy: point.y - openSize.scale(28), radius: openSize.scale(110)))
+            case .ended:
+                companion.pointerLeft()
+            }
+        }
+    }
+}
+
+/// What Home says. Pip speaks for itself when something is going on.
+enum HomeWords {
+    static func line(mood: CompanionMood, at date: Date, calendar: Calendar = .current) -> String {
+        switch mood {
+        case .poked: return "Hey!"
+        case .annoyed: return "Please stop."
+        case .dizzy: return "Whoa…"
+        case .dancing: return "I like this one."
+        case .celebrating: return "All done!"
+        case .startled: return "Something broke."
+        case .waiting: return "You're needed."
+        case .swallowing: return "Drop it here."
+        case .calm, .curious, .working, .sleepy: break
+        }
+        return switch calendar.component(.hour, from: date) {
+        case 5..<12: "Good morning"
+        case 12..<18: "Good afternoon"
+        case 18..<23: "Good evening"
+        default: "Still up?"
         }
     }
 }
@@ -475,8 +542,10 @@ struct ActionPillStyle: ButtonStyle {
 struct ProgressBar: View {
     let progress: Double
     let color: Color
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
+        let spring = (motion ?? MotionSystem()).progressSpring
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(LiltStyle.track)
@@ -484,7 +553,7 @@ struct ProgressBar: View {
             }
         }
         .jumpsWithReduceMotion()
-        .animation(.spring(response: 0.45, dampingFraction: 1), value: progress)
+        .animation(spring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: progress)
     }
 }
 
@@ -714,23 +783,52 @@ struct ShelfExpanded: View {
     let shelf: ShelfContent
     let dropping: Bool
     let width: Double
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
-    @LocalState private var page = 0
+    @Environment(\.shelfSelection) private var selection
     private var tileHeight: CGFloat { openSize.scale(ShelfItemView.tileSize.height) }
 
     var body: some View {
-        let row = ShelfRow(width: width, tile: openSize.scale(ShelfItemView.tileSize.width), gap: openSize.scale(8))
-        let shown = ShelfPage(turned: page, files: shelf.items.count, dropping: dropping, row: row)
+        let row = ShelfRow(width: width, size: openSize)
+        let shown = ShelfPage(turned: selection.turned, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: openSize.scale(8)) {
             HStack(spacing: openSize.scale(6)) {
-                Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
-                    .font(.system(size: openSize.scale(12), weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
+                if !dropping, !selection.paths.isEmpty {
+                    Text("\(selection.paths.count) selected")
+                        .font(.system(size: openSize.scale(12), weight: .semibold))
+                        .foregroundStyle(LiltStyle.defaultAccent)
+                        .fixedSize()
+                    if selection.paths.count > 1 || selection.focus != nil {
+                        Text(selection.paths.count > 1 ? "Drag them out together" : "Space to preview")
+                            .font(.system(size: openSize.scale(12)))
+                            .foregroundStyle(LiltStyle.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                } else {
+                    Text(dropping ? "Drop to keep it here" : shelf.summary(shown))
+                        .font(.system(size: openSize.scale(12), weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 if !dropping {
+                    if shelf.items.count > 1 {
+                        Button { send(.shelfSelection(.all)) } label: {
+                            Label("All", systemImage: "square.stack")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                        .overlay {
+                            ShelfPickup(files: shelf.items.filter(\.isAvailable)) { _ in send(.shelfSelection(.all)) }
+                                .accessibilityHidden(true)
+                        }
+                        .help("Drag all files together or click to select all")
+                        .accessibilityLabel("Select all files")
+                    }
                     if shelf.removed > 0 {
                         Button("Undo") { actions?.undoShelf() }
                             .buttonStyle(PillButtonStyle())
@@ -753,7 +851,7 @@ struct ShelfExpanded: View {
                     pager("chevron.left", help: "\(shown.items.lowerBound) older") { turn(to: shown.number) }
                 }
                 ForEach(shelf.items[shown.items]) { item in
-                    ShelfItemView(item: item)
+                    ShelfItemView(item: item, files: selection.pickup(shelf.items, dragging: item), send: send)
                 }
                 if shown.number > 1 {
                     pager("chevron.right", help: "Newer") { turn(to: shown.number - 2) }
@@ -772,6 +870,11 @@ struct ShelfExpanded: View {
             .frame(height: tileHeight)
             .jumpsWithReduceMotion()
         }
+        .background {
+            if !selection.paths.isEmpty {
+                Color.clear.contentShape(Rectangle()).onTapGesture { send(.shelfSelection(.clear)) }
+            }
+        }
         .task {
             // Files can move or disappear while the shelf is open; a few dozen checks every few seconds
             // cost nothing measurable, and only while the shelf is on screen.
@@ -785,7 +888,7 @@ struct ShelfExpanded: View {
     private func turn(to newPage: Int) {
         let spring = motion?.spring(.content)
         withAnimation(spring.map { Animation.spring(response: $0.response, dampingFraction: $0.dampingRatio) }) {
-            page = newPage
+            send(.shelfSelection(.turn(newPage)))
         }
     }
 
@@ -1016,7 +1119,11 @@ private struct ShelfNameCaption: View {
     }
 
     private var lines: [String] {
-        item.isAvailable ? ShelfName.lines(item.name, fits: fits) : [ShelfName.shortened(item.name, fits: fits)]
+        let name = item.link?.host ?? item.name
+        guard item.isAvailable else { return [ShelfName.shortened(name, fits: fits)] }
+        let lines = ShelfName.lines(name, fits: fits)
+        if lines.count == 2, lines[1].count == 1, !lines[1].contains("…") { return [name] }
+        return lines
     }
 
     var body: some View {
@@ -1024,6 +1131,7 @@ private struct ShelfNameCaption: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
             }
             if !item.isAvailable {
@@ -1072,8 +1180,15 @@ struct ShelfItemView: View {
     static let tileSize = CGSize(width: 64, height: 76)
     private var imageSide: CGFloat { openSize.scale(38) }
 
-    init(item: ShelfItem) {
+    let files: [ShelfItem]
+    let send: (IslandEvent) -> Void
+    @Environment(\.shelfSelection) private var selection
+    private var selected: Bool { selection.paths.contains(item.path) }
+
+    init(item: ShelfItem, files: [ShelfItem]? = nil, send: @escaping (IslandEvent) -> Void = { _ in }) {
         self.item = item
+        self.files = files ?? (item.isAvailable ? [item] : [])
+        self.send = send
         _icon = LocalState(initialValue: FileIconCache.shared.cached(item.path))
     }
 
@@ -1085,7 +1200,12 @@ struct ShelfItemView: View {
         let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
         VStack(spacing: openSize.scale(3)) {
             Group {
-                if let picture {
+                if item.link != nil {
+                    Image(systemName: "link.circle.fill")
+                        .font(.system(size: imageSide - 2))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, LiltStyle.defaultAccent)
+                } else if let picture {
                     Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: openSize.scale(3), style: .continuous))
                 } else {
@@ -1098,23 +1218,39 @@ struct ShelfItemView: View {
         }
         .padding(.top, openSize.scale(5))
         .frame(width: openSize.scale(Self.tileSize.width), height: openSize.scale(Self.tileSize.height), alignment: .top)
-        .background(RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
+            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.12 : 0.06))
+            if selected {
+                shape.strokeBorder(LiltStyle.defaultAccent, lineWidth: selection.focus == item.path ? 2.5 : 1)
+            }
+        }
+        .overlay {
+            ShelfPickup(files: files) { event in
+                if event.modifierFlags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
+                else if event.modifierFlags.contains(.command) { send(.shelfSelection(.toggle(item.path))) }
+                else if event.clickCount < 2 { send(.shelfSelection(.only(item.path))) }
+                else if let link = item.link { NSWorkspace.shared.open(link) }
+                else if item.isAvailable { actions?.openShelfItem(item) }
+            }
+        }
         .overlay(alignment: .topTrailing) {
             // Inside the tile: the pointer has to stay on the tile to keep the button there.
             if hovering {
-                Button { actions?.removeShelfItem(item.path) } label: {
+                Button { actions?.removeShelfItems([item.path]) } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
                         .frame(width: openSize.scale(24), height: openSize.scale(24))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove from Shelf")
                 .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
             }
         }
         .onHover { hovering = $0 }
         // Asked for again when the file comes back.
         .task(id: item) {
-            guard item.isAvailable else { return }
+            guard item.isAvailable, item.link == nil else { return }
             if let read = await FileIconCache.shared.icon(for: item.path) { icon = read }
         }
         .task(id: wantsThumbnail ? thumbnailKey : nil) {
@@ -1122,20 +1258,33 @@ struct ShelfItemView: View {
             let made = await ShelfThumbnails.shared.thumbnail(for: thumbnailKey, side: imageSide, scale: displayScale)
             if !Task.isCancelled { thumbnail = made }
         }
-        .onDrag { ShelfDrag.provider(for: item) }
         // One element named by the file's name and kind. Its children (and their tooltips) are not
         // read, so the path is never spoken as the label; removing works without the hover button.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(ShelfFile.spokenLabel(for: item)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text(selected ? "Deselect" : "Select")) { send(.shelfSelection(.toggle(item.path))) }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(Text(item.isAvailable ? "drag out to use" : ""))
-        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItem(item.path) }
+        .accessibilityAction(named: Text("Remove from Shelf")) { actions?.removeShelfItems([item.path]) }
         .help(item.isAvailable ? item.path : "\(ShelfFile.notFound). Last seen at \(item.path)")
         .contextMenu {
-            Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            if let link = item.link {
+                Button("Open Link") { NSWorkspace.shared.open(link) }
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([link as NSURL])
+                }
+                Button("Copy as Text") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                }
+            } else {
+                Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+            }
             Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
             Divider()
-            Button { actions?.removeShelfItem(item.path) } label: {
+            Button { actions?.removeShelfItems([item.path]) } label: {
                 Text("Remove from Shelf")
                 if item.isAvailable { Text(ShelfFile.staysInPlace) }
             }

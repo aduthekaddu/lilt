@@ -1,0 +1,279 @@
+import AppKit
+import LiltCore
+import SwiftUI
+@testable import Lilt
+
+/// One picture of the gallery: what is fed to the island, and how it is looked at.
+@MainActor
+struct GalleryScene {
+    enum Look { case compact, peek, open(ActivityID?) }
+
+    let name: String
+    let look: Look
+    let feed: (Rig) -> Void
+
+    /// The real island and its real views, off screen.
+    @MainActor
+    final class Rig {
+        let controller: IslandController
+        let host: ActivityHost
+        let artwork = ArtworkProvider()
+        let companion = CompanionModel()
+        var ledger = AgentLedger()
+        var clock = Date()
+
+        init(openSize: OpenSize) {
+            controller = IslandController(notch: GalleryTests.notch, behavior: IslandBehavior(haptics: false), motion: MotionSystem(), openSize: openSize)
+            controller.watchClicks = { _ in nil }
+            controller.state.showsCompanion = true
+            host = ActivityHost(controller: controller)
+        }
+
+        /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
+        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
+            clock += seconds
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "payload": payload]),
+                  let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
+            send(.hook(event, requestID: UUID().uuidString, isInFront: false))
+        }
+
+        func send(_ event: AgentLedgerEvent) {
+            for effect in ledger.reduce(event, now: clock) {
+                switch effect {
+                case .publish(let activity, let alert): host.upsert(activity, alert: alert)
+                case .end: host.end(AgentLedger.activityID)
+                default: break
+                }
+            }
+        }
+    }
+
+    func draw(to folder: URL, openSize: OpenSize = .standard) async throws {
+        let rig = Rig(openSize: openSize)
+        feed(rig)
+        switch look {
+        case .compact:
+            rig.controller.send(.dismissPeek)
+        case .peek:
+            break
+        case .open(let id):
+            rig.controller.send(.dismissPeek)
+            rig.controller.send(.command(.expand))
+            if let id { rig.controller.send(.selectPage(.activity(id))) } else { rig.controller.send(.selectPage(.home)) }
+        }
+        let canvas = rig.controller.canvasSize
+        let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
+            .frame(width: canvas.width, height: canvas.height)
+            .background(Self.wallpaper)
+        try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
+    }
+
+    static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
+        let hosting = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: canvas.width, height: canvas.height), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(900))
+        hosting.layoutSubtreeIfNeeded()
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * scale), pixelsHigh: Int(canvas.height * scale), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return }
+        rep.size = canvas
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: file)
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    private static var wallpaper: some View {
+        LinearGradient(colors: [Color(red: 0.30, green: 0.36, blue: 0.52), Color(red: 0.56, green: 0.44, blue: 0.52)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+extension GalleryScene {
+    private static let session = "0f3c-gallery"
+    private static let model = "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift"
+
+    private static func tool(_ rig: Rig, _ name: String, _ input: [String: Any], of agent: String = "claude", in session: String = "0f3c-gallery", response: Any? = nil, isDone: Bool = true, folder: String = "/Users/me/code/lilt") {
+        let call: [String: Any] = ["session_id": session, "tool_name": name, "tool_use_id": UUID().uuidString, "tool_input": input]
+        rig.hook(agent, call.merging(["hook_event_name": "PreToolUse"]) { $1 }, folder: folder)
+        if isDone { rig.hook(agent, call.merging(["hook_event_name": "PostToolUse", "tool_response": response ?? [String: Any]()]) { $1 }, folder: folder, after: 3) }
+    }
+
+    private static let long = """
+        set -euo pipefail
+        version=$(git describe --tags --abbrev=0)
+        swift build -c release --arch arm64 --arch x86_64
+        codesign --force --options runtime --sign "$IDENTITY" build/Lilt.app
+        ditto -c -k --keepParent build/Lilt.app "Lilt-$version.zip"
+        xcrun notarytool submit "Lilt-$version.zip" --wait
+        xcrun stapler staple build/Lilt.app
+        shasum -a 256 "Lilt-$version.zip" > checksums.txt
+        gh release create "$version" "Lilt-$version.zip" checksums.txt
+        """
+
+    private static func ask(_ rig: Rig, _ name: String, _ input: [String: Any], suggestions: Bool = true) {
+        var rule = ["toolName": name]
+        if let command = input["command"] as? String { rule["ruleContent"] = command.split(separator: " ").prefix(2).joined(separator: " ") + ":*" }
+        rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": name, "tool_input": input,
+                            "permission_suggestions": suggestions ? [["type": "addRules", "behavior": "allow", "rules": [rule]]] : []])
+    }
+
+    /// A turn of Claude, in the middle of an edit or after it.
+    private static func working(_ rig: Rig, isDone: Bool = false) {
+        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-opus-5-6"])
+        rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
+        for file in ["IslandModel", "IslandState", "Activity"] { tool(rig, "Read", ["file_path": "/Users/me/code/lilt/Sources/LiltCore/\(file).swift"]) }
+        tool(rig, "Grep", ["pattern": "callEnded"])
+        tool(rig, "Bash", ["command": "swift build", "description": "Build"], response: ["stdout": "Build complete! (4.21 secs)"])
+        tool(rig, "Read", ["file_path": "/Users/me/code/lilt/docs/architecture.md"])
+        tool(rig, "Edit", ["file_path": model, "old_string": "    var page: Page", "new_string": "    var page: Page\n    var lastPage: Page?"])
+        tool(rig, "Write", ["file_path": "/Users/me/code/lilt/Tests/RememberedPageTests.swift", "content": Array(repeating: "    #expect(page == lastPage)", count: 34).joined(separator: "\n")])
+        let test: [String: Any] = ["session_id": session, "tool_name": "Bash", "tool_use_id": "red", "tool_input": ["command": "swift test --filter IslandModel"]]
+        rig.hook("claude", test.merging(["hook_event_name": "PreToolUse"]) { $1 })
+        rig.hook("claude", test.merging(["hook_event_name": "PostToolUseFailure", "error": "Exit code 1\n1 test failed"]) { $1 }, after: 8)
+        rig.send(.branch(AgentSessionKey(agent: .claude, id: session), "feat/remember-page"))
+        rig.send(.context(AgentSessionKey(agent: .claude, id: session), 0.42))
+        tool(rig, "Edit", [
+            "file_path": model,
+            "old_string": "    case .callEnded:\n        page = .home\n        send(.collapse)",
+            "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil\n        send(.collapse)",
+        ], isDone: isDone)
+    }
+
+    private static func others(_ rig: Rig) {
+        rig.hook("codex", ["hook_event_name": "UserPromptSubmit", "session_id": "codex-1", "prompt": "Find the slow query"], folder: "/Users/me/code/shop")
+        tool(rig, "Bash", ["command": "psql -c 'explain analyze select …'"], of: "codex", in: "codex-1", isDone: false, folder: "/Users/me/code/shop")
+        rig.hook("gemini", ["hook_event_name": "BeforeAgent", "session_id": "gemini-1", "prompt": "Write the release notes"], folder: "/Users/me/code/site")
+        rig.hook("gemini", ["hook_event_name": "AfterAgent", "session_id": "gemini-1", "prompt_response": "The notes are in CHANGELOG.md."], folder: "/Users/me/code/site")
+        rig.send(.action(AgentAction.focus(AgentSessionKey(agent: .claude, id: session)).id))
+    }
+
+    private static let question: [String: Any] = ["questions": [[
+        "question": "Where should the island go when a call ends and the page is gone?", "header": "Fallback", "multiSelect": false,
+        "options": [["label": "Home", "description": "Always there, never surprising"], ["label": "Now playing", "description": "Only when music plays"], ["label": "Close it", "description": "Get out of the way"]],
+    ]]]
+
+    private static let longQuestion: [String: Any] = ["questions": [[
+        "question": "The old settings file has 14 keys that the new one does not know, and three of them hold paths to folders that are gone. Should the update keep them in a copy beside the new file, or drop them and write what it dropped into the log?",
+        "header": "Settings", "multiSelect": true,
+        "options": [["label": "Keep a copy beside it", "description": "settings.old.json"], ["label": "Drop them", "description": "Only a line in the log"], ["label": "Ask for each key", "description": "Slower, and nothing is lost"], ["label": "Stop the update", "description": "Nothing changes"]],
+    ]]]
+
+    private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
+        GalleryScene(name: "agent-" + name, look: look, feed: feed)
+    }
+
+    private static func ring(_ names: [String], in rig: Rig) {
+        for name in names {
+            let timer = TimerContent(label: name, duration: 60, phase: .finished)
+            rig.host.upsert(Activity(id: ActivityID(name), source: "timer", priority: .urgent,
+                                     content: .timer(timer), startedAt: rig.clock - 60), alert: true)
+        }
+    }
+
+    private static func shelf(_ name: String, selection: [ShelfSelection.Action]) -> GalleryScene {
+        GalleryScene(name: name, look: .open(IslandModel.shelfID)) { rig in
+            let items = ["Brief.rtf", "Reference.webloc", "Artwork", "Schedule.txt", "Slides.key"].map { name in
+                ShelfItem(path: "/tmp/gallery/\(name)", name: name, isDirectory: name == "Artwork",
+                          link: name.hasSuffix("webloc") ? URL(string: "https://example.org/help") : nil)
+            }
+            rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                                     content: .shelf(ShelfContent(items: items)), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            for action in selection { rig.controller.send(.shelfSelection(action)) }
+        }
+    }
+
+    static let all: [GalleryScene] = [
+        shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
+        shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
+        shelf("shelf-all", selection: []),
+        GalleryScene(name: "timers-pair", look: .peek) { ring(["Rice", "Pasta"], in: $0) },
+        GalleryScene(name: "timers-three", look: .peek) { ring(["Rice", "Pasta", "Tea"], in: $0) },
+        GalleryScene(name: "timers-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            ring(["Rice", "Pasta"], in: rig)
+        },
+        GalleryScene(name: "question-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            rig.host.upsert(Activity(id: "ask", source: "question", priority: .urgent,
+                                     content: .generic(GenericContent(title: "Deploy to production?", symbol: "questionmark")),
+                                     startedAt: rig.clock, holdsPeek: true), alert: true)
+        },
+        agents("compact-working", .compact) { working($0) },
+        agents("compact-waiting", .compact) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("compact-done", .compact) { working($0, isDone: true); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
+        agents("open-working") { working($0) },
+        agents("open-several") { working($0); others($0) },
+        agents("open-command") { rig in
+            working(rig, isDone: true)
+            tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],
+                 response: ["stdout": "◇ Test run started.\n✔ Test callEndsOnTheSamePage() passed\n✔ Test closedPageIsForgotten() passed\n✔ Test homeIsTheFallback() passed\n✔ Test run with 41 tests in 3 suites passed after 0.6 seconds."])
+        },
+        agents("open-approval") { working($0, isDone: true); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
+        agents("open-question") { working($0, isDone: true); ask($0, "AskUserQuestion", question) },
+        agents("open-question-long") { working($0, isDone: true); ask($0, "AskUserQuestion", longQuestion) },
+        agents("open-done") { rig in
+            working(rig, isDone: true)
+            others(rig)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. If that page has closed since, it goes home.\n\n41 tests pass, three of them new."], after: 134)
+        },
+        agents("peek-command", .peek) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("peek-edit", .peek) { rig in
+            working(rig)
+            ask(rig, "Edit", ["file_path": model, "old_string": "    case .callEnded:\n        page = .home", "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil"])
+        },
+        agents("peek-risky", .peek) { working($0); ask($0, "Bash", ["command": "git push --force origin main"]) },
+        agents("open-long") { rig in
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": long, "dangerouslyDisableSandbox": true])
+        },
+        agents("open-tool") { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back to the page from before.", "labels": ["island"]]) },
+        agents("peek-long", .peek) { working($0); ask($0, "Bash", ["command": long]) },
+        agents("peek-outside", .peek) { working($0); ask($0, "Edit", ["file_path": "/Users/me/.zshrc", "old_string": "", "new_string": "export EDITOR=vim"]) },
+        agents("peek-tool", .peek) { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back.", "labels": ["island"]]) },
+        agents("peek-question", .peek) { working($0); ask($0, "AskUserQuestion", question) },
+        agents("peek-question-long", .peek) { working($0); ask($0, "AskUserQuestion", longQuestion) },
+        agents("peek-plan", .peek) { rig in
+            working(rig)
+            ask(rig, "ExitPlanMode", ["plan": "Remember the page\n1. Store the page when a call starts\n2. Go back to it when the call ends\n3. Forget it if the page closes"])
+        },
+        agents("peek-done", .peek) { rig in
+            working(rig, isDone: true)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
+        },
+        GalleryScene(name: "home", look: .open(nil)) { _ in },
+        GalleryScene(name: "home-event", look: .open(nil)) { rig in
+            rig.controller.state.agenda = [CalendarEventFacts(id: "a", title: "Design review", start: Date() + 1200, color: ActivityColor(red: 0.98, green: 0.42, blue: 0.36))]
+        },
+        GalleryScene(name: "home-dancing", look: .open(nil)) { rig in
+            rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
+        },
+    ]
+
+    /// Every face of Pip at the size of a page, and in the closed island.
+    static var faces: some View {
+        VStack(spacing: 22) {
+            ForEach([CompanionMood.allCases.prefix(6), CompanionMood.allCases.suffix(6)], id: \.first) { moods in
+                HStack(spacing: 22) {
+                    ForEach(Array(moods), id: \.self) { mood in
+                        VStack(spacing: 8) {
+                            PipView(mood: mood, tint: CompanionSkin.aurora.primaryColor, size: 88)
+                            HStack(spacing: 10) {
+                                PipView(mood: mood, tint: AgentKind.claude.tint, size: 38)
+                                PipView(mood: mood, tint: AgentKind.codex.tint, size: 22)
+                            }
+                            Text(mood.rawValue).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+                        }
+                        .frame(width: 100)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .background(.black)
+    }
+}

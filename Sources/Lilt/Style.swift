@@ -39,7 +39,7 @@ final class IslandActions {
     var media: (MediaCommand) -> Void = { _ in }
     var openShelfItem: (ShelfItem) -> Void = { _ in }
     var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
-    var removeShelfItem: (String) -> Void = { _ in }
+    var removeShelfItems: ([String]) -> Void = { _ in }
     var clearShelf: () -> Void = {}
     /// Puts back the files just removed.
     var undoShelf: () -> Void = {}
@@ -51,6 +51,8 @@ final class IslandActions {
     var performAction: (ActivityID, String) -> Void = { _, _ in }
     /// Pops up the audio output devices at the pointer.
     var showOutputMenu: () -> Void = {}
+    /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
+    var openApp: (String) -> Void = { _ in }
 }
 
 enum MediaCommand: Equatable {
@@ -69,7 +71,25 @@ private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
 }
 
+private struct AgendaKey: EnvironmentKey {
+    static let defaultValue: [CalendarEventFacts] = []
+}
+
+private struct ShelfSelectionKey: EnvironmentKey {
+    static let defaultValue = ShelfSelection()
+}
+
 extension EnvironmentValues {
+    var agenda: [CalendarEventFacts] {
+        get { self[AgendaKey.self] }
+        set { self[AgendaKey.self] = newValue }
+    }
+
+    var shelfSelection: ShelfSelection {
+        get { self[ShelfSelectionKey.self] }
+        set { self[ShelfSelectionKey.self] = newValue }
+    }
+
     var islandActions: IslandActions? {
         get { self[IslandActionsKey.self] }
         set { self[IslandActionsKey.self] = newValue }

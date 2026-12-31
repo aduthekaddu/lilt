@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LiltCore
 
@@ -21,6 +22,12 @@ usage:
            [--timeout <duration>]        without it, waits as long as it takes
   lilt run [--title <text>] [--symbol <sf-symbol>] -- <command> [argument]...
                                          runs the command as it is and shows it, then its result
+  lilt agent install <name>... | all      connects coding agents to Lilt: claude, codex, opencode,
+                                         copilot, gemini, agy, cursor; all is every one on this Mac
+  lilt agent uninstall <name>... | all
+  lilt agent status                       which agents are connected
+  lilt hook --agent <name>                what a connected agent runs: takes its report from the
+                                         standard input and prints the person's answer, if any
   lilt open | close | toggle | settings
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
@@ -205,6 +212,12 @@ let process = ProcessInfo.processInfo.processIdentifier
 do {
     let report: LiltCommand.Report
     switch args[0] {
+    case "hook":
+        AgentCommands.hook(options: opts)
+    case "statusline":
+        AgentCommands.statusLine(options: opts)
+    case "agent":
+        AgentCommands.connect(Array(args.dropFirst()), options: opts)
     case "run":
         if let warning = try LiltCommand.announceRun(parsed, process: process, target: target, lookup: lookup, now: Date(),
                                                      send: { send($0, to: $1, timeout: CommandRun.replyTimeout) }) { warn(warning) }

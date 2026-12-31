@@ -1,0 +1,126 @@
+import AppKit
+import LiltCore
+
+/// Feeds what coding agents report into the island, and the user's answers back.
+@MainActor
+final class AgentSource: ActivitySource, ActionHandling {
+    static let source = AgentLedger.source
+
+    private var ledger = AgentLedger()
+    private let server: AgentHookServer
+    private weak var host: ActivityHost?
+    private var sweep: DispatchSourceTimer?
+    private var watches: [Int32: ProcessWatch] = [:]
+
+    var onSound: ((SoundCue) -> Void)?
+    var onCompanionEvent: ((CompanionEvent) -> Void)?
+    var onJump: (AgentPlace, String?) -> Void = AppJump.go
+    /// The app the user looks at.
+    var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+
+    init(socketPath: String = AgentHookInstaller.socketPath()) { server = AgentHookServer(path: socketPath) }
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }
+        server.onGone = { [weak self] request in MainActor.assumeIsolated { self?.send(.requestGone(request)) } }
+        server.start()
+    }
+
+    func stop() {
+        send(.releaseAll)
+        sweep?.cancel()
+        sweep = nil
+        watches = [:]
+        server.stop()
+        host = nil
+    }
+
+    func perform(_ actionID: String, on activityID: ActivityID) {
+        guard let host, let board = ledger.board else { return }
+        let answersRequest = board.front.request != nil && board.actions.contains { $0.id == actionID }
+        guard !(answersRequest && host.buttonsAreNew) else { return }
+        send(.action(actionID))
+    }
+
+    /// Puts the session in front away, and leaves what it asked to its own window.
+    func dismiss(_ activityID: ActivityID) {
+        if let board = ledger.board { send(.action(AgentAction.dismiss(board.focus).id)) }
+    }
+
+    private func take(_ event: AgentHookEvent, request: String?) {
+        send(.hook(event, requestID: request, isInFront: isInFront(event)))
+        switch event.kind {
+        case .started, .prompt, .finished: readBranch(event)
+        default: break
+        }
+        switch event.kind {
+        case .toolEnded, .finished: if event.key.agent == .codex { readCodexFile(event) }
+        default: break
+        }
+    }
+
+    /// Two sessions in one app may be in two tabs, and only one of them is on screen.
+    private func isInFront(_ event: AgentHookEvent) -> Bool {
+        guard let app = (event.place ?? ledger.sessions.first { $0.key == event.key }?.place)?.bundleID, app == frontApp() else { return false }
+        return !ledger.sessions.contains { $0.key != event.key && $0.place?.bundleID == app }
+    }
+
+    private func readBranch(_ event: AgentHookEvent) {
+        guard let folder = event.folder else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            let branch = GitFolder.branch(of: folder)
+            await self?.send(.branch(event.key, branch))
+        }
+    }
+
+    /// Codex writes its limits, and how full its memory is, only to its session file.
+    private func readCodexFile(_ event: AgentHookEvent) {
+        guard let path = event.transcript else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return }
+            try? file.seek(toOffset: size > 131_072 ? size - 131_072 : 0)
+            guard let tail = try? file.readToEnd() else { return }
+            let read = AgentLimits.codexTail(tail, now: Date())
+            if let limits = read.limits { await self?.send(.limits(limits)) }
+            if let context = read.context { await self?.send(.context(event.key, context)) }
+        }
+    }
+
+    private func send(_ event: AgentLedgerEvent) {
+        for effect in ledger.reduce(event, now: Date()) {
+            switch effect {
+            case .publish(let activity, let alert): host?.upsert(activity, alert: alert)
+            case .end: host?.end(AgentLedger.activityID)
+            case .reply(let request, let answer): server.reply(request, AgentHookProtocol.encode(answer))
+            case .jump(let place, let folder): onJump(place, folder)
+            case .sound(let cue): onSound?(cue)
+            case .companion(let event): onCompanionEvent?(event)
+            case .watch(let process): watch(process)
+            case .sweep(let delay): wake(after: delay)
+            }
+        }
+    }
+
+    private func watch(_ process: Int32) {
+        watches[process] = ProcessWatch(process) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.watches[process] = nil
+                self?.send(.processEnded(process))
+            }
+        }
+        // It ended before it could be watched.
+        if watches[process] == nil { DispatchQueue.main.async { [weak self] in self?.send(.processEnded(process)) } }
+    }
+
+    private func wake(after delay: TimeInterval?) {
+        sweep?.cancel()
+        sweep = nil
+        guard let delay else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + delay, leeway: .milliseconds(Int(min(delay * 100, 5000))))
+        timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.send(.sweep) } }
+        sweep = timer
+        timer.resume()
+    }
+}

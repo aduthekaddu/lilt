@@ -66,7 +66,7 @@ struct TimerRenderTests {
                 while Date() < end {
                     try await Task.sleep(for: .milliseconds(30))
                     let ink = shown.ink
-                    if ink.orange > 60, ink.white > 300 { crossed.insert(stage) }
+                    if ink.orange > 15 * ink.pixelsPerPoint, ink.white > 75 * ink.pixelsPerPoint { crossed.insert(stage) }
                 }
             }
         }
@@ -156,9 +156,9 @@ private final class OffscreenTimer {
 
     var width: CGFloat { hosting.fittingSize.width }
 
-    /// How much orange and how much white is drawn.
-    var ink: (orange: Double, white: Double) {
-        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return (0, 0) }
+    /// Area covered by each colour in pixels and the number of pixels per square point.
+    var ink: (orange: Double, white: Double, pixelsPerPoint: Double) {
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return (0, 0, 1) }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         // Read straight from memory: other tests share the main thread and wait on the clock.
         let pixels = UnsafeRawBufferPointer(start: rep.bitmapData, count: rep.bytesPerRow * rep.pixelsHigh)
@@ -168,7 +168,8 @@ private final class OffscreenTimer {
             orange += max(0, red - blue)
             white += min(red, green, blue)
         }
-        return (Double(orange) / 255, Double(white) / 255)
+        let pixelsPerPoint = Double(rep.pixelsWide * rep.pixelsHigh) / (hosting.bounds.width * hosting.bounds.height)
+        return (Double(orange) / 255, Double(white) / 255, pixelsPerPoint)
     }
 
     /// The amounts of orange drawn over `seconds`, without repeats: one for each place the arc was

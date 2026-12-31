@@ -10,6 +10,17 @@ import LiltCore
 @MainActor
 @Suite("Dragging a file out of the shelf")
 struct ShelfDragTests {
+    @Test func aGroupOffersOneFilePerItemAndTheLinkAddressAlongsideItsFile() throws {
+        let link = try #require(URL(string: "https://example.org/path"))
+        let files = [ShelfItem(path: "/tmp/one.txt", name: "one.txt", isDirectory: false),
+                     ShelfItem(path: "/tmp/two.webloc", name: "two.webloc", isDirectory: false, link: link)]
+        let writers = files.map(ShelfDrag.writer)
+        #expect(writers.map { $0.string(forType: .fileURL) } == files.map { $0.url.absoluteString })
+        #expect(writers.last?.string(forType: .URL) == link.absoluteString)
+        #expect(writers.first?.types.first == .fileURL)
+        #expect(ShelfDrag.picture(files).tiffRepresentation != nil)
+    }
+
     @Test(arguments: [("beta.rtf", false), ("alpha.txt", false), ("shot.png", false), ("Folder", true), ("My App.app", true)])
     func aDraggedFileOffersItselfAndNoContent(name: String, isDirectory: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-drag-\(UUID().uuidString)")

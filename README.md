@@ -9,21 +9,33 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **One shape, a few springs.** A single silhouette morphs between rest, live activity, peek, HUD and open, using a handful of named springs. You can interrupt any transition mid-flight and it keeps its momentum. What you see in the small island (artwork, bars, a timer's ring and time, an activity's symbol) travels into its place in the large one on the same spring as the shape; everything else fades lightly, so the island is never empty or smeared mid-change. A new track's cover turns over to the next one.
 - **Two at once.** When music plays and a timer or a script's activity runs, one has the wings and the other a small round bubble beside them. Hover or click the bubble to open that one's page.
 - **Hover or click.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once and ignores brief exits. It closes when you move away, swipe up, or click elsewhere. Escape closes it after you open it with a click, the keyboard shortcut, or an accessibility press. Resting on the notch, or running `lilt open` or `lilt toggle`, leaves typing in the app in front.
-- **Pages under your fingers.** Swipe sideways with two fingers over the open island to go to the next page. It follows your fingers, and one swipe turns one page. The page buttons beside the notch do the same. You can turn the swipe off in Settings.
+- **Pages under your fingers.** Swipe sideways with two fingers over the open island to go to the next page, press `[` and `]` from the keyboard, or use the page buttons beside the notch. You can turn the swipe off in Settings.
 - **VoiceOver.** While VoiceOver is on, the island takes the keyboard however you open it, so the VoiceOver cursor can go into it. Closing it gives the keyboard back. Record a keyboard shortcut in Settings > General to open and close the island from any app without the pointer.
-- **Now Playing.** Artwork and bars in the wings; a full player with scrubbing, play, pause and skip when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on.
+- **Now Playing.** Artwork and 24 fps bars in the wings; a full player with scrubbing, play, pause, skip, and click-artwork-to-open-app when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on.
+- **Coding agents.** See what Claude Code, Codex, OpenCode, Copilot CLI, Gemini CLI, Antigravity and Cursor do, and answer Claude Code, Codex and OpenCode from the notch.
+  - Every tool call draws one bar beside the notch. The colour is the kind of work, the height is how much it did, and red is a call that failed.
+  - The open page shows the last thing that happened: a change with its line numbers, a command with the end of its output, or the agent's words. Below it are the agent's to-do list, the lines it added and removed, how full its memory is and what is left of your plan.
+  - Allow a command, allow it from now on, or deny it. Start a plan or send the agent back to it. Pick answers to its questions. The keys `1`, `2` and `3` press the buttons on an island you opened with a click or the shortcut. Lilt points out commands that are hard to take back, such as `rm -rf`, and offers no "Always" for them.
+  - You see all of a request before you allow it, and what **Always** would cover. A short one has its buttons on the pop-up. A longer one opens on the page, where it scrolls. Lilt points out a change to a file outside the project's folder, also through a link, and writes out hidden characters. It leaves a request larger than 60 KB, or a question of more than four lines, to the agent's own window. A tool that only Claude's own window can allow, such as access to your apps for computer use, has **Deny** and a button that goes to that window.
+  - One press goes to the agent's own window: the tab in Terminal and iTerm, the pane in tmux, the project's window in an editor. While a request waits, the arrow beside it hands the request over to that window, so you can answer there.
+  - Connect an agent in Settings > AI Agents or with `lilt agent install`. See [Coding agents](#coding-agents).
+- **Pip.** A music note with a face lives in the island. Pip follows the pointer, dances to your music, watches your agents work, swallows files you drop, sleeps when nothing happens and minds being poked too often. Pick one of six colours in Settings > Companion, or turn Pip off.
+- **Sounds.** Short, quiet sounds go with the island as it opens, and tell you that a timer or an agent is done or that an agent asks. Lilt computes them, so no audio files ship with it. Settings > Island turns them off. Put your own `.wav`, `.caf`, `.aiff`, `.m4a` or `.mp3` files into `~/Library/Application Support/Lilt/Sounds/` to replace them.
 - **Timers.** Quick timers from the open island (5, 10, 25 minutes), which open the new timer's own page, or `lilt timer 25m Focus`; a countdown ring in the wings and a chime when done. Two timers of the same length are numbered ("5 min", "5 min 2"), a click on a timer's name renames it, and Undo brings back a timer you stopped, for six seconds, with the end it had. Timers keep counting when Lilt quits, crashes or restarts: they are back at the next launch, and one that ended meanwhile (up to a day ago) says so then.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
-- **A shelf for files.** Drag files towards the notch and the island opens as a drop zone before they get there; drop them anywhere in it. Drag them back out to use them: Finder copies a file under its own name. Dropped files stay on the shelf until you remove them or clear it, and Lilt remembers them across launches. The newest four show at once and older ones are a page away. Right-click a file to open it, show it in Finder or take it off the shelf; the original stays where it is. Undo brings back what you removed or cleared for six seconds. A file you rename or move keeps its place, under its new name. One that cannot be found, because it was deleted, is in the Trash or its drive is gone, stays too, dimmed and marked "Not found", until it is back or you remove it.
+- **A shelf for files and clipboard drops.** Drag files towards the notch or press `Command-V` in the open island. Lilt keeps copied images as PNGs, web links as `.webloc` files and formatted text as RTF. Plain notes keep their spacing and take their name from the first words. Right-click a link to open it or copy its address.
+  - Command-click files to add or remove them from a selection. Shift-click to select a range. Drag a selected file to take the group, or drag **All** to take every available file. Click empty shelf space to clear the selection.
+  - Open the island by click or shortcut. Use the arrows to focus a file, Space to preview it and Return to open it. Command-A selects all, Command-C copies files and Delete removes them from the shelf. Escape clears the selection first, then closes the island.
+  - The shelf remembers files across launches and follows files you move or rename. Missing files stay dimmed until they return. Undo brings back removed files for six seconds. Originals stay where they are. Lilt deletes its own clipboard captures when Undo expires, so drag those out before removing them.
 - **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail or Compress.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
-- **Settings that take effect immediately.** Which activities report (track peeks, battery, HUDs, drives, audio output, events, the timer's chime), hover behaviour and delays, haptics, the shake tray and its sensitivity, opening the shelf as a drag approaches, fullscreen behaviour, motion character (Gentle, Balanced, Lively) with a live preview and each spring's curve, the visualizer's power mode, launch at login.
-- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
+- **Settings that take effect at once.** Five kinds of motion (Gentle, Balanced, Snappy, Lively, Playful) with a preview you can click. Settings > General shows how much memory and CPU Lilt uses while the window is open.
+- **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, optional activity-tinted ambient rim glow, an accent that follows the artwork or a colour you pick, three open sizes, and a keyboard shortcut of your choice to open and close the island (no permission needed).
 
 ## Install
 
@@ -63,6 +75,8 @@ make run     # build and open it
 
 Lilt lives in the menu bar. Right-click the island for settings.
 
+For the drive scripts, build a test copy with `LILT_BUNDLE_ID=dev.lilt.drive make app`. Pass its path before the output directory. The scripts read the bundle ID from the app and refuse the installed ID, `dev.lilt.Lilt`. Enable `LiltDebugInterface` in the test copy's domain for drives that need it.
+
 ### The `lilt` command
 
 ```sh
@@ -75,6 +89,9 @@ lilt timer cancel timer.1
 lilt open | close | toggle | settings
 lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
 lilt run -- make test
+lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
+lilt agent status            # which agents are connected
+lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
 ```
 
@@ -132,6 +149,40 @@ The title is the command's name unless `--title` gives another. The command runs
 
 `lilt state` prints what the island shows as JSON. It is for developing Lilt and works only with Lilt's diagnostics turned on: run `defaults write dev.lilt.Lilt LiltDebugInterface -bool true`, then quit and reopen Lilt.
 
+### Coding agents
+
+Connect an agent on the page Settings > AI Agents, or in Terminal:
+
+```sh
+lilt agent install claude    # or codex, opencode, copilot, gemini, agy, cursor, all
+lilt agent status
+lilt agent uninstall claude
+```
+
+Connecting adds Lilt's hooks to the agent's own settings file and leaves the rest of the file as it is. Disconnecting takes them out again. Start the agent again afterwards. Two agents need one more step:
+
+- **Codex** asks you to review new hooks the next time it starts. Lilt hears from Codex once you trust them.
+- **OpenCode** 2 or later keeps a service running. If OpenCode is open, run `opencode reload` once.
+
+| Agent | Shows its work | Takes your answers |
+| --- | --- | --- |
+| Claude Code, Codex, OpenCode | yes | yes |
+| Copilot CLI, Gemini CLI, Antigravity, Cursor | yes | no, it asks in its own window |
+
+An agent never depends on Lilt. If Lilt is not running, quits, or does not understand a request, the agent asks in its own window. An answer you give there takes the request off the island. A press in the first half second after new buttons appear does not count, so a double click cannot answer the next request.
+
+The hooks talk to Lilt through a Unix socket in `~/Library/Application Support/Lilt`. Only your own user account can open it. Nothing leaves your Mac.
+
+Claude Code tells how full its memory is, and what is left of your plan, only to its status line. "Show Claude's plan limits and memory" in Settings puts Lilt in front of your status line, which then looks the same as before.
+
+Your own script can take part. Send one line of JSON for each event:
+
+```sh
+echo '{"event": "pretooluse", "tool_name": "Bash", "tool_input": {"command": "make"}}' | lilt hook --agent "My script"
+```
+
+The event is one of `prompt`, `pretooluse`, `posttooluse`, `notification`, `stop`, `error` and `sessionend`. Add `session_id` if several run at once.
+
 ## Measured against Alcove and Droppy
 
 All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display) with the same tools (`tools/`) and scenarios. Energy is Apple silicon's per-process energy counter; motion is fitted to 60 fps screen captures. Details and raw numbers: [docs/research/](docs/research/comparison.md).
@@ -160,7 +211,7 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 
 ## Permissions
 
-Lilt asks for none by default. Two opt-in features ask at the moment you turn them on, never at launch: Upcoming events asks for calendar access, and "Replace the system volume and brightness HUD" asks for Accessibility. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
+Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 
 ## Known issues
 

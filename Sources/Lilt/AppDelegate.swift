@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
+    private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
     private var host: ActivityHost!
@@ -20,11 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var volume = VolumeSource(observations: keyObservations)
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
-    private let shelf = ShelfSource()
+    private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
+    private let agents = AgentSource()
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
@@ -53,8 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let notch = placement?.notch ?? .simulated(menuBarHeight: 24)
         controller = IslandController(notch: notch, behavior: preferences.behavior, motion: preferences.motion,
                                       openSize: preferences.openSize)
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
-        window = IslandWindow(controller: controller, actions: actions, artwork: artwork)
+        syncSoundEngine()
+        syncCompanion()
+        controller.onSound = { SoundEngine.shared.play($0) }
+        companion.onSound = { SoundEngine.shared.play($0) }
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
+        window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.show()
 
@@ -77,9 +83,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.battery.powerChanged(from: previous, to: current)
             self?.updateVisualizerMode()
         }
-        power.onLowPowerModeChange = { [weak self] in self?.updateVisualizerMode() }
+        power.onLowPowerModeChange = { [weak self] in
+            self?.updateVisualizerMode()
+            self?.updateCompanionContext()
+        }
         power.start()
         updateVisualizerMode()
+        updateCompanionContext()
         wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
@@ -133,6 +143,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func keep(_ urls: [URL]) -> Bool {
         guard shelf.add(urls) else { return false }
         welcome.send(.fileLanded)
+        companion.fileDropped()
+        return true
+    }
+
+    /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
+    private func pasteToShelf() -> Bool {
+        let urls = ClipboardShelf.urlsFromPasteboard()
+        guard !urls.isEmpty, keep(urls) else { return false }
+        controller.send(.selectPage(.activity(IslandModel.shelfID)))
+        SoundEngine.shared.play(.drop)
         return true
     }
 
@@ -176,9 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
             $0.brightnessDisplay = brightness.keyDisplay
         }
-        controller.onModelChange = { model in
+        controller.onModelChange = { [weak self] model in
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
+            self?.updateCompanionContext(model: model)
         }
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
@@ -197,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        agents.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -214,11 +236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
         actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
-        actions.removeShelfItem = { [weak self] path in self?.shelf.remove(path) }
+        actions.removeShelfItems = { [weak self] paths in self?.shelf.remove(paths) }
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
+        window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
             guard let self else { return }
@@ -237,11 +260,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
+        actions.openApp = { bundleID in
+            AppJump.activate(bundleID)
+        }
+        agents.onSound = { SoundEngine.shared.play($0) }
+        calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
+        agents.onCompanionEvent = { [weak self] event in
+            switch event {
+            case .agentFinished: self?.companion.agentFinished()
+            case .agentFailed: self?.companion.agentFailed()
+            default: break
+            }
+        }
     }
 
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
-        [DriveSource.source: drives, CalendarSource.source: calendar, QuestionRequest.source: questions, WelcomeStep.source: welcome]
+        [
+            DriveSource.source: drives,
+            CalendarSource.source: calendar,
+            QuestionRequest.source: questions,
+            AgentSource.source: agents,
+            WelcomeStep.source: welcome,
+        ]
     }
 
     /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.
@@ -250,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(brightness, preferences.brightnessHUD)
         setRunning(drives, preferences.drives)
         setRunning(audioOutput, preferences.audioOutputChanges)
+        setRunning(agents, preferences.agentHooksEnabled)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound
@@ -312,6 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.send(.setBehavior(preferences.behavior))
         window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
+        syncSoundEngine()
+        syncCompanion()
         updateVisualizerMode()
         if preferences.showMenuBarIcon, statusItem == nil {
             installStatusItem()
@@ -322,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
         if !preferences.shakeForTray { tray.hide() }
-        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent)
+        controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         hotKey.set(preferences.shortcut)
         welcome.settingsChanged()
@@ -337,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func accessibilityChanged() {
+        preferences.macReducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
@@ -358,7 +403,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settings.show()
     }
 
-    /// "auto" keeps the bars moving at ~15 fps on power and holds them still in Low Power Mode.
+    private func syncSoundEngine() {
+        SoundEngine.shared.enabled = preferences.soundsEnabled
+        SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
+        SoundEngine.shared.volume = Float(preferences.soundVolume)
+    }
+
+    private func syncCompanion() {
+        controller.state.showsCompanion = preferences.showCompanion
+        companion.skin = CompanionSkin(rawValue: preferences.companionSkin) ?? .obsidian
+        companion.tracksPointer = preferences.companionTracksPointer
+        companion.hapticsEnabled = preferences.haptics
+    }
+
+    private func updateCompanionContext(model: IslandModel? = nil) {
+        let current = model ?? controller.model
+        let isPlayingMusic = current.activities.ranked.contains {
+            if case .nowPlaying(let np) = $0.content { return np.isPlaying }
+            return false
+        }
+        let hasWaitingAgent = current.activities.ranked.contains {
+            if case .agents(let board) = $0.content { return board.waiting > 0 }
+            return false
+        }
+        let hasWorkingAgent = current.activities.ranked.contains {
+            if case .agents(let board) = $0.content { return board.busy > 0 }
+            return false
+        }
+        companion.updateContext(CompanionContext(
+            isDraggingFiles: current.isDragging,
+            hasWaitingAgent: hasWaitingAgent,
+            hasWorkingAgent: hasWorkingAgent,
+            isPlayingMusic: isPlayingMusic,
+            isHovering: current.pointer != .outside,
+            isLowPowerMode: power.isLowPowerMode
+        ))
+    }
+
+    /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
     private func updateVisualizerMode() {
         let mode: VisualizerMode

@@ -8,11 +8,12 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
+        case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
+        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -25,16 +26,21 @@ final class Preferences {
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
     var collapseDelay: Double { didSet { save(.collapseDelay, collapseDelay) } }
     var haptics: Bool { didSet { save(.haptics, haptics) } }
+    var soundsEnabled: Bool { didSet { save(.soundsEnabled, soundsEnabled) } }
+    var uiSoundsEnabled: Bool { didSet { save(.uiSoundsEnabled, uiSoundsEnabled) } }
+    var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
+    /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
+    var macReducesMotion: Bool
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
     var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
     /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
-    /// "auto" (smooth on power, stepped on battery), "smooth", "stepped" or "still".
+    /// "auto" (efficient on power, still in Low Power Mode), "smooth", "ticked" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
     var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
     /// A `ShakeSensitivity` raw value.
@@ -57,17 +63,24 @@ final class Preferences {
     var accentMode: String { didSet { save(.accentMode, accentMode) } }
     /// The fixed accent as `#RRGGBB`.
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
+    /// Subtle activity-tinted specular rim on the open and peeking island.
+    var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
     var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
+    var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
+    var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
+    var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
+    var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
     let isFirstLaunch: Bool
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         self.defaults = defaults
+        self.macReducesMotion = macReducesMotion
         // The stored values alone, without the fallbacks below and what the command line sets.
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
@@ -76,6 +89,9 @@ final class Preferences {
             Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
             Key.collapseDelay.rawValue: 0.3,
             Key.haptics.rawValue: true,
+            Key.soundsEnabled.rawValue: true,
+            Key.uiSoundsEnabled.rawValue: true,
+            Key.soundVolume.rawValue: 0.25,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
@@ -99,7 +115,12 @@ final class Preferences {
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.ambientGlow.rawValue: true,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
+            Key.showCompanion.rawValue: true,
+            Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
+            Key.companionTracksPointer.rawValue: true,
+            Key.agentHooksEnabled.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -108,6 +129,9 @@ final class Preferences {
         hoverDelay = min(delayRange.upperBound, max(delayRange.lowerBound, defaults.double(forKey: Key.hoverDelay.rawValue)))
         collapseDelay = defaults.double(forKey: Key.collapseDelay.rawValue)
         haptics = defaults.bool(forKey: Key.haptics.rawValue)
+        soundsEnabled = defaults.bool(forKey: Key.soundsEnabled.rawValue)
+        uiSoundsEnabled = defaults.bool(forKey: Key.uiSoundsEnabled.rawValue)
+        soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
@@ -131,8 +155,13 @@ final class Preferences {
         surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
+        ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
+        showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
+        companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
+        companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
+        agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -166,10 +195,10 @@ final class Preferences {
                             approach: openShelfOnApproach)
     }
 
-    /// Lilt's own toggle, or the system's Reduce Motion setting.
+    /// Lilt's own toggle, or the Mac's Reduce Motion setting.
     var motion: MotionSystem {
         let preset = MotionPreset.all.first { $0.name == motionPresetName } ?? .balanced
-        return MotionSystem(preset: preset, reduceMotion: reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        return MotionSystem(preset: preset, reduceMotion: reduceMotion || macReducesMotion)
     }
 
     /// Called as the welcome starts, so quitting or crashing in the middle does not bring it back.

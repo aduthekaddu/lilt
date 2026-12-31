@@ -50,7 +50,7 @@ struct HoverAndClickTests {
         h.send(.pointerRested)
         #expect(h.model.expansion == .expanded(page: .home, origin: .hover))
         #expect(h.effects.contains(.watchOutsideClicks(true)))
-        #expect(h.effects.contains(.haptic(.expand)))
+        #expect(h.effects.contains(.feedback(.expand)))
     }
 
     @Test func aRestReportedAfterLeavingIsIgnored() {
@@ -283,10 +283,26 @@ struct ActivityFlowTests {
         #expect(h.model.presentation == .dormant)
     }
 
+    /// Sounds have a switch of their own, so the island answers all the same and only the trackpad is still.
+    @Test func withoutHapticsTheIslandStillAnswers() {
+        var h = Harness()
+        h.send(.setBehavior(IslandBehavior(haptics: false)))
+        h.send(.command(.expand))
+        #expect(h.effects.contains(.feedback(.expand)))
+    }
+
+    /// Agents and timers bring a sound, and a second one on top of it is noise.
+    @Test func anAlertWithItsOwnSoundGetsNoOther() {
+        var h = Harness()
+        let done = TimerContent(label: "Tea", duration: 60, phase: .finished)
+        h.send(.upsert(Activity(id: "tea", source: "timer", priority: .urgent, content: .timer(done), startedAt: t0), alert: true))
+        #expect(h.effects.contains(.feedback(.voicedAlert)) && !h.effects.contains(.feedback(.alert)))
+    }
+
     @Test func hudAtTheEdgePlaysAHaptic() {
         var h = Harness()
         h.send(.hud(HUDState(kind: .volume, level: 1)))
-        #expect(h.effects.contains(.haptic(.levelEdge)))
+        #expect(h.effects.contains(.feedback(.levelEdge)))
     }
 
     /// Its time would otherwise run out behind the HUD, or leave it a moment to come back for.

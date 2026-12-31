@@ -70,14 +70,14 @@ final class OffscreenPointer {
         await settle()
     }
 
-    func click(_ point: CGPoint) async {
-        await press(point)
+    func click(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
+        await press(point, modifiers: modifiers)
         await release(point)
     }
 
-    func press(_ point: CGPoint) async {
+    func press(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
         await move(to: point)
-        if let down = event(.leftMouseDown, at: point) { panel.sendEvent(down) }
+        if let down = event(.leftMouseDown, at: point, modifiers: modifiers) { panel.sendEvent(down) }
         await settle()
     }
 
@@ -181,8 +181,8 @@ final class OffscreenPointer {
 
     private func location(_ point: CGPoint) -> NSPoint { NSPoint(x: point.x, y: size.height - point.y) }
 
-    private func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent? {
-        NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+    private func event(_ type: NSEvent.EventType, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: location(point), modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
     }
 }
@@ -197,6 +197,7 @@ final class PointedIsland {
     let timers: TimerSource
     let actions = IslandActions()
     let pointer: OffscreenPointer
+    private let host: IslandHostView
     private let size: CGSize
 
     init() {
@@ -206,7 +207,7 @@ final class PointedIsland {
         let shelf = ShelfSource(defaults: defaults)
         let timers = TimerSource(defaults: defaults)
         actions.clearShelf = { shelf.clear() }
-        actions.removeShelfItem = { shelf.remove($0) }
+        actions.removeShelfItems = { shelf.remove($0) }
         actions.undoShelf = { shelf.undo() }
         actions.toggleTimer = { timers.toggle($0) }
         actions.endActivity = { timers.cancel($0) }
@@ -216,7 +217,7 @@ final class PointedIsland {
         self.shelf = shelf
         self.timers = timers
         size = controller.canvasSize
-        let host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
+        host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
         pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
         pointer.panel.keyContent = host.focusTarget
         pointer.panel.isTyping = { [controller] in controller.model.isEditing }
@@ -236,6 +237,16 @@ final class PointedIsland {
     func open() async {
         controller.send(.command(.expand))
         await pointer.settle(0.1)
+    }
+
+    /// Opens the island with a pointer that rests on the notch and stays there. The host has to find it there:
+    /// it looks whenever AppKit asks for tracking areas, which macOS 26 does again after the island has opened,
+    /// and closes the island when the pointer is somewhere else.
+    func hover() {
+        let notch = pointer.panel.convertPoint(toScreen: host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.maxY - 1), to: nil))
+        host.mouseLocation = { notch }
+        host.updateTrackingAreas()
+        controller.send(.pointerRested)
     }
 
     /// As the shared `until`, with the page laid out before each new look.

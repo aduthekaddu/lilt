@@ -120,17 +120,36 @@ struct MotionPreviewTests {
         await until(looks: 500) { page.meter.preview > 0 }
         #expect(page.meter.preview > 0)
     }
+
+    /// Also when the setting changes while the page shows.
+    @Test func itStaysStillWhileTheMacReducesMotion() async throws {
+        let page = MotionPage(macReducesMotion: true)
+        defer { page.close() }
+        page.state.isOnScreen = true
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview == 0)
+        page.preferences.macReducesMotion = false
+        await until(looks: 500) { page.meter.preview > 0 }
+        #expect(page.meter.preview > 0)
+        page.preferences.macReducesMotion = true
+        await page.takesIn()
+        page.meter.zero()
+        try await Task.sleep(for: .seconds(Self.twoTurns))
+        #expect(page.meter.preview == 0)
+    }
 }
 
-/// The settings view on the Motion page, in a window that is never shown.
+/// Order the invisible window in so SwiftUI starts the preview task inside the form. The test says whether
+/// the Mac reduces motion: GitHub's runners do.
 @MainActor
 private final class MotionPage {
     let state = SettingsState()
     let meter = RenderMeter()
-    let preferences = Preferences(defaults: MemoryDefaults())
+    let preferences: Preferences
     private let window: NSWindow
 
-    init() {
+    init(macReducesMotion: Bool = false) {
+        preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: macReducesMotion)
         _ = NSApplication.shared
         state.page = .motion
         let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(),
@@ -140,10 +159,13 @@ private final class MotionPage {
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view.environment(\.renderMeter, meter))
+        window.alphaValue = 0
+        window.orderFrontRegardless()
         window.layoutIfNeeded()
     }
 
     func close() {
+        window.orderOut(nil)
         window.contentView = nil
         window.close()
     }

@@ -121,7 +121,7 @@ struct ActivityActionTests {
     @Test func thePeeksCloseButtonFitsLeftOfTheText() {
         let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
         let layout = IslandLayout(notch: notch)
-        let frame = layout.peekDismissFrame()
+        let frame = layout.peekDismissFrame(for: generic("a", actions: [eject]))
         let peek = layout.geometry(for: .peek(generic("a", actions: [eject])))
         #expect(frame.x > -peek.width / 2)
         #expect(frame.x + frame.width <= -peek.width / 2 + IslandLayout.peekInset)

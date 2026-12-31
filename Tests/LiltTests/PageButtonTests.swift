@@ -14,10 +14,9 @@ extension PointerTests {
             let island = PointedIsland()
             defer { island.close() }
             for name in names { _ = island.timers.startTimer(duration: 600, label: name) }
-            island.controller.send(.pointerEntered)
-            island.controller.send(.pointerRested)
+            island.hover()
             island.controller.send(.selectPage(.home))
-            await island.pointer.settle(0.3)
+            await island.until { island.controller.pendingWork == 0 }
             var picked: [ExpandedPage] = []
             island.controller.onEvent = { if case .selectPage(let page) = $0 { picked.append(page) } }
             try await use(island) { picked }
@@ -27,8 +26,21 @@ extension PointerTests {
             try #require(PageLabel.labels(for: island.controller.model).first { $0.title == name }).page
         }
 
+        /// SwiftUI can take a few updates to hand the page's buttons over.
+        private func button(_ name: String, in island: PointedIsland) async throws -> SpokenElement {
+            var spoken: [SpokenElement] = []
+            for _ in 0..<50 {
+                spoken = await island.pointer.spoken()
+                if let button = spoken.first(where: {
+                    $0.words == name && $0.can(#selector(NSAccessibilityProtocol.accessibilityPerformPress))
+                }) { return button }
+                await island.pointer.settle(0.02)
+            }
+            return try #require(nil, "No button \(name) on the \(island.controller.state.presentation.kind) island, only \(spoken.map(\.words)).")
+        }
+
         private func middle(of name: String, in island: PointedIsland) async throws -> CGPoint {
-            let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == name })
+            let button = try await button(name, in: island)
             let area = island.pointer.area(of: button)
             return CGPoint(x: area.midX, y: area.midY)
         }
@@ -58,7 +70,7 @@ extension PointerTests {
 
         @Test func voiceOverPressesAPageButton() async throws {
             try await island(["Tea"]) { island, picked in
-                let button = try #require(await island.pointer.spoken().first { $0.role == .button && $0.words == "Tea" })
+                let button = try await button("Tea", in: island)
                 button.press()
                 await island.pointer.settle()
                 #expect(try picked() == [page("Tea", in: island)])

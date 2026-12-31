@@ -12,17 +12,36 @@ extension GenericContent {
 }
 
 extension Activity {
-    /// The actions this activity offers. Only generic activities from built-in sources have any.
+    /// The actions this activity offers. Only built-in ones carry any.
     public var actions: [ActivityAction] {
-        guard case .generic(let generic) = content, !isExternal else { return [] }
-        return generic.shownActions
+        guard !isExternal else { return [] }
+        switch content {
+        case .generic(let generic): return generic.shownActions
+        case .agents(let board): return board.actions
+        default: return []
+        }
+    }
+
+    /// The actions VoiceOver finds on the closed island, which reads only the activity's title. An agent's request
+    /// is read on the pop-up or the page, and answered there.
+    public var closedActions: [ActivityAction] {
+        if case .agents(let board) = content, board.front.request != nil { [] } else { actions }
+    }
+
+    /// What its open page offers beside its buttons.
+    var sideActions: [ActivityAction] {
+        if case .agents(let board) = content { board.sideActions } else { [] }
     }
 
     /// The action the peek shows as a button beside its text, if any. A peek that stays has a row
     /// of buttons instead (`peekAnswers`).
     public var peekAction: ActivityAction? {
-        guard case .generic(let generic) = content, !isExternal, !holdsPeek else { return nil }
-        return generic.peekAction
+        guard !isExternal, !holdsPeek else { return nil }
+        switch content {
+        case .generic(let generic): return generic.peekAction
+        case .agents: return closedActions.first
+        default: return nil
+        }
     }
 
     /// The actions a peek that stays shows in a row below its text: all of them, since showing
@@ -48,7 +67,7 @@ public enum ActivityActionRouting {
     public static func resolve(activity activityID: ActivityID, action actionID: String,
                                in activities: ActivityStore) -> ActionTarget? {
         guard let activity = activities[activityID],
-              let action = activity.actions.first(where: { $0.id == actionID }) else { return nil }
+              let action = (activity.actions + activity.sideActions).first(where: { $0.id == actionID }) else { return nil }
         return ActionTarget(source: activity.source, activity: activityID, action: action)
     }
 }
@@ -68,6 +87,11 @@ extension IslandLayout {
 
     /// The buttons of the peek of `activity`, in order, placed as `peekActionFrame` is.
     public func peekActionFrames(for activity: Activity) -> [(x: Double, y: Double, width: Double, height: Double)] {
+        if let peek = agentPeek(activity) {
+            // The button beside the words of a peek that only tells something.
+            if !activity.holdsPeek { return activity.actions.first.map { [agentPeekJumpFrame(name: $0.title)] } ?? [] }
+            return peek.frames(width: notch.width + 2 * AgentPeek.wing).map { ($0.x, notch.height + $0.y, $0.width, $0.height) }
+        }
         let count = activity.peekAnswers.count
         guard count > 0 else { return activity.peekAction == nil ? [] : [peekActionFrame()] }
         let width = Self.peekAnswerWidth(count: count, notchWidth: notch.width), step = width + Self.peekAnswerGap
@@ -94,13 +118,22 @@ extension IslandLayout {
                 size.width, size.height)
     }
 
+    /// The button that leads to the agent, at the end of the title's line.
+    func agentPeekJumpFrame(name: String) -> (x: Double, y: Double, width: Double, height: Double) {
+        let width = AgentPeek.jumpWidth(name), height = Self.peekActionSize.height
+        return (notch.width / 2 + AgentPeek.wing - AgentPeek.inset - width, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - height) / 2, width, height)
+    }
+
     /// The side of the square the peek's close button takes a press in. It fits in the inset left
     /// of the text, so it covers no words and moves none when it shows.
     public static let peekDismissSide = 20.0
 
     /// The peek's close button, placed as `peekActionFrame` is.
-    public func peekDismissFrame() -> (x: Double, y: Double, width: Double, height: Double) {
+    public func peekDismissFrame(for activity: Activity) -> (x: Double, y: Double, width: Double, height: Double) {
         let side = Self.peekDismissSide
+        if case .agents = activity.content {
+            return (-(notch.width / 2 + AgentPeek.wing) + (AgentPeek.inset - side) / 2, notch.height + AgentPeek.titleTop + (AgentPeek.titleHeight - side) / 2, side, side)
+        }
         return (-(notch.width / 2 + Self.peekWing) + (Self.peekInset - side) / 2,
                 notch.height + (Self.peekDetailHeight - side) / 2,
                 side, side)

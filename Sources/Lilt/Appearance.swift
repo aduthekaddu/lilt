@@ -59,12 +59,16 @@ struct IslandSurface: View {
     let open: Bool
     let dormant: Bool
     let highContrast: Bool
+    /// Subtle activity-tinted specular rim and inner bottom aura when open or peeking. Nil disables glow.
+    var ambientTint: Color? = nil
+    var peeking: Bool = false
 
     var body: some View {
         let shape = IslandShape(geometry)
         let mounted = glass && glassMounted
         let glassShows = glass && open
         let shadow = mounted ? 0 : geometry.shadow
+        let showGlow = !dormant && !highContrast && (open || peeking)
         ZStack(alignment: .top) {
             if glass {
                 ZStack {
@@ -89,10 +93,23 @@ struct IslandSurface: View {
                     shape.fill(Color.black)
                 }
             }
+            .overlay {
+                if showGlow, open, let ambientTint {
+                    Glow(tint: ambientTint.opacity(0.08), seen: shape)
+                }
+            }
             .shadow(color: .black.opacity(0.45 * shadow), radius: 20 * shadow, x: 0, y: 9 * shadow)
             // With Increase Contrast, a faint outline keeps the island legible over dark content;
-            // on glass a fainter one marks the edge over light content.
-            .overlay(shape.stroke(Color.white.opacity(outline(glassShows: glassShows)), lineWidth: 1))
+            // on glass or with ambient glow enabled, a graded rim marks the lower edge.
+            .overlay {
+                if highContrast, !dormant {
+                    shape.stroke(Color.white.opacity(0.28), lineWidth: 1)
+                } else if showGlow, let ambientTint {
+                    Glow(tint: ambientTint.opacity(open ? 0.30 : 0.24), seen: shape.stroke(lineWidth: 1))
+                } else if glassShows {
+                    shape.stroke(Color.white.opacity(0.12), lineWidth: 1)
+                }
+            }
         }
     }
 
@@ -100,11 +117,19 @@ struct IslandSurface: View {
     /// wallpapers, and keeps every pixel of the open island opaque enough for the window server
     /// to route clicks to it rather than through it.
     static let glassFloor = 0.3
+}
 
-    /// Never around the dormant shape, which sits exactly under the notch.
-    private func outline(glassShows: Bool) -> Double {
-        if highContrast, !dormant { return 0.28 }
-        return glassShows ? 0.12 : 0
+/// The activity's colour, growing towards the bottom, where `seen` lets it through. It is painted once and the
+/// moving shape only uncovers it. A shape filled with a gradient is painted anew for every frame of a spring,
+/// which doubled what opening the island costs.
+private struct Glow<Seen: View>: View {
+    let tint: Color
+    let seen: Seen
+
+    var body: some View {
+        LinearGradient(colors: [.clear, tint], startPoint: .top, endPoint: .bottom)
+            .mask { seen }
+            .allowsHitTesting(false)
     }
 }
 

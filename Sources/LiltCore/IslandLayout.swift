@@ -121,6 +121,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .timer: 62
         case .battery: 54
         case .generic: 58
+        case .agents: 64
         }
     }
 
@@ -134,9 +135,10 @@ public struct IslandLayout: Equatable, Sendable {
         // Only generic pages have rows of their own below what every page of their kind shows.
         let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
             + [Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight)]
-        let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * Self.peekWing)
+        let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
         let tallest = largest.map(\.height).max() ?? 0
-        return (widest * 1.1 + 64, tallest * 1.1 + 56)
+        // An agent's longest question is taller than the pages. Below it the room is for the shadow alone.
+        return (widest * 1.1 + 64, max(tallest * 1.1 + 56, notch.height + AgentPeek.tallest + 48))
     }
 
     /// Every kind of open page: home (`nil`) and one per template.
@@ -205,8 +207,10 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: (370, 52)
         // The symbol and the words beside it.
         case .generic: (390, 40)
-        // The time over the date.
-        case nil: (390, 57)
+        // Who works on what, the stage, and the score with the buttons.
+        case .agents: (520, 188)
+        // Pip, and a word with the date below it.
+        case nil: (430, 57)
         }
     }
 
@@ -234,8 +238,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek(let activity, _):
-            let answers = activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight
-            geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing, height: h + 48 + answers, topRadius: 8, bottomRadius: 24, shadow: 0.6)
+            let below = agentPeek(activity)?.height ?? 48 + (activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight)
+            geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing(for: activity), height: h + below, topRadius: 8, bottomRadius: 24, shadow: 0.6)
         case .expanded(let page, let activity):
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
             return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
@@ -332,8 +336,10 @@ public struct IslandLayout: Equatable, Sendable {
                                      openSize: OpenSize = .standard) -> ClosedRange<Double> {
         let split = pageButtonSplit(pageCount: pageCount, slots: pageButtonSlots(notch: notch, openSize: openSize))
         let count = Double(split.direct + (split.overflow ? 1 : 0))
-        let maxX = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
-        return (maxX - count * openSize.scale(pageButtonWidth))...maxX
+        let right = pageWidth - pageButtonTrailingInset(pageWidth: pageWidth, notch: notch, openSize: openSize)
+        let slots = pageButtonSlots(notch: notch, openSize: openSize)
+        let start = right - Double(slots) * openSize.scale(pageButtonWidth)
+        return start...(start + count * openSize.scale(pageButtonWidth))
     }
 
     /// How wide the open island's header label may be, starting `inset` from the page's left edge.

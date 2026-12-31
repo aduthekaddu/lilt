@@ -811,7 +811,7 @@ final class DriveSource: ActivitySource, ActionHandling {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var failure: String?
             do {
-                try NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                try DriveEject.eject(url, uuid: drive.volume.uuid)
             } catch {
                 failure = error.localizedDescription
             }
@@ -896,7 +896,7 @@ final class DriveSource: ActivitySource, ActionHandling {
         let keys: Set<URLResourceKey> = [
             .volumeLocalizedNameKey, .volumeIsRootFileSystemKey, .volumeIsInternalKey, .volumeIsRemovableKey,
             .volumeIsEjectableKey, .volumeIsLocalKey, .volumeIsBrowsableKey, .volumeTotalCapacityKey,
-            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityKey, .volumeUUIDStringKey,
         ]
         guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
         let available = values.volumeAvailableCapacity.map(Int64.init)
@@ -912,7 +912,8 @@ final class DriveSource: ActivitySource, ActionHandling {
                            totalBytes: values.volumeTotalCapacity.map(Int64.init),
                            availableBytes: available,
                            isSnapshot: mount.isSnapshot,
-                           mountedFrom: mount.from)
+                           mountedFrom: mount.from,
+                           uuid: values.volumeUUIDString)
     }
 }
 

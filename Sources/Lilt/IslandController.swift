@@ -20,17 +20,25 @@ final class IslandViewState {
     var hover = Pointer.outside
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
+    var headerAlert: Activity?
     /// The pages sliding through the open island. Nil at rest, and always with Reduce Motion.
     var slide: PageSlide?
     var pages: [PageLabel] = []
     /// The action button the keyboard is on.
     var selectedAction: String?
+    var shelfSelection = ShelfSelection()
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var surface = SurfaceStyle.black
     /// The user's fixed accent; nil follows the artwork.
     var accent: ActivityColor?
+    /// Subtle activity-tinted specular rim on the open and peeking island.
+    var ambientGlow = false
+    /// Whether Pip is shown on the open Home page.
+    var showsCompanion = false
+    /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
+    var agenda: [CalendarEventFacts] = []
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
@@ -95,6 +103,8 @@ final class IslandController {
     var onKeyboardFocus: ((Bool) -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
+    /// Plays a tactile sound cue paired with island transitions. Nil in tests.
+    var onSound: ((SoundCue) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -108,13 +118,13 @@ final class IslandController {
     /// can report the pointer) wait their turn, so each one sees a settled model.
     private var queued: [IslandEvent] = []
     private var isSending = false
-    /// The activity whose buttons can be pressed: drawn in its peek or on its page, or only offered
-    /// to VoiceOver by the wings.
-    private enum Offer: Equatable { case none, drawn(ActivityID), spoken(ActivityID) }
+    /// The activity whose buttons can be pressed, and what they answer: drawn in its peek or on its
+    /// page, or only offered to VoiceOver by the wings.
+    private enum Offer: Equatable { case none, drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id)
-        case .compact(let activity, _): .spoken(activity.id)
+        case .peek(let activity, _), .expanded(_, let activity?): .drawn(activity.id, asks: activity.content.asks)
+        case .compact(let activity, _): .spoken(activity.id, asks: activity.content.asks)
         case .hidden, .dormant, .hud, .expanded: .none
         }
     }
@@ -164,9 +174,10 @@ final class IslandController {
         render(force: true)
     }
 
-    func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?) {
+    func updateAppearance(surface: SurfaceStyle, accent: ActivityColor?, ambientGlow: Bool? = nil) {
         if state.surface != surface { state.surface = surface }
         if state.accent != accent { state.accent = accent }
+        if let ambientGlow, state.ambientGlow != ambientGlow { state.ambientGlow = ambientGlow }
         syncGlass()
     }
 
@@ -290,6 +301,9 @@ final class IslandController {
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
         if state.openHUD != openHUD { state.openHUD = openHUD }
+        let alert = model.headerAlert
+        if state.headerAlert != alert { state.headerAlert = alert }
+        if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         guard force || presentationChanged || hover != state.hover || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
@@ -396,13 +410,26 @@ final class IslandController {
                 }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
-            case .haptic(let kind):
+            case .feedback(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand: .alignment
-                case .alert: .generic
-                case .levelEdge: .levelChange
+                case .expand, .pageTurn, .approve, .drop: .alignment
+                case .collapse, .poke, .levelEdge: .levelChange
+                case .alert, .voicedAlert, .deny: .generic
                 }
-                NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+                if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
+                let cue: SoundCue? = switch kind {
+                case .expand: .open
+                case .collapse: .close
+                case .pageTurn: .pageTurn
+                case .alert: .approval
+                case .voicedAlert: nil
+                case .approve: .approve
+                case .deny: .deny
+                case .poke: .poke
+                case .drop: .drop
+                case .levelEdge: .levelEdge
+                }
+                if let cue { onSound?(cue) }
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:

@@ -24,18 +24,30 @@ private extension DisplayFacts {
 final class IslandWindow {
     let panel: IslandPanel
     let host: IslandHostView
+    var onPaste: (() -> Bool)?
 
-    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider) {
+    init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
         panel = IslandPanel(frame: NSRect(origin: .zero, size: size))
-        host = IslandHostView(controller: controller, actions: actions, artwork: artwork)
+        host = IslandHostView(controller: controller, actions: actions, artwork: artwork, companion: companion)
         panel.contentView = host
         panel.keyContent = host.focusTarget
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
-        panel.onKey = { [weak controller] chord in
-            guard let controller, !controller.model.pageActions.isEmpty, let event = chord.actionEvent else { return false }
-            controller.send(event)
-            return true
+        panel.onKey = { [weak controller, weak self] chord in
+            guard let controller else { return false }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
+                return self?.onPaste?() ?? false
+            }
+            if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
+            if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
+                if !chord.isHeldPress { controller.send(event) }
+                return true
+            }
+            if controller.model.isExpanded, let event = chord.pageStepEvent {
+                controller.send(event)
+                return true
+            }
+            return false
         }
         panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }
         panel.isTyping = { [weak controller] in controller?.model.isEditing == true }

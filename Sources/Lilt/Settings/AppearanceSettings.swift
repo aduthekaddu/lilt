@@ -35,13 +35,14 @@ struct AppearanceSettings: View {
                 }
                 ColorPicker("Color", selection: accentColor, supportsOpacity: false)
                     .disabled(preferences.accentMode != AccentMode.fixed.rawValue)
+                Toggle("Ambient rim glow", isOn: $preferences.ambientGlow)
             } footer: {
-                Text("The accent colors the music bars, the progress bars and the timer ring.")
+                Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow.")
                     .foregroundStyle(.secondary)
             }
             Section("Preview") {
                 AppearancePreview(surface: preferences.surface, accent: preferences.fixedAccent.map { LiltStyle.accent($0) },
-                                  openSize: preferences.openSize)
+                                  ambientGlow: preferences.ambientGlow, openSize: preferences.openSize)
                     .frame(height: 124)
                     .padding(.vertical, 4)
             }
@@ -66,6 +67,7 @@ private struct AppearancePreview: View {
     let surface: SurfaceStyle
     /// The fixed accent, or nil to show a tint as if taken from the cover.
     let accent: Color?
+    let ambientGlow: Bool
     let openSize: OpenSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -78,7 +80,8 @@ private struct AppearancePreview: View {
         ZStack(alignment: .top) {
             wallpaper
             IslandSurface(geometry: geometry, notchHeight: notch.height, glass: surface == .glass && !reduceTransparency,
-                          glassMounted: true, open: true, dormant: false, highContrast: false)
+                          glassMounted: true, open: true, dormant: false, highContrast: false,
+                          ambientTint: ambientGlow ? tint : nil)
             content(tint: tint)
                 .padding(.top, notch.height + 6)
                 .padding(.horizontal, 14)

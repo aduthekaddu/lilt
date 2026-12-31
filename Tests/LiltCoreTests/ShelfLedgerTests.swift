@@ -168,6 +168,17 @@ struct ShelfPageTests {
 
 @Suite("Shelf ledger")
 struct ShelfLedgerTests {
+    @Test func oneDeleteOffersOneUndoForTheWholeGroup() {
+        let h = Harness()
+        h.send(.drop(["a", "b", "c"].map(item)))
+        let effects = h.send(.remove(paths: [path("c"), path("a")]))
+        #expect(h.names == ["b"])
+        #expect(h.ledger.shelf.removed == 2)
+        #expect(effects.filter { if case .expireUndo = $0 { true } else { false } }.count == 1)
+        h.send(.undo)
+        #expect(h.names == ["a", "b", "c"])
+    }
+
     // MARK: Launch restore
 
     @Test func aRestoreChecksEachSavedPathOnItsOwn() {
@@ -229,7 +240,7 @@ struct ShelfLedgerTests {
     @Test func aFileRemovedByHandDuringARestoreStaysGone() throws {
         let h = Harness()
         h.launch(["a", "b"])
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         #expect(h.saved == [path("b")])
         try h.answer("a", exists: true)
         try h.answer("b", exists: true)
@@ -254,7 +265,7 @@ struct ShelfLedgerTests {
         let h = Harness()
         h.launch(["a"])
         h.send(.drop([item("a")]))
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         h.send(.drop([item("a")]))
         // The restore's check started before the drop that confirmed "a".
         try h.answer("a", exists: false)
@@ -276,7 +287,7 @@ struct ShelfLedgerTests {
         #expect(h.available == ["a", "b"])
         h.send(.drop([item("c")]))
         #expect(h.saved == ["a", "dead", "b", "c"].map(path))
-        h.send(.remove(path: path("b")))
+        h.send(.remove(paths: [path("b")]))
         #expect(h.saved == ["a", "dead", "c"].map(path))
         #expect(h.names == ["a", "dead", "c"])
         try h.answer("dead", exists: true)
@@ -329,7 +340,7 @@ struct ShelfLedgerTests {
         try h.answer("a", exists: false)
         try h.answer("b", exists: false)
         #expect(h.available.isEmpty)
-        h.send(.remove(path: path("b")))
+        h.send(.remove(paths: [path("b")]))
         #expect(h.names == ["a"])
         // The drag source vouches for the file, so it is there again without waiting for a check.
         h.send(.drop([item("a")]))
@@ -419,7 +430,7 @@ struct ShelfLedgerTests {
         let h = Harness()
         h.send(.drop([item("a"), item("b")]))
         _ = h.revalidate()
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         try h.answer("a", nowCalled: "a2")
         #expect(h.names == ["b"])
         #expect(h.saved == [path("b")])
@@ -452,7 +463,7 @@ struct ShelfLedgerTests {
         let h = Harness()
         h.send(.drop([item("a")]))
         #expect(h.revalidate() == ["a"])
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         h.send(.drop([item("a")]))
         try h.answer("a", exists: false)
         #expect(h.available == ["a"])
@@ -481,7 +492,7 @@ struct ShelfLedgerTests {
         h.send(.drop([item("dead")]))
         #expect(h.revalidate() == ["dead"])
         try h.timeOut("dead")
-        h.send(.remove(path: path("dead")))
+        h.send(.remove(paths: [path("dead")]))
         h.send(.drop([item("dead")]))
         #expect(h.revalidate().isEmpty)
         #expect(h.ledger.checking == [path("dead")])
@@ -595,7 +606,7 @@ struct ShelfLedgerTests {
         let dropped = h.send(.drop([item("new")]))
         #expect(dropped.contains(.save((dead + ["new"]).map { record($0) })))
         #expect(h.revalidate().isEmpty)
-        h.send(.remove(path: path("dead0")))
+        h.send(.remove(paths: [path("dead0")]))
         #expect(h.saved == (dead.dropFirst() + ["new"]).map(path))
         #expect(h.names == Array(dead.dropFirst()) + ["new"])
     }
@@ -722,7 +733,7 @@ struct ShelfLedgerTests {
         h.send(.drop([item("x")]))
         let quiet: [ShelfEvent] = [
             .drop([item("x")]),
-            .remove(path: path("gone")),
+            .remove(paths: [path("gone")]),
             .checkTimedOut(path: path("gone"), generation: 999),
         ]
         for event in quiet {
@@ -777,7 +788,7 @@ struct ShelfLedgerTests {
         for name in dead { try h.timeOut(name) }
         h.send(.drop([item("x"), item("y")]))
         #expect(h.revalidate().isEmpty)
-        h.send(.remove(path: path("x")))
+        h.send(.remove(paths: [path("x")]))
         #expect(Harness.started(try h.answer("dead0", exists: true)) == ["y"])
         h.send(.drop([item("z")]))
         #expect(h.revalidate().isEmpty)
@@ -822,7 +833,7 @@ struct ShelfLedgerTests {
         let h = Harness()
         let dropped = h.send(.drop([item("a")]))
         #expect(dropped == [.save([record("a")]), .publish(ShelfContent(items: [item("a")]))])
-        let removed = h.send(.remove(path: path("a")))
+        let removed = h.send(.remove(paths: [path("a")]))
         #expect(removed == [.save([]), .publish(ShelfContent(items: [], removed: 1)), .expireUndo(number: 1, after: 6)])
         #expect(h.send(.undoExpired(number: 1)) == [.end])
         #expect(h.send(.undo).isEmpty)
@@ -853,7 +864,7 @@ struct ShelfLedgerTests {
     func undoAfterRemovingOneFilePutsItBackInItsPlace(name: String) {
         let h = Harness()
         h.send(.drop(["a", "b", "c"].map(item)))
-        h.send(.remove(path: path(name)))
+        h.send(.remove(paths: [path(name)]))
         h.send(.drop([item("x")]))
         #expect(h.ledger.shelf.removed == 1)
         h.send(.undo)
@@ -863,8 +874,8 @@ struct ShelfLedgerTests {
     @Test func filesRemovedOneAfterAnotherComeBackTogether() {
         let h = Harness()
         h.send(.drop(["a", "b", "c"].map(item)))
-        h.send(.remove(path: path("b")))
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("b")]))
+        h.send(.remove(paths: [path("a")]))
         #expect(h.ledger.shelf.removed == 2)
         // The first removal's time running out does not cut the second one's short.
         h.letUndoExpire(1)
@@ -876,13 +887,13 @@ struct ShelfLedgerTests {
     @Test func afterItsTimeARemovalStands() {
         let h = Harness()
         h.send(.drop(["a", "b"].map(item)))
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         h.letUndoExpire()
         #expect(h.ledger.shelf == ShelfContent(items: [item("b")]))
         h.send(.undo)
         #expect(h.names == ["b"])
         // The next removal is on its own.
-        h.send(.remove(path: path("b")))
+        h.send(.remove(paths: [path("b")]))
         #expect(h.ledger.shelf.removed == 1)
     }
 
@@ -896,7 +907,7 @@ struct ShelfLedgerTests {
         h.send(.undo)
         #expect(h.names == ["b", "c", "a"])
 
-        h.send(.remove(path: path("c")))
+        h.send(.remove(paths: [path("c")]))
         h.send(.drop([item("c")]))
         #expect(h.ledger.shelf.removed == 0)
         h.send(.undo)
@@ -935,7 +946,7 @@ struct ShelfLedgerTests {
         h.send(.drop([item("a")]))
         _ = h.revalidate()
         h.send(.drop([item("a")]))
-        h.send(.remove(path: path("a")))
+        h.send(.remove(paths: [path("a")]))
         h.send(.undo)
         try h.answer("a", exists: false)
         #expect(h.available == ["a"])
@@ -946,7 +957,7 @@ struct ShelfLedgerTests {
         h.send(.drop([item("a")]))
         h.send(.clear)
         #expect(h.send(.clear).isEmpty)
-        #expect(h.send(.remove(path: path("a"))).isEmpty)
+        #expect(h.send(.remove(paths: [path("a")])).isEmpty)
         h.send(.undo)
         #expect(h.names == ["a"])
     }

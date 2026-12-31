@@ -12,12 +12,41 @@ extension PointerTests {
         private static let margin: CGFloat = 12
         private static let tile = CGRect(origin: CGPoint(x: margin, y: margin), size: ShelfItemView.tileSize)
 
+        @Test func groupPickupAndEmptySpace() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            island.controller.send(.upsert(Activity(id: IslandModel.shelfID, source: "test", priority: .background,
+                                                    content: OpenPage.shelf(1...3), startedAt: Date()), alert: false))
+            await island.open()
+            let first = island.body(fromRight: 354, fromTop: 70)
+            await island.pointer.click(first, modifiers: .command)
+            #expect(await island.pointer.spoken().map(\.words).contains("1 selected"))
+            await island.pointer.click(island.body(fromRight: 210, fromTop: 70), modifiers: .shift)
+            #expect(await island.pointer.spoken().map(\.words).contains("3 selected"))
+            await island.pointer.click(first, modifiers: .command)
+            #expect(await island.pointer.spoken().map(\.words).contains("2 selected"))
+            await island.pointer.click(island.body(fromRight: 60, fromTop: 70))
+            #expect(island.controller.model.isExpanded)
+            #expect(island.controller.model.shelfSelection.paths.isEmpty)
+        }
+
+        @Test func aLinkOffersItsAddressAndItsFile() async throws {
+            let file = ShelfItem(path: "/tmp/guide.webloc", name: "guide.webloc", isDirectory: false,
+                                 link: URL(string: "https://example.org/guide"))
+            let pointer = OffscreenPointer(ShelfItemView(item: file), size: ShelfItemView.tileSize)
+            defer { pointer.close() }
+            await pointer.settle()
+            let menu = try #require(pointer.contextMenu(at: CGPoint(x: 32, y: 38)))
+            #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+                    ["Open Link", "Copy Link", "Copy as Text", "Show in Finder", "Remove from Shelf"])
+        }
+
         /// The pointer comes from the middle of the tile, as it does to reach a button that is only
         /// there while the pointer is on the tile.
         @Test func theRemoveButtonStaysUnderThePointerAndIsEasyToHit() async {
             let actions = IslandActions()
             var removed: [String] = []
-            actions.removeShelfItem = { removed.append($0) }
+            actions.removeShelfItems = { removed.append(contentsOf: $0) }
             let file = ShelfItem(path: "/tmp/lilt-no-such-file.txt", name: "report.txt", isDirectory: false)
             let view = ShelfItemView(item: file).environment(\.islandActions, actions).padding(Self.margin)
             let pointer = OffscreenPointer(view, size: CGSize(width: Self.tile.width + 2 * Self.margin, height: Self.tile.height + 2 * Self.margin))
@@ -48,7 +77,7 @@ extension PointerTests {
             var done: [String] = []
             actions.openShelfItem = { done.append("open \($0.name)") }
             actions.showShelfItemInFinder = { done.append("show \($0.name)") }
-            actions.removeShelfItem = { done.append("remove \($0)") }
+            actions.removeShelfItems = { done += $0.map { "remove \($0)" } }
             let file = ShelfItem(path: "/tmp/lilt-no-such-file.txt", name: "report.txt", isDirectory: false, isAvailable: isAvailable)
             let view = ShelfItemView(item: file).environment(\.islandActions, actions).padding(Self.margin)
             let pointer = OffscreenPointer(view, size: CGSize(width: Self.tile.width + 2 * Self.margin, height: Self.tile.height + 2 * Self.margin))

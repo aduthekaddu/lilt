@@ -22,7 +22,8 @@ public enum ShelfFile {
     /// What VoiceOver reads for a tile: the file's name and its kind, never its path, and whether
     /// it cannot be found.
     public static func spokenLabel(for item: ShelfItem) -> String {
-        "\(item.name), \(kind(name: item.name, isDirectory: item.isDirectory))" + (item.isAvailable ? "" : ", \(notFound)")
+        let label = item.link?.host.map { "\($0), link" } ?? "\(item.name), \(kind(name: item.name, isDirectory: item.isDirectory))"
+        return label + (item.isAvailable ? "" : ", \(notFound)")
     }
 
     /// What a tile says in place of the name's second line when its file is not available.

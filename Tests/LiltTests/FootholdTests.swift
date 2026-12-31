@@ -257,7 +257,9 @@ struct FootholdTests {
             #expect(!element.frame.contains(screen))
         }
         // Nor is it larger than it has to be: an app underneath gets everything else.
-        for (x, y) in [(-13.0, 0.0), (13, 0), (0, -13), (0, 13)] {
+        // The 1 pt sample rounds down. Leave one backing pixel beyond the rounded edge.
+        let outside = Foothold.side / 2 + 1 + 1 / rig.host.window!.backingScaleFactor
+        for (x, y) in [(-outside, 0.0), (outside, 0), (0, -outside), (0, outside)] {
             rig.jump(toX: start.x + x, y: start.y + y)
             #expect(try await rig.isClear)
         }
@@ -284,7 +286,7 @@ final class LowPointer {
         controller.send(.selectPage(.activity("music")))
         switch place {
         case .below: cross(toX: 0, y: (height(of: .nowPlaying) + max(height(of: .timer), height(of: nil))) / 2)
-        case .beside: cross(toX: (width(of: .nowPlaying) + max(width(of: .timer), width(of: nil))) / 4, y: 80)
+        case .beside: cross(toX: (width(of: .nowPlaying) + width(of: .timer)) / 4, y: 80)
         }
         try #require(controller.model.pointer == .inside)
         await settle()

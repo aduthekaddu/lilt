@@ -1,13 +1,16 @@
 #!/bin/sh
 # Change the motion preset through the settings window and read it back two ways.
 # Exits non-zero when a scenario was refused or a readback failed (see failures.txt).
-# usage: scripts/drive-settings.sh <out-dir>
+# usage: scripts/drive-settings.sh [Lilt.app] <out-dir>
 set -u
-[ $# -eq 1 ] || { echo "usage: scripts/drive-settings.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/lilt-app.sh"
+case ${1-} in
+    *.app|*.app/) drive_app "$1"; shift ;;
+    *) drive_app "$root/build/Lilt.app" ;;
+esac
+[ $# -eq 1 ] || { echo "usage: scripts/drive-settings.sh [Lilt.app] <out-dir>" >&2; exit 2; }
 out=$1
-probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 mkdir -p "$out"; rm -f "$out/.done" "$out/failures.txt"
 
 fail() { echo "$*" >> "$out/failures.txt"; }
@@ -18,7 +21,7 @@ finish() {
 }
 
 readback() {
-    echo "defaults motionPreset=$(defaults read dev.lilt.Lilt motionPreset 2>/dev/null)" > "$out/$1.txt"
+    echo "defaults motionPreset=$(defaults read "$domain" motionPreset 2>/dev/null)" > "$out/$1.txt"
     if "$lilt" state > "$out/$1.state.json" 2>&1; then
         grep -A3 '"motion"' "$out/$1.state.json" >> "$out/$1.txt"
     else
@@ -27,13 +30,14 @@ readback() {
 }
 
 run() {
-    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$(pgrep -x Lilt)" > "$out/$2.log" 2>&1
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$LILT_PID" > "$out/$2.log" 2>&1
     status=$?
     [ "$status" -eq 0 ] && return 0
     fail "$1: status $status: $(cat "$out/$2.log")"
     finish
 }
 
+target_lilt || exit 3
 readback before
 run settings-lively lively
 sleep 0.5

@@ -168,6 +168,37 @@ struct KeyboardFocusTests {
         #expect(!IslandKeyChord(code: 0).forwardsToControls)
         #expect(!IslandKeyChord(code: 0, command: true).forwardsToControls)
     }
+
+    @Test func quickActionNumberKeysAndPageStepBracketsWork() {
+        #expect(IslandKeyChord(code: 18).actionEvent == .pressAction(index: 0))
+        #expect(IslandKeyChord(code: 19).actionEvent == .pressAction(index: 1))
+        #expect(IslandKeyChord(code: 20).actionEvent == .pressAction(index: 2))
+        #expect(IslandKeyChord(code: 18, command: true).actionEvent == nil)
+        #expect(IslandKeyChord(code: 33).pageStepEvent == .stepPage(forward: false))
+        #expect(IslandKeyChord(code: 30).pageStepEvent == .stepPage(forward: true))
+        #expect(IslandKeyChord(code: 30, shift: true).pageStepEvent == nil)
+        #expect(IslandKeyChord(code: 9, command: true).isPaste)
+        #expect(!IslandKeyChord(code: 9).isPaste)
+
+        var h = FocusHarness()
+        let act = Activity(id: "a", source: "test", priority: .active,
+                           content: .generic(GenericContent(title: "Ask", symbol: "star",
+                                                            actions: [ActivityAction(id: "allow", title: "Allow", symbol: nil),
+                                                                      ActivityAction(id: "deny", title: "Deny", symbol: nil)])),
+                           startedAt: t0)
+        h.send(.upsert(act, alert: false))
+        h.send(.clicked)
+        #expect(h.model.expansion.page == .activity("a"))
+        h.effects.removeAll()
+        h.send(.pressAction(index: 1))
+        #expect(h.effects == [.performAction("a", "deny")])
+        h.effects.removeAll()
+        h.send(.stepPage(forward: true))
+        #expect(h.model.expansion.page == .home)
+        #expect(h.effects.contains(.feedback(.pageTurn)))
+        h.send(.stepPage(forward: false))
+        #expect(h.model.expansion.page == .activity("a"))
+    }
 }
 
 @Suite("Keyboard focus with VoiceOver on")
@@ -213,6 +244,28 @@ struct VoiceOverFocusTests {
         h.send(.command(.expand))
         #expect(h.model.expansion.page == .activity("question"))
         #expect(h.effects.contains(.claimKeyboardFocus))
+    }
+
+    /// The keyboard came with the pointer or a script, so the next keys can be meant for the app in front.
+    @Test(arguments: [
+        ([.pointerEntered, .pointerRested], false),
+        ([.swipe(.down)], false),
+        ([.command(.expand)], false),
+        ([.clicked], true),
+        ([.shortcut], true),
+        ([.accessibilityPress], true),
+        ([.pointerEntered, .pointerRested, .clicked], true),
+    ] as [([IslandEvent], Bool)])
+    func keysPressButtonsOnlyOnAnIslandOpenedOnPurpose(opening: [IslandEvent], presses: Bool) {
+        var h = harness()
+        h.send(.upsert(activity("question", holdsPeek: true, actions: [ActivityAction(id: "allow", title: "Allow", symbol: nil)]), alert: true))
+        for event in opening { h.send(event) }
+        #expect(h.model.expansion.page == .activity("question"))
+        for keys in [[IslandEvent.pressAction(index: 0)], [.selectAction(forward: true), .pressSelectedAction]] {
+            h.effects.removeAll()
+            for key in keys { h.send(key) }
+            #expect(h.effects.contains(.performAction("question", "allow")) == presses)
+        }
     }
 
     @Test func aDragTakesTheKeyboardOnlyOnceItsFilesLand() {
@@ -289,8 +342,8 @@ struct VoiceOverFocusTests {
         }
     }
 
-    private func activity(_ id: ActivityID, holdsPeek: Bool) -> Activity {
+    private func activity(_ id: ActivityID, holdsPeek: Bool, actions: [ActivityAction] = []) -> Activity {
         Activity(id: id, source: "test", priority: .active,
-                 content: .generic(GenericContent(title: "Title", symbol: "bolt")), startedAt: t0, holdsPeek: holdsPeek)
+                 content: .generic(GenericContent(title: "Title", symbol: "bolt", actions: actions)), startedAt: t0, holdsPeek: holdsPeek)
     }
 }

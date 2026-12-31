@@ -1,16 +1,19 @@
 #!/bin/sh
 # Drive every v1 feature of the running Lilt through its real entry points and record
 # what happened. Needs a shell with the Accessibility (post event) and Screen Recording grants,
-# a fresh `make app`, `make probe`, `make testplayer`, and the LiltDebugInterface default on.
+# a fresh `LILT_BUNDLE_ID=dev.lilt.drive make app`, `make fixtures`, and LiltDebugInterface on.
 # Writes status.txt ("ok" or what failed) and exits non-zero when any step failed.
-# usage: scripts/drive-features.sh <out-dir>
+# usage: scripts/drive-features.sh [Lilt.app] <out-dir>
 set -u
-[ $# -eq 1 ] || { echo "usage: scripts/drive-features.sh <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/lilt-app.sh"
+case ${1-} in
+    *.app|*.app/) drive_app "$1"; shift ;;
+    *) drive_app "$root/build/Lilt.app" ;;
+esac
+[ $# -eq 1 ] || { echo "usage: scripts/drive-features.sh [Lilt.app] <out-dir>" >&2; exit 2; }
 # Apps opened through Launch Services start in /, so the output folder must be absolute.
 mkdir -p -- "$1" && out=$(CDPATH='' cd -- "$1" && pwd) || { echo "cannot create $1" >&2; exit 2; }
-probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$root/build/Lilt.app/Contents/Helpers/lilt"
 # Scenario shell steps run the CLI through this variable, so they work in any checkout.
 LILT_CLI=$lilt
 export LILT_CLI
@@ -23,7 +26,7 @@ fail() { note "$*"; echo "$*" >> "$out/failures.txt"; }
 # read the process for the whole window, and that fails the step.
 rusage() {
     name=$1; shift
-    "$probe" rusage --pid "$(pgrep -x Lilt)" "$@" > "$out/rusage-$name.txt" 2>&1 \
+    "$probe" rusage --pid "$LILT_PID" "$@" > "$out/rusage-$name.txt" 2>&1 \
         || fail "rusage $name: no usable sample: $(cat "$out/rusage-$name.txt")"
 }
 
@@ -41,7 +44,7 @@ finish() {
         sampler=
     fi
     "$probe" notify dev.lilt.testplayer.command quit
-    "$lilt" activity end fs > /dev/null 2>&1
+    [ -n "${LILT_PID-}" ] && "$lilt" activity end fs > /dev/null 2>&1
     osascript -e "set volume output volume $volume_before"
     if [ -s "$out/failures.txt" ]; then cp "$out/failures.txt" "$out/status.txt"; else echo ok > "$out/status.txt"; fi
     touch "$out/.done"
@@ -52,7 +55,7 @@ finish() {
 # Runs a scenario against Lilt. A press the probe refuses (Mission Control open, or another
 # app's window under the pointer) stops the whole drive, since later steps would be unsafe too.
 scenario() {
-    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$(pgrep -x Lilt)" > "$out/$2.log" 2>&1
+    "$probe" scenario "$root/research/scenarios/$1.json" --out "$out/$2" --owner-pid "$LILT_PID" > "$out/$2.log" 2>&1
     status=$?
     [ "$status" -eq 0 ] && return 0
     fail "scenario $1 stopped (status $status): $(cat "$out/$2.log")"
@@ -60,14 +63,6 @@ scenario() {
 }
 
 "$probe" guard > "$out/guard.txt" || { fail "not starting: $(cat "$out/guard.txt")"; finish; }
-
-relaunch() {
-    pid=$(pgrep -x Lilt)
-    [ -n "$pid" ] && kill -TERM "$pid"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Lilt >/dev/null || break; sleep 0.3; done
-    open "$root/build/Lilt.app"
-    sleep 3
-}
 
 "$probe" notify dev.lilt.testplayer.command quit
 relaunch
@@ -93,7 +88,7 @@ scenario hover-click-leave hover-click-leave
 scenario hover-jitter hover-jitter
 scenario click-interrupt click-interrupt
 # The probe itself runs in the background (not a subshell around it), so $! is the pid to stop.
-"$probe" rusage --pid "$(pgrep -x Lilt)" --seconds 30 --label lilt-mouse-elsewhere > "$out/rusage-mouse-elsewhere.txt" 2>&1 &
+"$probe" rusage --pid "$LILT_PID" --seconds 30 --label lilt-mouse-elsewhere > "$out/rusage-mouse-elsewhere.txt" 2>&1 &
 sampler=$!
 scenario mouse-elsewhere mouse-elsewhere
 wait "$sampler" || fail "rusage mouse-elsewhere: no usable sample: $(cat "$out/rusage-mouse-elsewhere.txt")"
@@ -140,7 +135,7 @@ state 07-after-fullscreen
 "$lilt" activity end fs
 
 # 6. Shelf: drag a real file from a fixture window onto the notch.
-"$root/scripts/drive-shelf.sh" "$out/shelf" || fail "shelf: $(cat "$out/shelf/status.txt" 2>/dev/null)"
+"$root/scripts/drive-shelf.sh" "$app" "$out/shelf" || fail "shelf: $(cat "$out/shelf/status.txt" 2>/dev/null)"
 state 08-after-shelf
 
 # 7. Helper resilience: kill this Lilt's media helper (never another Lilt's), then prove the
@@ -155,7 +150,7 @@ now_playing() {
         && plutil -extract "nowPlaying.$1" raw -o - "$out/bridge-state.json" 2>/dev/null
 }
 bridge_resilience() {
-    lilt_pid=$(pgrep -x Lilt)
+    lilt_pid=$LILT_PID
     is_pid "$lilt_pid" || { fail "bridge: expected one Lilt, found '$(echo $lilt_pid)'"; return; }
     old_bridge=$(helper_of "$lilt_pid")
     is_pid "$old_bridge" || { fail "bridge: expected one media helper under Lilt $lilt_pid, found '$(echo $old_bridge)'"; return; }
@@ -201,7 +196,7 @@ bridge_resilience
 echo "lilt=$lilt_pid old_bridge=$old_bridge new_bridge=$new_bridge isPlaying before=$before after=$after" > "$out/bridge-restart.txt"
 "$probe" notify dev.lilt.testplayer.command quit
 
-defaults delete dev.lilt.Lilt shelfPaths 2>/dev/null
+defaults delete "$domain" shelfPaths 2>/dev/null
 relaunch
 state 09-end
 echo "volume before=$volume_before after=$(osascript -e 'output volume of (get volume settings)')" > "$out/volume.txt"

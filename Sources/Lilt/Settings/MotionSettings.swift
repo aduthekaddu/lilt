@@ -5,7 +5,6 @@ struct MotionSettings: View {
     @Bindable var preferences: Preferences
     /// The preview plays only while someone can see it.
     let isOnScreen: Bool
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var motion: MotionSystem { preferences.motion }
 
@@ -18,28 +17,37 @@ struct MotionSettings: View {
                 .pickerStyle(.segmented)
                 Toggle("Reduce motion", isOn: $preferences.reduceMotion)
             } footer: {
-                Text("Gentle settles softly, Lively bounces a little more. Closing never bounces.")
+                Text("Gentle settles softly, Snappy responds fast, Playful adds expressive bounce. Closing never bounces.")
                     .foregroundStyle(.secondary)
             }
-            Section("Preview") {
+            Section {
                 HStack(alignment: .center, spacing: 18) {
-                    MotionPreview(playing: isOnScreen && !motion.reduceMotion && !systemReduceMotion ? motion : nil)
-                        .frame(width: 230, height: 110)
-                    VStack(alignment: .leading, spacing: 10) {
+                    MotionPreview(playing: isOnScreen && !motion.reduceMotion ? motion : nil,
+                                  motion: motion)
+                        .frame(width: 230, height: 118)
+                    VStack(alignment: .leading, spacing: 8) {
                         SpringReadout(name: "Open", spring: motion.spring(.open))
                         SpringReadout(name: "Close", spring: motion.spring(.close))
                         SpringReadout(name: "HUD", spring: motion.spring(.hud))
+                        SpringReadout(name: "Micro", spring: motion.spring(.micro))
                     }
                 }
                 .padding(.vertical, 4)
+            } header: {
+                Text("Preview")
+            } footer: {
+                Text("Click the preview to toggle and interrupt the spring mid-flight.")
+                    .foregroundStyle(.secondary)
             }
         }
     }
 }
 
 /// A miniature island that opens and closes with the springs it plays. With none it rests open.
+/// Clicking it triggers an immediate transition so you can test interruptibility by hand.
 private struct MotionPreview: View {
     let playing: MotionSystem?
+    let motion: MotionSystem
     @LocalState private var open = true
     @Environment(\.renderMeter) private var meter
 
@@ -56,6 +64,12 @@ private struct MotionPreview: View {
             Rectangle().fill(Color.black).frame(width: notch.width, height: notch.height)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            let spring = motion.spring(open ? .close : .open)
+            withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) { open.toggle() }
+            meter?.previewTurn()
+        }
         .task(id: playing) {
             guard let playing else {
                 open = true

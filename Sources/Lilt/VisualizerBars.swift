@@ -161,14 +161,14 @@ final class VisualizerView: NSView {
         updateTicker()
     }
 
-    /// `ticked`: the app sets the heights ~15 times a second from a display link, one small
+    /// `ticked`: the app sets the heights ~24 times a second from a display link, one small
     /// committed transaction per step. The link is invalidated as soon as it is no longer wanted,
     /// including on pause, so a paused player does not keep the callback.
     private func updateTicker() {
         let wanted = VisualizerTicker.wantsLink(isPlaying: isPlaying, mode: mode, inWindow: window != nil)
         if wanted, link == nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
             link.add(to: .main, forMode: .common)
             self.link = link
         } else if !wanted, let link {
@@ -185,10 +185,14 @@ final class VisualizerView: NSView {
         CATransaction.commit()
     }
 
-    /// Bar `i`'s height in `ticked` mode at media time `t`.
+    /// Bar `i`'s height in `ticked` mode at media time `t`, blending two incommensurate harmonics
+    /// so the bars pulse organically rather than like a metronome.
     private static func tickedTransform(_ i: Int, at t: CFTimeInterval) -> CATransform3D {
-        let phase = (t / (durations[i] * 2) + Double(i) * 0.13).truncatingRemainder(dividingBy: 1)
-        let wave = 0.5 - 0.5 * cos(phase * 2 * .pi)
+        let p1 = (t / (durations[i] * 2) + Double(i) * 0.13).truncatingRemainder(dividingBy: 1)
+        let p2 = (t / (durations[i] * 1.27) + Double(i) * 0.37).truncatingRemainder(dividingBy: 1)
+        let w1 = 0.5 - 0.5 * cos(p1 * 2 * .pi)
+        let w2 = 0.5 - 0.5 * cos(p2 * 2 * .pi)
+        let wave = 0.68 * w1 + 0.32 * w2
         return CATransform3DMakeScale(1, rest + (peaks[i] - rest) * CGFloat(wave), 1)
     }
 

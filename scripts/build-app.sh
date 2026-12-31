@@ -3,6 +3,9 @@
 # usage: scripts/build-app.sh [debug|release]   (default: release)
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+. "$root/scripts/lilt-app.sh"
+bundle_id=${LILT_BUNDLE_ID:-$installed_id}
+check_bundle_id "$bundle_id"
 config=${1:-release}
 version=${LILT_VERSION:-1.1.0}
 build_number=${LILT_BUILD:-1}
@@ -38,7 +41,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.lilt.Lilt</string>
+  <key>CFBundleIdentifier</key><string>$bundle_id</string>
   <key>CFBundleName</key><string>Lilt</string>
   <key>CFBundleDisplayName</key><string>Lilt</string>
   <key>CFBundleExecutable</key><string>Lilt</string>
@@ -50,6 +53,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Lilt shows the Terminal or iTerm tab a coding agent works in. Only asked when you press the button that goes there.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lilt shows your next event in the island ten minutes before it starts, with a button to join its video call. Only asked when you turn on Upcoming events.</string>
 </dict>
 </plist>
@@ -89,5 +93,5 @@ cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 # Sign inside out: helpers first, then the app.
 codesign --force --sign - --identifier com.apple.lilt.media-bridge "$bridge" >/dev/null
 codesign --force --sign - --identifier dev.lilt.cli "$app/Contents/Helpers/lilt" >/dev/null
-codesign --force --sign - --identifier dev.lilt.Lilt "$app" >/dev/null
+codesign --force --sign - --identifier "$bundle_id" "$app" >/dev/null
 echo "$app"

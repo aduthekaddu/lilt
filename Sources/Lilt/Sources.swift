@@ -55,9 +55,9 @@ final class ActivityHost {
         controller.model.peek == id || controller.model.expansion.page == .activity(id)
     }
 
-    /// How long the island has offered the buttons it offers now. Another activity's may have been in
-    /// their place before.
-    var buttonsAge: TimeInterval { uptime() - controller.offeredSince }
+    /// The buttons on the island came so recently that a press was aimed at what was there before: the
+    /// second half of a double click must not answer the next question.
+    var buttonsAreNew: Bool { uptime() - controller.offeredSince < 0.5 }
 
     /// Tells one source, after every event, what the island holds. Nil ends it.
     func follow(_ onChange: ((IslandModel) -> Void)?) { controller.onFollow = onChange }
@@ -147,7 +147,13 @@ final class TimerSource: ActivitySource {
         case .end(let id):
             host?.end(id)
         case .chime:
-            if playsSound { NSSound(named: "Glass")?.play() }
+            if playsSound {
+                if SoundEngine.shared.enabled {
+                    SoundEngine.shared.play(.timerDone)
+                } else {
+                    NSSound(named: "Glass")?.play()
+                }
+            }
         case .expireUndo(let number, let delay):
             // A length of time on screen, so it pauses while the Mac sleeps.
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -326,13 +332,21 @@ final class ShelfSource: ActivitySource {
     private var stopped = false
     private var watchdogs: [Int: Task<Void, Never>] = [:]
 
-    init(defaults: UserDefaults = .standard) {
+    private let captures: URL?
+    private var launchCaptures: Set<String> = []
+
+    init(defaults: UserDefaults = .standard, captures: URL? = nil) {
+        self.captures = captures
         self.defaults = defaults
     }
 
     func start(_ host: ActivityHost) {
         self.host = host
         stopped = false
+        if let captures {
+            let files = try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)
+            launchCaptures = Set((files ?? []).map(\.path))
+        }
         let records = defaults.data(forKey: Self.recordsKey).flatMap { try? PropertyListDecoder().decode([ShelfRecord].self, from: $0) }
         send(.launch(saved: ShelfRecord.saved(paths: defaults.stringArray(forKey: Self.pathsKey) ?? [], records: records ?? [])))
     }
@@ -356,8 +370,8 @@ final class ShelfSource: ActivitySource {
         return true
     }
 
-    func remove(_ path: String) {
-        send(.remove(path: path))
+    func remove(_ paths: [String]) {
+        send(.remove(paths: Set(paths)))
     }
 
     func clear() {
@@ -377,7 +391,20 @@ final class ShelfSource: ActivitySource {
     }
 
     private func send(_ event: ShelfEvent) {
-        for effect in ledger.reduce(event, now: Date()) { perform(effect) }
+        let before = ledger.retainedPaths
+        let effects = ledger.reduce(event, now: Date())
+        if let captures {
+            var candidates = before.subtracting(ledger.retainedPaths)
+            // A bookmark can find a renamed capture during restore.
+            if !ledger.isRestoring && ledger.unreachable.isEmpty {
+                candidates.formUnion(launchCaptures)
+                launchCaptures.removeAll()
+            }
+            if !candidates.isEmpty {
+                ClipboardShelf.discard(candidates, in: captures, keeping: ledger.retainedPaths)
+            }
+        }
+        for effect in effects { perform(effect) }
     }
 
     private func perform(_ effect: ShelfEffect) {
@@ -455,6 +482,8 @@ private enum ShelfFinder {
     private static func item(at path: String) -> ShelfItem? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
-        return ShelfItem(path: path, name: (path as NSString).lastPathComponent, isDirectory: isDirectory.boolValue)
+        let url = URL(fileURLWithPath: path, isDirectory: isDirectory.boolValue)
+        return ShelfItem(path: path, name: url.lastPathComponent, isDirectory: isDirectory.boolValue,
+                         link: isDirectory.boolValue ? nil : ClipboardShelf.link(in: url))
     }
 }

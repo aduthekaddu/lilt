@@ -49,6 +49,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
         switch content {
         case .shelf(let shelf): !shelf.items.isEmpty
         case .timer(let timer): !timer.isStopped
+        case .agents(let board): board.showsWhenClosed
         case .nowPlaying, .battery, .generic: true
         }
     }
@@ -60,6 +61,7 @@ public enum ActivityContent: Equatable, Sendable {
     case timer(TimerContent)
     case battery(BatteryContent)
     case generic(GenericContent)
+    case agents(AgentBoard)
 
     public var template: Template {
         switch self {
@@ -68,11 +70,28 @@ public enum ActivityContent: Equatable, Sendable {
         case .timer: .timer
         case .battery: .battery
         case .generic: .generic
+        case .agents: .agents
         }
     }
 
+    /// Its source plays a sound with its alerts, so the island does not play another.
+    var hasOwnSound: Bool {
+        switch self {
+        case .agents, .timer: true
+        case .nowPlaying, .shelf, .battery, .generic: false
+        }
+    }
+
+    /// What the buttons answer, for content that asks one thing after another in the same place.
+    public var asks: String? {
+        if case .agents(let board) = self { board.front.request?.asks } else { nil }
+    }
+
+    /// How many answers it waits for.
+    public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
+
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic
+        case nowPlaying, shelf, timer, battery, generic, agents
     }
 }
 
@@ -184,9 +203,11 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
     /// False while the file cannot be found: it was deleted, is in the Trash, or its volume is
     /// gone. It keeps its place on the shelf, cannot be dragged out, and may come back.
     public var isAvailable: Bool
+    public var link: URL?
     public var id: String { path }
 
-    public init(path: String, name: String, isDirectory: Bool, isAvailable: Bool = true) {
+    public init(path: String, name: String, isDirectory: Bool, isAvailable: Bool = true, link: URL? = nil) {
+        self.link = link
         self.path = path
         self.name = name
         self.isDirectory = isDirectory
@@ -206,6 +227,8 @@ public struct TimerContent: Equatable, Sendable {
     public var label: String
     public var duration: TimeInterval
     public var phase: Phase
+    /// Only the alert names the other timers. Each page keeps its own label.
+    public internal(set) var groupTitle: String?
 
     public init(label: String, duration: TimeInterval, phase: Phase) {
         self.label = label

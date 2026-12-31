@@ -36,6 +36,9 @@ public struct PageLabel: Equatable, Sendable {
         case .generic(let generic):
             title = generic.title
             symbol = generic.symbol
+        case .agents(let board):
+            title = board.front.key.agent.displayName
+            symbol = "terminal.fill"
         case .shelf:
             title = "Shelf"
             symbol = "tray.full.fill"

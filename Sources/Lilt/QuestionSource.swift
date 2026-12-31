@@ -17,9 +17,6 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     private var questions: [ActivityID: Question] = [:]
     private var budget = TokenBucket(capacity: 40, refillPerSecond: 20)
     static let maximumQuestions = 8
-    /// A press this soon after a question came, or took the place of another activity's buttons, was
-    /// aimed at what was there before: the second half of a double click must not answer the next question.
-    static let pressDelay: TimeInterval = 0.5
 
     /// Tests replace it.
     var reply: (CommandReply.Outcome, String) -> Void = { CommandReply.post($0, to: $1) }
@@ -69,7 +66,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func perform(_ action: String, on id: ActivityID) {
-        guard let button = Int(action), let host, let question = questions[id], host.buttonsAge >= Self.pressDelay else { return }
+        guard let button = Int(action), let host, let question = questions[id], !host.buttonsAreNew else { return }
         close(id)
         reply(.pressed(button), question.request)
     }

@@ -41,7 +41,7 @@ public enum ShelfEvent: Equatable, Sendable {
     case launch(saved: [ShelfRecord])
     /// Files dropped on the island. The drag source vouches that they exist.
     case drop([ShelfItem])
-    case remove(path: String)
+    case remove(paths: Set<String>)
     case clear
     /// Puts back what was removed or cleared, while it is offered.
     case undo
@@ -117,6 +117,9 @@ public struct ShelfLedger: Sendable {
     /// Paths whose check has outlived `checkTimeout` and not returned.
     public var unreachable: Set<String> { Set(flights.filter(\.value.unreachable).keys) }
     public var isRestoring: Bool { !waiting.isEmpty }
+
+    /// Includes files awaiting restore and files that Undo can still bring back.
+    public var retainedPaths: Set<String> { Set(places.keys) }
 
     private struct Flight: Sendable {
         var generation: Int
@@ -201,8 +204,8 @@ public struct ShelfLedger: Sendable {
             }
             return []
 
-        case .remove(let path):
-            return takeOff { $0.path == path }
+        case .remove(let paths):
+            return takeOff { paths.contains($0.path) }
 
         case .clear:
             return takeOff { _ in true }

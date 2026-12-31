@@ -8,19 +8,18 @@
 set -u
 [ $# -eq 2 ] || { echo "usage: scripts/drive-next-track.sh <Lilt.app> <out-dir>" >&2; exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-app=$1
+. "$root/scripts/lilt-app.sh"
+drive_app "$1"
 mkdir -p "$2"
 # The player is started by `open`, from another directory, so its log path must be absolute.
 out=$(CDPATH='' cd -- "$2" && pwd)
-probe="$root/tools/probe/.build/release/lilt-probe"
-lilt="$app/Contents/Helpers/lilt"
 player_log="$out/player.log"
 player_process="LiltTestPlayer.app/Contents/MacOS"
 rm -f "$out/.done" "$out/status.txt" "$player_log"
 
 finish() {
     "$probe" notify dev.lilt.testplayer.command quit
-    "$lilt" activity end build > /dev/null 2>&1
+    [ -n "${LILT_PID-}" ] && "$lilt" activity end build > /dev/null 2>&1
     printf '%s\n' "$1" > "$out/status.txt"
     touch "$out/.done"
     exit "$2"
@@ -45,11 +44,7 @@ has_activity() {
 }
 
 "$probe" guard > "$out/guard.txt" || finish "not started: $(cat "$out/guard.txt")" 3
-pid=$(pgrep -x Lilt)
-[ -n "$pid" ] && kill -TERM "$pid"
-for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Lilt > /dev/null || break; sleep 0.3; done
-open "$app"
-sleep 3
+relaunch
 
 # `open` hands arguments only to a new process, so make sure no earlier player is still running.
 "$probe" notify dev.lilt.testplayer.command quit
@@ -62,7 +57,7 @@ open -g "$root/build/LiltTestPlayer.app" --args --silent --gap 0.5 --log "$playe
 sleep 3
 "$lilt" activity start build --title "Building Lilt" --progress 0.4 --priority ambient --quiet
 sleep 1
-lilt_pid=$(pgrep -x Lilt)
+lilt_pid=$LILT_PID
 # The click below toggles the island, so start from closed: an earlier run can leave the
 # pointer resting on the notch, and the freshly launched island may have opened under it.
 "$lilt" close > /dev/null 2>&1

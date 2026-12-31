@@ -127,7 +127,7 @@ struct QuestionSourceTests {
     func aPressAimedAtWhatWasInFrontIsNotAnAnswer(way: WayToLeave) throws {
         defer { source.stop() }
         let eject = GenericContent(title: "Backup", symbol: "externaldrive", actions: [ActivityAction(id: "eject", title: "Eject", symbol: nil)])
-        controller.send(.upsert(Activity(id: "drive", source: "test", priority: .active, content: .generic(eject), startedAt: Date(),
+        controller.send(.upsert(Activity(id: "drive", source: "test", priority: .urgent, content: .generic(eject), startedAt: Date(),
                                          holdsPeek: way == .putAway), alert: true))
         if way == .pageCloses { controller.send(.selectPage(.activity("drive"))); controller.send(.command(.expand)) }
         let question = try ask()
