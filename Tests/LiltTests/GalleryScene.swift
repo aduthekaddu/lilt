@@ -1,0 +1,454 @@
+import AppKit
+import LiltCore
+import SwiftUI
+@testable import Lilt
+
+/// One picture of the gallery: what is fed to the island, and how it is looked at.
+@MainActor
+struct GalleryScene {
+    enum Look {
+        case compact, peek, open(ActivityID?), duo
+        /// The agents' page while two fingers hold the card so many points from its place.
+        case swiping(Double)
+    }
+
+    let name: String
+    let look: Look
+    let feed: (Rig) -> Void
+
+    /// The real island and its real views, off screen.
+    @MainActor
+    final class Rig {
+        let controller: IslandController
+        let host: ActivityHost
+        let artwork = ArtworkProvider()
+        let companion = CompanionModel()
+        var ledger = AgentLedger()
+        var clock = Date()
+
+        init(openSize: OpenSize) {
+            controller = IslandController(notch: GalleryTests.notch, behavior: IslandBehavior(haptics: false), motion: MotionSystem(), openSize: openSize)
+            controller.watchClicks = { _ in nil }
+            controller.state.showsCompanion = true
+            host = ActivityHost(controller: controller)
+        }
+
+        /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
+        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
+            clock += seconds
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "payload": payload]),
+                  let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
+            send(.hook(event, requestID: UUID().uuidString, isInFront: false))
+        }
+
+        func send(_ event: AgentLedgerEvent) {
+            for effect in ledger.reduce(event, now: clock) {
+                switch effect {
+                case .publish(let activity, let alert): host.upsert(activity, alert: alert)
+                case .end: host.end(AgentLedger.activityID)
+                default: break
+                }
+            }
+        }
+    }
+
+    func draw(to folder: URL, openSize: OpenSize = .standard) async throws {
+        let rig = Rig(openSize: openSize)
+        feed(rig)
+        switch look {
+        case .compact:
+            rig.controller.send(.dismissPeek)
+        case .peek:
+            break
+        case .open(let id):
+            rig.controller.send(.dismissPeek)
+            rig.controller.send(.command(.expand))
+            if let id { rig.controller.send(.selectPage(.activity(id))) } else { rig.controller.send(.selectPage(.home)) }
+        case .duo:
+            for event: IslandEvent in [.dismissPeek, .command(.expand), .toggleDuo] { rig.controller.send(event) }
+        case .swiping(let points):
+            // Fingers that say nothing for a while let go. These hold on.
+            rig.controller.after = { _, _ in }
+            for event: IslandEvent in [.dismissPeek, .command(.expand), .selectPage(.activity(AgentLedger.activityID))] { rig.controller.send(event) }
+            rig.controller.agentSwipeBegan(at: 0)
+            for y in [points < 0 ? -10 : 10, points] { rig.controller.send(.agentSwipe(.moved(x: 0, y: y, at: 0.1))) }
+        }
+        let canvas = rig.controller.canvasSize
+        let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
+            .frame(width: canvas.width, height: canvas.height)
+            .background(Self.wallpaper)
+        try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
+    }
+
+    static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
+        let hosting = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: canvas.width, height: canvas.height), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(2000))
+        hosting.layoutSubtreeIfNeeded()
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * scale), pixelsHigh: Int(canvas.height * scale), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32) else { return }
+        rep.size = canvas
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: file)
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    private static var wallpaper: some View {
+        LinearGradient(colors: [Color(red: 0.30, green: 0.36, blue: 0.52), Color(red: 0.56, green: 0.44, blue: 0.52)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+extension GalleryScene {
+    private static let session = "0f3c-gallery"
+    private static let model = "/Users/me/code/lilt/Sources/LiltCore/IslandModel.swift"
+
+    private static func tool(_ rig: Rig, _ name: String, _ input: [String: Any], of agent: String = "claude", in session: String = "0f3c-gallery", response: Any? = nil, isDone: Bool = true, folder: String = "/Users/me/code/lilt") {
+        let call: [String: Any] = ["session_id": session, "tool_name": name, "tool_use_id": UUID().uuidString, "tool_input": input]
+        rig.hook(agent, call.merging(["hook_event_name": "PreToolUse"]) { $1 }, folder: folder)
+        if isDone { rig.hook(agent, call.merging(["hook_event_name": "PostToolUse", "tool_response": response ?? [String: Any]()]) { $1 }, folder: folder, after: 3) }
+    }
+
+    private static let long = """
+        set -euo pipefail
+        version=$(git describe --tags --abbrev=0)
+        swift build -c release --arch arm64 --arch x86_64
+        codesign --force --options runtime --sign "$IDENTITY" build/Lilt.app
+        ditto -c -k --keepParent build/Lilt.app "Lilt-$version.zip"
+        xcrun notarytool submit "Lilt-$version.zip" --wait
+        xcrun stapler staple build/Lilt.app
+        shasum -a 256 "Lilt-$version.zip" > checksums.txt
+        gh release create "$version" "Lilt-$version.zip" checksums.txt
+        """
+
+    private static func ask(_ rig: Rig, _ name: String, _ input: [String: Any], suggestions: Bool = true) {
+        var rule = ["toolName": name]
+        if let command = input["command"] as? String { rule["ruleContent"] = command.split(separator: " ").prefix(2).joined(separator: " ") + ":*" }
+        rig.hook("claude", ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": name, "tool_input": input,
+                            "permission_suggestions": suggestions ? [["type": "addRules", "behavior": "allow", "rules": [rule]]] : []])
+    }
+
+    /// A turn of Claude, in the middle of an edit or after it.
+    private static func working(_ rig: Rig, isDone: Bool = false) {
+        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-opus-5-6"])
+        rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
+        for file in ["IslandModel", "IslandState", "Activity"] { tool(rig, "Read", ["file_path": "/Users/me/code/lilt/Sources/LiltCore/\(file).swift"]) }
+        tool(rig, "Grep", ["pattern": "callEnded"])
+        tool(rig, "Bash", ["command": "swift build", "description": "Build"], response: ["stdout": "Build complete! (4.21 secs)"])
+        tool(rig, "Read", ["file_path": "/Users/me/code/lilt/docs/architecture.md"])
+        tool(rig, "Edit", ["file_path": model, "old_string": "    var page: Page", "new_string": "    var page: Page\n    var lastPage: Page?"])
+        tool(rig, "Write", ["file_path": "/Users/me/code/lilt/Tests/RememberedPageTests.swift", "content": Array(repeating: "    #expect(page == lastPage)", count: 34).joined(separator: "\n")])
+        let test: [String: Any] = ["session_id": session, "tool_name": "Bash", "tool_use_id": "red", "tool_input": ["command": "swift test --filter IslandModel"]]
+        rig.hook("claude", test.merging(["hook_event_name": "PreToolUse"]) { $1 })
+        rig.hook("claude", test.merging(["hook_event_name": "PostToolUseFailure", "error": "Exit code 1\n1 test failed"]) { $1 }, after: 8)
+        rig.send(.branch(AgentSessionKey(agent: .claude, id: session), "feat/remember-page"))
+        rig.send(.context(AgentSessionKey(agent: .claude, id: session), 0.42))
+        tool(rig, "Edit", [
+            "file_path": model,
+            "old_string": "    case .callEnded:\n        page = .home\n        send(.collapse)",
+            "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil\n        send(.collapse)",
+        ], isDone: isDone)
+    }
+
+    private static func others(_ rig: Rig) {
+        rig.hook("codex", ["hook_event_name": "UserPromptSubmit", "session_id": "codex-1", "prompt": "Find the slow query"], folder: "/Users/me/code/shop")
+        tool(rig, "Bash", ["command": "psql -c 'explain analyze select …'"], of: "codex", in: "codex-1", isDone: false, folder: "/Users/me/code/shop")
+        rig.hook("gemini", ["hook_event_name": "BeforeAgent", "session_id": "gemini-1", "prompt": "Write the release notes"], folder: "/Users/me/code/site")
+        rig.hook("gemini", ["hook_event_name": "AfterAgent", "session_id": "gemini-1", "prompt_response": "The notes are in CHANGELOG.md."], folder: "/Users/me/code/site")
+        rig.send(.action(AgentAction.focus(AgentSessionKey(agent: .claude, id: session)).id))
+    }
+
+    private static let question: [String: Any] = ["questions": [[
+        "question": "Where should the island go when a call ends and the page is gone?", "header": "Fallback", "multiSelect": false,
+        "options": [["label": "Home", "description": "Always there, never surprising"], ["label": "Now playing", "description": "Only when music plays"], ["label": "Close it", "description": "Get out of the way"]],
+    ]]]
+
+    private static let longQuestion: [String: Any] = ["questions": [[
+        "question": "The old settings file has 14 keys that the new one does not know, and three of them hold paths to folders that are gone. Should the update keep them in a copy beside the new file, or drop them and write what it dropped into the log?",
+        "header": "Settings", "multiSelect": true,
+        "options": [["label": "Keep a copy beside it", "description": "settings.old.json"], ["label": "Drop them", "description": "Only a line in the log"], ["label": "Ask for each key", "description": "Slower, and nothing is lost"], ["label": "Stop the update", "description": "Nothing changes"]],
+    ]]]
+
+    private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
+        GalleryScene(name: "agent-" + name, look: look, feed: feed)
+    }
+
+    private static func ring(_ names: [String], in rig: Rig) {
+        for name in names {
+            let timer = TimerContent(label: name, duration: 60, phase: .finished)
+            rig.host.upsert(Activity(id: ActivityID(name), source: "timer", priority: .urgent,
+                                     content: .timer(timer), startedAt: rig.clock - 60), alert: true)
+        }
+    }
+
+    private static func shelf(_ name: String, selection: [ShelfSelection.Action]) -> GalleryScene {
+        GalleryScene(name: name, look: .open(IslandModel.shelfID)) { rig in
+            let items = ["Brief.rtf", "Reference.webloc", "Artwork", "Schedule.txt", "Slides.key"].map { name in
+                ShelfItem(path: "/tmp/gallery/\(name)", name: name, isDirectory: name == "Artwork",
+                          link: name.hasSuffix("webloc") ? URL(string: "https://example.org/help") : nil)
+            }
+            rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background,
+                                     content: .shelf(ShelfContent(items: items)), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            for action in selection { rig.controller.send(.shelfSelection(action)) }
+        }
+    }
+
+    /// A picture to stand for a cover or a copied photo: a low sun over hills, or over water.
+    private static func picture(_ hue: CGFloat, size: NSSize = NSSize(width: 480, height: 480)) -> NSImage {
+        NSImage(size: size, flipped: false) { rect in
+            NSGradient(colors: [NSColor(hue: hue, saturation: 0.75, brightness: 0.45, alpha: 1), NSColor(hue: hue + 0.09, saturation: 0.55, brightness: 0.98, alpha: 1)])?
+                .draw(in: rect, angle: 270)
+            NSColor(hue: hue + 0.12, saturation: 0.25, brightness: 1, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.width * 0.55, y: rect.height * 0.42, width: rect.height * 0.3, height: rect.height * 0.3)).fill()
+            for (step, depth) in [0.45, 0.28].enumerated() {
+                let hill = NSBezierPath()
+                hill.move(to: .zero)
+                hill.line(to: NSPoint(x: 0, y: rect.height * depth))
+                hill.curve(to: NSPoint(x: rect.width, y: rect.height * (depth - 0.08)),
+                           controlPoint1: NSPoint(x: rect.width * 0.3, y: rect.height * (depth + 0.2)), controlPoint2: NSPoint(x: rect.width * 0.6, y: rect.height * (depth - 0.22)))
+                hill.line(to: NSPoint(x: rect.width, y: 0))
+                NSColor(hue: hue, saturation: 0.7, brightness: 0.34 - 0.14 * Double(step), alpha: 1).setFill()
+                hill.fill()
+            }
+            return true
+        }
+    }
+
+    private static func pictureFile(_ name: String, _ hue: CGFloat, size: NSSize) -> String {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LiltGallery", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        if let tiff = picture(hue, size: size).tiffRepresentation {
+            try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: file)
+        }
+        return file.path
+    }
+
+    private static func music(_ rig: Rig, isPlaying: Bool = true, title: String = "Golden Hour", hue: CGFloat = 0.03) {
+        rig.artwork.store(picture(hue), for: title)
+        rig.artwork.want(title, holdPrevious: false)
+        rig.host.upsert(Activity(id: "nowplaying", source: "nowplaying", priority: .ambient, content: .nowPlaying(NowPlayingContent(
+            title: title, artist: "The Paper Lanterns", album: "Low Sun", sourceBundleID: "com.apple.Music", isPlaying: isPlaying,
+            duration: 214, elapsed: 83, elapsedAnchor: rig.clock, artworkID: title)), startedAt: rig.clock), alert: false)
+    }
+
+    static func timer(_ rig: Rig, _ timer: TimerContent) {
+        rig.host.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(timer), startedAt: rig.clock), alert: false)
+    }
+
+    private static func build(_ rig: Rig) {
+        rig.host.upsert(Activity(id: "build", source: "external", priority: .active, content: .generic(GenericContent(
+            title: "Build", subtitle: "Compiling 214 of 356", symbol: "hammer.fill", progress: 0.6, accent: ActivityColor(red: 0.35, green: 0.66, blue: 1))), startedAt: rig.clock), alert: false)
+    }
+
+    private static func clipboard(_ rig: Rig, mode: ClipboardViewMode = .history, isEmpty: Bool = false, note: String = "", first: Int = 0, isUnsaved: Bool = false) {
+        let clips: [(ClipboardItemKind, String, String)] = isEmpty ? [] : [
+            (.link(host: "developer.apple.com"), "https://developer.apple.com/design/human-interface-guidelines", "Safari"),
+            (.color(hex: "#FF7A45", color: ActivityColor(red: 1, green: 0.48, blue: 0.27)), "#FF7A45", "Figma"),
+            (.image(pixelWidth: 1280, pixelHeight: 800), pictureFile("sunset.png", 0.55, size: NSSize(width: 1280, height: 800)), "Preview"),
+            (.code(languageHint: "Swift"), "func greet(_ name: String) -> String {\n    \"Hello, \\(name)\"\n}", "Xcode"),
+            (.text, "Dinner with Sam on Friday at eight, the place by the river. Bring the photos from the trip.", "Notes"),
+            (.file(name: "Quarterly report.pdf", isDirectory: false), "/tmp/gallery/Quarterly report.pdf", "Finder"),
+            (.image(pixelWidth: 600, pixelHeight: 1200), pictureFile("tall.png", 0.9, size: NSSize(width: 600, height: 1200)), "Photos"),
+        ]
+        let apps = ["Safari": "com.apple.Safari", "Preview": "com.apple.Preview", "Notes": "com.apple.Notes", "Finder": "com.apple.finder", "Photos": "com.apple.Photos", "Xcode": "com.apple.dt.Xcode"]
+        let items = clips.dropFirst(first).enumerated().map { index, clip in
+            ClipboardItem(kind: clip.0, text: clip.1, preview: ClipboardClassifier.makePreview(clip.1), sourceApp: clip.2, sourceBundleID: apps[clip.2], copiedAt: rig.clock - Double(index) * 340,
+                          isPinned: index == 0)
+        }
+        rig.host.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background, content: .clipboard(ClipboardContent(
+            items: items, copyStack: items.count > 1 ? [items[1].id] : [], scratchpad: note, mode: mode, isUnsaved: isUnsaved)), startedAt: rig.clock), alert: false)
+    }
+
+    private static let pages: [GalleryScene] = [
+        GalleryScene(name: "music", look: .open("nowplaying")) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); clipboard($0) },
+        GalleryScene(name: "music-paused", look: .open("nowplaying")) { music($0, isPlaying: false, title: "Everything We Said We Would Do Before the Summer Was Over", hue: 0.6) },
+        GalleryScene(name: "music-compact", look: .compact) { music($0) },
+        GalleryScene(name: "timer", look: .open("tea")) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "timer-compact", look: .compact) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "three-compact", look: .compact) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
+        GalleryScene(name: "duo", look: .duo) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) },
+        GalleryScene(name: "duo-build", look: .duo) { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); build($0) },
+        GalleryScene(name: "duo-asking", look: .duo) { rig in
+            music(rig)
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": "git fetch --all --prune && git log --oneline -20 && swift build -c release && swift test --parallel && rm -rf ~/Documents"])
+        },
+        GalleryScene(name: "line-music", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            music(rig)
+        },
+        GalleryScene(name: "line-timer", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            timer(rig, TimerContent(label: "Tea", duration: 240, endsAt: rig.clock + 97))
+        },
+        GalleryScene(name: "line-paused", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            timer(rig, TimerContent(label: "Tea", duration: 240, phase: .paused(remaining: 236)))
+        },
+        GalleryScene(name: "line-battery", look: .compact) { rig in
+            rig.controller.updateProgressLine(true)
+            rig.host.upsert(Activity(id: "battery", source: "battery", priority: .active, content: .battery(BatteryContent(
+                level: 0.68, isCharging: true, isPluggedIn: true, minutesRemaining: 47, event: .chargingStarted)), startedAt: rig.clock), alert: false)
+        },
+        GalleryScene(name: "focus", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "focus-paused", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, phase: .paused(remaining: 862), focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "focus-done", look: .open("tea")) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, phase: .finished, focus: FocusSession(completedFocusBlocks: 3)))
+        },
+        GalleryScene(name: "break", look: .open("tea")) {
+            timer($0, TimerContent(label: "Short Break", duration: 300, endsAt: $0.clock + 190, focus: FocusSession(kind: .shortBreak, completedFocusBlocks: 1)))
+        },
+        GalleryScene(name: "timer-long", look: .open("tea")) {
+            timer($0, TimerContent(label: "Bread in the oven, second loaf", duration: 7200, phase: .paused(remaining: 5025)))
+        },
+        GalleryScene(name: "timer-long-compact", look: .compact) { timer($0, TimerContent(label: "Bread", duration: 7200, endsAt: $0.clock + 5025)) },
+        GalleryScene(name: "focus-compact", look: .compact) {
+            timer($0, TimerContent(label: "Focus", duration: 1500, endsAt: $0.clock + 862, focus: FocusSession(completedFocusBlocks: 2)))
+        },
+        GalleryScene(name: "clipboard", look: .open(IslandModel.clipboardID)) { clipboard($0) },
+        GalleryScene(name: "clipboard-more", look: .open(IslandModel.clipboardID)) { clipboard($0, first: 3) },
+        GalleryScene(name: "clipboard-pinned", look: .open(IslandModel.clipboardID)) { rig in
+            clipboard(rig, first: 2)
+            rig.controller.send(.setPinned(true))
+        },
+        GalleryScene(name: "clipboard-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, isEmpty: true) },
+        GalleryScene(name: "notes", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster\nPaint: warm white, two litres\nAsk Sam for the river photos") },
+        GalleryScene(name: "notes-long", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: (1...30).map { "Line \($0) of a long note" }.joined(separator: "\n")) },
+        GalleryScene(name: "notes-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad, note: "Call the framer about the poster", isUnsaved: true) },
+        GalleryScene(name: "clipboard-unsaved", look: .open(IslandModel.clipboardID)) { clipboard($0, isUnsaved: true) },
+        GalleryScene(name: "notes-empty", look: .open(IslandModel.clipboardID)) { clipboard($0, mode: .scratchpad) },
+        GalleryScene(name: "awake", look: .open(KeepAwakeLedger.activityID)) { rig in
+            var ledger = KeepAwakeLedger()
+            for effect in ledger.reduce(.start(duration: 3600), now: rig.clock) { if case .publish(let activity, _) = effect { rig.host.upsert(activity, alert: false) } }
+        },
+        GalleryScene(name: "awake-refused", look: .peek) { rig in
+            var ledger = KeepAwakeLedger()
+            _ = ledger.reduce(.start(duration: 3600), now: rig.clock)
+            for effect in ledger.reduce(.holdFailed, now: rig.clock) { if case .publish(let activity, let alert) = effect { rig.host.upsert(activity, alert: alert) } }
+        },
+        GalleryScene(name: "awake-compact", look: .compact) { rig in
+            var ledger = KeepAwakeLedger()
+            for effect in ledger.reduce(.start(duration: 3600), now: rig.clock) { if case .publish(let activity, _) = effect { rig.host.upsert(activity, alert: false) } }
+        },
+        GalleryScene(name: "battery", look: .open("battery")) { rig in
+            rig.host.upsert(Activity(id: "battery", source: "battery", priority: .active, content: .battery(BatteryContent(
+                level: 0.68, isCharging: true, isPluggedIn: true, minutesRemaining: 47, event: .chargingStarted)), startedAt: rig.clock), alert: false)
+        },
+        GalleryScene(name: "transform-refused", look: .peek) { rig in
+            rig.host.upsert(Activity(id: IslandModel.shelfID, source: "shelf", priority: .background, content: .shelf(ShelfContent(items: [
+                ShelfItem(path: pictureFile("wide.png", 0.35, size: NSSize(width: 900, height: 600)), name: "wide.png", isDirectory: false),
+                ShelfItem(path: pictureFile("ball.gif", 0.9, size: NSSize(width: 600, height: 1200)), name: "ball.gif", isDirectory: false),
+            ])), startedAt: rig.clock), alert: false)
+            rig.controller.send(.command(.expand))
+            rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
+            let words = FileTransformPlan.refusal(.optimizeImage, of: ["ball.gif"], because: [.animated])
+            rig.host.upsert(Activity(id: "transform.1", source: FileWork.source, priority: .active,
+                                     content: .files(FileWork(number: 1, kind: .optimizeImage, files: ["/tmp/ball.gif"], phase: .failed(title: words.title, reason: words.reason))),
+                                     startedAt: rig.clock), alert: true)
+        },
+    ]
+
+    static let all: [GalleryScene] = pages + files + [
+        shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
+        shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
+        shelf("shelf-all", selection: []),
+        GalleryScene(name: "timers-pair", look: .peek) { ring(["Rice", "Pasta"], in: $0) },
+        GalleryScene(name: "timers-three", look: .peek) { ring(["Rice", "Pasta", "Tea"], in: $0) },
+        GalleryScene(name: "timers-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            ring(["Rice", "Pasta"], in: rig)
+        },
+        GalleryScene(name: "question-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            rig.host.upsert(Activity(id: "ask", source: "question", priority: .urgent,
+                                     content: .generic(GenericContent(title: "Deploy to production?", symbol: "questionmark")),
+                                     startedAt: rig.clock, holdsPeek: true), alert: true)
+        },
+        agents("compact-working", .compact) { working($0) },
+        agents("compact-waiting", .compact) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("compact-done", .compact) { working($0, isDone: true); $0.hook("claude", ["hook_event_name": "Stop", "session_id": session]) },
+        agents("open-working") { working($0) },
+        agents("open-several") { working($0); others($0) },
+        agents("open-swiping-a-little", .swiping(-30)) { working($0); others($0) },
+        agents("open-swiping", .swiping(-105)) { working($0); others($0) },
+        agents("open-swiping-past-the-end", .swiping(120)) { working($0); others($0) },
+        agents("open-command") { rig in
+            working(rig, isDone: true)
+            tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],
+                 response: ["stdout": "◇ Test run started.\n✔ Test callEndsOnTheSamePage() passed\n✔ Test closedPageIsForgotten() passed\n✔ Test homeIsTheFallback() passed\n✔ Test run with 41 tests in 3 suites passed after 0.6 seconds."])
+        },
+        agents("open-approval") { working($0, isDone: true); others($0); ask($0, "Bash", ["command": "rm -rf .build && swift build -c release"]) },
+        agents("open-question") { working($0, isDone: true); ask($0, "AskUserQuestion", question) },
+        agents("open-question-long") { working($0, isDone: true); ask($0, "AskUserQuestion", longQuestion) },
+        agents("open-done") { rig in
+            working(rig, isDone: true)
+            others(rig)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. If that page has closed since, it goes home.\n\n41 tests pass, three of them new."], after: 134)
+        },
+        agents("peek-command", .peek) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
+        agents("peek-edit", .peek) { rig in
+            working(rig)
+            ask(rig, "Edit", ["file_path": model, "old_string": "    case .callEnded:\n        page = .home", "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil"])
+        },
+        agents("peek-risky", .peek) { working($0); ask($0, "Bash", ["command": "git push --force origin main"]) },
+        agents("open-long") { rig in
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": long, "dangerouslyDisableSandbox": true])
+        },
+        agents("open-tool") { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back to the page from before.", "labels": ["island"]]) },
+        agents("peek-long", .peek) { working($0); ask($0, "Bash", ["command": long]) },
+        agents("peek-outside", .peek) { working($0); ask($0, "Edit", ["file_path": "/Users/me/.zshrc", "old_string": "", "new_string": "export EDITOR=vim"]) },
+        agents("peek-tool", .peek) { working($0); ask($0, "mcp__github__create_issue", ["title": "Remember the page", "body": "When a call ends, go back.", "labels": ["island"]]) },
+        agents("peek-question", .peek) { working($0); ask($0, "AskUserQuestion", question) },
+        agents("peek-question-long", .peek) { working($0); ask($0, "AskUserQuestion", longQuestion) },
+        agents("peek-plan", .peek) { rig in
+            working(rig)
+            ask(rig, "ExitPlanMode", ["plan": "Remember the page\n1. Store the page when a call starts\n2. Go back to it when the call ends\n3. Forget it if the page closes"])
+        },
+        agents("peek-done", .peek) { rig in
+            working(rig, isDone: true)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
+        },
+        GalleryScene(name: "home", look: .open(nil)) { _ in },
+        GalleryScene(name: "home-event", look: .open(nil)) { rig in
+            rig.controller.state.agenda = [CalendarEventFacts(id: "a", title: "Design review", start: Date() + 1200, color: ActivityColor(red: 0.98, green: 0.42, blue: 0.36))]
+        },
+        GalleryScene(name: "home-dancing", look: .open(nil)) { rig in
+            rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
+        },
+    ]
+
+    /// Every face of Pip at the size of a page, and in the closed island.
+    static var faces: some View {
+        VStack(spacing: 22) {
+            ForEach([CompanionMood.allCases.prefix(6), CompanionMood.allCases.suffix(6)], id: \.first) { moods in
+                HStack(spacing: 22) {
+                    ForEach(Array(moods), id: \.self) { mood in
+                        VStack(spacing: 8) {
+                            PipView(mood: mood, tint: CompanionSkin.aurora.primaryColor, size: 88)
+                            HStack(spacing: 10) {
+                                PipView(mood: mood, tint: AgentKind.claude.tint, size: 38)
+                                PipView(mood: mood, tint: AgentKind.codex.tint, size: 22)
+                            }
+                            Text(mood.rawValue).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+                        }
+                        .frame(width: 100)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .background(.black)
+    }
+}

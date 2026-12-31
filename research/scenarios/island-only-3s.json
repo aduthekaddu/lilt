@@ -1,0 +1,2 @@
+{"name":"island-only-3s","capture":{"rect":[590,0,290,38],"fps":60,"scale":2,"saveEvery":20,"threshold":10},
+ "steps":[{"at":0.0,"action":"mark"},{"at":3.0,"action":"end"}]}
