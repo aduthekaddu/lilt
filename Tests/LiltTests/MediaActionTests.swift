@@ -69,7 +69,7 @@ struct MediaActionTests {
     @Test func aSizeChosenByHandIsKeptTo() async throws {
         let folder = try Folder()
         let clip = try Film(width: 1920, height: 1080, seconds: 3, rate: 60_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))
-        let sizes = try #require(SizeChoice(try #require(MediaShrinker.facts(clip)).facts))
+        let facts = try #require(MediaShrinker.facts(clip)).facts, sizes = try #require(SizeChoice(facts))
         for bytes in [sizes.smallest, sizes.bytes(at: 0.5), sizes.largest] {
             guard case .made(let made, _) = await FileTransformer.run(.makeSmaller, on: [clip], limit: bytes) else {
                 Issue.record("nothing at \(bytes)")
