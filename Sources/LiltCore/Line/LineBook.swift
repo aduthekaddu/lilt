@@ -110,6 +110,13 @@ extension LineCommand {
         return ([script] + (placesWords ? ["←"] : []) + words.map(Self.quoted)).joined(separator: " ")
     }
 
+    /// What was typed as a script, without the curly quotes and long dashes that a Mac can put in place of the typed ones.
+    /// A shell knows only the plain marks.
+    public static func plain(_ script: String) -> String {
+        let marks: [Character: String] = ["“": "\"", "”": "\"", "„": "\"", "‘": "'", "’": "'", "—": "--", "–": "-"]
+        return script.reduce(into: "") { $0 += marks[$1] ?? String($1) }
+    }
+
     /// A word as the shell will take it.
     static func quoted(_ word: String) -> String {
         word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:=@+,".contains($0) } ? word : "'\(word.replacing("'", with: "'\\''"))'"

@@ -80,7 +80,9 @@ private struct LineWords {
         result += sums
         result.append((800, colour))
         result += places
-        result += clips
+        // Looking through long clips takes the most time, and a line with a sure answer asks for none of them.
+        let isSure = result.contains { weight, readings in weight >= 800 && readings.contains { $0.state == .ready } }
+        result += clips(onlyIfAsked: isSure)
         result.append((300, hints))
         result.append((100, plainNote))
         return result
@@ -566,8 +568,9 @@ private struct LineWords {
     // MARK: Clipboard
 
     /// Clips that hold the typed words. "clip" before them asks for nothing else.
-    private var clips: [(Int, [LineReading])] {
+    private func clips(onlyIfAsked: Bool) -> [(Int, [LineReading])] {
         let isAsked = rest(after: ["clip", "clipboard", "paste"]).flatMap { $0.isEmpty ? nil : $0 }
+        guard isAsked != nil || !onlyIfAsked else { return [] }
         let name = (isAsked ?? typed).joined(separator: " ")
         guard name.count > (isAsked == nil ? 2 : 0) else { return [] }
         let found = context.clips.lazy.filter { clip in

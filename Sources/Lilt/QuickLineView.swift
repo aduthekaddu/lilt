@@ -58,6 +58,18 @@ struct QuickLineExpanded: View {
                     }
                 }
                 .alignmentGuide(.firstTextBaseline) { _ in LineLetters.baseline(size) }
+                // Not the field's own placeholder: AppKit ends the typing when that changes with the island's size.
+                .overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+                    if line.text.isEmpty {
+                        Text("Type anything")
+                            .font(Font(LineLetters.font(size)))
+                            .foregroundStyle(LiltStyle.tertiary)
+                            .fixedSize()
+                            .padding(.leading, LineField.margin)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
             if !ghost.isEmpty {
                 Text(ghost)
                     .font(Font(LineLetters.font(size)))
@@ -347,7 +359,9 @@ private struct LineField: NSViewRepresentable {
     let size: CGFloat
     let send: (IslandEvent) -> Void
 
-    /// The field's own margins and the caret.
+    /// What the field leaves free at its start and its end.
+    static let margin: CGFloat = 2
+    /// The margins and the caret.
     static let caretRoom: CGFloat = 6
 
     func makeCoordinator() -> Coordinator { Coordinator(line: line, send: send) }
@@ -373,11 +387,7 @@ private struct LineField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         let font = LineLetters.font(size)
-        guard field.font != font else { return }
-        field.font = font
-        field.placeholderAttributedString = NSAttributedString(string: "Type anything", attributes: [
-            .font: font, .foregroundColor: NSColor(LiltStyle.tertiary),
-        ])
+        if field.font != font { field.font = font }
     }
 
     final class Field: NSTextField, QuickLineTyping {
@@ -429,6 +439,11 @@ private struct LineField: NSViewRepresentable {
         /// The place for the words changes with the answer after them. The caret stays in view.
         override func setFrameSize(_ size: NSSize) {
             super.setFrameSize(size)
+            needsLayout = true
+        }
+
+        override func layout() {
+            super.layout()
             if currentEditor() != nil { editor.scrollRangeToVisible(editor.selectedRange()) }
         }
 

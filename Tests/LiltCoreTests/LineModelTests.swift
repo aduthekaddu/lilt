@@ -140,6 +140,11 @@ import Testing
     func scripts(script: String, takes: Bool, shell: String) {
         #expect(LineCommand(name: "x", script: script).script(takes: takes) == shell)
     }
+
+    @Test func aScriptHasPlainQuotesAndDashes() {
+        #expect(LineCommand.plain("git commit —amend -m “it’s done” – x") == "git commit --amend -m \"it's done\" - x")
+        #expect(LineCommand.plain("echo 'é' | tr -d \"a\"") == "echo 'é' | tr -d \"a\"")
+    }
 }
 
 @Suite struct LineTypingTests {

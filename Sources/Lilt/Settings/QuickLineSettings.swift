@@ -45,7 +45,7 @@ struct QuickLineSettings: View {
                 ForEach(Array(book.commands.enumerated()), id: \.offset) { index, command in
                     LineBookRow(name: command.name, text: command.script, isTaken: book.commands[..<index].contains { $0.id == command.id }, isCode: true,
                                 prompt: "Shell command") { name, script in
-                        source.change { if $0.commands.indices.contains(index) { $0.commands[index] = LineCommand(name: name, script: script) } }
+                        source.change { if $0.commands.indices.contains(index) { $0.commands[index] = LineCommand(name: name, script: LineCommand.plain(script)) } }
                     } remove: {
                         source.change { if $0.commands.indices.contains(index) { $0.commands.remove(at: index) } }
                     }
