@@ -61,9 +61,15 @@ public struct SyncedLyrics: Equatable, Sendable {
         // A positive offset means that the words come sooner. Lines at one moment keep the file's order.
         let sorted = found.enumerated().map { ($0.offset, $0.element.sooner(by: offset)) }
             .sorted { ($0.1.time, $0.0) < ($1.1.time, $1.0) }.map(\.1)
-        guard sorted.contains(where: { !$0.text.isEmpty }) else { return nil }
-        lines = sorted
+        self.init(sorted: sorted)
     }
+
+    init?(sorted lines: [Line]) {
+        guard lines.contains(where: { !$0.text.isEmpty }) else { return nil }
+        self.lines = lines
+    }
+
+    static func isInOrder(_ cues: [Cue]) -> Bool { zip(cues, cues.dropFirst()).allSatisfy { $0.time <= $1.time } }
 
     /// The words of a row, and their moments where the file has them: `<01:02.34>` before a word, and at the end of the
     /// last one.
@@ -80,7 +86,7 @@ public struct SyncedLyrics: Equatable, Sendable {
         let words = String(text.trimmingCharacters(in: .whitespaces).prefix(maximumLineLength))
         cues = cues.map { Cue(time: $0.time, characters: min($0.characters, words.count)) }
         // One moment says no more than the line's own, and moments that go back say nothing.
-        guard let last = cues.last, last.characters > 0, zip(cues, cues.dropFirst()).allSatisfy({ $0.time <= $1.time }) else { return (words, []) }
+        guard let last = cues.last, last.characters > 0, isInOrder(cues) else { return (words, []) }
         return (words, cues)
     }
 
@@ -343,26 +349,31 @@ public struct LyricsRecord: Codable, Equatable, Sendable {
     public var instrumental: Bool?
     public var plainLyrics: String?
     public var syncedLyrics: String?
+    /// Whether the times in `lyricsfile` are those of the words.
+    public var hasWordSync: Bool?
+    public var lyricsfile: String?
 
     public var result: LyricsResult {
         if instrumental == true { return .instrumental }
+        if hasWordSync == true, let synced = lyricsfile.flatMap(SyncedLyrics.init(lyricsfile:)) { return .synced(synced) }
         if let synced = syncedLyrics.flatMap(SyncedLyrics.init(lrc:)) { return .synced(synced) }
         guard let words = plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return .unknown }
         return .plain(String(words.prefix(20_000)))
     }
 
     /// The record of a search that is this song: within 3 s as long as it, rather one with times, and of those the
-    /// one whose length is nearest, since the times of another cut drift. Without a length the first one is as good
-    /// a guess as any.
+    /// one whose length is nearest, since the times of another cut drift. Of those as long to the second, rather one that
+    /// times each word. Without a length the first one is as good a guess as any.
     public static func best(of records: [LyricsRecord], for song: LyricsQuery) -> LyricsRecord? {
         func distance(_ record: LyricsRecord) -> Double {
             guard let duration = song.duration else { return 0 }
             return record.duration.map { abs($0 - Double(duration)) } ?? .infinity
         }
+        func rank(_ record: LyricsRecord) -> (Double, Int, Double) { (distance(record).rounded(), record.hasWordSync == true ? 0 : 1, distance(record)) }
         // `min(by:)` gives the first of equal ones.
-        let fitting = records.filter { $0.isOf(song) && $0.result != .unknown && distance($0) <= 3 }
+        let fitting = records.filter { distance($0) <= 3 && $0.isOf(song) }.map { (record: $0, result: $0.result) }.filter { $0.result != .unknown }
         let synced = fitting.filter { if case .synced = $0.result { true } else { false } }
-        return (synced.isEmpty ? fitting : synced).min { distance($0) < distance($1) }
+        return (synced.isEmpty ? fitting : synced).min { rank($0.record) < rank($1.record) }?.record
     }
 
     /// A search also finds songs whose title or artist only has some of these words in it. The title has to be the
