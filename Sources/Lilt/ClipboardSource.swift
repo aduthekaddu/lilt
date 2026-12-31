@@ -285,7 +285,7 @@ final class ClipboardSource: ActivitySource {
     }
 
     /// Only the owner can read the file.
-    private nonisolated static func write(_ data: Data, to file: URL) -> Bool {
+    nonisolated static func write(_ data: Data, to file: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

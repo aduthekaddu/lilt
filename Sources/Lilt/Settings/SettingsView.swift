@@ -6,6 +6,7 @@ struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
     let hotKey: GlobalHotKey
+    var quickLine: (source: QuickLineSource, hotKey: GlobalHotKey)?
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
 
@@ -14,7 +15,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsPage.allCases, id: \.self, selection: $state.page) { page in
+            List(SettingsPage.allCases.filter { $0 != .quickLine || quickLine != nil }, id: \.self, selection: $state.page) { page in
                 Label { Text(page.title) } icon: { SettingsPageIcon(page: page) }
             }
             .toolbar(removing: .sidebarToggle)
@@ -35,6 +36,8 @@ struct SettingsView: View {
         case .agents: AgentSettings(preferences: preferences)
         case .nowPlaying: MediaSettings(preferences: preferences)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
+        case .quickLine:
+            if let quickLine { QuickLineSettings(preferences: preferences, hotKey: quickLine.hotKey, source: quickLine.source) }
         case .general: GeneralSettings(preferences: preferences, hotKey: hotKey, state: state, loginItems: loginItems)
         case .automation: AutomationSettings()
         }
@@ -54,7 +57,7 @@ final class SettingsState {
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, motion, appearance, companion, agents, nowPlaying, activities, general, automation
+    case island, motion, appearance, companion, agents, nowPlaying, activities, quickLine, general, automation
 
     var title: String {
         switch self {
@@ -65,6 +68,7 @@ enum SettingsPage: CaseIterable {
         case .agents: "AI Agents"
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
+        case .quickLine: "Quick Line"
         case .general: "General"
         case .automation: "Automation"
         }
@@ -79,6 +83,7 @@ enum SettingsPage: CaseIterable {
         case .agents: "sparkles"
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
+        case .quickLine: "character.cursor.ibeam"
         case .general: "gearshape.fill"
         case .automation: "terminal"
         }
@@ -93,6 +98,7 @@ enum SettingsPage: CaseIterable {
         case .agents: .orange
         case .nowPlaying: .pink
         case .activities: .yellow
+        case .quickLine: .mint
         case .general: .gray
         case .automation: .green
         }

@@ -90,6 +90,11 @@ public struct IslandKeyChord: Equatable, Sendable {
         code == 2 && command && !shift && !control && !option
     }
 
+    /// Command-K opens the quick line on the open island.
+    public var isOpenLine: Bool {
+        code == 40 && command && !shift && !control && !option
+    }
+
     /// Command-P pins or unpins the open island so it stays visible while working in other apps.
     public var isPinToggle: Bool {
         code == 35 && command && !shift && !control && !option

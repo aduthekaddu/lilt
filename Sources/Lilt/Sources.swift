@@ -101,6 +101,8 @@ final class TimerSource: ActivitySource {
         ledger = TimerLedger()
     }
 
+    var hasRoom: Bool { ledger.nextID != nil }
+
     /// Nil when there are already `TimerLedger.maximumTimers`.
     @discardableResult
     func startTimer(duration: TimeInterval, label: String) -> ActivityID? {

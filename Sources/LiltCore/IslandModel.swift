@@ -62,12 +62,15 @@ public enum ExpandedPage: Hashable, Sendable {
     case duo(ActivityID, ActivityID)
     /// Shown while files are dragged over the island.
     case dropZone
+    /// The quick line, typed into in Home's place. Only the user opens it: the island never comes back to it by
+    /// itself, since it takes the keyboard.
+    case line
 
     public func contains(_ id: ActivityID) -> Bool {
         switch self {
         case .activity(let pageID): pageID == id
         case .duo(let first, let second): first == id || second == id
-        case .home, .dropZone: false
+        case .home, .dropZone, .line: false
         }
     }
 }
@@ -226,6 +229,10 @@ public enum IslandEvent: Equatable, Sendable {
     /// An accessibility client pressed the closed island. Opens it and takes the keyboard.
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
+    /// The user asked for the quick line, on Home or with Command-K. It opens ready to type.
+    case openLine
+    /// The quick line's own keyboard shortcut: opens it from anywhere, and closes it again.
+    case lineShortcut
     case selectPage(ExpandedPage)
     /// A key stepped to the next or previous open page.
     case stepPage(forward: Bool)
@@ -375,10 +382,11 @@ public struct IslandModel: Equatable, Sendable {
         openPages ?? (activities.ranked.map { ExpandedPage.activity($0.id) } + [.home])
     }
 
-    /// The pages two fingers go through. Two activities side by side are in the place of the first one, also while they
-    /// slide away.
+    /// The pages two fingers go through. Two activities side by side are in the place of the first one and the quick line
+    /// in Home's, also while they slide away.
     private var slidingPages: [ExpandedPage] {
         for page in [expansion.page].compactMap(\.self) + pageSwipe.beside {
+            if page == .line { return pages.map { $0 == .home ? .line : $0 } }
             if case .duo(let first, _) = page, pageExists(page) { return pages.map { $0 == .activity(first) ? page : $0 } }
         }
         return pages
@@ -421,7 +429,7 @@ public struct IslandModel: Equatable, Sendable {
                 switch page {
                 case .activity(let id): PageSlide.Page(page: page, activity: shown(id), place: place)
                 case .duo(let first, let second): PageSlide.Page(page: page, activity: shown(first), secondary: shown(second), place: place)
-                case .home, .dropZone: PageSlide.Page(page: page, activity: nil, place: place)
+                case .home, .dropZone, .line: PageSlide.Page(page: page, activity: nil, place: place)
                 }
             })
         }
@@ -669,6 +677,12 @@ public struct IslandModel: Equatable, Sendable {
                 expand(origin: .shortcut, now: now, &effects)
             }
 
+        case .openLine:
+            openLine(&effects)
+
+        case .lineShortcut:
+            if expansion.page == .line { collapse(now: now, &effects) } else { openLine(&effects) }
+
         case .accessibilityPress:
             if !isExpanded, !isSuppressed { expand(origin: .accessibility, now: now, &effects) }
 
@@ -681,7 +695,7 @@ public struct IslandModel: Equatable, Sendable {
         case .stepPage(let forward):
             guard !isDragging, case .expanded(let current, let origin) = expansion else { break }
             let all = pages
-            let anchor: ExpandedPage = if case .duo(let primary, _) = current { .activity(primary) } else { current }
+            let anchor: ExpandedPage = if case .duo(let primary, _) = current { .activity(primary) } else { current == .line ? .home : current }
             guard all.count > 1, let index = all.firstIndex(of: anchor) else { break }
             let target = all[(index + (forward ? 1 : -1) + all.count) % all.count]
             view(target, origin: origin)
@@ -1050,13 +1064,29 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func view(_ page: ExpandedPage, origin: ExpansionOrigin) {
         if page != expansion.page { editedPage = nil }
         expansion = .expanded(page: page, origin: origin)
-        viewedPage = page
+        viewedPage = page == .line ? .home : page
         newActivities = []
         switch page {
         case .activity(let id): see(id, on: page)
         case .duo(let first, let second): for id in [first, second] { see(id, on: page) }
-        case .home, .dropZone: break
+        case .home, .dropZone, .line: break
         }
+    }
+
+    /// Opens the quick line ready to type, whatever the island shows.
+    private mutating func openLine(_ effects: inout [IslandEffect]) {
+        guard !isDragging, !isSuppressed, !isEditing || expansion.page != .line else { return }
+        cancel(.collapse, &effects)
+        let isTurning = isExpanded && expansion.page != .line
+        if !isExpanded {
+            clearPeek(&effects)
+            isHeldAfterMenu = false
+        }
+        // The user asked for it, so it has the keyboard however the island was opened.
+        view(.line, origin: .shortcut)
+        editedPage = .line
+        effects.append(.claimKeyboardFocus)
+        if isTurning { effects.append(.feedback(.pageTurn)) }
     }
 
     /// The page shows the activity. Half a page does not show all that is asked, so that still has to be seen.

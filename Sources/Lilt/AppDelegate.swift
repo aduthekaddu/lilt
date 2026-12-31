@@ -39,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKey = GlobalHotKey()
+    private let lineKey = GlobalHotKey(id: 2)
+    /// What the quick line does.
+    private var line: QuickLineSource!
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -164,7 +167,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.controller.send(.shortcut)
             self.welcome.send(.shortcutPressed)
         }
+        lineKey.onPress = { [weak self] in
+            guard let self, !self.controller.model.isSuppressed else { return }
+            self.controller.send(.lineShortcut)
+            // The first letter may follow at once, so the field is there before the next key.
+            self.window.host.layoutSubtreeIfNeeded()
+        }
+        (hotKey.other, lineKey.other) = (lineKey, hotKey)
         hotKey.set(preferences.shortcut)
+        lineKey.set(preferences.lineShortcut)
+        settings.quickLine = (line, lineKey)
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
@@ -288,6 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func wireActions() {
+        line = QuickLineSource(line: actions.line, host: host, reach: .init(
+            timers: timers, keepAwake: keepAwake, clipboard: clipboard,
+            send: { [weak self] in self?.controller.send($0) },
+            model: { [weak self] in self?.controller.model ?? IslandModel() },
+            media: { [weak self] in self?.nowPlaying.send($0) },
+            openSettings: { [weak self] in self?.settings.show() }))
         // A timer started from the open island takes the user to its page at once, as its page
         // button would; the island is open, so it does not peek. `lilt timer` still peeks.
         actions.startTimer = { [weak self] seconds, label in
@@ -390,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             QuestionRequest.source: questions,
             AgentSource.source: agents,
             WelcomeStep.source: welcome,
+            QuickLineSource.source: line,
         ]
     }
 
@@ -481,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()
         hotKey.set(preferences.shortcut)
+        lineKey.set(preferences.lineShortcut)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
     }

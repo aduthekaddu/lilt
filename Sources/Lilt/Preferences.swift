@@ -13,7 +13,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut, lineShortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
@@ -77,6 +77,8 @@ final class Preferences {
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
     var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
+    /// Opens the quick line from any app.
+    var lineShortcut: IslandShortcut? { didSet { save(.lineShortcut, lineShortcut?.stored ?? "none") } }
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
@@ -182,6 +184,7 @@ final class Preferences {
         progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
+        lineShortcut = defaults.string(forKey: Key.lineShortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)

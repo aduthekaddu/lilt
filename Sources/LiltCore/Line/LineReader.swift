@@ -1,0 +1,595 @@
+import Foundation
+
+/// Understands one typed line. Nothing here acts, waits or looks anything up: the same line in the same context always
+/// reads the same way.
+public enum LineReader {
+    public static let maximumReadings = 6
+    /// The longest timer, as for one typed on Home.
+    static let longestTimer: TimeInterval = 86_400
+
+    /// Every way to understand `line`, the likeliest first.
+    public static func read(_ line: String, in context: LineContext) -> [LineReading] {
+        let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return [] }
+        let reader = LineWords(line: line, context: context)
+        var found: [(weight: Int, reading: LineReading)] = []
+        for (weight, readings) in reader.all { found += readings.map { (weight, $0) } }
+        // A line with a sure answer is no note.
+        if found.contains(where: { $0.weight >= 800 && $0.reading.state == .ready }) { found.removeAll { $0.reading.isGuess && $0.reading.kind == .note } }
+        // A stable sort: of two that fit as well, the one found first stays first.
+        let sorted = found.enumerated().sorted { ($0.element.weight, $1.offset) > ($1.element.weight, $0.offset) }.map(\.element.reading)
+        var unique: [LineReading] = []
+        for reading in sorted where !unique.contains(where: { $0.answer == reading.answer && $0.act == reading.act }) { unique.append(reading) }
+        return Array(unique.prefix(maximumReadings))
+    }
+
+    /// The start of a longer text, without its line breaks.
+    public static func oneLine(_ text: String) -> String {
+        let line = text.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.count > 200 ? line + "…" : line
+    }
+
+    /// The end of the word being typed, to stand after it in grey.
+    public static func ghost(for line: String, _ reading: LineReading?) -> String {
+        guard let whole = reading?.completes, whole.count > line.count, whole.lowercased().hasPrefix(line.lowercased()) else { return "" }
+        return String(whole.dropFirst(line.count))
+    }
+
+    /// What an empty line shows it can do, each a line to try.
+    public static let examples = ["18% of 240", "15m tea", "5 km in miles", "3pm in Tokyo", "stay awake 1h"]
+
+    /// What an example does, which is the same everywhere and always.
+    public static func sample(_ example: String) -> LineReading {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = .gmt
+        return read(example, in: LineContext(now: Date(timeIntervalSince1970: 0), calendar: calendar, numbers: LineNumbers())).first ?? LineReading(.hint, example)
+    }
+}
+
+/// One line, and the ways to read it.
+private struct LineWords {
+    let line: String
+    let context: LineContext
+    let typed: [String]
+    let words: [String]
+    let numbers: LineNumbers
+    let moment: LineMoment
+
+    init(line: String, context: LineContext) {
+        self.line = line
+        self.context = context
+        typed = line.split(whereSeparator: \.isWhitespace).map(String.init)
+        words = typed.map { $0.lowercased() }
+        numbers = context.numbers
+        moment = context.moment
+    }
+
+    /// Readings with how likely each is. What the user named or asked for in so many words comes before what merely fits.
+    var all: [(Int, [LineReading])] {
+        var result: [(Int, [LineReading])] = []
+        result.append((1000, undo))
+        result += own
+        result.append((900, notes + snippetToSave + focus + awake + timerActs + media))
+        let timers = self.timers
+        result.append((timers.isSure ? 850 : 650, timers.reading.map { [$0] } ?? []))
+        result.append((840, moments))
+        result += sums
+        result.append((800, colour))
+        result += places
+        result += clips
+        result.append((300, hints))
+        result.append((100, plainNote))
+        return result
+    }
+
+    /// The words after `starts`, as typed, or nil if the line does not begin with any of them. "note" begins "note milk", not "notebook".
+    private func rest(after starts: [String]) -> [String]? {
+        for start in starts {
+            let start = start.split(separator: " ").map(String.init)
+            if words.starts(with: start) { return Array(typed.dropFirst(start.count)) }
+        }
+        return nil
+    }
+
+    // MARK: Undo
+
+    private var undo: [LineReading] {
+        guard words == ["undo"], let what = context.undo else { return [] }
+        return [LineReading(.undo, "Undo \(what)", verb: "Undo", act: .undo)]
+    }
+
+    // MARK: Snippets and commands
+
+    /// The user's own snippets and commands, by name.
+    private var own: [(Int, [LineReading])] {
+        let plain = LineNames.plain(line)
+        var result: [(Int, [LineReading])] = []
+        for snippet in context.snippets {
+            guard let fit = LineNames.fit(plain, LineNames.plain(snippet.name)) else { continue }
+            result.append((fit == 100 ? 950 : 560 + fit, [
+                LineReading(.snippet, LineReader.oneLine(snippet.text), reading: "Snippet \(snippet.name)", verb: "Copy", act: .copySnippet(snippet), completes: snippet.name),
+            ]))
+        }
+        for command in context.commands {
+            let name = command.name.lowercased().split(separator: " ").map(String.init)
+            let isNamed = !name.isEmpty && words.starts(with: name)
+            guard isNamed || LineNames.fit(plain, LineNames.plain(command.name)) != nil else { continue }
+            let after = isNamed ? Array(typed.dropFirst(name.count)) : []
+            let script = command.shown(with: after)
+            guard context.mayRunCommands else {
+                result.append((isNamed ? 945 : 550, [
+                    LineReading(.command, "Not from pasted text", reading: "Type \(command.name) yourself to run it", state: .refused),
+                ]))
+                continue
+            }
+            result.append((isNamed ? 945 : 550 + LineNames.fit(plain, LineNames.plain(command.name))!, [
+                LineReading(.command, "Run \(command.name)", reading: LineReader.oneLine(script), verb: "Run", act: .run(command, words: after), completes: command.name),
+            ]))
+        }
+        return result
+    }
+
+    /// "snippet sig: Best, Ada" keeps the text under the name.
+    private var snippetToSave: [LineReading] {
+        guard let rest = rest(after: ["snippet", "save snippet", "new snippet"]), !rest.isEmpty else { return [] }
+        let after = line.drop { !$0.isWhitespace }
+        guard let mark = after.firstIndex(where: { $0 == ":" || $0 == "=" }) else {
+            return [LineReading(.snippet, "Save “\(rest.joined(separator: " "))”", reading: "Then a colon and the text", state: .partial)]
+        }
+        var name = after[..<mark].trimmingCharacters(in: .whitespaces)
+        for word in ["snippet "] where name.lowercased().hasPrefix(word) { name = String(name.dropFirst(word.count)) }
+        let text = after[after.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 40 else { return [] }
+        guard !text.isEmpty else { return [LineReading(.snippet, "Save “\(name)”", reading: "Then the text to keep", state: .partial)] }
+        let snippet = LineSnippet(name: name, text: text), old = context.snippets.first { $0.id == snippet.id }
+        return [LineReading(.snippet, "\(old == nil ? "Save" : "Replace") “\(name)”", reading: LineReader.oneLine(old == nil ? text : "Now: \(old!.text)"),
+                            verb: old == nil ? "Save" : "Replace", act: .saveSnippet(snippet))]
+    }
+
+    // MARK: Notes
+
+    private var notes: [LineReading] {
+        guard let rest = rest(after: ["note", "note:", "jot", "todo", "todo:", "remember"]), !rest.isEmpty else { return [] }
+        var text = line.drop { !$0.isWhitespace }.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "remember that …" and "remember to …" keep what comes after.
+        if words.count > 2, words[0] == "remember", ["that", "to"].contains(words[1]) {
+            text = text.drop { !$0.isWhitespace }.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard context.keepsNotes else {
+            return [LineReading(.note, "Notes are off", reading: "Clipboard & Notes in Settings turns them on", state: .refused)]
+        }
+        return [LineReading(.note, "Add to your note", reading: LineReader.oneLine(text), verb: "Add", act: .note(text))]
+    }
+
+    /// Anything can be kept as a note, when nothing better comes to mind.
+    private var plainNote: [LineReading] {
+        guard context.keepsNotes, line.count > 2, line.contains(where: \.isLetter), rest(after: ["note", "undo"]) == nil else { return [] }
+        return [LineReading(.note, "Keep as a note", reading: LineReader.oneLine(line), verb: "Add", act: .note(line), isGuess: true)]
+    }
+
+    // MARK: Timers
+
+    private func timer(_ seconds: TimeInterval, _ label: [String], at date: Date? = nil) -> LineReading {
+        let name = Self.capitalized(label.joined(separator: " "))
+        guard seconds >= 1, seconds <= LineReader.longestTimer else {
+            return LineReading(.timer, seconds < 1 ? "A timer needs a second" : "Timers go up to 24 hours", state: .refused)
+        }
+        let length = LineDuration.text(seconds, numbers: numbers), ends = date ?? context.now.addingTimeInterval(seconds)
+        let isToday = context.calendar.isDate(ends, inSameDayAs: context.now)
+        let clock = "\(isToday ? "" : "tomorrow ")at \(moment.time(ends))"
+        let fallback = date != nil ? moment.time(ends) : CustomTimerInput.parse("\(Int(seconds.rounded()))s")?.label ?? length
+        return LineReading(.timer, date == nil ? (name.isEmpty ? "\(length) timer" : "\(name), \(length)") : "\(name.isEmpty ? "Ring" : name + ",") \(clock)",
+                           reading: date == nil ? "Rings \(clock)" : "In \(length)", verb: "Start",
+                           act: .startTimer(seconds, label: String((name.isEmpty ? fallback : name).prefix(TimerLedger.maximumNameLength))))
+    }
+
+    /// "15m tea", "tea 15m", "timer 20", "call mum in 20 min", "remind me to ship at 5pm". `isSure` where a length or the word itself says so.
+    private var timers: (reading: LineReading?, isSure: Bool) {
+        var rest = typed[...], isAsked = false, isAlarm = false
+        for start in ["set a timer", "start a timer", "set timer", "start timer", "timer", "remind me", "reminder", "set an alarm", "alarm", "wake me up", "wake me"] {
+            if let after = self.rest(after: [start]) {
+                (rest, isAsked, isAlarm) = (after[...], true, start.hasPrefix("wake") || start.hasSuffix("alarm"))
+                break
+            }
+        }
+        if !isAsked, rest.count > 1, rest.last?.lowercased() == "timer" { rest = rest.dropLast(); isAsked = true }
+        let words = rest.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",")) }, names = Array(rest)
+        guard !words.isEmpty else { return (nil, false) }
+
+        func label(_ names: some Collection<String>, _ words: some Collection<String>) -> [String] {
+            var names = Array(names), words = Array(words)
+            while let first = words.first, ["to", "for", "about", "that", "and"].contains(first) { names.removeFirst(); words.removeFirst() }
+            while let last = words.last, ["in", "for", "at", "until", "till", "by"].contains(last) { names.removeLast(); words.removeLast() }
+            return names
+        }
+
+        // The length first: "15m tea", "in 20 min call mum", "timer for 1h 30m".
+        let skipped = ["in", "for"].contains(words[0]) ? 1 : 0
+        if let length = LineDuration.first(in: Array(words.dropFirst(skipped))) {
+            let used = skipped + length.count, after = words.dropFirst(used)
+            // "90 min in hours" and "2h before 6pm" ask something else.
+            let asks = ["in", "to", "as", "into", "from", "before", "after", "ago", "later", "of", "per", "is", "+", "-", "*", "/", "x", "×", "÷", "="]
+            if isAsked || after.isEmpty || !(asks.contains(after.first!) || after.first!.first?.isLetter != true) {
+                if isAsked || length.seconds <= LineReader.longestTimer { return (timer(length.seconds, label(names.dropFirst(used), after)), true) }
+            }
+        }
+        // The length last: "tea 15m", "call mum in 20 min".
+        if words[0].first?.isLetter == true, let length = LineDuration.last(in: words), length.count < words.count {
+            let before = words.dropLast(length.count)
+            let isAfterIn = before.last == "in" || before.last == "for"
+            if isAsked || (length.seconds <= LineReader.longestTimer && Self.isName(before)) {
+                return (timer(length.seconds, label(names.dropLast(length.count), before)), isAsked || isAfterIn || before.count == 1)
+            }
+        }
+        // A time of day: "until 5pm", "ship v2 at 17:00", "alarm 7am".
+        for index in words.indices {
+            let isLinked = index > 0 && ["at", "until", "till", "by"].contains(words[index - 1])
+            guard let clock = LineMoment.clock(words[index...], allowsBare: isLinked || isAlarm), clock.minutes != nil,
+                  isLinked || isAsked || clock.words == words.count else { continue }
+            var after = Array(words[(index + clock.words)...]), afterNames = Array(names[(index + clock.words)...])
+            var before = Array(words[..<index]), beforeNames = Array(names[..<index])
+            if isLinked { before.removeLast(); beforeNames.removeLast() }
+            var isTomorrow = false
+            if after.first == "tomorrow" { after.removeFirst(); afterNames.removeFirst(); isTomorrow = true }
+            if before.last == "tomorrow" { before.removeLast(); beforeNames.removeLast(); isTomorrow = true }
+            guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { continue }
+            let isBare = !words[index].contains(where: { $0.isLetter || $0 == ":" }) && clock.words == 1
+            guard var date = moment.next(clock, isBare: isBare) else { continue }
+            if isTomorrow, context.calendar.isDate(date, inSameDayAs: context.now) { date = context.calendar.date(byAdding: .day, value: 1, to: date) ?? date }
+            return (timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date), isAsked || before.isEmpty)
+        }
+        // "timer 20" is in minutes, as on Home.
+        if isAsked, let parsed = CustomTimerInput.parse(names.joined(separator: " ")) {
+            return (timer(parsed.duration, names.filter { Double($0) == nil }), true)
+        }
+        return (nil, false)
+    }
+
+    /// Words that can name a timer, rather than ask or work something out.
+    private static func isName(_ words: some Collection<String>) -> Bool {
+        guard let first = words.first, first.first?.isLetter == true else { return false }
+        return !["what", "how", "when", "days", "weeks", "time", "now", "today", "awake", "stay", "keep", "focus", "add", "note", "open", "is"].contains(first)
+    }
+
+    private static func capitalized(_ name: String) -> String {
+        name == name.lowercased() ? name.prefix(1).uppercased() + name.dropFirst() : name
+    }
+
+    /// "pause", "resume tea", "stop tea", "add 5 min to tea" and "+5m".
+    private var timerActs: [LineReading] {
+        guard !context.timers.isEmpty, let first = words.first else { return [] }
+        let verbs = ["pause", "resume", "continue", "stop", "cancel"]
+        if verbs.contains(first) {
+            var name = Array(words.dropFirst())
+            if name.first == "the" { name.removeFirst() }
+            if name.last == "timer" { name.removeLast() }
+            return named(name).filter { first == "pause" ? $0.isRunning : ["resume", "continue"].contains(first) ? !$0.isRunning : true }.prefix(3).map { timer in
+                let isStop = ["stop", "cancel"].contains(first), verb = isStop ? "Stop" : timer.isRunning ? "Pause" : "Resume"
+                return LineReading(.timer, "\(verb) \(timer.label)", reading: "Timer", verb: verb, act: isStop ? .stopTimer(timer.id) : .toggleTimer(timer.id))
+            }
+        }
+        var rest = words
+        if first == "add" || first == "+" { rest.removeFirst() } else if first.hasPrefix("+") { rest[0].removeFirst() } else { return [] }
+        guard let length = LineDuration.first(in: rest), length.seconds <= LineReader.longestTimer else { return [] }
+        var name = Array(rest.dropFirst(length.count))
+        if let link = name.first {
+            guard link == "to" else { return [] }
+            name.removeFirst()
+        }
+        let time = LineDuration.text(length.seconds, numbers: numbers)
+        return named(name).prefix(3).map {
+            LineReading(.timer, "Add \(time) to \($0.label)", reading: "Timer", verb: "Add", act: .addTime($0.id, by: length.seconds))
+        }
+    }
+
+    private func named(_ words: [String]) -> [LineContext.Timer] {
+        let name = LineNames.plain(words.joined(separator: " "))
+        return context.timers.filter { name.isEmpty || LineNames.fit(name, LineNames.plain($0.label)) != nil }
+    }
+
+    // MARK: Focus, awake, music
+
+    /// The length or the end that `words` name: "2h", "for 2h", "until 6pm", "50" (minutes). Nil if they name neither.
+    private func length(_ typed: [String]) -> (seconds: TimeInterval, date: Date?)? {
+        let words = typed.map { $0.lowercased() }
+        guard let first = words.first else { return nil }
+        if ["until", "till"].contains(first) {
+            let time = words.dropFirst()
+            guard let clock = LineMoment.clock(time, allowsBare: true), clock.words == time.count, clock.minutes != nil,
+                  let date = moment.next(clock, isBare: !time.joined().contains { $0.isLetter || $0 == ":" }) else { return nil }
+            return (date.timeIntervalSince(context.now), date)
+        }
+        let rest = first == "for" ? words.dropFirst() : words[...]
+        if let seconds = LineDuration.read(rest) { return (seconds, nil) }
+        guard rest.count == 1, let minutes = Int(rest.first!), minutes > 0 else { return nil }
+        return (TimeInterval(minutes) * 60, nil)
+    }
+
+    private var focus: [LineReading] {
+        guard let rest = rest(after: ["focus", "pomodoro", "deep work"]) else { return [] }
+        let length = self.length(rest)
+        guard rest.isEmpty || length != nil else { return [] }
+        let seconds = length?.seconds ?? FocusSession.defaultFocusDuration
+        guard (60...LineReader.longestTimer).contains(seconds) else {
+            return [LineReading(.focus, seconds < 60 ? "A minute is the shortest" : "Focus goes up to 24 hours", state: .refused)]
+        }
+        return [LineReading(.focus, "Focus, \(LineDuration.text(seconds, numbers: numbers))",
+                            reading: "Ends at \(moment.time(length?.date ?? context.now.addingTimeInterval(seconds)))", verb: "Start",
+                            act: .focus(seconds), completes: rest.isEmpty ? "focus" : nil)]
+    }
+
+    private var awake: [LineReading] {
+        guard let rest = rest(after: ["stay awake", "keep awake", "awake", "caffeinate", "don't sleep", "no sleep"]) else { return [] }
+        let words = rest.map { $0.lowercased() }
+        if ["off", "stop", "no more"].contains(words.joined(separator: " ")) || (words.isEmpty && context.isAwake) {
+            guard context.isAwake else { return [LineReading(.awake, "Stay Awake is off already", state: .refused)] }
+            return [LineReading(.awake, "Let the display sleep", reading: "Turns Stay Awake off", verb: "Turn Off", act: .letSleep)]
+        }
+        guard !words.isEmpty, words != ["on"], words != ["forever"] else {
+            return [LineReading(.awake, "Keep the display on", reading: "Until you turn it off", verb: "Start", act: .stayAwake(nil))]
+        }
+        guard let length = self.length(rest) else { return [] }
+        guard length.seconds <= KeepAwakeLedger.maximumDuration else { return [LineReading(.awake, "Stay Awake goes up to 24 hours", state: .refused)] }
+        let ends = moment.time(length.date ?? context.now.addingTimeInterval(length.seconds))
+        return [LineReading(.awake, "Keep the display on, \(LineDuration.text(length.seconds, numbers: numbers))", reading: "Until \(ends)",
+                            verb: "Start", act: .stayAwake(length.seconds))]
+    }
+
+    private var media: [LineReading] {
+        guard let isPlaying = context.isPlaying else { return [] }
+        let act: LineMedia? = switch words.joined(separator: " ") {
+        case "play", "play music": isPlaying ? nil : .playPause
+        case "pause", "pause music", "stop music": isPlaying ? .playPause : nil
+        case "next", "skip", "next song", "next track": .next
+        case "previous", "previous song", "previous track", "last song": .previous
+        default: nil
+        }
+        guard let act else { return [] }
+        let answer = act == .next ? "Next track" : act == .previous ? "Previous track" : isPlaying ? "Pause the music" : "Play"
+        return [LineReading(.media, answer, reading: "Now Playing", verb: act == .playPause ? (isPlaying ? "Pause" : "Play") : "Skip", act: .media(act))]
+    }
+
+    // MARK: Answers
+
+    private var moments: [LineReading] {
+        moment.read(line).map {
+            LineReading($0.kind == .time ? .time : .date, $0.answer, reading: $0.reading, verb: "Copy", act: .copy($0.answer, shown: $0.answer))
+        }
+    }
+
+    /// The line without the words around a question.
+    private var question: String {
+        let asks = ["what is ", "what's ", "whats ", "how much is ", "calculate ", "calc ", "convert ", "= ", "="]
+        let start = asks.first { line.lowercased().hasPrefix($0) && !line.lowercased().hasPrefix("what is what") }
+        return String(line.dropFirst(start?.count ?? 0))
+    }
+
+    private var sums: [(Int, [LineReading])] {
+        guard let tokens = LineLexer.tokens(question, numbers: numbers), !tokens.isEmpty else { return [] }
+        if let conversion = conversion(tokens) { return conversion }
+        switch LineSum.read(tokens[...], numbers: numbers, last: context.lastAnswer) {
+        case .nothing: return []
+        case .fault(let fault, _): return [(700, [Self.refusal(fault, .sum)])]
+        case .answer(let answer):
+            if let unit = answer.unit, unit.measures != .money { return amounts(answer, unit) }
+            // A number by itself is not a question, unless it is written another way.
+            guard !answer.isBare || question.contains(where: { "xXbBoO".contains($0) }) && question.hasPrefix("0") else { return [] }
+            return [(answer.isPartial ? 400 : 800, [reading(answer)] + (answer.isPartial ? [] : aroundShare(tokens)))]
+        }
+    }
+
+    private func reading(_ answer: LineSum.Answer) -> LineReading {
+        let shown = answer.unit == nil ? numbers.show(answer.number) : numbers.showMoney(answer.number)
+        let text = answer.isShare ? shown.text + "%" : answer.unit?.write(shown.text) ?? shown.text
+        return LineReading(.sum, text, reading: answer.reading, verb: "Copy", act: answer.isPartial ? .none : .copy(shown.plain, shown: text),
+                           state: answer.isPartial ? .partial : .ready)
+    }
+
+    /// After "18% of 240", the 240 with and without it.
+    private func aroundShare(_ tokens: [LineToken]) -> [LineReading] {
+        guard tokens.count == 4 || tokens.count == 5, tokens[0].number != nil, tokens[1].mark == "%", tokens[2].word == "of" else { return [] }
+        return (["+", "-"] as [Character]).compactMap { sign in
+            let turned = tokens[3...] + [LineToken(kind: .mark(sign), isAttached: false), tokens[0], tokens[1]]
+            guard case .answer(let answer) = LineSum.read(turned[...], numbers: numbers) else { return nil }
+            var reading = self.reading(answer)
+            (reading.answer, reading.reading) = ("\(answer.reading) = \(reading.answer)", "")
+            return reading
+        }
+    }
+
+    /// An amount with no other unit asked for: worked out, or in the unit people usually want next.
+    private func amounts(_ answer: LineSum.Answer, _ unit: LineUnit) -> [(Int, [LineReading])] {
+        let isPlain = answer.reading == unit.write(numbers.show(answer.number, digits: 15).text)
+        var result: [LineReading] = []
+        if unit.measures == .time {
+            let text = LineDuration.text((answer.number * unit.factor).double, numbers: numbers)
+            if text != answer.reading {
+                result.append(LineReading(.unit, text, reading: answer.reading, verb: "Copy", act: .copy(text, shown: text)))
+            }
+        } else {
+            if !isPlain { result.append(converted(answer, to: unit)) }
+            if let partner = LineUnits.partner(of: unit) {
+                var reading = converted(answer, to: partner)
+                if !isPlain { reading.reading = "" }
+                result.append(reading)
+            }
+            if ["cm", "m"].contains(unit.symbol), let feet = feetAndInches(answer, unit) { result.append(feet) }
+        }
+        guard answer.isPartial else { return [(820, result)] }
+        return [(400, result.map { var reading = $0; reading.state = .partial; reading.act = .none; return reading })]
+    }
+
+    private func converted(_ answer: LineSum.Answer, to target: LineUnit) -> LineReading {
+        let unit = answer.unit ?? target
+        // The last places of a long fraction come from cutting it, not from the amount.
+        let amount = target.from(base: unit.base(answer.number)).rounded(places: 24)
+        let shown = target == unit ? numbers.show(amount) : numbers.show(amount, exact: 8, digits: 6)
+        let text = target.write(shown.text)
+        return LineReading(.unit, text, reading: answer.reading, verb: "Copy", act: .copy(shown.plain, shown: text))
+    }
+
+    /// 180 cm is 5 ft 10.9 in.
+    private func feetAndInches(_ answer: LineSum.Answer, _ unit: LineUnit) -> LineReading? {
+        let inches = (answer.number * unit.factor / (Decimal(string: "0.0254") ?? 1)).rounded(places: 1)
+        guard inches >= 12, inches < 1200 else { return nil }
+        let feet = (inches / 12).roundedDown, rest = inches - feet * 12
+        let text = "\(numbers.show(feet).text) ft" + (rest == 0 ? "" : " \(numbers.show(rest).text) in")
+        return LineReading(.unit, text, reading: answer.reading, verb: "Copy", act: .copy(text, shown: text))
+    }
+
+    /// "5 km in miles", "72F to C", "255 in hex", "how many cm in 5 ft". Nil if the line asks for no such thing.
+    private func conversion(_ tokens: [LineToken]) -> [(Int, [LineReading])]? {
+        var tokens = tokens
+        while let end = tokens.last?.mark, end == "?" || end == "=" { tokens.removeLast() }
+        if tokens.count > 4, tokens[0].word == "how", tokens[1].word == "many", let link = tokens.firstIndex(where: { $0.word == "in" || $0.word == "is" || $0.word == "are" }), link > 2 {
+            var after = tokens[(link + 1)...]
+            if after.first?.word == "in" { after = after.dropFirst() }
+            tokens = Array(after) + [LineToken(kind: .word("to"), isAttached: false)] + Array(tokens[2..<link])
+        }
+        for link in tokens.indices.reversed() where link > 0 && link < tokens.count - 1 && ["in", "to", "as", "into"].contains(tokens[link].word) {
+            let left = tokens[..<link], right = tokens[(link + 1)...]
+            guard right.allSatisfy({ $0.number == nil }) else { continue }
+            let name = right.map { $0.typedWord ?? $0.mark.map(String.init) ?? "" }.joined(separator: right.contains { $0.mark == "/" } ? "" : " ")
+            if let based = based(left, name) { return based }
+
+            var targets = LineUnits.named(name)
+            // A unit still being typed.
+            if targets.isEmpty, right.count == 1, case .answer(let answer) = LineSum.read(left, numbers: numbers), let unit = answer.unit,
+               let start = LineUnits.starting(with: name, measuring: unit.measures) { targets = [start] }
+            guard !targets.isEmpty else { continue }
+
+            var other: LineSum.Answer?
+            for target in targets {
+                // "5 in cm" leaves out one of its two "in".
+                let ways = tokens[link].word == "in" ? [left, left + [LineToken(kind: .word("in"), isAttached: false)]] : [left]
+                for way in ways {
+                    guard case .answer(let answer) = LineSum.read(way, numbers: numbers, last: context.lastAnswer, measuring: target.measures),
+                          !answer.isPartial, let unit = answer.unit else { continue }
+                    other = answer
+                    guard unit.measures == target.measures else { continue }
+                    if unit.measures == .money, unit != target { return [(700, [Self.refusal(.needsRate, .unit)])] }
+                    var result = [converted(answer, to: target)]
+                    if target.symbol == "ft", let feet = feetAndInches(answer, unit), feet.answer != result[0].answer { result.append(feet) }
+                    return [(830, result)]
+                }
+            }
+            if let unit = other?.unit, let target = targets.first {
+                return [(700, [LineReading(.unit, "\(unit.symbol) can't become \(target.symbol)", reading: "They measure different things", state: .refused)])]
+            }
+        }
+        return nil
+    }
+
+    /// "255 in hex", "0xff in decimal" and "0.25 as %".
+    private func based(_ left: ArraySlice<LineToken>, _ name: String) -> [(Int, [LineReading])]? {
+        let bases: [String: (radix: Int, start: String)] = ["hex": (16, "0x"), "hexadecimal": (16, "0x"), "binary": (2, "0b"), "bin": (2, "0b"),
+                                                            "octal": (8, "0o"), "oct": (8, "0o"), "decimal": (10, ""), "dec": (10, "")]
+        let name = name.lowercased(), isShare = ["%", "percent", "a percentage", "percentage"].contains(name)
+        guard isShare || bases[name] != nil, case .answer(var answer) = LineSum.read(left, numbers: numbers, last: context.lastAnswer),
+              answer.unit == nil, !answer.isPartial else { return nil }
+        if isShare {
+            answer.number *= 100
+            answer.isShare = true
+            return [(830, [reading(answer)])]
+        }
+        guard let base = bases[name], answer.number.isWhole, answer.number >= 0, answer.number <= Decimal(UInt64.max) else {
+            return [(700, [LineReading(.sum, "Only whole numbers have one", reading: answer.reading, state: .refused)])]
+        }
+        let digits = String(NSDecimalNumber(decimal: answer.number).uint64Value, radix: base.radix, uppercase: true)
+        let text = base.radix == 10 ? numbers.show(answer.number).text : base.start + digits
+        return [(830, [LineReading(.sum, text, reading: answer.reading, verb: "Copy", act: .copy(base.start + digits, shown: text))])]
+    }
+
+    private static func refusal(_ fault: LineFault, _ kind: LineReading.Kind) -> LineReading {
+        let text: (answer: String, reading: String) = switch fault {
+        case .dividesByZero: ("Can't divide by zero", "")
+        case .tooLarge: ("Too large to work out", "")
+        case .hasNoAnswer: ("There is no such number", "")
+        case .mixes(let first, let second): ("\(first) and \(second) don't add up", "They measure different things")
+        case .needsRate: ("Rates need the internet", "Lilt works without it")
+        }
+        return LineReading(kind, text.answer, reading: text.reading, state: .refused)
+    }
+
+    // MARK: Colours
+
+    /// "#3b82f6" and "rgb(59, 130, 246)", each as the other.
+    private var colour: [LineReading] {
+        let text = line.lowercased()
+        var parts: [Int]?
+        if text.hasPrefix("#") {
+            let digits = text.dropFirst()
+            guard [3, 6].contains(digits.count), digits.allSatisfy(\.isHexDigit) else { return [] }
+            let whole = digits.count == 3 ? digits.map { "\($0)\($0)" } : stride(from: 0, to: 6, by: 2).map { String(digits.dropFirst($0).prefix(2)) }
+            parts = whole.compactMap { Int($0, radix: 16) }
+        } else if text.hasPrefix("rgb("), text.hasSuffix(")") {
+            parts = text.dropFirst(4).dropLast().split { $0 == "," || $0 == " " }.map { Int($0) ?? -1 }
+        }
+        guard let parts, parts.count == 3, parts.allSatisfy((0...255).contains) else { return [] }
+        let hex = "#" + parts.map { ($0 < 16 ? "0" : "") + String($0, radix: 16, uppercase: true) }.joined()
+        let rgb = "rgb(\(parts.map(String.init).joined(separator: ", ")))", answer = text.hasPrefix("#") ? rgb : hex
+        return [LineReading(.colour, answer, reading: text.hasPrefix("#") ? hex : rgb, verb: "Copy", act: .copy(answer, shown: answer),
+                            color: ActivityColor(red: Double(parts[0]) / 255, green: Double(parts[1]) / 255, blue: Double(parts[2]) / 255))]
+    }
+
+    // MARK: Places
+
+    /// Apps, pages of the island, Settings and files on the shelf.
+    private var places: [(Int, [LineReading])] {
+        let isAsked = rest(after: ["open", "launch", "show", "go to"])
+        let name = LineNames.plain((isAsked ?? typed).joined(separator: " "))
+        guard !name.isEmpty else { return [] }
+        var result: [(Int, [LineReading])] = []
+        func add(_ fit: Int, _ base: Int, _ reading: LineReading) { result.append((base + fit + (isAsked == nil ? 0 : 300), [reading])) }
+        for app in context.apps {
+            guard let fit = LineNames.fit(name, app.plain) else { continue }
+            add(fit, 500, LineReading(.app, app.name, reading: "App", verb: "Open", act: .open(path: app.path), completes: isAsked == nil ? app.name : nil))
+        }
+        for page in context.pages {
+            guard let fit = LineNames.fit(name, LineNames.plain(page.title)) else { continue }
+            add(fit, 520, LineReading(.page, page.title, reading: "In Lilt", verb: "Show", act: .show(page.page), completes: isAsked == nil ? page.title : nil))
+        }
+        if let fit = LineNames.fit(name, "settings") ?? LineNames.fit(name, "lilt settings") {
+            add(fit, 519, LineReading(.page, "Settings", reading: "Of Lilt", verb: "Open", act: .settings, completes: isAsked == nil ? "Settings" : nil))
+        }
+        for file in context.files where name.count > 1 {
+            guard let fit = LineNames.fit(name, file.plain) else { continue }
+            add(fit, 450, LineReading(.file, file.name, reading: "On the shelf", verb: "Open", act: .open(path: file.path)))
+        }
+        return result
+    }
+
+    // MARK: Clipboard
+
+    /// Clips that hold the typed words. "clip" before them asks for nothing else.
+    private var clips: [(Int, [LineReading])] {
+        let isAsked = rest(after: ["clip", "clipboard", "paste"]).flatMap { $0.isEmpty ? nil : $0 }
+        let name = (isAsked ?? typed).joined(separator: " ")
+        guard name.count > (isAsked == nil ? 2 : 0) else { return [] }
+        let found = context.clips.lazy.filter { clip in
+            if case .image = clip.kind { return false }
+            guard clip.text != line else { return false }
+            return clip.preview.localizedCaseInsensitiveContains(name) || clip.text.prefix(2000).localizedCaseInsensitiveContains(name)
+        }
+        return [(isAsked == nil ? 250 : 900, Array(found.prefix(isAsked == nil ? 2 : 5)).map {
+            LineReading(.clip, LineReader.oneLine($0.preview), reading: $0.sourceApp.map { "Copied from \($0)" } ?? "Clipboard", verb: "Copy", act: .copyClip($0.id))
+        })]
+    }
+
+    // MARK: Hints
+
+    private static let verbs: [(word: String, says: String)] = [
+        ("timer ", "timer 12 min tea"), ("remind me ", "remind me to stretch in 20 min"), ("focus ", "focus 50 min"),
+        ("stay awake ", "stay awake until 6pm"), ("note ", "note call the bank"), ("snippet ", "snippet sig: Best, Ada"),
+        ("days until ", "days until 25 Dec"), ("time in ", "time in Tokyo"), ("open ", "open Safari"), ("clip ", "clip invoice"),
+    ]
+
+    /// What a word that has begun, or stands alone, could go on to do.
+    private var hints: [LineReading] {
+        let typed = line.lowercased()
+        return Self.verbs.filter { $0.word.hasPrefix(typed) || $0.word == typed + " " }.prefix(3).map {
+            LineReading(.hint, $0.says, reading: "For example", verb: "Go On", act: .complete($0.word), completes: $0.word, isGuess: true)
+        }
+    }
+}

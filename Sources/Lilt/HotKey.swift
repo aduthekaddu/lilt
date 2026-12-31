@@ -26,11 +26,16 @@ final class GlobalHotKey {
     /// Registered with macOS for as long as it is held.
     @ObservationIgnored private var registration: AnyObject?
     @ObservationIgnored private var recording: (keys: Any?, onRecord: (IslandShortcut) -> Void)?
+    /// The other shortcut. It rests while this one is recorded, so that its keys can be seen too.
+    @ObservationIgnored weak var other: GlobalHotKey?
     @ObservationIgnored private let register: (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject
 
-    init(register: @escaping (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject = CarbonHotKey.init) {
-        self.register = register
+    /// `id` tells one shortcut of Lilt's from another. Every handler hears of all of them.
+    convenience init(id: UInt32 = 1) {
+        self.init(register: { shortcut, onPress throws(Problem) in try CarbonHotKey(shortcut, id: id, onPress: onPress) })
     }
+
+    init(register: @escaping (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject) { self.register = register }
 
     var isRecording: Bool { if case .recording = status { true } else { false } }
 
@@ -45,6 +50,8 @@ final class GlobalHotKey {
     func record(_ onRecord: @escaping (IslandShortcut) -> Void) {
         guard !isRecording else { return }
         registration = nil
+        other?.stopRecording()
+        other?.registration = nil
         status = .recording(needsModifier: false)
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.pressed(event) == true ? nil : event
@@ -59,6 +66,7 @@ final class GlobalHotKey {
         if let keys = recording.keys { NSEvent.removeMonitor(keys) }
         self.recording = nil
         apply()
+        other?.apply()
     }
 
     /// A key pressed in Lilt. True when it was meant for the recording.
@@ -102,9 +110,11 @@ private final class CarbonHotKey {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private static let signature: OSType = 0x4C_49_4C_54   // "LILT"
+    private let id: UInt32
 
     /// The handler goes in first, so a key that could never reach it is not registered.
-    init(_ shortcut: IslandShortcut, onPress: @escaping @MainActor () -> Void) throws(GlobalHotKey.Problem) {
+    init(_ shortcut: IslandShortcut, id: UInt32, onPress: @escaping @MainActor () -> Void) throws(GlobalHotKey.Problem) {
+        self.id = id
         self.onPress = onPress
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         guard InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
@@ -112,15 +122,16 @@ private final class CarbonHotKey {
             var id = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr, id.signature == CarbonHotKey.signature else { return OSStatus(eventNotHandledErr) }
-            let onPress = Unmanaged<CarbonHotKey>.fromOpaque(context).takeUnretainedValue().onPress
+            let key = Unmanaged<CarbonHotKey>.fromOpaque(context).takeUnretainedValue()
+            guard status == noErr, id.signature == CarbonHotKey.signature, id.id == key.id else { return OSStatus(eventNotHandledErr) }
+            let onPress = key.onPress
             // Carbon delivers application events on the main thread.
             MainActor.assumeIsolated { onPress() }
             return noErr
         }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { throw .refused }
         // macOS reports a clash only between apps that both ask for the keys exclusively.
         let status = RegisterEventHotKey(UInt32(shortcut.keyCode), shortcut.modifiers.carbon,
-                                         EventHotKeyID(signature: Self.signature, id: 1), GetApplicationEventTarget(),
+                                         EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(),
                                          OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { throw status == OSStatus(eventHotKeyExistsErr) ? .usedByAnotherApp : .refused }
     }

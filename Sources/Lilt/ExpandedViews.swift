@@ -21,6 +21,7 @@ struct ExpandedView: View {
     let notch: NotchMetrics
     let send: (IslandEvent) -> Void
     @Environment(\.islandPages) private var pages
+    @Environment(\.islandActions) private var actions
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
@@ -75,6 +76,8 @@ struct ExpandedView: View {
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
+            } else if shownPage == .line, let line = actions?.line {
+                QuickLineExpanded(line: line, width: width, send: send)
             } else {
                 HomeExpanded(send: send)
             }
@@ -154,7 +157,7 @@ struct ExpandedView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if page != .dropZone {
-                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {
+                    PageButtons(pages: pages, current: page == .line ? .home : page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {
                         send(.selectPage($0))
                     }
                 }
@@ -475,7 +478,8 @@ struct HomeExpanded: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: openSize.scale(8))
+                QuickLineOpener(send: send)
             }
             .frame(height: openSize.scale(50))
 

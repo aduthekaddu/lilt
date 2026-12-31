@@ -39,6 +39,10 @@ final class IslandWindow {
                 controller.send(.togglePin)
                 return true
             }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isOpenLine {
+                if !chord.isRepeat { controller.send(.openLine) }
+                return true
+            }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
                 return self?.onPaste?() ?? false
             }
@@ -63,8 +67,11 @@ final class IslandWindow {
         panel.resumePointerReports = { [weak host] generation in host?.releasePointerReports(generation: generation) }
         controller.onGeometryTarget = { [weak host] geometry in host?.setTarget(geometry) }
         controller.onEditingEnded = { [weak panel] in panel?.endTyping() }
-        controller.onKeyboardFocus = { [weak panel] claim in
-            if claim { panel?.claimKey() } else { panel?.yieldKey() }
+        controller.onKeyboardFocus = { [weak panel, weak controller] claim in
+            guard claim else { panel?.yieldKey(); return }
+            panel?.claimKey()
+            // The line can be in view already without the keys.
+            if let controller, controller.model.isEditing, case .expanded(.line, _, _) = controller.state.presentation { actions.line.takeKeys() }
         }
     }
 

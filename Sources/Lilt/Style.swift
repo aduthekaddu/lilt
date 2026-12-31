@@ -80,6 +80,7 @@ final class IslandActions {
     var toggleKeepAwake: () -> Void = {}
     var startKeepAwake: (TimeInterval?) -> Void = { _ in }
     var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
+    let line = QuickLine()
 }
 
 enum MediaCommand: Equatable {

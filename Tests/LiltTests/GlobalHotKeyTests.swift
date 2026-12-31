@@ -27,9 +27,12 @@ struct GlobalHotKeyTests {
 
     /// macOS answers a press with an event that carries the registered ID, sent to this process.
     @Test func aPressOfTheShortcutIsReported() throws {
-        let hotKey = GlobalHotKey()
+        let hotKey = GlobalHotKey(), line = GlobalHotKey(id: 2)
         var presses = 0
         hotKey.onPress = { presses += 1 }
+        line.onPress = { Issue.record("The quick line heard the island's shortcut.") }
+        line.set(IslandShortcut(keyCode: 79, modifiers: [.control, .option, .shift, .command]))
+        defer { line.set(nil) }
         hotKey.set(IslandShortcut(keyCode: 90, modifiers: [.control, .option, .shift, .command]))
         try #require(hotKey.status == .active)
         var event: EventRef?
@@ -43,6 +46,36 @@ struct GlobalHotKeyTests {
         SendEventToEventTarget(event, GetApplicationEventTarget())
         #expect(presses == 1)
         ReleaseEvent(event)
+    }
+
+    /// Both shortcuts rest while one is recorded, so the other's keys can be seen, and both answer again after it.
+    @Test func theOtherShortcutRestsWhileOneIsRecorded() throws {
+        var held: [ObjectIdentifier: IslandShortcut] = [:]
+        final class Held {
+            let end: () -> Void
+            init(_ end: @escaping () -> Void) { self.end = end }
+            deinit { end() }
+        }
+        func hotKey() -> GlobalHotKey {
+            GlobalHotKey { shortcut, _ in
+                let key = NSObject()
+                held[ObjectIdentifier(key)] = shortcut
+                return Held { held[ObjectIdentifier(key)] = nil }
+            }
+        }
+        let island = hotKey(), line = hotKey()
+        (island.other, line.other) = (line, island)
+        let k = IslandShortcut(keyCode: 40, modifiers: .option)!
+        island.set(controlOptionL)
+        line.set(k)
+        #expect(held.count == 2)
+        line.record { line.set($0) }
+        #expect(held.isEmpty)
+        #expect(line.pressed(try key(37, "l", [.control, .option])))
+        #expect(held.count == 2 && line.status == .active && island.status == .active)
+        island.set(nil)
+        line.set(nil)
+        #expect(held.isEmpty)
     }
 
     @Test func aRefusalIsNotBlamedOnAnotherApp() {

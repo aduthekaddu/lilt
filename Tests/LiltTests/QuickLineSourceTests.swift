@@ -1,0 +1,469 @@
+import AppKit
+import LiltCore
+import Testing
+@testable import Lilt
+
+/// What Return does, with the real timers, Stay Awake, notes and shell behind it, and a pasteboard and folder of its own.
+@MainActor
+@Suite("Quick line acts")
+struct QuickLineSourceTests {
+    @MainActor
+    private final class Desk {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LiltLine-\(UUID().uuidString)", isDirectory: true)
+        let pasteboard = NSPasteboard.withUniqueName()
+        let controller = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
+        let host: ActivityHost
+        let timers = TimerSource(defaults: MemoryDefaults())
+        let keepAwake = KeepAwakeSource(acquireAssertion: { _ in 1 }, releaseAssertion: { _ in })
+        let clipboard: ClipboardSource
+        let line = QuickLine()
+        let source: QuickLineSource
+        private(set) var opened: [String] = []
+        var file: URL { folder.appendingPathComponent("quick-line.json") }
+
+        init(book: String? = nil) {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("quick-line.json")
+            if let book { try? Data(book.utf8).write(to: file) }
+            controller.watchClicks = { _ in nil }
+            host = ActivityHost(controller: controller)
+            clipboard = ClipboardSource(pasteboard: pasteboard, storageDirectory: folder, imageDirectory: folder, frontApp: { nil })
+            timers.playsSound = false
+            timers.start(host)
+            keepAwake.start(host)
+            clipboard.start(host)
+            var open: (String) -> Void = { _ in }
+            source = QuickLineSource(line: line, host: host, reach: .init(
+                timers: timers, keepAwake: keepAwake, clipboard: clipboard, send: { [controller] in controller.send($0) },
+                model: { [controller] in controller.model }, media: { _ in }, openSettings: { open("settings") }),
+                file: file, pasteboard: pasteboard, apps: LineApps(folders: []), openFile: { open($0.path) })
+            open = { [weak self] in self?.opened.append($0) }
+            controller.send(.openLine)
+        }
+
+        func close() {
+            timers.stop()
+            keepAwake.stop()
+            clipboard.stop()
+            pasteboard.releaseGlobally()
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        /// Types it and presses Return.
+        func enter(_ text: String) {
+            if controller.model.expansion.page != .line { controller.send(.openLine) }
+            line.clear()
+            for key in text { line.type(line.text + String(key)) }
+            line.accept()
+        }
+
+        var copied: String? { pasteboard.string(forType: .string) }
+        var receipt: GenericContent? {
+            if case .generic(let content)? = host.activity("line")?.content { content } else { nil }
+        }
+
+        func undoFromTheReceipt() { source.perform("undo", on: "line") }
+    }
+
+    private func words(of activity: Activity?) -> GenericContent? {
+        if case .generic(let content)? = activity?.content { content } else { nil }
+    }
+
+    @Test func anAnswerIsCopiedAndTheIslandClosesAndSaysSo() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("18% of 240")
+        #expect(desk.copied == "43.2")
+        #expect(!desk.controller.model.isExpanded)
+        #expect(desk.controller.model.peek == "line")
+        #expect(desk.receipt?.title == "43.2" && desk.receipt?.subtitle == "Copied")
+        #expect(desk.receipt?.actions == [])
+        #expect(desk.line.tape.first?.line == "18% of 240")
+    }
+
+    @Test func aPinnedIslandStaysOpenForTheNextLine() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.controller.send(.setPinned(true))
+        desk.enter("6*7")
+        #expect(desk.copied == "42")
+        #expect(desk.controller.model.expansion.page == .line)
+        #expect(desk.controller.model.isEditing)
+    }
+
+    @Test func aTimerStartsAndUndoStopsIt() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("15m tea")
+        let id = try #require(desk.controller.model.activities.ranked.first { $0.source == "timer" }?.id)
+        #expect(desk.controller.model.peek == id)
+        desk.controller.send(.openLine)
+        #expect(desk.line.undoName == "the Tea timer")
+        desk.enter("undo")
+        guard case .timer(let timer)? = desk.host.activity(id)?.content else { return #expect(Bool(false), "the timer is gone at once") }
+        #expect(timer.isStopped)
+        #expect(desk.line.undoName == nil)
+    }
+
+    @Test func theNinthTimerIsRefusedAndTheLineStays() {
+        let desk = Desk()
+        defer { desk.close() }
+        for number in 1...8 { desk.enter("timer 20 t\(number)") }
+        desk.enter("15m tea")
+        #expect(desk.line.text == "15m tea")
+        #expect(desk.line.chosen?.answer == "8 timers are the most")
+        #expect(desk.controller.model.isExpanded)
+    }
+
+    @Test func aRunningTimerIsPausedLengthenedAndStoppedByName() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("15m tea")
+        let id = try #require(desk.controller.model.activities.ranked.first { $0.source == "timer" }?.id)
+        func timer() -> TimerContent? { if case .timer(let timer)? = desk.host.activity(id)?.content { timer } else { nil } }
+        desk.enter("add 5 min to tea")
+        #expect(timer()?.duration == 1200)
+        desk.enter("pause tea")
+        #expect({ if case .paused? = timer()?.phase { true } else { false } }())
+        desk.enter("undo")
+        #expect({ if case .running? = timer()?.phase { true } else { false } }())
+        desk.enter("stop tea")
+        #expect(timer()?.isStopped == true)
+        desk.enter("undo")
+        #expect({ if case .running? = timer()?.phase { true } else { false } }())
+    }
+
+    @Test func stayAwakeComesOnAndGoesOffAgain() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("awake 2h")
+        #expect(desk.keepAwake.isActive)
+        desk.enter("undo")
+        #expect(!desk.keepAwake.isActive)
+        desk.enter("awake")
+        #expect(desk.keepAwake.isActive && desk.keepAwake.state.endsAt == nil)
+        desk.enter("awake off")
+        #expect(!desk.keepAwake.isActive)
+        #expect(desk.receipt?.actions.map(\.title) == ["Undo"])
+        desk.undoFromTheReceipt()
+        #expect(desk.keepAwake.isActive && desk.keepAwake.state.endsAt == nil)
+    }
+
+    @Test func aNoteIsAddedToTheNoteAndTakenBack() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.clipboard.updateScratchpad("first")
+        desk.enter("note buy milk")
+        #expect(desk.clipboard.content.scratchpad == "first\nbuy milk")
+        desk.undoFromTheReceipt()
+        #expect(desk.clipboard.content.scratchpad == "first")
+        // What was written since stays, and the note with it.
+        desk.enter("note call Sam")
+        desk.clipboard.updateScratchpad("first\ncall Sam\nand more")
+        desk.undoFromTheReceipt()
+        #expect(desk.clipboard.content.scratchpad == "first\ncall Sam\nand more")
+        #expect(desk.receipt?.title == "Too late to undo")
+    }
+
+    @Test func aFullNoteTakesNothingAndTheLineStays() {
+        let desk = Desk()
+        defer { desk.close() }
+        let full = String(repeating: "a", count: ClipboardContent.maximumNoteLength)
+        desk.clipboard.updateScratchpad(full)
+        desk.enter("note one more")
+        #expect(desk.clipboard.content.scratchpad == full)
+        #expect(desk.line.chosen?.answer == "Your note is full")
+    }
+
+    @Test func aSnippetIsSavedForTheNextLaunchAndCopied() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("snippet sig: Best, Ada")
+        #expect(desk.receipt?.subtitle == "Snippet saved")
+        desk.enter("sig")
+        #expect(desk.copied == "Best, Ada")
+        let saved = try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file))
+        #expect(saved.snippets == [LineSnippet(name: "sig", text: "Best, Ada")])
+        let mode = try FileManager.default.attributesOfItem(atPath: desk.file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        desk.enter("snippet sig: Cheers")
+        desk.undoFromTheReceipt()
+        #expect(desk.source.book.snippets == [LineSnippet(name: "sig", text: "Best, Ada")])
+    }
+
+    @Test func aBookThatCannotBeReadIsPutAsideAndNotLost() throws {
+        let desk = Desk(book: "not a book")
+        defer { desk.close() }
+        #expect(desk.source.book == LineBook())
+        desk.enter("6*7")
+        #expect(try String(contentsOf: desk.folder.appendingPathComponent("quick-line.unreadable.json"), encoding: .utf8) == "not a book")
+        #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).tape.count == 1)
+    }
+
+    @Test func aFileThatIsGoneIsNotOpened() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        let file = desk.folder.appendingPathComponent("plan.txt")
+        try Data("x".utf8).write(to: file)
+        let reading = LineReading(.file, "plan.txt", act: .open(path: file.path))
+        #expect(desk.line.perform(reading, reading.act) == nil)
+        #expect(desk.opened == [file.path])
+        try FileManager.default.removeItem(at: file)
+        #expect(desk.line.perform(reading, reading.act) == "It is not there any more")
+        #expect(desk.opened.count == 1)
+    }
+
+    @Test func settingsAndPagesOpen() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("clipboard")
+        #expect(desk.controller.model.expansion.page == .activity(IslandModel.clipboardID))
+        desk.enter("settings")
+        #expect(desk.opened == ["settings"])
+        #expect(!desk.controller.model.isExpanded)
+    }
+
+    // MARK: Commands
+
+    private func desk(_ name: String, _ script: String) -> Desk {
+        let desk = Desk()
+        desk.source.change { $0.commands = [LineCommand(name: name, script: script)] }
+        return desk
+    }
+
+    @Test func aCommandRunsAndItsLastLineIsShown() async {
+        let desk = desk("greet", "echo working; echo hello")
+        defer { desk.close() }
+        desk.enter("greet")
+        #expect(!desk.controller.model.isExpanded)
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle == "hello" })
+        let result = words(of: desk.host.activity("line.run.1"))
+        #expect(result?.actions.map(\.title) == ["Copy Output"])
+        desk.source.perform("copy", on: "line.run.1")
+        #expect(desk.copied == "working\nhello")
+    }
+
+    @Test func typedWordsAreArgumentsAndNeverPartOfTheScript() async {
+        let desk = desk("say", "printf '[%s]'")
+        defer { desk.close() }
+        desk.enter("say $(whoami) a;b it's \"x")
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle == "[$(whoami)][a;b][it's][\"x]" })
+    }
+
+    @Test func aCommandThatFailsSaysSoAndKeepsItsOutput() async {
+        let desk = desk("break", "echo no such thing >&2; exit 3")
+        defer { desk.close() }
+        desk.enter("break")
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.contains("status 3") == true })
+        desk.source.perform("copy", on: "line.run.1")
+        #expect(desk.copied == "no such thing")
+    }
+
+    @Test func aRunningCommandCanBeStopped() async {
+        let desk = desk("wait", "sleep 60")
+        defer { desk.close() }
+        desk.enter("wait")
+        #expect(words(of: desk.host.activity("line.run.1"))?.actions.map(\.title) == ["Stop"])
+        desk.source.perform("stop", on: "line.run.1")
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Stopped") == true })
+    }
+
+    @Test func aCommandOfPastedTextDoesNotRunHoweverItIsAskedFor() {
+        let desk = desk("greet", "echo hello")
+        defer { desk.close() }
+        desk.line.type("greet")
+        desk.line.accept()
+        let reading = LineReading(.command, "Run greet", act: .run(LineCommand(name: "greet", script: "echo hello"), words: []))
+        #expect(desk.line.perform(reading, reading.act) == "Not from pasted text")
+        #expect(desk.host.activity("line.run.1") == nil)
+    }
+}
+
+extension PointerTests {
+    /// The line on the open island, typed on with keys.
+    @MainActor
+    @Suite("Quick line's page")
+    struct QuickLinePageTests {
+        private func open(_ island: PointedIsland) async throws {
+            island.controller.send(.openLine)
+            await island.until { island.pointer.panel.firstResponder is NSText }
+            try #require(island.pointer.panel.firstResponder is NSText, "the line did not take the keys")
+        }
+
+        @Test func aPressOnHomesLineOpensItReadyToType() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            await island.open()
+            island.controller.send(.selectPage(.home))
+            await island.pointer.settle(0.4)
+            let opener = try #require(await island.pointer.spoken().first { $0.words == "Quick line" && $0.role == .button })
+            let area = island.pointer.area(of: opener)
+            await island.pointer.click(CGPoint(x: area.midX, y: area.midY))
+            await island.until { island.pointer.panel.firstResponder is NSText }
+            #expect(island.controller.model.expansion.page == .line)
+            #expect(island.controller.model.isEditing)
+            await island.pointer.type("6*7")
+            #expect(island.actions.line.text == "6*7")
+            #expect(island.actions.line.chosen?.answer == "42")
+        }
+
+        /// The timer that was being typed on Home gives the keys to the line.
+        @Test func aPressOnHomesLineTakesTheKeysFromItsTimer() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            await island.open()
+            island.controller.send(.selectPage(.home))
+            await island.pointer.settle(0.4)
+            func press(_ name: String) async throws {
+                let button = try #require(await island.pointer.spoken().first { $0.words == name && $0.role == .button })
+                let area = island.pointer.area(of: button)
+                await island.pointer.click(CGPoint(x: area.midX, y: area.midY))
+            }
+            try await press("Another timer")
+            await island.until { island.pointer.panel.firstResponder is NSText }
+            await island.pointer.type("4")
+            try await press("Quick line")
+            await island.pointer.settle(0.4)
+            #expect(island.controller.model.expansion.page == .line)
+            #expect(island.controller.model.isEditing)
+            await island.pointer.type("6*7")
+            #expect(island.actions.line.text == "6*7")
+        }
+
+        /// The keys that answer an agent on other pages are digits here.
+        @Test func digitsAndBracketsAreTyped() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            for (key, code) in [("1", 18), ("2", 19), ("[", 33), ("]", 30)] as [(String, UInt16)] { island.pointer.press(key, code: code) }
+            await island.pointer.settle()
+            #expect(island.actions.line.text == "12[]")
+            #expect(island.controller.model.expansion.page == .line)
+        }
+
+        @Test func returnTakesTheAnswerFromTheKeyboard() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            var done: [LineAct] = []
+            island.actions.line.perform = { _, act in done.append(act); return nil }
+            try await open(island)
+            await island.pointer.type("6*7")
+            island.pointer.press("\r", code: 36)
+            await island.pointer.settle()
+            #expect(done == [.copy("42", shown: "42")])
+            #expect((island.pointer.panel.firstResponder as? NSText)?.string == "")
+        }
+
+        @Test func tabPutsTheRestOfTheWordOnTheLine() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            await island.pointer.type("tim")
+            island.pointer.press("\t", code: 48)
+            await island.pointer.settle(0.05)
+            let field = try #require(island.pointer.panel.firstResponder as? NSText)
+            #expect(field.string == "timer ")
+            // The next key goes on after it.
+            await island.pointer.type("9")
+            #expect(island.actions.line.text == "timer 9")
+        }
+
+        @Test func escapeEmptiesTheLineAndThenClosesTheIsland() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            await island.pointer.type("6*7")
+            island.pointer.press("\u{1B}", code: 53)
+            await island.pointer.settle()
+            #expect(island.actions.line.text.isEmpty)
+            #expect(island.controller.model.isExpanded)
+            island.pointer.press("\u{1B}", code: 53)
+            await island.until { !island.controller.model.isExpanded }
+            #expect(!island.controller.model.isExpanded)
+        }
+
+        /// What is drawn, and read out, is the answer to what is on the line now.
+        @Test func theAnswerInViewFollowsEveryKey() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            func shows(_ words: String) async -> Bool {
+                for _ in 0..<40 {
+                    if await island.pointer.spoken().contains(where: { $0.words.hasPrefix(words) }) { return true }
+                    await island.pointer.settle(0.03)
+                }
+                return false
+            }
+            await island.pointer.type("6*7")
+            #expect(await shows("42"))
+            #expect(await shows("Copy 42"))
+            await island.pointer.type("0")
+            #expect(await shows("420"))
+            island.actions.line.clear()
+            await island.pointer.type("3pm in tokyo")
+            let readings = island.actions.line.readings
+            try #require(readings.count > 1)
+            #expect(await shows("\(readings[0].answer), \(readings[0].reading)"))
+            #expect(await shows("Copy \(readings[0].answer)"))
+            island.pointer.press("\u{F701}", code: 125)
+            #expect(await shows("\(readings[1].answer), \(readings[1].reading)"))
+            #expect(await shows("Copy \(readings[1].answer)"))
+        }
+
+        /// A line that was left for a moment is there again, to be typed over or gone on with.
+        @Test func aLineThatWasLeftIsThereToBeTypedOver() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            await island.pointer.type("12 * 4")
+            #expect((island.pointer.panel.firstResponder as? NSText)?.selectedRange == NSRange(location: 6, length: 0))
+            island.controller.send(.command(.collapse))
+            await island.pointer.settle(0.4)
+            try await open(island)
+            #expect(island.actions.line.text == "12 * 4")
+            #expect((island.pointer.panel.firstResponder as? NSText)?.selectedRange == NSRange(location: 0, length: 6))
+            await island.pointer.type("7")
+            #expect(island.actions.line.text == "7")
+        }
+
+        @Test func pastedTextIsKnownAsSuch() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            let editor = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            editor.insertText("deploy", replacementRange: editor.selectedRange())
+            await island.pointer.settle()
+            #expect(island.actions.line.text == "deploy")
+            #expect(island.actions.line.typing.holdsPaste)
+        }
+
+        /// An input method puts a whole word in place of the keys typed for it. That is typing.
+        @Test func aWordFromAnInputMethodIsTyped() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            let editor = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            editor.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            editor.insertText("你好", replacementRange: editor.markedRange())
+            await island.pointer.settle()
+            #expect(island.actions.line.text == "你好")
+            #expect(!island.actions.line.typing.holdsPaste)
+        }
+
+        /// Opening with the pointer takes no keys, and neither does coming back to the page the island was closed on.
+        @Test func onlyAskingForTheLineTakesTheKeys() async {
+            let island = PointedIsland()
+            defer { island.close() }
+            island.controller.send(.openLine)
+            island.controller.send(.command(.collapse))
+            var claims = 0
+            island.controller.onKeyboardFocus = { if $0 { claims += 1 } }
+            island.controller.send(.pointerEntered)
+            island.controller.send(.pointerRested)
+            #expect(island.controller.model.expansion.page == .home)
+            await island.pointer.settle(0.3)
+            #expect(claims == 0)
+            #expect(!(island.pointer.panel.firstResponder is NSText))
+        }
+    }
+}

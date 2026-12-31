@@ -143,7 +143,7 @@ extension IslandModel {
             if page == .dropZone {
                 return .expanded(page: .dropZone, activity: activities[IslandModel.shelfID])
             }
-            return .expanded(page: .home, activity: nil)
+            return .expanded(page: page == .line ? .line : .home, activity: nil)
         }
         if let hud { return .hud(hud) }
         if let peek, let activity = alertActivity(peek) {

@@ -10,10 +10,11 @@ struct OpenSizePageTests {
     /// Every page, with whatever changes how tall it is.
     enum Page: CaseIterable, Sendable {
         case home, nowPlaying, shelf, clipboard, dropZone, timer, battery, script, scriptWithProgress, scriptWithButton, scriptWithBoth, longExplanation
+        case line, lineWithAnswer, lineWithLongText
 
         @MainActor func open() -> OpenIsland {
             let island = switch self {
-            case .home, .dropZone: OpenIsland(.home)
+            case .home, .dropZone, .line, .lineWithAnswer, .lineWithLongText: OpenIsland(.home)
             case .nowPlaying: OpenIsland(.nowPlaying)
             case .shelf: OpenIsland(.shelf)
             case .clipboard: OpenIsland(.clipboard)
@@ -29,9 +30,17 @@ struct OpenSizePageTests {
             case .scriptWithBoth: island.show(Self.script(progress: 0.4, button: true))
             case .longExplanation:
                 island.show(Self.script("The disk was not ejected because one or more programs may be using it at the moment.", button: true))
+            case .line: island.controller.send(.openLine)
+            case .lineWithAnswer: Self.type("18% of 240", on: island)
+            case .lineWithLongText: Self.type("(1234567.89 + 98765432.10) * 12.5% + 1000000 - 250000 / 4 + 2^20", on: island)
             case .home, .nowPlaying, .shelf, .clipboard, .timer, .battery: break
             }
             return island
+        }
+
+        @MainActor private static func type(_ line: String, on island: OpenIsland) {
+            island.controller.send(.openLine)
+            for key in line { island.actions.line.type(island.actions.line.text + String(key)) }
         }
 
         private static func script(_ subtitle: String = "Copying", progress: Double? = nil, button: Bool = false) -> ActivityContent {

@@ -70,6 +70,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   MagneticField                  hover 3D tilt, pull, spotlight, and live swipe-indicator track math
   ClipboardLedger                local clipboard history, classification, privacy filter, Copy Stack, and scratchpad
+  LineReader                     one typed line -> every way to read it, the likeliest first (sums, units, clocks, timers, notes, names)
+  LineBook, LineTyping           the snippets, commands and answers that are kept; whether all of a line was typed
   KeepAwakeLedger                Stay Awake display-sleep assertion state and timed wake-up rules
   FileTransform                  local image/PDF/archive transform rules, output naming, and savings math
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
@@ -92,6 +94,7 @@ Lilt (app)
   Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
+  QuickLine, QuickLineSource     the line being typed; does what it says, shows a receipt with Undo and keeps the book
   FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
   AppJump                        brings an app, a terminal's tab or a tmux pane in front
@@ -171,6 +174,17 @@ The closed island shows at most three activities. The first has the notch and th
 The open island can show the two first activities next to each other (`ExpandedPage.duo`, Duo in the interface). `Command-D` and the split button in the header go there and back, and with `IslandBehavior.autoDuo` the island opens there ([Opening the island](#opening-the-island)). `ActivityStore.duoPair` picks the two. The clipboard is never one of them: it is there for as long as its setting is on. When one of the two ends, the page of the other takes its place. Two fingers slide the pair like any page, from the place of its first activity. Half a page cuts long words, so it answers nothing (`Activity.asksSomething`): a question or an agent's request has one button there, which opens its page, and its pop-up still comes when the island closes.
 
 The pair is wider than most pages, so a pointer that pressed the split button can be beside the page that comes. It has not left the island (`.pointerLeftBehind`), and gets 2.8 s to come to the page before the island closes. The same goes for any page that no longer reaches a pointer that lay still.
+
+### The quick line
+
+`ExpandedPage.line` is a line on the open island that the user types anything into. It is as large as Home and takes Home's place among the pages, so opening it never changes the island's shape. The answer stands right after the typed words. Below it are what `Return` does, how the line was understood, and the other readings.
+
+- **Reading.** `LineReader.read(_:in:)` is pure: the text and a `LineContext` (the time, the place's way of writing numbers, the apps, clips, timers and so on) go in, and readings come out with the likeliest first. Each says what it answers, how it understood the line and the `LineAct` that `Return` takes. Numbers are `Decimal`, so 0.1 + 0.2 is 0.3. `1,234` can be read two ways, and there the locale decides. A unit's name that means two things (`m`) takes the one that fits the rest of the line.
+- **Being unsure.** A reading that is still incomplete is dimmed (`.partial`), and one that cannot be done says why (`.refused`). `Return` does nothing with either. Where a line can be meant two ways, as `3pm in Tokyo` can, both are there. Lilt has no exchange rates, because it never goes online.
+- **The keyboard.** Only the user opens the line: a press on Home, `Command-K` on the open island, or its own shortcut. It has no page button and is not remembered as the last page, so hovering never opens it and never takes keys from the app in front. Letters typed on another page do not open it either, because `1`, `2` and `3` answer an agent there.
+- **Doing.** `QuickLineSource` closes the island first, so the keyboard is back in the app in front, and then acts. A receipt peeks where the act shows nothing by itself, with Undo where there is a way back. A time of day is counted from the moment `Return` is pressed, not from when it was typed.
+- **Commands.** The user writes them in Settings. The words after a command's name are its arguments, never part of the script. `LineTyping` notices text that arrives in one piece, such as a paste, and from then until the line is empty no command is offered. `QuickLineSource` asks the same again before it runs one.
+- **At rest.** The line reads when a key is pressed. The app folders are listed once each time it opens, off the main thread, and nothing watches them. With the line closed nothing runs. The book is one file that only the user can read (`quick-line.json`, mode 0600).
 
 ### Opening the island
 

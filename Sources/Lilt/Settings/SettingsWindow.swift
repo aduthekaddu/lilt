@@ -14,6 +14,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let hudReplacement: SystemHUDReplacement
     private let hotKey: GlobalHotKey
     private let loginItems: LoginItemActions
+    /// Set once the island is there.
+    var quickLine: (source: QuickLineSource, hotKey: GlobalHotKey)?
     let state = SettingsState()
 
     /// One width for every page; the height is the user's within these limits.
@@ -46,7 +48,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// The window, off screen until it is ordered front.
     func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement,
-                                                                 hotKey: hotKey, state: state, loginItems: loginItems))
+                                                                 hotKey: hotKey, quickLine: quickLine, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
@@ -77,6 +79,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Keys now go to another window, so a shortcut being recorded would wait for ever.
     func windowDidResignKey(_ notification: Notification) {
         hotKey.stopRecording()
+        quickLine?.hotKey.stopRecording()
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -25,6 +25,11 @@ public struct PageLabel: Equatable, Sendable {
             symbol = "tray.and.arrow.down.fill"
             return
         }
+        if page == .line {
+            title = "Quick Line"
+            symbol = "character.cursor.ibeam"
+            return
+        }
         switch activity?.content {
         case nil:
             title = "Home"
