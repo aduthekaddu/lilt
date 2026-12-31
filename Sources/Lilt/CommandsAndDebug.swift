@@ -51,7 +51,7 @@ final class CommandReceiver: NSObject {
     /// The part a command needs.
     private static func part(of command: String) -> LiltPart? {
         switch command {
-        case "timer", "cancel-timer": .timers
+        case "timer", "timers", "cancel-timer": .timers
         case "clipboard": .clipboard
         case "awake": .stayAwake
         default: nil

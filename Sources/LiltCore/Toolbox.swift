@@ -212,13 +212,9 @@ public struct Toolbox: Equatable, Sendable {
 
     /// Reads what `stored` wrote. Names this version does not know are left out, and so is a name that comes twice.
     public init(isOn: (LiltPart) -> Bool, order: [String], hidden: [String], tools: [String]?) {
-        func once<Item: Hashable>(_ items: [Item]) -> [Item] {
-            var seen = Set<Item>()
-            return items.filter { seen.insert($0).inserted }
-        }
-        self.init(off: Set(LiltPart.allCases.filter { !isOn($0) }), order: once(order.compactMap(PageKind.init)),
+        self.init(off: Set(LiltPart.allCases.filter { !isOn($0) }), order: Self.once(order.compactMap(PageKind.init)),
                   hidden: Set(hidden.compactMap(PageKind.init)),
-                  chosenTools: tools.map { once($0.compactMap(HomeTool.init)) } ?? HomeTool.atFirst)
+                  chosenTools: tools.map { Self.once($0.compactMap(HomeTool.init)) } ?? HomeTool.atFirst)
     }
 
     /// Every value to store, by its key.
@@ -255,6 +251,11 @@ public struct Toolbox: Equatable, Sendable {
     /// user's order goes behind the one it follows in `PageKind.all`.
     public var pageList: [PageKind] { order.isEmpty ? PageKind.all : Self.completed(order) }
 
+    private static func once<Item: Hashable>(_ items: [Item]) -> [Item] {
+        var seen = Set<Item>()
+        return items.filter { seen.insert($0).inserted }
+    }
+
     private static func completed(_ order: [PageKind]) -> [PageKind] {
         var list = order
         for (index, kind) in PageKind.all.enumerated() where !list.contains(kind) {
@@ -272,11 +273,11 @@ public struct Toolbox: Equatable, Sendable {
         order = list
     }
 
-    /// Puts a page right behind another one, or first. `shown` are the pages in the header now, in its order: without an
-    /// order of the user's own the others go around them.
+    /// Puts a page right behind another one, or first. `shown` are the pages in the header now, in its order, with
+    /// one for each timer: without an order of the user's own the others go around them.
     public mutating func move(_ page: PageKind, behind other: PageKind?, shown: [PageKind]) {
         guard page != other else { return }
-        var list = order.isEmpty ? Self.completed(shown) : pageList
+        var list = order.isEmpty ? Self.completed(Self.once(shown)) : pageList
         list.removeAll { $0 == page }
         list.insert(page, at: other.flatMap(list.firstIndex).map { $0 + 1 } ?? 0)
         order = list

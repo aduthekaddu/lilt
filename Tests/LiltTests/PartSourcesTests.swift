@@ -90,7 +90,7 @@ struct PartSourcesTests {
         defer { timers.stop() }
         let commands = CommandReceiver(controller: controller, timers: timers)
         commands.isOn = { $0 != .timers && $0 != .clipboard && $0 != .stayAwake }
-        for command in ["timer:300:Tea", "clipboard", "awake"] {
+        for command in ["timer:300:Tea", "timers", "cancel-timer:timer", "clipboard", "awake"] {
             guard case .refused(let reason) = commands.handle(command) else {
                 Issue.record("\(command) was accepted")
                 continue

@@ -170,6 +170,16 @@ struct ToolboxTests {
         #expect(toolbox == before)
     }
 
+    /// Two timers have two pages in the header and one place in the order.
+    @Test func aMovePastSeveralTimersKeepsOnePlaceForAll() {
+        var toolbox = Toolbox()
+        toolbox.move(.home, behind: nil, shown: [.part(.timers), .part(.timers), .home])
+        #expect(toolbox.pageList.count == PageKind.all.count)
+        #expect(toolbox.pageList.first == .home)
+        let timers = ["tea", "eggs"].map { Activity(id: ActivityID($0), source: "timer", priority: .active, content: .generic(GenericContent(title: $0, symbol: "timer")), startedAt: .now) }
+        #expect(toolbox.pages(of: timers) == [.home, .activity("tea"), .activity("eggs")])
+    }
+
     /// The last tools lose their words first, and the timers keep their buttons.
     @Test func aFullRowKeepsWhatItCan() {
         let widths: [HomeTool: Double] = [.focus: 70, .stayAwake: 105, .timers: 190, .clipboard: 95, .notes: 70, .settings: 85]
