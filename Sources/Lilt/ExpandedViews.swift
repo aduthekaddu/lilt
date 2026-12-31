@@ -294,14 +294,19 @@ struct PageButtons: View {
             .accessibilityActions {
                 // Past the next page of another part, as those of one part stay together.
                 if let kind = label.kind {
-                    if let left = direct[..<index].lastIndex(where: { $0.kind != kind }) { Button("Move Left") { move(label, from: index, to: left, among: direct) } }
-                    if let right = direct[index...].firstIndex(where: { $0.kind != kind }) { Button("Move Right") { move(label, from: index, to: right, among: direct) } }
+                    if let left = direct[..<index].lastIndex(where: { $0.kind != nil && $0.kind != kind }) { Button("Move Left") { move(label, from: index, to: left, among: direct) } }
+                    if let right = direct[index...].firstIndex(where: { $0.kind != nil && $0.kind != kind }) { Button("Move Right") { move(label, from: index, to: right, among: direct) } }
                 }
             }
-            .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
+            .simultaneousGesture(holding(label, at: index, among: direct), including: canMove(label, among: direct) ? .all : .subviews)
             .offset(x: place(of: label.page, at: Double(index)))
             .transaction { if isHeld { $0.animation = nil } }
             .zIndex(isHeld ? 1 : 0)
+    }
+
+    /// Not without a page of another part to go past.
+    private func canMove(_ label: PageLabel, among direct: [PageLabel]) -> Bool {
+        label.kind != nil && direct.contains { $0.kind != nil && $0.kind != label.kind }
     }
 
     private func place(of page: ExpandedPage, at slot: Double) -> Double {
@@ -424,8 +429,9 @@ private struct PagePressStyle: PrimitiveButtonStyle {
 
         var body: some View {
             let micro = (motion ?? MotionSystem()).spring(.micro)
-            // Only the press's start and end matter, so it never becomes a long one.
-            look.look(configuration.label, isPressed: isPressed && !isLoose)
+            // Only the press's start and end matter, so it never becomes a long one. With Reduce Motion a loose one stays
+            // dimmed, as it does not grow.
+            look.look(configuration.label, isPressed: isPressed && (!isLoose || motion?.reduceMotion == true))
                 .scaleEffect(isLoose && motion?.reduceMotion != true ? 1.3 : 1)
                 .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isLoose)
                 .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
