@@ -75,23 +75,6 @@ final class OffscreenPointer {
         await release(point)
     }
 
-    /// A click into text that is edited. On macOS 26 AppKit's text view waits inside the press until the button
-    /// comes up, so the release comes from a timer that fires only during that wait. Posting it any other time
-    /// stops the main run loop, which ends the test run as if all of it had passed.
-    func clickText(_ point: CGPoint) async {
-        await move(to: point)
-        guard let down = event(.leftMouseDown, at: point) else { return }
-        nonisolated(unsafe) let up = event(.leftMouseUp, at: point)
-        let whileWaiting = Timer(timeInterval: 0.01, repeats: false) { _ in
-            if let up { NSApp.postEvent(up, atStart: false) }
-        }
-        RunLoop.main.add(whileWaiting, forMode: .eventTracking)
-        panel.sendEvent(down)
-        whileWaiting.invalidate()
-        await settle()
-        await release(point)
-    }
-
     func press(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) async {
         await move(to: point)
         if let down = event(.leftMouseDown, at: point, modifiers: modifiers) { panel.sendEvent(down) }

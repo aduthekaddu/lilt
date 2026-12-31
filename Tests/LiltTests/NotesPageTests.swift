@@ -23,9 +23,7 @@ extension PointerTests {
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
 
-            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
-            await island.until { island.controller.model.isEditing && island.pointer.panel.firstResponder is NSText }
-            try #require(island.controller.model.isEditing)
+            _ = try await write(on: island)
             await island.pointer.type("Buy milk")
             #expect(note == "Buy milk")
 
@@ -60,9 +58,7 @@ extension PointerTests {
             island.controller.send(.pointerEntered)
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
-            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
-            await island.until { island.pointer.panel.firstResponder is NSText }
-            let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            let text = try await write(on: island)
             text.setSelectedRange(NSRange(location: 0, length: 0))
             await island.pointer.type("x")
             #expect(text.string == full)
@@ -98,9 +94,7 @@ extension PointerTests {
             island.controller.send(.pointerEntered)
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
-            await island.pointer.clickText(island.body(fromRight: 200, fromTop: 80))
-            await island.until { island.pointer.panel.firstResponder is NSText }
-            let text = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            let text = try await write(on: island)
             text.setSelectedRange(NSRange(location: 4, length: 0))
             text.insertText(String(repeating: "x", count: ClipboardContent.maximumNoteLength), replacementRange: text.selectedRange())
             await island.pointer.settle(0.2)
@@ -143,6 +137,17 @@ extension PointerTests {
             #expect(text.contentView.bounds.minY == 34)
             for event in try trackpad.gesture(x: -30, y: 0, steps: 10) { #expect(host.scrolled(event, at: middle)) }
             #expect(island.controller.model.expansion.page == .home)
+        }
+
+        /// The cursor goes into the note without a click. On macOS 26 a text view waits inside a press until the button
+        /// comes up, and these tests hold the main thread. A release posted for it can stop the main run loop, which
+        /// ends the test run with exit code 0 and the rest of the tests not run.
+        private func write(on island: PointedIsland) async throws -> NSTextView {
+            let text = try #require(island.pointer.panel.contentView?.descendant(NSTextView.self))
+            island.pointer.panel.makeFirstResponder(text)
+            await island.until { island.controller.model.isEditing }
+            try #require(island.controller.model.isEditing && island.pointer.panel.firstResponder === text)
+            return text
         }
     }
 }
