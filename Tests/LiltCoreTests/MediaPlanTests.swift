@@ -23,13 +23,29 @@ struct MediaPlanTests {
     }
 
     @Test func whatIsSmallAlreadyIsLeftAlone() {
-        var small = phone
-        small.videoRate = 1_500_000
-        small.bytes = 12_000_000
-        #expect(MediaPlan.smaller(small) == nil)
+        #expect(MediaPlan.smaller(MediaFacts(bytes: 5_800_000, duration: 60, width: 848, height: 480, frameRate: 30, videoRate: 700_000, audioRate: 64_000, channels: 1)) == nil)
         #expect(MediaPlan.smaller(MediaFacts(bytes: 1_000_000, duration: 100, audioRate: 80_000, channels: 2)) == nil)
         #expect(MediaPlan.smaller(MediaFacts(bytes: 0, duration: 0, width: 100, height: 100)) == nil)
         #expect(MediaPlan.smaller(MediaFacts(bytes: 50_000_000, duration: 300, audioRate: 1_411_000, channels: 2))?.audioRate == 128_000)
+    }
+
+    /// Every pixel keeps about as much as it had, so a film that was written tightly gets a smaller picture, not a worse one.
+    @Test func aTightlyWrittenFilmGetsASmallerPicture() throws {
+        var film = phone
+        film.videoRate = 2_500_000
+        film.bytes = 20_000_000
+        let plan = try #require(MediaPlan.smaller(film))
+        #expect(plan.height == 1280 && plan.videoRate < 1_400_000)
+        #expect(plan.videoRate / Double(plan.width * plan.height * 30) > film.videoRate / Double(film.width * film.height * 30))
+    }
+
+    /// Hardly anything moves in it, so few bits are enough, and its words have to stay readable.
+    @Test func aRecordingOfAQuietScreenStaysSharp() throws {
+        var quiet = recording
+        (quiet.duration, quiet.bytes, quiet.videoRate) = (60, 30_000_000, 3_900_000)
+        #expect(try #require(MediaPlan.smaller(quiet)).width == 1920)
+        #expect(try #require(MediaPlan.fitting(quiet, in: 8_000_000)).width >= 1280)
+        #expect(try #require(MediaPlan.fitting(recording, in: 8_000_000)).width >= 1280)
     }
 
     /// Whatever it is made of, the plan leaves room for the file around it.
