@@ -109,6 +109,8 @@ struct FileReadingTests {
             #expect(code(payload).content == .wifi(name: nil, password: "seagull-42"), "\(payload)")
             #expect(FileReading(text: "", areas: [], codes: [code(payload)]).copied == nil)
         }
+        // Without any of that it is only a sentence.
+        #expect(code("WiFi: ask at the bar").content == .words("WiFi: ask at the bar"))
         let reading = FileReading(text: "Join us", areas: [], codes: [code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")])
         #expect(reading.title == "Wi-Fi: Harbor Guest" && !reading.detail.contains("seagull"))
         #expect(FileWork(number: 1, kind: .copyText, files: ["/p/a.png"], phase: .read(reading)).actions.map(\.title) == ["Copy Password"])

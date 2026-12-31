@@ -271,8 +271,8 @@ private struct FoundPlaces: View {
                     .offset(x: frame.minX, y: frame.minY)
                     .animation(.easeOut(duration: 0.28).delay(isStill ? 0 : 0.5 * Double(index) / Double(reading.areas.count)), value: isShown)
             }
-            ForEach(Array(reading.codes.enumerated()), id: \.offset) { _, code in
-                let frame = frame(code.area).insetBy(dx: -4, dy: -4)
+            ForEach(Array(reading.codes.compactMap(\.area).enumerated()), id: \.offset) { _, area in
+                let frame = frame(area).insetBy(dx: -4, dy: -4)
                 Corners(reach: min(12, min(frame.width, frame.height) / 3))
                     .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                     .frame(width: frame.width, height: frame.height)

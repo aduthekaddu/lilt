@@ -26,6 +26,8 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     /// Puts files on the shelf; returns the ones it took.
     var keep: ([URL]) -> [URL] = { $0 }
     var takeOffShelf: ([String]) -> Void = { _ in }
+    /// Where the shelf keeps what is nowhere else.
+    var shelfFolder = ClipboardShelf.cacheDirectory
     /// Something new is on the clipboard.
     var onCopy: () -> Void = {}
     /// A file is on the shelf and nothing on the island says so.
@@ -34,6 +36,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     var onEnd: (ActivityID) -> Void = { _ in }
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var show: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
+    var trash = ClipboardShelf.putInTrash
 
     init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0, on: $1, control: $2) }) {
         self.pasteboard = pasteboard
@@ -137,14 +140,14 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func undo(_ number: Int) {
         guard let files = jobs[number]?.made, !files.isEmpty else { return }
         jobs[number]?.made = []
-        Task {
+        Task { [trash] in
             let changed = await Task.detached(priority: .userInitiated) { () -> [URL] in
                 files.compactMap { file -> URL? in
                     // One that is gone needs no undoing.
                     guard let now = MadeFile(file.url) else { return nil }
                     guard now.isUntouched(in: file) else { return file.url }
-                    if (try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)) != nil { return nil }
-                    // Some disks have no Trash. A file is what Lilt itself made a moment ago. A whole folder is too much to
+                    if trash(file.url) { return nil }
+                    // No Trash here. A file is what Lilt itself made a moment ago. A whole folder is too much to
                     // take away for good.
                     guard now.isFile, (try? FileManager.default.removeItem(at: file.url)) != nil else { return file.url }
                     return nil
@@ -221,15 +224,17 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         jobs[number]?.made = made
         jobs[number]?.whenDone = []
 
+        var outcome = result
         switch result {
         case .made(let urls, let summary):
             let kept = keep(urls), missed = urls.filter { !kept.contains($0) }
             // What found no place beside its original is only on the shelf. Without one there, nothing would ever take it away.
-            let lost = missed.filter { $0.deletingLastPathComponent().path == ClipboardShelf.cacheDirectory.path }
+            let lost = missed.filter { $0.deletingLastPathComponent().path == shelfFolder.path }
             lost.forEach { try? FileManager.default.removeItem(at: $0) }
-            let left = urls.filter { !lost.contains($0) }.map(\.path)
+            let left = urls.filter { !lost.contains($0) }
             let words = lost.isEmpty ? summary : FileTransformPlan.summary(summary, leaving: lost.map { _ in .failed })
-            send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left, summary: words), saving: lost.isEmpty ? saving : nil))
+            outcome = left.isEmpty ? .nothing([.failed]) : .made(left, summary: words)
+            send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left.map(\.path), summary: words), saving: lost.isEmpty ? saving : nil))
             if ledger.work(number) == nil, missed.isEmpty { onQuietResult() }
         case .read(let reading):
             if let copied = reading.copied { put(copied) }
@@ -238,7 +243,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         }
         if ledger.work(number) == nil { jobs[number] = nil }
         updateAssertion()
-        job.whenDone.forEach { $0(result) }
+        job.whenDone.forEach { $0(outcome) }
     }
 
     private func updateAssertion() {
