@@ -15,7 +15,7 @@ struct VitalsExpanded: View {
         VStack(alignment: .leading, spacing: openSize.scale(13)) {
             HStack(alignment: .top, spacing: openSize.scale(Self.gap)) {
                 RankingMeter(meter: .cpu, title: "CPU", value: reading.map { .percent($0.cpu) }, trace: ledger.cpu.values, count: ledger.count, color: Self.cpu)
-                if reading == nil || reading?.gpu != nil {
+                if ledger.hasGraphics {
                     MeterColumn(title: "GPU", value: reading?.gpu.map { .percent($0) }, trace: ledger.gpu.values, count: ledger.count, color: Self.gpu)
                 }
                 RankingMeter(meter: .memory, title: "Memory", value: reading.map { .memory($0.memoryUsed) }, trace: ledger.memory.values, count: ledger.count,
@@ -25,7 +25,7 @@ struct VitalsExpanded: View {
             // Two halves, so with four meters the right one starts under the third.
             HStack(alignment: .top, spacing: openSize.scale(Self.gap)) {
                 TopApps(reading: reading, ranking: monitor?.ranking ?? .cpu)
-                VitalsFacts(reading: reading).frame(maxWidth: .infinity)
+                VitalsFacts(reading: reading, hasBattery: ledger.hasBattery).frame(maxWidth: .infinity)
             }
         }
     }
@@ -236,11 +236,12 @@ private struct AppRow: View {
 
 private struct VitalsFacts: View {
     let reading: VitalsReading?
+    let hasBattery: Bool
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         VStack(spacing: 0) {
-            if reading == nil || reading?.power != nil {
+            if hasBattery {
                 let power = reading?.power
                 row("Power", "bolt.fill", power?.load.map { Quantity.watts($0).text }) {
                     if let power, power.battery > 0.5 {

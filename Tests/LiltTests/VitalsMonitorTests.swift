@@ -39,7 +39,7 @@ struct VitalsMonitorTests {
         monitor.setWatching(false)
         #expect(monitor.ledger.count > 3)
         monitor.setWatching(true)
-        #expect(monitor.ledger == VitalsLedger())
+        #expect(monitor.ledger.reading == nil && monitor.ledger.count == 0 && monitor.ledger.cpu.values.isEmpty)
         monitor.setWatching(false)
     }
 

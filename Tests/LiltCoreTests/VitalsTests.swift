@@ -73,6 +73,25 @@ struct VitalsLedgerTests {
         return ledger
     }
 
+    /// The page is laid out for what the Mac has before there are any figures, and also after it was closed.
+    @Test func whatTheMacHasIsKnownFromTheFirstLook() {
+        var ledger = VitalsLedger()
+        #expect(ledger.hasGraphics && ledger.hasBattery)
+        ledger.take(sample(at: 1, total: 10))
+        #expect(ledger.reading == nil && !ledger.hasGraphics && !ledger.hasBattery)
+        ledger.take(sample(at: 2, busy: 5, total: 20))
+        ledger.startAgain()
+        #expect(ledger.reading == nil && ledger.count == 0 && !ledger.hasGraphics && !ledger.hasBattery)
+        // A hole in the figures empties it too.
+        ledger.take(sample(at: 10, total: 30))
+        ledger.take(sample(at: 100, total: 40))
+        #expect(!ledger.hasGraphics && !ledger.hasBattery)
+        var full = sample(at: 101, total: 50)
+        (full.gpu, full.power) = (0.2, PowerFacts(load: 5, battery: -5, isPluggedIn: false))
+        ledger.take(full)
+        #expect(ledger.hasGraphics && ledger.hasBattery)
+    }
+
     @Test func itNeedsTwoLooks() {
         #expect(ledger([sample(at: 1, total: 10)]).reading == nil)
         let two = ledger([sample(at: 1, total: 10), sample(at: 2, busy: 5, total: 20)])

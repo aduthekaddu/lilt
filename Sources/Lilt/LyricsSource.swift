@@ -80,7 +80,8 @@ struct LyricsLibrary: Sendable {
     /// without times are better than none. They are final only if the server knows of no better ones.
     private func ask(_ query: LyricsQuery) async throws -> (record: LyricsRecord, isFinal: Bool)? {
         var exact: LyricsRecord?
-        if let url = query.recordURL(on: server), let data = try await answer(url) {
+        // 400 is how it says that it wants to know more than the player told. The search needs less.
+        if let url = query.recordURL(on: server), let data = try await answer(url, isUnknown: [400, 404]) {
             let record = try JSONDecoder().decode(LyricsRecord.self, from: data)
             switch record.result {
             case .synced, .instrumental: return (record, true)
@@ -91,7 +92,7 @@ struct LyricsLibrary: Sendable {
         // The server asks for a moment between two requests.
         try await Task.sleep(for: .milliseconds(300))
         do {
-            guard let url = query.searchURL(on: server), let data = try await answer(url) else { return exact.map { ($0, true) } }
+            guard let url = query.searchURL(on: server), let data = try await answer(url, isUnknown: [404]) else { return exact.map { ($0, true) } }
             let found = LyricsRecord.best(of: try JSONDecoder().decode([LyricsRecord].self, from: data), for: query)
             if let found, case .synced = found.result { return (found, true) }
             return (exact ?? found).map { ($0, true) }
@@ -101,14 +102,14 @@ struct LyricsLibrary: Sendable {
         }
     }
 
-    /// Nil when the server does not know the song, or cannot look it up with what the player told.
-    private func answer(_ url: URL) async throws -> Data? {
+    /// Nil when the server does not know the song, which it says with one of these codes.
+    private func answer(_ url: URL, isUnknown: Set<Int>) async throws -> Data? {
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("Lilt/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await load(request)
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200 where data.count <= Self.maximumBytes: return data
-        case 400, 404: return nil
+        case let code? where isUnknown.contains(code): return nil
         default: throw URLError(.badServerResponse)
         }
     }
