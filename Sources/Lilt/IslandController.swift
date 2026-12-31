@@ -18,6 +18,8 @@ final class IslandViewState {
     var contentSize: CGSize
     /// The part of the closed island under the pointer.
     var hover = Pointer.outside
+    /// How far two fingers have pulled the island down, or pushed it up. Always 0 with Reduce Motion.
+    var pull = 0.0
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
     var headerAlert: Activity?
@@ -334,6 +336,7 @@ final class IslandController {
         follow(model.pageSwipe, .pages) { $0.drawSlide() }
         follow(model.agentSwipe, .agents) { $0.drawAgentSlide() }
         let slide = slideToDraw(), agentSlide = agentSlideToDraw()
+        let pull = state.motion.reduceMotion ? 0 : model.pull
         // A page that comes any other way than by sliding, such as by its button, is drawn below.
         if slide != state.slide, presentation.kind == .expanded,
            slide != nil || !Presentation.swapsPage(from: state.presentation, to: presentation) {
@@ -344,7 +347,7 @@ final class IslandController {
            agentSlide != nil || presentation.agentInView == state.presentation.agentInView {
             drawAgentSlide()
         }
-        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover)
+        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover, pull: pull)
         let presentationChanged = presentation != state.presentation
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
@@ -354,7 +357,7 @@ final class IslandController {
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
-        guard force || presentationChanged || hover != state.hover || target != state.geometry else {
+        guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
         }
@@ -363,12 +366,14 @@ final class IslandController {
         let token: MotionToken
         if oldKind != presentation.kind {
             token = MotionSystem.token(from: oldKind, to: presentation.kind)
+        } else if pull != state.pull {
+            token = pull == 0 ? .open : .follow
         } else if hover != state.hover {
             token = .micro
         } else {
             token = .shift
         }
-        let shapeMoves = hover != state.hover || target != state.geometry
+        let shapeMoves = hover != state.hover || pull != state.pull || target != state.geometry
 
         // Play, pause and a moving playhead leave the silhouette where it is. Putting that
         // assignment in the spring opens one with nowhere to go, and it keeps waking the process
@@ -403,6 +408,7 @@ final class IslandController {
         withAnimation(state.animation(token)) {
             state.presentation = presentation
             state.hover = hover
+            state.pull = pull
             state.slide = slide
             state.agentSlide = agentSlide
             state.geometry = target

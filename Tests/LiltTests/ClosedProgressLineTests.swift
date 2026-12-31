@@ -7,7 +7,8 @@ import Testing
 @Suite("The progress line on the closed island")
 struct ClosedProgressLineTests {
     /// It came with the first frame of a close, across the page and far from the edge, and lights up at the end instead.
-    @Test func itLightsUpOnceTheIslandHasClosed() async throws {
+    @Test(arguments: [false, true])
+    func itLightsUpOnceTheIslandHasClosed(underFingers: Bool) async throws {
         let island = DrawnIsland(MotionSystem(), height: 170)
         defer { island.close() }
         let controller = island.controller
@@ -23,6 +24,10 @@ struct ClosedProgressLineTests {
         }
         #expect(line(try island.picture()) == nil)
 
+        for step in 1...5 where underFingers {
+            controller.send(.pull(Double(step) * -6))
+            try await Task.sleep(for: .milliseconds(16))
+        }
         controller.send(.swipe(.up))
         let end = Date() + 0.8
         while Date() < end {

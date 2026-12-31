@@ -140,7 +140,15 @@ final class IslandHostView: NSView {
             // The faces are in a list of their own, which would scroll under the same fingers.
             return event.hasPreciseScrollingDeltas
         }
-        if !scrollsText, let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) { controller.send(.swipe(direction)) }
+        if !scrollsText {
+            // The island let go of them by itself, so they pull again from where they are.
+            if swipe.pull != 0, controller.model.pull == 0 { swipe = SwipeAccumulator() }
+            if let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) {
+                controller.send(.swipe(direction))
+            } else if swipe.pull != controller.model.pull {
+                controller.send(.pull(swipe.pull))
+            }
+        }
         return read(event)
     }
 
@@ -377,9 +385,9 @@ final class IslandHostView: NSView {
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
     /// A rest on one of a peek's buttons is withdrawn: the user is about to press the button, and
-    /// opening the island would take it away. Moving off the button can lead to another rest.
+    /// opening the island would take it away. So is one while two fingers pull. Moving on can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if event == .pointerRested, isPointerOnPeekButton {
+        if event == .pointerRested, isPointerOnPeekButton || controller.model.pull != 0 {
             tracker.withdrawRest()
         } else if let event {
             controller.send(event)
@@ -684,37 +692,50 @@ struct IslandEnvironment: View {
     }
 }
 
-/// Turns a two-finger trackpad gesture into at most one swipe per gesture. Horizontal swipes
-/// fire only while closed (`allowHorizontal`); while open, horizontal motion belongs to `PageSwipe`.
+/// Turns a two-finger trackpad gesture into swipes, and says how far it has pulled the island on the way to one.
+/// Horizontal swipes fire only while closed (`allowHorizontal`), and once per gesture; while open, horizontal
+/// motion belongs to `PageSwipe`.
 struct SwipeAccumulator {
-    private var dx: CGFloat = 0
-    private var dy: CGFloat = 0
-    private var fired = false
+    /// How far the fingers go before their direction counts, and how far up or down for a swipe, in points.
+    private static let slack = 10.0, reach = 40.0
+
+    private var dx = 0.0
+    private var dy = 0.0
+    private var fired: SwipeDirection?
+
+    /// How far the fingers have pulled down since their direction was clear, or pushed up when negative. 0 once
+    /// they have gone far enough for a swipe, and when they went sideways.
+    var pull: Double {
+        guard abs(dy) > Self.slack, isUpright else { return 0 }
+        return dy - (dy > 0 ? Self.slack : -Self.slack)
+    }
+
+    private var isUpright: Bool { abs(dy) > abs(dx) * 1.2 }
 
     mutating func consume(_ event: NSEvent, allowHorizontal: Bool = false) -> SwipeDirection? {
         guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return nil }
-        if event.phase.contains(.began) {
-            dx = 0
-            dy = 0
-            fired = false
+        if event.phase.contains(.began) || event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            self = SwipeAccumulator()
         }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            fired = false
-            return nil
-        }
+        guard !event.phase.contains(.ended), !event.phase.contains(.cancelled) else { return nil }
         // Normalize to finger movement regardless of the natural scrolling setting.
-        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        let sign = event.isDirectionInvertedFromDevice ? 1.0 : -1.0
         dx += event.scrollingDeltaX * sign
         dy += event.scrollingDeltaY * sign
-        guard !fired else { return nil }
-        if abs(dy) > 26, abs(dy) > abs(dx) * 1.2 {
-            fired = true
-            return dy > 0 ? .down : .up
+        switch fired {
+        // Fingers that did not lift can take it back: they count again from where they turn round.
+        case .down where dy > 0, .up where dy < 0, .left, .right: (dx, dy) = (0, 0)
+        case .down, .up, nil: break
+        }
+        if abs(dy) > Self.reach, isUpright {
+            fired = dy > 0 ? .down : .up
+            (dx, dy) = (0, 0)
+            return fired
         }
         // A sideways gesture belongs to the open pages (`Swipe`), and drift in it can't fire a vertical swipe.
-        if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
-            fired = true
-            return allowHorizontal ? (dx < 0 ? .left : .right) : nil
+        if fired == nil, abs(dx) > Self.reach, abs(dx) > abs(dy) * 1.2 {
+            fired = dx < 0 ? .left : .right
+            return allowHorizontal ? fired : nil
         }
         return nil
     }
