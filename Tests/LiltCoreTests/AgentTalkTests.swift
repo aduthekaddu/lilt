@@ -121,6 +121,24 @@ struct AgentTalkTests {
         #expect(talk.session.remarks.isEmpty)
     }
 
+    /// The turn was to go on with the note. Nobody took the note, so the turn is over, and the hook that listens can still start the next.
+    @Test(arguments: [false, true]) func aNoteNobodyTookAtTheEndLeavesTheTurnEnded(listens: Bool) {
+        var talk = working(claude)
+        if listens { hook(&talk, claude, .listens, "ear") }
+        talk.send(.say(claude, AgentRemark("Also fix the docs"), answering: nil), at: t0)
+        hook(&talk, claude, .finished("All done"), "stop")
+        #expect(talk.session.phase == .thinking && talk.replies["ear"] == nil)
+        talk.send(.requestGone("stop"), at: t0 + 3)
+        if listens {
+            #expect(talk.replies["ear"] == .say("Also fix the docs") && talk.session.phase == .thinking && talk.session.remarks.isEmpty)
+        } else {
+            #expect(talk.session.phase == .finished && talk.session.stage == .message("All done") && talk.alerts == 1)
+            #expect(talk.session.remarks == [AgentRemark("Also fix the docs")])
+            hook(&talk, claude, .listens, "ear")
+            #expect(talk.replies["ear"] == .say("Also fix the docs"))
+        }
+    }
+
     // MARK: - After its turn
 
     @Test func wordsWakeAnAgentWhoseTurnIsOver() {

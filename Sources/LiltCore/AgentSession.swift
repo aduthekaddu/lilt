@@ -70,6 +70,13 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     struct Handed: Equatable, Sendable {
         var request: String
         var remarks: [AgentRemark]
+        /// The turn was to go on with them instead of ending. Without them it ended.
+        var end: End?
+
+        struct End: Equatable, Sendable {
+            var words: String?
+            var isInFront: Bool
+        }
     }
 
     public init(key: AgentSessionKey, project: String, folder: String? = nil, startedAt: Date) {

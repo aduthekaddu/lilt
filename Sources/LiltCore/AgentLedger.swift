@@ -79,7 +79,13 @@ public struct AgentLedger: Equatable, Sendable {
             for index in sessions.indices {
                 if sessions[index].ear == id { sessions[index].ear = nil }
                 // The hook went away before the words came.
-                if let handed = sessions[index].handed, handed.request == id { (sessions[index].remarks, sessions[index].handed) = (handed.remarks + sessions[index].remarks, nil) }
+                guard let handed = sessions[index].handed, handed.request == id else { continue }
+                var session = sessions[index]
+                (session.remarks, session.handed) = (handed.remarks + session.remarks, nil)
+                if let end = handed.end {
+                    if session.ear == nil { alert = finish(&session, with: end.words, isInFront: end.isInFront, now: now, &effects) } else { wake(&session, now: now, &effects) }
+                }
+                sessions[index] = session
             }
             edit(requestID: id) { session, index in
                 session.requests.remove(at: index)
@@ -217,10 +223,14 @@ public struct AgentLedger: Equatable, Sendable {
             effects.append(.sound(.approval))
             return true
 
-        case .finished where hear():
-            // It goes on with them instead of stopping.
+        case .finished(let last) where hear():
+            // It goes on with them instead of stopping. The hook that listens stays until that is certain.
+            session.handed?.end = .init(words: last, isInFront: isInFront)
             release(&session, &effects)
+            let ear = session.ear
+            session.ear = nil
             resume(&session, now: now, &effects)
+            session.ear = ear
             session.state = .thinking
             session.headline = "Read your note"
 
@@ -231,18 +241,7 @@ public struct AgentLedger: Equatable, Sendable {
             if session.state == .finished, !session.remarks.isEmpty { wake(&session, now: now, &effects) }
 
         case .finished(let words):
-            release(&session, &effects)
-            session.state = .finished
-            session.turnEndedAt = now
-            session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
-            if let words { session.stage = .message(words) }
-            session.settle()
-            session.helpers = 0
-            session.isQuiet = false
-            effects.append(.companion(.agentFinished))
-            guard !isInFront else { return false }
-            effects.append(.sound(.agentDone))
-            return true
+            return finish(&session, with: words, isInFront: isInFront, now: now, &effects)
 
         case .failed(let words):
             release(&session, &effects)
@@ -278,6 +277,22 @@ public struct AgentLedger: Equatable, Sendable {
             break
         }
         return false
+    }
+
+    /// The turn is over. Whether the user should hear of it.
+    private func finish(_ session: inout AgentSession, with words: String?, isInFront: Bool, now: Date, _ effects: inout [AgentLedgerEffect]) -> Bool {
+        release(&session, &effects)
+        session.state = .finished
+        session.turnEndedAt = now
+        session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
+        if let words { session.stage = .message(words) }
+        session.settle()
+        session.helpers = 0
+        session.isQuiet = false
+        effects.append(.companion(.agentFinished))
+        guard !isInFront else { return false }
+        effects.append(.sound(.agentDone))
+        return true
     }
 
     /// A new turn. The last one is over, so none of it is shown as if it were this one's.

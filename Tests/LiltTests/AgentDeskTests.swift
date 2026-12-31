@@ -149,6 +149,10 @@ struct AgentDeskTests {
         #expect(rig.session.request != nil)
         rig.desk.write(to: rig.session)
         #expect(rig.desk.answering == nil && rig.desk.draft(for: rig.session.key).words == "add a test")
+        // Nor does a press on a line of what it asks.
+        rig.desk.write(to: rig.session, about: AgentRemark.Line(file: "a.swift", number: 1, text: "a"))
+        #expect(rig.desk.answering == nil)
+        rig.desk.forgetLine(for: rig.session.key)
         let kept = try #require(rig.desk.take(for: rig.session.key))
         #expect(kept.remark == AgentRemark("add a test") && kept.answering == nil)
 
