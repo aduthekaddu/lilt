@@ -283,21 +283,20 @@ extension GalleryScene {
     private static let pieces: [GalleryScene] = {
         let long = "Everything We Said We Would Do Before the Summer Was Over"
         let command = ["command": "git fetch --all --prune && git log --oneline -20 && swift build -c release && swift test --parallel && rm -rf ~/Documents"]
-        func each(_ name: String, _ id: ActivityID, _ forms: [PieceForm] = PieceForm.allCases, pointer: Bool = false, _ feed: @escaping (Rig) -> Void) -> [GalleryScene] {
+        func each(_ name: String, _ id: ActivityID, _ forms: [PieceForm] = PieceForm.allCases, pointer: Bool = false, _ feed: @escaping @MainActor (Rig) -> Void) -> [GalleryScene] {
             forms.map { GalleryScene(name: "piece-\(name)-\($0.rawValue)", look: .piece(id, $0, pointer: pointer), feed: feed) }
         }
-        func tea(_ phase: TimerContent.Phase, _ label: String = "Tea", _ duration: Double = 240) -> (Rig) -> Void {
-            { timer($0, TimerContent(label: label, duration: duration, phase: phase)) }
-        }
+        func tea(_ phase: TimerContent.Phase) -> @MainActor (Rig) -> Void { { timer($0, TimerContent(label: "Tea", duration: 240, phase: phase)) } }
+        func write(_ rig: Rig) { timer(rig, TimerContent(label: "Write the chapter about the harbour", duration: 7200, endsAt: rig.clock + 4210)) }
         return each("music", "nowplaying") { music($0) }
             + each("music-pointer", "nowplaying", [.card, .full], pointer: true) { music($0, isPlaying: false, title: long, hue: 0.6) }
             + each("music-bare", "nowplaying") { rig in
                 rig.host.upsert(Activity(id: "nowplaying", source: "nowplaying", priority: .ambient, content: .nowPlaying(NowPlayingContent(
                     title: "Live radio", artist: "", album: "", sourceBundleID: nil, isPlaying: true, duration: nil, elapsed: 0, elapsedAnchor: rig.clock, artworkID: nil)), startedAt: rig.clock))
             }
-            + each("timer", "tea") { tea(.running(endsAt: $0.clock + 97))($0) }
-            + each("timer-pointer", "tea", [.card, .full], pointer: true) { tea(.running(endsAt: $0.clock + 4210), "Write the chapter about the harbour", 7200)($0) }
-            + each("timer-long", "tea", [.drop]) { tea(.running(endsAt: $0.clock + 4210), "Write", 7200)($0) }
+            + each("timer", "tea") { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) }
+            + each("timer-pointer", "tea", [.card, .full], pointer: true) { write($0) }
+            + each("timer-long", "tea", [.drop]) { write($0) }
             + each("timer-paused", "tea", PieceForm.allCases, tea(.paused(remaining: 130)))
             + each("timer-done", "tea", PieceForm.allCases, tea(.finished))
             + each("timer-stopped", "tea", [.card, .full], tea(.stopped(remaining: 80)))
