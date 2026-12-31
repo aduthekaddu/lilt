@@ -278,7 +278,9 @@ private struct SumReader {
         guard depth <= 24 else { throw Stop.notASum }
         let base = try measured()
         guard take("^") else { return base }
-        let isRaised = tokens[at - 1].isAttached && next?.number.map { $0 == 2 || $0 == 3 } == true
+        // x² and x³ are written back that way.
+        let digit = next?.number
+        let isRaised = tokens[at - 1].isAttached && (digit == 2 || digit == 3)
         let exponent = try signed()
         guard base.unit == nil, exponent.unit == nil else { throw Stop.notASum }
         let text = isRaised ? "\(base.text)\(exponent.text == "2" ? "²" : "³")" : "\(base.text)^\(exponent.text)"

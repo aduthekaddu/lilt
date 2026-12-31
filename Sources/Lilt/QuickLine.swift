@@ -2,6 +2,14 @@ import AppKit
 import LiltCore
 import Observation
 
+/// The field on the island that the line is typed into.
+@MainActor
+protocol QuickLineTyping: AnyObject {
+    /// Shows a line that Lilt wrote, with the caret at its end.
+    func show(_ text: String)
+    func takeKeys()
+}
+
 /// The line that is being typed, and every way to understand it. It reads only when a key was pressed: with the line
 /// closed, and with it open and nobody typing, nothing runs. What Return does is the `QuickLineSource`'s.
 @MainActor @Observable
@@ -17,12 +25,14 @@ final class QuickLine {
     private(set) var book = LineBook()
     /// What Undo would take back.
     private(set) var undoName: String?
-    /// Counts the times the line asked for the keyboard while it was already in view.
-    private(set) var focuses = 0
     /// The line was closed with these words on it, and nothing was typed since.
     private(set) var isKept = false
-    /// Counts what Lilt itself wrote on the line, after which the caret belongs at its end.
-    private(set) var writes = 0
+
+    /// What Lilt writes on the line is in the field at once, before the next key. Two quick keys can come without a pause
+    /// in which SwiftUI would draw.
+    @ObservationIgnored weak var field: QuickLineTyping?
+    /// The user opened the line to type, and its field is still on its way.
+    @ObservationIgnored private(set) var wantsKeys = false
 
     /// A sum that "=" has closed: the line shows its answer and goes on from there, as on a calculator.
     @ObservationIgnored private var closed: (entry: LineBook.Entry, text: String)?
@@ -75,7 +85,14 @@ final class QuickLine {
         rewind = nil
     }
 
-    func takeKeys() { focuses += 1 }
+    /// The user opened the line to type.
+    func takeKeys() {
+        wantsKeys = true
+        field?.takeKeys()
+    }
+
+    /// The field has the keys, or the island gave them back.
+    func settleKeys() { wantsKeys = false }
 
     // MARK: Typing
 
@@ -88,9 +105,7 @@ final class QuickLine {
         if let closed, new.count == closed.text.count + 1, new.hasPrefix(closed.text), let key = new.last, key.isNumber {
             // The next sum, not more digits on this one.
             self.closed = nil
-            typing.put(String(key))
-            writes += 1
-            return read()
+            return write(String(key))
         }
         typing.type(new, isComposing: isComposing)
         // "=" closes the sum.
@@ -100,8 +115,7 @@ final class QuickLine {
             // $40, 8 km and 25% go on as they are, and a plain number without its groups.
             let isPlain = digits.contains("e") || !shown.contains { $0.isLetter || $0 == "%" || $0.isCurrencySymbol }
             closed = (entry, isPlain ? digits : shown)
-            typing.put(isPlain ? digits : shown)
-            writes += 1
+            return write(isPlain ? digits : shown)
         }
         read()
     }
@@ -109,7 +123,7 @@ final class QuickLine {
     private func write(_ line: String) {
         isKept = false
         typing.put(line)
-        writes += 1
+        field?.show(line)
         read()
     }
 

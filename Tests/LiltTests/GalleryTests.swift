@@ -14,6 +14,8 @@ struct GalleryTests {
 
     @Test func island() async throws {
         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        // Icons are read in the background, and a picture is drawn once.
+        _ = await FileIconCache.shared.icon(for: "/Applications/Safari.app")
         // Each picture waits for its animations to end, and they do not depend on each other.
         try await withThrowingTaskGroup(of: Void.self) { group in
             for scene in GalleryScene.all { group.addTask { try await scene.draw(to: Self.folder) } }

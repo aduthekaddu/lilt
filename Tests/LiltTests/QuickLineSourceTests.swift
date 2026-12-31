@@ -399,8 +399,10 @@ extension PointerTests {
             #expect(await shows("Copy 42"))
             await island.pointer.type("0")
             #expect(await shows("420"))
-            island.actions.line.clear()
+            // No pause between Escape and the next line.
+            island.pointer.press("\u{1B}", code: 53)
             await island.pointer.type("3pm in tokyo")
+            #expect(island.actions.line.text == "3pm in tokyo")
             let readings = island.actions.line.readings
             try #require(readings.count > 1)
             #expect(await shows("\(readings[0].answer), \(readings[0].reading)"))
@@ -408,6 +410,22 @@ extension PointerTests {
             island.pointer.press("\u{F701}", code: 125)
             #expect(await shows("\(readings[1].answer), \(readings[1].reading)"))
             #expect(await shows("Copy \(readings[1].answer)"))
+        }
+
+        /// The answer takes room from the words, and the end that is being typed stays in view.
+        @Test func theCaretStaysInViewOnALongLine() async throws {
+            let island = PointedIsland()
+            defer { island.close() }
+            try await open(island)
+            let editor = try #require(island.pointer.panel.firstResponder as? NSTextView)
+            for part in ["1234567.89 ", "+ 98765432.10 ", "* 12.5% ", "- 250000 ", "/ 4 ", "+ 2^20"] {
+                await island.pointer.type(part)
+                await island.pointer.settle(0.1)
+                let caret = island.pointer.panel.convertFromScreen(editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil))
+                let field = try #require(editor.delegate as? NSView)
+                let place = field.convert(field.bounds, to: nil)
+                #expect(caret.minX >= place.minX - 1 && caret.minX <= place.maxX + 1, "after \(part): \(caret) in \(place)")
+            }
         }
 
         /// A line that was left for a moment is there again, to be typed over or gone on with.
@@ -444,6 +462,8 @@ extension PointerTests {
             try await open(island)
             let editor = try #require(island.pointer.panel.firstResponder as? NSTextView)
             editor.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(island.actions.line.text == "nihao")
+            #expect(!island.actions.line.typing.holdsPaste)
             editor.insertText("你好", replacementRange: editor.markedRange())
             await island.pointer.settle()
             #expect(island.actions.line.text == "你好")

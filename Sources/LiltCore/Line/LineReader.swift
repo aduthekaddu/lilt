@@ -14,8 +14,11 @@ public enum LineReader {
         let reader = LineWords(line: line, context: context)
         var found: [(weight: Int, reading: LineReading)] = []
         for (weight, readings) in reader.all { found += readings.map { (weight, $0) } }
-        // A line with a sure answer is no note.
-        if found.contains(where: { $0.weight >= 800 && $0.reading.state == .ready }) { found.removeAll { $0.reading.isGuess && $0.reading.kind == .note } }
+        // A line with a sure answer is no note, and neither is one word that names something.
+        let isOneWord = reader.words.count == 1
+        if found.contains(where: { ($0.weight >= 800 || isOneWord) && $0.reading.state == .ready && !$0.reading.isGuess }) {
+            found.removeAll { $0.reading.isGuess && $0.reading.kind == .note }
+        }
         // A stable sort: of two that fit as well, the one found first stays first.
         let sorted = found.enumerated().sorted { ($0.element.weight, $1.offset) > ($1.element.weight, $0.offset) }.map(\.element.reading)
         var unique: [LineReading] = []

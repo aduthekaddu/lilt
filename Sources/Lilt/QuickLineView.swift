@@ -48,7 +48,7 @@ struct QuickLineExpanded: View {
         let field = line.text.isEmpty ? width - pip - gap : min(typed + LineField.caretRoom, room - hint)
         let used = field + hint + (answer == 0 ? 0 : gap + min(answer, width - gap - field - hint))
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            LineField(line: line, text: line.text, writes: line.writes, focuses: line.focuses, size: size, send: send)
+            LineField(line: line, size: size, send: send)
                 .frame(width: max(field, openSize.scale(20)), height: LineLetters.height(size))
                 .mask {
                     // A line that is longer than its place goes out softly at its start. The caret is at its end.
@@ -344,9 +344,6 @@ private struct LinePill: View {
 /// keys only there.
 private struct LineField: NSViewRepresentable {
     let line: QuickLine
-    let text: String
-    let writes: Int
-    let focuses: Int
     let size: CGFloat
     let send: (IslandEvent) -> Void
 
@@ -356,7 +353,7 @@ private struct LineField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(line: line, send: send) }
 
     func makeNSView(context: Context) -> Field {
-        let field = Field()
+        let field = Field(line: line)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -365,73 +362,91 @@ private struct LineField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.textColor = NSColor(LiltStyle.primary)
-        field.stringValue = text
+        field.stringValue = line.text
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Quick line")
         field.setAccessibilityHelp("Type a sum, a conversion, a timer, a note, an app or a snippet")
         field.onFocus = { [weak coordinator = context.coordinator] in coordinator?.focused() }
-        field.isKept = { [weak line] in line?.isKept == true }
-        context.coordinator.writes = writes
-        context.coordinator.focuses = focuses
+        line.field = field
         return field
     }
 
     func updateNSView(_ field: Field, context: Context) {
         let font = LineLetters.font(size)
-        if field.font != font {
-            field.font = font
-            field.placeholderAttributedString = NSAttributedString(string: "Type anything", attributes: [
-                .font: font, .foregroundColor: NSColor(LiltStyle.tertiary),
-            ])
-        }
-        let coordinator = context.coordinator
-        if coordinator.writes != writes || field.stringValue != text {
-            coordinator.writes = writes
-            if field.stringValue != text { field.stringValue = text }
-            field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
-        }
-        if coordinator.focuses != focuses {
-            coordinator.focuses = focuses
-            field.window?.makeFirstResponder(field)
-        }
+        guard field.font != font else { return }
+        field.font = font
+        field.placeholderAttributedString = NSAttributedString(string: "Type anything", attributes: [
+            .font: font, .foregroundColor: NSColor(LiltStyle.tertiary),
+        ])
     }
 
-    final class Field: NSTextField {
+    final class Field: NSTextField, QuickLineTyping {
+        private let line: QuickLine
+        fileprivate let editor = LineEditor()
         var onFocus: () -> Void = {}
-        var isKept: () -> Bool = { false }
-        /// An input method is putting its word in place of the keys that were typed for it.
-        private(set) var isComposing = false
 
-        /// The field editor asks its field before every change, a composed word included.
-        @objc func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
-            isComposing = textView.hasMarkedText()
-            return true
+        override class var cellClass: AnyClass? {
+            get { LineCell.self }
+            set {}
         }
+
+        init(line: QuickLine) {
+            self.line = line
+            super.init(frame: .zero)
+            editor.isFieldEditor = true
+            editor.onMark = { [weak self] in
+                guard let self else { return }
+                self.line.type(self.editor.string, isComposing: true)
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window else { return }
             // Two fingers can also bring the line into view. Then it waits for a click.
-            if let panel = window as? IslandPanel, panel.isTyping?() == false { return }
+            if window != nil, line.wantsKeys || (window as? IslandPanel)?.isTyping?() != false { takeKeys() }
+        }
+
+        func takeKeys() {
+            guard let window, window.firstResponder !== editor else { return }
             window.makeFirstResponder(self)
+        }
+
+        func show(_ text: String) {
+            if editor.hasMarkedText() {
+                editor.unmarkText()
+                editor.inputContext?.discardMarkedText()
+            }
+            guard stringValue != text else { return }
+            stringValue = text
+            currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            // Undo would look for letters that are not there any more.
+            editor.undoManager?.removeAllActions()
+        }
+
+        /// The place for the words changes with the answer after them. The caret stays in view.
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            if currentEditor() != nil { editor.scrollRangeToVisible(editor.selectedRange()) }
         }
 
         override func becomeFirstResponder() -> Bool {
             guard super.becomeFirstResponder() else { return false }
-            if let editor = currentEditor() as? NSTextView {
-                // What is typed is what is read: no curly quotes, no dashes, no guesses.
-                editor.isAutomaticQuoteSubstitutionEnabled = false
-                editor.isAutomaticDashSubstitutionEnabled = false
-                editor.isAutomaticTextReplacementEnabled = false
-                editor.isAutomaticSpellingCorrectionEnabled = false
-                editor.isContinuousSpellCheckingEnabled = false
-                editor.isGrammarCheckingEnabled = false
-                editor.inlinePredictionType = .no
-                editor.insertionPointColor = NSColor(LiltStyle.defaultAccent)
-                // A line that was kept is there to be typed over.
-                editor.selectedRange = isKept() ? NSRange(location: 0, length: (editor.string as NSString).length)
-                    : NSRange(location: (editor.string as NSString).length, length: 0)
-            }
+            // What is typed is what is read: no curly quotes, no dashes, no guesses.
+            editor.isAutomaticQuoteSubstitutionEnabled = false
+            editor.isAutomaticDashSubstitutionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false
+            editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.isContinuousSpellCheckingEnabled = false
+            editor.isGrammarCheckingEnabled = false
+            editor.inlinePredictionType = .no
+            editor.insertionPointColor = NSColor(LiltStyle.defaultAccent)
+            // A line that was kept is there to be typed over.
+            let end = (editor.string as NSString).length
+            editor.selectedRange = line.isKept ? NSRange(location: 0, length: end) : NSRange(location: end, length: 0)
+            line.settleKeys()
             onFocus()
             return true
         }
@@ -441,8 +456,6 @@ private struct LineField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         let line: QuickLine
         let send: (IslandEvent) -> Void
-        var writes = 0
-        var focuses = 0
 
         init(line: QuickLine, send: @escaping (IslandEvent) -> Void) {
             self.line = line
@@ -453,8 +466,7 @@ private struct LineField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? Field else { return }
-            let isStillComposing = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
-            line.type(field.stringValue, isComposing: field.isComposing || isStillComposing)
+            line.type(field.stringValue, isComposing: field.editor.isComposing || field.editor.hasMarkedText())
         }
 
         func controlTextDidEndEditing(_ notification: Notification) { send(.editing(false)) }
@@ -479,6 +491,31 @@ private struct LineField: NSViewRepresentable {
             }
             return true
         }
+    }
+}
+
+private final class LineCell: NSTextFieldCell {
+    /// The field's own, and not the one that all fields of a window share.
+    override func fieldEditor(for controlView: NSView) -> NSTextView? { (controlView as? LineField.Field)?.editor }
+}
+
+/// What the letters go into while the line is typed on. It tells a word that an input method puts in place of its keys
+/// from one that was pasted.
+private final class LineEditor: NSTextView {
+    /// True during the change that puts such a word in.
+    private(set) var isComposing = false
+    /// The word that is being composed has changed.
+    var onMark: () -> Void = {}
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        isComposing = hasMarkedText()
+        super.insertText(string, replacementRange: replacementRange)
+        isComposing = false
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onMark()
     }
 }
 

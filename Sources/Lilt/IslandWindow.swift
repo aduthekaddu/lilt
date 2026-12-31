@@ -68,10 +68,14 @@ final class IslandWindow {
         controller.onGeometryTarget = { [weak host] geometry in host?.setTarget(geometry) }
         controller.onEditingEnded = { [weak panel] in panel?.endTyping() }
         controller.onKeyboardFocus = { [weak panel, weak controller] claim in
-            guard claim else { panel?.yieldKey(); return }
+            guard claim else {
+                actions.line.settleKeys()
+                panel?.yieldKey()
+                return
+            }
             panel?.claimKey()
-            // The line can be in view already without the keys.
-            if let controller, controller.model.isEditing, case .expanded(.line, _, _) = controller.state.presentation { actions.line.takeKeys() }
+            // The line can be in view already without the keys, or still on its way.
+            if let controller, controller.model.isEditing, controller.model.expansion.page == .line { actions.line.takeKeys() }
         }
     }
 

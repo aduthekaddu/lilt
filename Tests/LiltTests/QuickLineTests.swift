@@ -146,8 +146,10 @@ struct QuickLineTests {
         desk.line.choose(forward: false)
         #expect(desk.line.chosen?.answer == answers.last)
         #expect(desk.line.others.map(\.reading.answer) == Array(answers.dropLast()))
-        // Another key starts from the likeliest again.
+        // A key that changes nothing about the readings leaves the choice, and any other starts from the likeliest again.
         desk.type("!")
+        #expect(desk.line.chosen?.answer == answers.last)
+        desk.type(" and Paris")
         #expect(desk.line.choice == 0)
     }
 
@@ -210,7 +212,7 @@ struct QuickLineTests {
         let desk = Desk()
         desk.line.tryOut("15m tea")
         #expect(desk.line.text == "15m tea")
-        #expect(desk.line.focuses == 1)
+        #expect(desk.line.wantsKeys)
         #expect(desk.done.isEmpty)
         desk.line.clear()
         desk.type("tim")

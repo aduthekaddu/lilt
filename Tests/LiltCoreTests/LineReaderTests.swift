@@ -111,7 +111,7 @@ import Testing
         #expect(first("remember to call Priya")?.act == .note("call Priya"))
         #expect(first("remember the milk")?.act == .note("the milk"))
         // What has a sure answer is not offered as a note too.
-        for line in ["5 km in miles", "15m tea", "3pm in Tokyo", "sqrt 16"] {
+        for line in ["5 km in miles", "15m tea", "3pm in Tokyo", "sqrt 16", "safari", "saf"] {
             #expect(!LineReader.read(line, in: full).contains { $0.kind == .note }, "\(line)")
         }
         #expect(LineReader.read("5 km + 2 kg", in: full).contains { $0.kind == .note })
