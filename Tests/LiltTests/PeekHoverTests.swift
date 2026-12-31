@@ -95,23 +95,31 @@ struct PeekHoverTests {
         #expect(rig.controller.model.expansion == .expanded(page: .home, origin: .hover))
     }
 
-    /// The open page hears of no moves. Closed again, the island is covered by a window for a moment.
-    @Test func aPointerThatMovedOnTheOpenPageAndLiesStillSinceDoesNotOpenIt() async throws {
-        let rig = try PointerRig()
+    /// AppKit reports a pointer under another window as gone, and as back when the window is.
+    @Test(arguments: [true, false]) func aPointerThatAWindowCoveredForAMomentHasNotMoved(onPeek: Bool) throws {
+        let rig = try PointerRig(below: 300)
+        defer { rig.close() }
+        rig.controller.send(.upsert(PointerRig.activity(actions: []), alert: onPeek))
+        rig.cross(to: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        #expect(rig.host.pendingWorkCount == 1)
+        try rig.reportLeaving()
+        try rig.reportEntering(at: rig.point)
+        #expect(rig.controller.model.pointer == .inside)
+        #expect(rig.host.pendingWorkCount == 0, "no rest has begun")
+    }
+
+    /// Thrown away from the island and back, the pointer ends at the very same point of the screen's edge.
+    @Test func aPointerThatComesBackToTheSamePlaceOpensIt() async throws {
+        let rig = try PointerRig(below: 300)
         defer { rig.close() }
         rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.05, haptics: false)))
         rig.host.behaviorChanged()
-        let start = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY), place = NSPoint(x: start.x + 40, y: start.y)
-        rig.jump(to: start)
-        rig.press()
-        #expect(rig.controller.model.isExpanded)
+        let place = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.maxY - 1), away = rig.point
         rig.cross(to: place)
-        rig.controller.send(.command(.collapse))
-        rig.cross(to: NSPoint(x: place.x, y: place.y - 300))
+        rig.cross(to: away)
+        #expect(rig.controller.model.pointer == .outside)
         rig.cross(to: place)
-        #expect(rig.controller.model.pointer == .inside)
-        try await Task.sleep(for: .seconds(0.2))
-        #expect(!rig.controller.model.isExpanded)
+        #expect(await until { rig.controller.model.isExpanded })
     }
 
     /// Opening would take the button away just before it is pressed.
@@ -207,11 +215,18 @@ final class PointerRig {
     /// to `now`.
     func reportEntering(at place: NSPoint, now: NSPoint? = nil) throws {
         if let now { point = now }
+        host.mouseEntered(with: try report(.mouseEntered, at: place))
+    }
+
+    /// AppKit says the pointer left, and it is where it was: a window covers the island.
+    func reportLeaving() throws { host.mouseExited(with: try report(.mouseExited, at: point)) }
+
+    private func report(_ kind: NSEvent.EventType, at place: NSPoint) throws -> NSEvent {
         time = max(time + 1.0 / 120, ProcessInfo.processInfo.systemUptime)
         let area = try #require(host.trackingAreas.first { $0.owner === host && NSMouseInRect(place, $0.rect, false) })
-        host.mouseEntered(with: try #require(NSEvent.enterExitEvent(
-            with: .mouseEntered, location: host.convert(place, to: nil), modifierFlags: [], timestamp: time,
-            windowNumber: window.panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil)))
+        return try #require(NSEvent.enterExitEvent(
+            with: kind, location: host.convert(place, to: nil), modifierFlags: [], timestamp: time,
+            windowNumber: window.panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil))
     }
 
     /// What the island draws at the pointer.
