@@ -94,10 +94,10 @@ public enum PageIndicatorTrack {
         let lastSlot = Double(overflow ? direct : max(0, direct - 1))
 
         if middle < 0 {
-            return max(-0.22, middle * 0.25)
+            return 0
         }
         if middle > maxPage {
-            return lastSlot + min(0.22, (middle - maxPage) * 0.25)
+            return lastSlot
         }
         let low = Int(middle.rounded(.down))
         let high = min(pages.count - 1, low + 1)

@@ -43,7 +43,7 @@ struct MotionCraftTests {
         #expect(hover.bottomRadius > rest.bottomRadius)
     }
 
-    @Test func pageIndicatorTracksSwipeContinuouslyAndRubberBandsAtEnds() {
+    @Test func pageIndicatorTracksSwipeContinuouslyAndClampsAtEnds() {
         let pages: [ExpandedPage] = [.activity("a"), .activity("b"), .activity("c"), .home]
         let halfway = PageSlide(offset: -0.5, beside: [])
         let slot = PageIndicatorTrack.slotPosition(pages: pages, current: .activity("a"), direct: 4, overflow: false, slide: halfway)
@@ -51,7 +51,11 @@ struct MotionCraftTests {
 
         let pastStart = PageSlide(offset: 0.6, beside: [])
         let clampedLeft = PageIndicatorTrack.slotPosition(pages: pages, current: .activity("a"), direct: 4, overflow: false, slide: pastStart)
-        #expect(clampedLeft != nil && clampedLeft! < 0 && clampedLeft! >= -0.22)
+        #expect(clampedLeft == 0)
+
+        let pastEnd = PageSlide(offset: -0.6, beside: [])
+        let clampedRight = PageIndicatorTrack.slotPosition(pages: pages, current: .home, direct: 4, overflow: false, slide: pastEnd)
+        #expect(clampedRight == 3)
 
         let reduced = PageIndicatorTrack.slotPosition(pages: pages, current: .activity("a"), direct: 4, overflow: false, slide: halfway, reduceMotion: true)
         #expect(reduced == 0)
