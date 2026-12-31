@@ -236,7 +236,10 @@ private struct MovingPicture: NSViewRepresentable {
             view.setContentHuggingPriority(.init(1), for: axis)
             view.setContentCompressionResistancePriority(.init(1), for: axis)
         }
-        view.image = NSImage(contentsOfFile: path)
+        Task { [path] in
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: URL(fileURLWithPath: path)) }.value
+            view.image = data.flatMap(NSImage.init(data:))
+        }
         return view
     }
 
@@ -309,6 +312,8 @@ struct FileWorkMark: View {
 
     var body: some View {
         switch work.phase {
+        // Nothing moves while it waits its turn, which can be minutes.
+        case .working where work.isWaiting: Image(systemName: "hourglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         case .working(let share?): ProgressRing(progress: share, color: tint, lineWidth: 2.5).frame(width: 16, height: 16)
         case .working(nil): ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 16, height: 16)
         case .made, .read: Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
@@ -331,7 +336,7 @@ struct FileWorkExpanded: View {
             SharedSlot(activity: activity, role: .picture, stage: .expanded)
                 .overlay {
                     if !work.made.isEmpty {
-                        ShelfPickup(files: work.made.map { ShelfItem(path: $0, name: ($0 as NSString).lastPathComponent, isDirectory: false) })
+                        ShelfPickup(files: work.made.map { ShelfItem(path: $0, name: ($0 as NSString).lastPathComponent, isDirectory: work.kind == .splitPDF) })
                             .help("Drag it to where you need it")
                     }
                 }

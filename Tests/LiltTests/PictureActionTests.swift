@@ -117,6 +117,68 @@ struct PictureActionTests {
         #expect(folder.names == ["plant.png"])
     }
 
+    /// A small disk of its own, mounted for the test.
+    private final class Disk {
+        let url: URL
+        private let folder: Folder
+
+        init(megabytes: Int) throws {
+            folder = try Folder()
+            url = folder.url.appendingPathComponent("disk", isDirectory: true)
+            let image = folder.url.appendingPathComponent("disk.dmg").path
+            try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
+            try Self.hdiutil("attach", "-nobrowse", "-mountpoint", url.path, image)
+        }
+
+        deinit { pull() }
+
+        func pull() { try? Self.hdiutil("detach", url.path, "-force") }
+
+        /// Leaves no more room than `spare` bytes.
+        func fill(leaving spare: Int) throws {
+            let free = try #require(FileManager.default.attributesOfFileSystem(forPath: url.path)[.systemFreeSize] as? Int)
+            try Data(repeating: 1, count: max(0, free - spare)).write(to: url.appendingPathComponent("rest"))
+        }
+
+        private static func hdiutil(_ arguments: String...) throws {
+            let process = try Process.run(URL(fileURLWithPath: "/usr/bin/hdiutil"), arguments: arguments + ["-quiet"])
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0, "hdiutil \(arguments[0]) failed")
+        }
+    }
+
+    @Test(arguments: [FileTransformKind.removeBackground, .convertToPNG, .mergePDF, .compress])
+    func aFullDiskSaysSoAndLosesNothing(kind: FileTransformKind) async throws {
+        let disk = try Disk(megabytes: 12), folder = try Folder()
+        let drawn = try folder.write(try picture(FilePicture.plant), "plant.png")
+        let photo = disk.url.appendingPathComponent("plant.png")
+        try FileManager.default.copyItem(at: drawn, to: photo)
+        try disk.fill(leaving: 20_000)
+        #expect(await FileTransformer.run(kind, on: [photo], fallback: folder.url.appendingPathComponent("shelf")) == .nothing([.noSpace]))
+        #expect(try Data(contentsOf: photo) == Data(contentsOf: drawn))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: disk.url.path).filter { !$0.hasPrefix(".") }.sorted() == ["plant.png", "rest"])
+    }
+
+    /// A stick that is pulled out halfway takes its pictures with it, and nothing else.
+    @Test func aPulledDiskEndsTheWork() async throws {
+        let disk = try Disk(megabytes: 60), shelf = try Folder()
+        let source = try picture(FilePicture.plant)
+        let photos = try (1...6).map { index in
+            let file = disk.url.appendingPathComponent("\(index).png")
+            let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, source, nil)
+            try #require(CGImageDestinationFinalize(destination))
+            return file
+        }
+        let control = FileWorkControl { share in if share > 0.3 { disk.pull() } }
+        guard case .nothing(let refusals) = await FileTransformer.run(.convertToPNG, on: photos, control: control, fallback: shelf.url) else {
+            Issue.record("something was made of nothing")
+            return
+        }
+        #expect(!refusals.isEmpty)
+        #expect(shelf.names.isEmpty)
+    }
+
     @Test(arguments: [FileTransformKind.removeBackground, .copyText, .convertToJPEG, .mergePDF, .compress], [false, true])
     func whatIsStoppedLeavesNothing(kind: FileTransformKind, halfway: Bool) async throws {
         let folder = try Folder()
@@ -246,16 +308,18 @@ struct FileWorkSourceTests {
         var shelf: [String] = []
         var opened: [URL] = []
         var runs = 0
+        var asked: [[URL]] = []
         /// Waits here until the test lets it end.
         var answer: CheckedContinuation<FileTransformResult, Never>?
         var control: FileWorkControl?
 
         init() throws {
             weak var bench: Bench?
-            source = FileWorkSource(pasteboard: pasteboard) { _, _, control in
+            source = FileWorkSource(pasteboard: pasteboard) { _, urls, control in
                 await withCheckedContinuation { continuation in
                     Task { @MainActor in
                         bench?.runs += 1
+                        bench?.asked.append(urls)
                         bench?.control = control
                         bench?.answer = continuation
                     }
@@ -349,6 +413,23 @@ struct FileWorkSourceTests {
         #expect(bench.exists(photo) && bench.shelf.isEmpty)
     }
 
+    /// The next one starts with its own files, and its page tells how much was saved.
+    @Test func videosWaitForEachOther() async throws {
+        let bench = try Bench(), first = try bench.file("a.mov"), second = try bench.file("b.mov")
+        try Data(repeating: 1, count: 1000).write(to: first)
+        let one = try #require(bench.source.begin(.makeSmaller, [first])), two = try #require(bench.source.begin(.makeGIF, [second]))
+        #expect(bench.shown(one.activityID)?.isWaiting == false && bench.shown(two.activityID)?.title == "Next in line")
+        let made = try bench.file("a-small.mp4")
+        try Data(repeating: 1, count: 250).write(to: made)
+        try await bench.end(.made([made], summary: "1 KB to 250 bytes"))
+        try await bench.until { bench.shown(one.activityID)?.isDone == true }
+        #expect(bench.shown(one.activityID)?.saving == FileSaving(before: 1000, after: 250))
+        try await bench.until { bench.runs == 2 }
+        #expect(bench.asked == [[first], [second]] && bench.shown(two.activityID)?.isWaiting == false)
+        try await bench.end(.nothing([.failed]))
+        try await bench.until { bench.shown(two.activityID)?.isWorking == false }
+    }
+
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {
         let bench = try Bench()
         let work = try #require(bench.source.begin(.copyText, [try bench.file("poster.png")]))
@@ -393,7 +474,8 @@ struct FileWorkSourceTests {
         bench.pasteboard.writeObjects([try bench.file("a.jpg") as NSURL, try bench.file("b.heic") as NSURL])
         #expect(DraggedFiles.names(on: bench.pasteboard, within: 2) == ["a.jpg", "b.heic"])
         #expect(TrayAction.fitting(["a.jpg", "b.heic"]).map(\.title) == ["Keep", "Cut Out", "Copy Text", "Optimize", "To PDF", "Zip", "AirDrop", "Mail"])
-        #expect(TrayAction.fitting(["scan.pdf"]).map(\.title) == ["Keep", "Copy Text", "Zip", "AirDrop", "Mail"])
+        #expect(TrayAction.fitting(["scan.pdf"]).map(\.title) == ["Keep", "Copy Text", "Split", "Zip", "AirDrop", "Mail"])
+        #expect(TrayAction.fitting(["clip.mov"]).map(\.title) == ["Keep", "Smaller", "GIF", "25 MB", "8 MB", "Sound", "AirDrop", "Mail"])
         #expect(TrayAction.fitting(["old.zip"]).map(\.title) == ["Keep", "Unzip", "AirDrop", "Mail"])
         bench.pasteboard.clearContents()
         #expect(DraggedFiles.names(on: bench.pasteboard).isEmpty)
