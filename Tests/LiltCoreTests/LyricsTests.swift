@@ -82,7 +82,7 @@ struct LyricsQueryTests {
 
     @Test(arguments: [
         ("Kettle (Official Video)", "Kettle"), ("Kettle [Remastered 2011]", "Kettle"), ("Kettle - 2009 Remaster", "Kettle"),
-        ("Kettle - Remastered 2011", "Kettle"), ("Kettle (feat. A Friend) [Official Audio]", "Kettle"),
+        ("Kettle - Remastered 2011", "Kettle"), ("Kettle (feat. A Friend) [Official Audio]", "Kettle"), ("Kettle feat. A Friend", "Kettle"), ("A Feat of Strength", "A Feat of Strength"),
         ("Kettle (Part Two)", "Kettle (Part Two)"), ("Kettle - Live", "Kettle - Live"), ("(Official Video)", "(Official Video)"),
         ("Videotape", "Videotape"), ("  Kettle ", "Kettle"),
     ])
@@ -131,7 +131,7 @@ struct LyricsQueryTests {
 
     /// The server finds records by some of the words, so another song of the same length can be among them.
     @Test(arguments: [
-        ("Kettle", "Emile", true), ("KETTLE!", "émile", true), ("Kettle (Remastered 2011)", "Émile", true), ("Kettle", "Émile & Ada", true),
+        ("Kettle", "Emile", true), ("KETTLE!", "émile", true), ("Kettle (Remastered 2011)", "Émile", true), ("Kettle feat. Ada", "Émile", true), ("Kettle", "Émile & Ada", true),
         ("Kettle Drum", "Émile", false), ("The Kettle", "Émile", false), ("Kettle (Live)", "Émile", false),
         ("Kettle", "The Tribute Band", false), ("Kettle", nil, false), (nil, "Émile", false),
     ] as [(String?, String?, Bool)])
@@ -140,6 +140,18 @@ struct LyricsQueryTests {
             let song = try #require(query("Kettle", artist: "Émile", duration: duration))
             #expect((LyricsRecord.best(of: [record("words", 201, title: title, artist: artist)], for: song) != nil) == isIt)
         }
+    }
+
+    @Test(arguments: [
+        ("The Beatles", "Beatles", true), ("AC/DC", "ACDC", true), ("Simon & Garfunkel", "Simon and Garfunkel", true),
+        ("Ada feat. Bo", "Ada ft. Bo", true), ("Ada, Bo & Cy", "Bo", true), ("Ada x Bo", "Ada / Bo", true),
+        ("Earth, Wind & Fire", "Earth Wind and Fire", true), ("The The", "The The", true),
+        ("Pink", "Pink Floyd", false), ("The Beatles", "The Beatles Tribute Band", false), ("The Band", "The Steve Miller Band", false),
+        ("The The", "The Band", false), ("Ada & Bo", "Ada & Cy", false), ("+", "Ada", false), ("+", "+", true),
+    ] as [(String, String, Bool)])
+    func artistsAreComparedByName(asked: String, named: String, isIt: Bool) throws {
+        let song = try #require(query("Kettle", artist: asked, duration: 201))
+        #expect((LyricsRecord.best(of: [record("words", 201, artist: named)], for: song) != nil) == isIt)
     }
 
     @Test func aNameThatIsAllSignsIsCompared() throws {
