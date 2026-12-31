@@ -50,9 +50,12 @@ public struct ClipboardItem: Equatable, Hashable, Sendable, Codable, Identifiabl
     public var sourceBundleID: String?
     public var copiedAt: Date
     public var isPinned: Bool
+    /// Content digest (such as SHA-256 hex for images) used to deduplicate copies across distinct cached file paths.
+    public var contentHash: String?
 
     public init(id: UUID = UUID(), kind: ClipboardItemKind, text: String, preview: String? = nil,
-                sourceApp: String? = nil, sourceBundleID: String? = nil, copiedAt: Date, isPinned: Bool = false) {
+                sourceApp: String? = nil, sourceBundleID: String? = nil, copiedAt: Date,
+                isPinned: Bool = false, contentHash: String? = nil) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -61,12 +64,13 @@ public struct ClipboardItem: Equatable, Hashable, Sendable, Codable, Identifiabl
         self.sourceBundleID = sourceBundleID
         self.copiedAt = copiedAt
         self.isPinned = isPinned
+        self.contentHash = contentHash
     }
 
     /// Key used to deduplicate repeated copies of the same value.
     public var dedupeKey: String {
         switch kind {
-        case .image: "image:\(text)"
+        case .image: "image:\(contentHash ?? text)"
         case .file: "file:\(text)"
         case .color(let hex, _): "color:\(hex.uppercased())"
         case .link: "link:\(text.trimmingCharacters(in: .whitespacesAndNewlines))"
@@ -349,7 +353,10 @@ public struct ClipboardLedger: Sendable {
     }
 
     public mutating func reduce(_ event: ClipboardEvent, now: Date) -> [ClipboardEffect] {
-        let beforeRetained = retainedImagePaths
+        var beforeRetained = retainedImagePaths
+        if case .captured(let incoming) = event, let incomingPath = incoming.cachedImagePath {
+            beforeRetained.insert(incomingPath)
+        }
         let beforeContent = content
         var effects: [ClipboardEffect] = []
 

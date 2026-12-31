@@ -53,8 +53,12 @@ enum FileTransformer {
         var totalOutput: Int64 = 0
 
         for url in imageURLs {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { continue }
+            // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
+            if (kind == .optimizeImage || kind == .stripMetadata), CGImageSourceGetCount(source) > 1 {
+                continue
+            }
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
             let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             let orientation = props?[kCGImagePropertyOrientation]
 
@@ -191,8 +195,9 @@ enum FileTransformer {
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return nil }
 
-        let entries = ((try? fileManager.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
-            .filter { $0.lastPathComponent != "__MACOSX" }
+        // Keep hidden payload files (such as .env or .gitignore); filter only macOS archive metadata.
+        let entries = ((try? fileManager.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey], options: [])) ?? [])
+            .filter { $0.lastPathComponent != "__MACOSX" && $0.lastPathComponent != ".DS_Store" }
         guard !entries.isEmpty else { return nil }
 
         let sourceToPublish: URL

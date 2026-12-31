@@ -152,4 +152,88 @@ struct FileTransformerAndAwakeTests {
 
         source.stop()
     }
+
+    @Test func optimizeRefusesToFlattenAnimatedGIF() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gifURL = dir.appendingPathComponent("loop.gif")
+        let dest = try #require(CGImageDestinationCreateWithURL(gifURL as CFURL, UTType.gif.identifier as CFString, 2, nil))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        for shade in [CGFloat(0.2), CGFloat(0.8)] {
+            let ctx = try #require(CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8,
+                                             bytesPerRow: 16 * 4, space: colorSpace,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(red: shade, green: 0.4, blue: 0.9, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+            let frame = try #require(ctx.makeImage())
+            CGImageDestinationAddImage(dest, frame, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(dest))
+
+        let result = await FileTransformer.run(.optimizeImage, on: [gifURL])
+        #expect(result == nil)
+    }
+
+    @Test func extractArchivePreservesHiddenFilesAlongsideVisibleEntries() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let payload = dir.appendingPathComponent("payload", isDirectory: true)
+        try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: true)
+        try Data("docs".utf8).write(to: payload.appendingPathComponent("README.md"))
+        try Data("API_MODE=local".utf8).write(to: payload.appendingPathComponent(".env"))
+
+        let archive = dir.appendingPathComponent("bundle.zip")
+        let zipProc = Process()
+        zipProc.executableURL = URL(fileURLWithPath: FileCompressor.ditto)
+        zipProc.arguments = ["-c", "-k", payload.path, archive.path]
+        try zipProc.run()
+        zipProc.waitUntilExit()
+        #expect(zipProc.terminationStatus == 0)
+
+        let extracted = try #require(await FileTransformer.run(.extractArchive, on: [archive]))
+        let outDir = try #require(extracted.outputs.first)
+        #expect(FileManager.default.fileExists(atPath: outDir.appendingPathComponent("README.md").path))
+        #expect(FileManager.default.fileExists(atPath: outDir.appendingPathComponent(".env").path))
+    }
+
+    @MainActor
+    @Test func missingCachedImageDoesNotClearPasteboardWhenCopied() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let storageDir = dir.appendingPathComponent("storage", isDirectory: true)
+        let imageDir = dir.appendingPathComponent("images", isDirectory: true)
+        try FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        let controller = IslandController(notch: .simulated(menuBarHeight: 24),
+                                          behavior: IslandBehavior(haptics: false),
+                                          motion: MotionSystem())
+        let host = ActivityHost(controller: controller)
+        let source = ClipboardSource(pasteboard: pb, storageDirectory: storageDir, imageDirectory: imageDir)
+        source.start(host)
+        defer { source.stop() }
+
+        // Capture a real PNG into history, then remove the cached PNG file to simulate cache eviction.
+        let pngURL = dir.appendingPathComponent("sample.png")
+        try writeSampleImage(to: pngURL, type: .png, width: 16, height: 16)
+        let pngData = try Data(contentsOf: pngURL)
+        pb.clearContents()
+        pb.setData(pngData, forType: .png)
+        source.refreshNow()
+
+        let imageItem = try #require(source.content.items.first)
+        try FileManager.default.removeItem(atPath: imageItem.text)
+
+        // Put fresh text on the pasteboard, then click the missing image card: pasteboard must remain intact.
+        pb.clearContents()
+        pb.setString("keep-current-clip", forType: .string)
+        let copied = source.copy(imageItem.id)
+        #expect(!copied)
+        #expect(pb.string(forType: .string) == "keep-current-clip")
+    }
 }

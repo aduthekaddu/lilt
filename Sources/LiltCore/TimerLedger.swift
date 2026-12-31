@@ -293,6 +293,7 @@ public struct TimerLedger: Sendable {
             let previous: FocusSession?
             var endEffects: [TimerEffect] = []
             if let index = finished.firstIndex(where: { $0.entry.id == id }) {
+                guard entries.count < Self.maximumTimers else { return [] }
                 previous = finished.remove(at: index).entry.timer.focus
                 endEffects.append(.end(id))
             } else if let index = entries.firstIndex(where: { $0.id == id }) {

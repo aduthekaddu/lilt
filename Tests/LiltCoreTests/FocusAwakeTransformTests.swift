@@ -126,6 +126,26 @@ struct FocusAwakeTransformTests {
         }
     }
 
+    @Test func advanceFocusRetainsFinishedSessionWhenTimerLimitIsReached() throws {
+        var ledger = TimerLedger()
+        let focusID = try #require(ledger.nextID)
+        let session = FocusSession(kind: .focus, completedFocusBlocks: 2, focusDuration: 300, shortBreakDuration: 60)
+        _ = ledger.reduce(.startFocus(session), now: baseTime)
+        // Finish the focus block so its active slot frees up.
+        _ = ledger.reduce(.checkClock, now: baseTime.addingTimeInterval(301))
+
+        // Fill all 8 active timer slots while the finished focus timer lingers.
+        for i in 1...TimerLedger.maximumTimers {
+            _ = ledger.reduce(.start(duration: 600, label: "Work \(i)"), now: baseTime.addingTimeInterval(302))
+        }
+        #expect(ledger.nextID == nil)
+
+        // Advancing must not remove or lose the finished focus session while no slot is free.
+        let blocked = ledger.reduce(.advanceFocus(focusID), now: baseTime.addingTimeInterval(303))
+        #expect(!blocked.contains(.end(focusID)))
+        #expect(ledger.ids.contains(focusID))
+    }
+
     @Test func customTimerInputParsesShorthandDurationsAndLabels() {
         let tea = CustomTimerInput.parse("15m tea")
         #expect(tea?.duration == 900 && tea?.label == "tea")

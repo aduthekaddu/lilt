@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import LiltCore
 
@@ -80,7 +81,18 @@ final class ClipboardSource: ActivitySource {
 
     // MARK: - User Actions
 
-    func copy(_ id: UUID) { send(.copy(id)) }
+    @discardableResult
+    func copy(_ id: UUID) -> Bool {
+        var copied = false
+        for effect in ledger.reduce(.copy(id), now: Date()) {
+            if case .copyToPasteboard(let item) = effect {
+                copied = writeToPasteboard(item)
+            } else {
+                perform(effect)
+            }
+        }
+        return copied
+    }
     func togglePin(_ id: UUID) { send(.togglePin(id)) }
     func remove(_ id: UUID) { send(.remove(id)) }
     func clearUnpinned() { send(.clearUnpinned) }
@@ -124,7 +136,7 @@ final class ClipboardSource: ActivitySource {
             saveScratchpad(text)
 
         case .copyToPasteboard(let item):
-            writeToPasteboard(item)
+            _ = writeToPasteboard(item)
 
         case .expireUndo(let number, let delay):
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -186,6 +198,7 @@ final class ClipboardSource: ActivitySource {
             pngData = nil
         }
         guard let pngData, let rep = NSBitmapImageRep(data: pngData) else { return nil }
+        let digest = SHA256.hash(data: pngData).map { String(format: "%02x", $0) }.joined()
         do {
             try FileManager.default.createDirectory(at: imageDirectory, withIntermediateDirectories: true)
             let fileURL = imageDirectory.appendingPathComponent("clip-\(UUID().uuidString).png")
@@ -197,35 +210,40 @@ final class ClipboardSource: ActivitySource {
                 preview: "Image \(rep.pixelsWide)×\(rep.pixelsHigh)",
                 sourceApp: sourceApp,
                 sourceBundleID: sourceBundleID,
-                copiedAt: Date()
+                copiedAt: Date(),
+                contentHash: digest
             )
         } catch {
             return nil
         }
     }
 
-    private func writeToPasteboard(_ item: ClipboardItem) {
-        pasteboard.clearContents()
+    @discardableResult
+    private func writeToPasteboard(_ item: ClipboardItem) -> Bool {
         switch item.kind {
         case .file(_, let isDir):
             let url = URL(fileURLWithPath: item.text, isDirectory: isDir)
-            pasteboard.writeObjects([url as NSURL])
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects([url as NSURL]) else { return false }
         case .image:
             let url = URL(fileURLWithPath: item.text)
-            if let data = try? Data(contentsOf: url) {
-                pasteboard.setData(data, forType: .png)
-            }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
+            pasteboard.clearContents()
+            guard pasteboard.setData(data, forType: .png) else { return false }
         case .link:
-            pasteboard.setString(item.text, forType: .string)
+            pasteboard.clearContents()
+            guard pasteboard.setString(item.text, forType: .string) else { return false }
             if let url = URL(string: item.text) {
                 pasteboard.setString(url.absoluteString, forType: .URL)
             }
         case .text, .color, .code:
-            pasteboard.setString(item.text, forType: .string)
+            pasteboard.clearContents()
+            guard pasteboard.setString(item.text, forType: .string) else { return false }
         }
         // Prevent re-capturing our own copy-back as a brand new entry.
         lastChangeCount = pasteboard.changeCount
         SoundEngine.shared.play(.drop)
+        return true
     }
 
     // MARK: - Observers & Coalesced Timer
@@ -278,7 +296,12 @@ final class ClipboardSource: ActivitySource {
     private func loadItems() -> [ClipboardItem] {
         guard let data = try? Data(contentsOf: itemsURL),
               let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else { return [] }
-        return decoded
+        return decoded.filter { item in
+            if case .image = item.kind {
+                return FileManager.default.fileExists(atPath: item.text)
+            }
+            return true
+        }
     }
 
     private func saveItems(_ items: [ClipboardItem]) {

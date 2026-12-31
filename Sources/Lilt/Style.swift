@@ -53,7 +53,7 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
-    var copyClipboardItem: (UUID) -> Void = { _ in }
+    var copyClipboardItem: (UUID) -> Bool = { _ in false }
     var togglePinClipboardItem: (UUID) -> Void = { _ in }
     var removeClipboardItem: (UUID) -> Void = { _ in }
     var clearClipboard: () -> Void = {}

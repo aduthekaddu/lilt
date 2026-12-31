@@ -199,7 +199,7 @@ struct ClipboardExpanded: View {
                         height: cardHeight,
                         accent: activeAccent,
                         onCopy: {
-                            actions?.copyClipboardItem(item.id)
+                            guard actions?.copyClipboardItem(item.id) == true else { return }
                             copiedID = item.id
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
                                 MainActor.assumeIsolated {

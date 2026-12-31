@@ -111,6 +111,45 @@ struct ClipboardLedgerTests {
         _ = discarded
     }
 
+    @Test func deduplicatesImagesByContentHashAndDiscardsSupersededFile() {
+        var ledger = ClipboardLedger()
+        _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
+
+        let first = ClipboardItem(kind: .image(pixelWidth: 64, pixelHeight: 64), text: "/cache/clip-a.png",
+                                  preview: "Image 64×64", copiedAt: baseTime, contentHash: "sha256-same")
+        _ = ledger.reduce(.captured(first), now: baseTime)
+        _ = ledger.reduce(.togglePin(first.id), now: baseTime.addingTimeInterval(1))
+
+        let duplicate = ClipboardItem(kind: .image(pixelWidth: 64, pixelHeight: 64), text: "/cache/clip-b.png",
+                                      preview: "Image 64×64", copiedAt: baseTime.addingTimeInterval(2), contentHash: "sha256-same")
+        let effects = ledger.reduce(.captured(duplicate), now: baseTime.addingTimeInterval(2))
+
+        #expect(ledger.content.items.count == 1)
+        #expect(ledger.content.items.first?.id == first.id)
+        #expect(ledger.content.items.first?.isPinned == true)
+        #expect(ledger.content.items.first?.text == "/cache/clip-b.png")
+        #expect(effects.contains(.discardImagePaths(["/cache/clip-a.png"])))
+    }
+
+    @Test func discardsIncomingImageRejectedWhenAllHistorySlotsArePinned() {
+        var ledger = ClipboardLedger()
+        _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
+
+        for i in 1...ClipboardContent.maximumItems {
+            let item = ClipboardItem(kind: .text, text: "pinned-\(i)", copiedAt: baseTime.addingTimeInterval(Double(i)))
+            _ = ledger.reduce(.captured(item), now: baseTime.addingTimeInterval(Double(i)))
+            _ = ledger.reduce(.togglePin(item.id), now: baseTime.addingTimeInterval(Double(i)))
+        }
+
+        let rejected = ClipboardItem(kind: .image(pixelWidth: 40, pixelHeight: 40), text: "/cache/rejected.png",
+                                     preview: "Image 40×40", copiedAt: baseTime.addingTimeInterval(100), contentHash: "sha256-new")
+        let effects = ledger.reduce(.captured(rejected), now: baseTime.addingTimeInterval(100))
+
+        #expect(ledger.content.items.count == ClipboardContent.maximumItems)
+        #expect(!ledger.retainedImagePaths.contains("/cache/rejected.png"))
+        #expect(effects.contains(.discardImagePaths(["/cache/rejected.png"])))
+    }
+
     @Test func clearUnpinnedPreservesPinnedAndSupportsUndo() {
         var ledger = ClipboardLedger()
         _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
