@@ -1,0 +1,34 @@
+name: probe
+on:
+  push:
+    branches: ["probe/agent-*"]
+permissions:
+  contents: write
+jobs:
+  core:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swift test --no-parallel --filter LiltCoreTests > core.log 2>&1 || true
+          grep -E "✘|error:|warning:|Test run with" core.log | sort -u | head -80
+          grep -q "Test run with.*passed" core.log
+  app:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pictures and tests
+        run: |
+          mkdir -p out
+          swift build --build-tests > out/build.log 2>&1 || true
+          grep -E "error:|warning:" out/build.log | sort -u | head -60 || true
+          LILT_GALLERY=$PWD/out swift test --skip-build --filter GalleryTests > out/gallery.log 2>&1 || true
+          swift test --skip-build --no-parallel --filter "AgentConnections|SettingsWindow|AgentReviewPage|AgentSource|AgentSwipe|DuoView" > out/test.log 2>&1 || true
+          grep -E "✘|error:|Test run with" out/gallery.log out/test.log | head -60
+      - name: Bring them out
+        if: always()
+        run: |
+          cd out && git init -q -b out && git config user.name probe && git config user.email probe@localhost && git add -A && git commit -qm "probe"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "HEAD:refs/heads/${{ github.ref_name }}-out"
