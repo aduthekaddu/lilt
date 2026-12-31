@@ -166,7 +166,7 @@ struct FocusAwakeTransformTests {
     }
 
     @Test func cliParsesAwakeCommandVariants() throws {
-        let lookup: () -> LiltLookup = { .found([101]) }
+        let lookup: () -> LiltLookup = { .known([101]) }
         let cases: [([String], String)] = [
             (["awake"], "awake"),
             (["awake", "off"], "awake:off"),

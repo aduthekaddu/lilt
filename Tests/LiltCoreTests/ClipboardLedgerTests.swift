@@ -233,7 +233,7 @@ struct ClipboardLedgerTests {
                                        content: .clipboard(scratch), startedAt: baseTime)
         #expect(PageLabel(page: .activity(IslandModel.clipboardID), activity: scratchActivity).title == "Scratchpad")
 
-        let lookup: () -> LiltLookup = { .found([101]) }
+        let lookup: () -> LiltLookup = { .known([101]) }
         var sent: [LiltCommand.Delivery] = []
         _ = try LiltCommand.run(positional: ["clipboard"], options: [:], target: nil, lookup: lookup, now: baseTime, usage: "u") { d, _ in
             sent.append(d)

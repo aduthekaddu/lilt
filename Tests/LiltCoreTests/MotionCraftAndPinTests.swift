@@ -130,7 +130,7 @@ struct PinAndMediaSwipeTests {
     }
 
     @Test func cliPinCommandBuildsExpectedDeliveries() throws {
-        let lookup: () -> LiltLookup = { .found([101]) }
+        let lookup: () -> LiltLookup = { .known([101]) }
         var sent: [LiltCommand.Delivery] = []
         for (args, expectedObject) in [(["pin"], "pin"), (["pin", "on"], "pin:on"), (["pin", "off"], "pin:off")] {
             sent.removeAll()
