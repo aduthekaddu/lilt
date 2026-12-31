@@ -311,8 +311,7 @@ private struct AgentRail: View {
 
     /// How much of the light behind the faces is on this one. It goes along with the cards.
     private func light(on agent: AgentSessionKey) -> Double {
-        let coming = slide?.coming
-        return agent == coming?.agent ? coming?.share ?? 0 : agent == board.focus ? 1 - (coming?.share ?? 0) : 0
+        slide?.share(of: agent, front: board.focus) ?? (agent == board.focus ? 1 : 0)
     }
 
     /// Which face the light is behind, or between which two.

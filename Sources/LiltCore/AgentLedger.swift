@@ -182,16 +182,16 @@ public struct AgentLedger: Equatable, Sendable {
         case .helpers(let change):
             session.helpers = max(0, session.helpers + change)
 
-        case .asked(let subject, let allowsAlways):
+        case .asked(let subject, let allow):
             guard let requestID else { return false }
             resume(&session, now: now)
-            session.requests.append(AgentRequest(id: requestID, subject: subject, allowsAlways: allowsAlways))
+            session.requests.append(AgentRequest(id: requestID, subject: subject, allow: allow))
             effects.append(.sound(.approval))
             return true
 
         case .calling(let words):
-            // Agents also notify about what they already asked through a request.
-            guard session.requests.isEmpty, session.state != .finished else { return false }
+            // Agents also notify about what they already asked through a request, here or in their own window.
+            guard session.requests.isEmpty, session.state != .finished, !(hook.isReminder && session.state == .calling) else { return false }
             session.state = .calling
             session.headline = words
             session.stage = .message(words)

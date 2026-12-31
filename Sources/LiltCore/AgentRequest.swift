@@ -58,14 +58,24 @@ public struct AgentRequest: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Where it can be allowed, and for how long. The island can deny every request.
+    public enum Allow: Equatable, Sendable {
+        /// Here, this one time.
+        case once
+        /// Here, this one time or from now on.
+        case always
+        /// Only in the agent's own window.
+        case inItsWindow
+    }
+
     public var id: String
     public var subject: Subject
-    public var allowsAlways: Bool
+    public var allow: Allow
 
-    public init(id: String, subject: Subject, allowsAlways: Bool = false) {
+    public init(id: String, subject: Subject, allow: Allow = .once) {
         self.id = id
         self.subject = subject
-        self.allowsAlways = allowsAlways
+        self.allow = allow
     }
 
     /// What the buttons on screen now answer: this request, or one of its questions.

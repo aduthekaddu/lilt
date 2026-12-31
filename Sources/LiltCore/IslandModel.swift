@@ -16,12 +16,15 @@ public struct IslandBehavior: Equatable, Sendable {
     public var swipeGestures: Bool
     /// Two-finger sideways swipes change the open island's page.
     public var swipeBetweenPages: Bool
+    /// VoiceOver is on (`ExpansionOrigin.takesKeyboardFocus`).
+    public var voiceOver: Bool
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
-                hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true) {
+                hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
+                voiceOver: Bool = false) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -31,6 +34,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.hudsInFullscreen = hudsInFullscreen
         self.swipeGestures = swipeGestures
         self.swipeBetweenPages = swipeBetweenPages
+        self.voiceOver = voiceOver
     }
 }
 
@@ -53,15 +57,20 @@ public enum ExpandedPage: Hashable, Sendable {
 }
 
 public enum ExpansionOrigin: String, Sendable {
-    case hover, click, swipe, command, drag, shortcut, accessibility
+    case hover, click, swipe, command, shortcut, accessibility
+    /// Dragged files opened the drop zone. `drop` once they have landed.
+    case drag, drop
 
-    /// Whether opening for this reason should take the keyboard, so Escape can close the island.
-    /// A click, the shortcut and an accessibility press are deliberate. Hover, a swipe, a drag
-    /// and a script (`lilt open` or `lilt toggle`, both `.command`) leave typing in the front app.
-    public var takesKeyboardFocus: Bool {
+    /// Whether an island opened for this reason has the keyboard, so Escape can close it.
+    /// A click, the shortcut and an accessibility press are deliberate. Hover, a swipe, dropped
+    /// files and a script (`lilt open` or `lilt toggle`, both `.command`) leave typing in the front
+    /// app, except while VoiceOver is on: its cursor cannot reach the island without the keyboard.
+    /// During a drag the keyboard stays with the app the files come from.
+    public func takesKeyboardFocus(voiceOver: Bool) -> Bool {
         switch self {
         case .click, .shortcut, .accessibility: true
-        case .hover, .swipe, .command, .drag: false
+        case .hover, .swipe, .command, .drop: voiceOver
+        case .drag: false
         }
     }
 }
@@ -73,12 +82,6 @@ public enum Expansion: Equatable, Sendable {
     public var page: ExpandedPage? {
         if case .expanded(let page, _) = self { return page }
         return nil
-    }
-
-    /// Whether the open island holds the keyboard (`ExpansionOrigin.takesKeyboardFocus`).
-    var takesKeyboardFocus: Bool {
-        if case .expanded(_, let origin) = self { return origin.takesKeyboardFocus }
-        return false
     }
 }
 
@@ -224,7 +227,7 @@ public enum IslandEffect: Equatable, Sendable {
     case watchOutsideClicks(Bool)
     /// Become the key window without activating Lilt, so Escape reaches the island.
     case claimKeyboardFocus
-    /// Give up key status. The app in front stays active.
+    /// Give up key status. The app in front, which stayed active, has the keyboard again.
     case releaseKeyboardFocus
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
@@ -356,7 +359,7 @@ public struct IslandModel: Equatable, Sendable {
     public var pageSlide: PageSlide? {
         pageSwipe.view.map { view in
             PageSlide(offset: view.offset, beside: view.beside.sorted { $0.key < $1.key }.map { place, page in
-                let activity: Activity? = if case .activity(let id) = page { activities[id] } else { nil }
+                let activity: Activity? = if case .activity(let id) = page { shown(id) } else { nil }
                 return PageSlide.Page(page: page, activity: activity, place: place)
             })
         }
@@ -366,7 +369,7 @@ public struct IslandModel: Equatable, Sendable {
         var effects: [IslandEffect] = []
         let wasExpanded = isExpanded
         let page = expansion.page
-        let hadKeyboardFocus = expansion.takesKeyboardFocus
+        let hadKeyboardFocus = takesKeyboardFocus
         let oldSwipe = pageSwipe, oldAgentSwipe = agentSwipe, oldAgent = openAgents?.focus
 
         switch event {
@@ -587,19 +590,19 @@ public struct IslandModel: Equatable, Sendable {
             effects.append(.feedback(.pageTurn))
 
         case .selectAction(let forward):
-            let actions = pageActions
+            let actions = keyedActions
             guard !actions.isEmpty else { break }
             let current = actions.firstIndex { $0.id == selectedAction }
             let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
             selectedAction = actions[(next + actions.count) % actions.count].id
 
         case .pressSelectedAction:
-            if case .activity(let id)? = expansion.page, let action = pageActions.first(where: { $0.id == selectedAction }) {
+            if case .activity(let id)? = expansion.page, let action = keyedActions.first(where: { $0.id == selectedAction }) {
                 effects.append(.performAction(id, action.id))
             }
 
         case .pressAction(let index):
-            let actions = pageActions
+            let actions = keyedActions
             if case .activity(let id)? = expansion.page, actions.indices.contains(index) {
                 effects.append(.performAction(id, actions[index].id))
             }
@@ -629,7 +632,7 @@ public struct IslandModel: Equatable, Sendable {
             isHeldAfterMenu = false
             effects.append(.feedback(.drop))
             if case .expanded(_, let origin) = expansion {
-                view(shelfPage, origin: origin)
+                view(shelfPage, origin: origin == .drag ? .drop : origin)
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
                 if pointer == .outside, closesWithoutPointer { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
@@ -666,7 +669,9 @@ public struct IslandModel: Equatable, Sendable {
             else { shelfSelection = ShelfSelection() }
         }
         holdOrReleaseTransients(&effects)
-        if expansion.takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+        if takesKeyboardFocus, !hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+        // VoiceOver was turned off. A name being typed keeps the keyboard until the island closes.
+        if isExpanded, hadKeyboardFocus, !takesKeyboardFocus, !isEditing { effects.append(.releaseKeyboardFocus) }
         if wasExpanded != isExpanded {
             if !isExpanded {
                 effects.append(.releaseKeyboardFocus)
@@ -719,7 +724,20 @@ public struct IslandModel: Equatable, Sendable {
         return shown(id)?.actions ?? []
     }
 
+    /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
+    /// is on (`ExpansionOrigin.takesKeyboardFocus`): the next keys may be meant for the app in front.
+    private var keyedActions: [ActivityAction] {
+        if behavior.voiceOver, case .expanded(_, let origin) = expansion, !origin.takesKeyboardFocus(voiceOver: false) { return [] }
+        return pageActions
+    }
+
     // MARK: - Transitions
+
+    /// Whether the island is open for a reason that takes the keyboard.
+    private var takesKeyboardFocus: Bool {
+        guard case .expanded(_, let origin) = expansion else { return false }
+        return origin.takesKeyboardFocus(voiceOver: behavior.voiceOver)
+    }
 
     /// Whether two fingers may take hold of the open page. Not while files are over the island, a
     /// menu is open or a name is being typed: the page they belong to has to stay.
@@ -740,9 +758,18 @@ public struct IslandModel: Equatable, Sendable {
     /// answered, the next that waits comes.
     private mutating func keepViewedAgent(from old: AgentBoard, to new: AgentBoard) {
         guard let viewed = viewedAgent else { return }
-        let was = old.sessions.first { $0.key == viewed }?.request, now = new.sessions.first { $0.key == viewed }
-        let asks = new.front.request?.asks
-        if now == nil || (now?.request == nil && asks != nil && (was != nil || asks != old.front.request?.asks)) { viewedAgent = nil }
+        func asks(_ key: AgentSessionKey, in board: AgentBoard) -> String? { board.sessions.first { $0.key == key }?.request?.asks }
+        guard new.sessions.contains(where: { $0.key == viewed }) else {
+            viewedAgent = nil
+            return
+        }
+        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else { return }
+        if asks(viewed, in: old) != nil || next != old.front.request?.asks {
+            viewedAgent = nil
+        } else if let asking = new.sessions.first(where: { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }) {
+            // The ledger keeps the one that has waited longest in front, and the user has just gone from that one.
+            viewedAgent = asking.key
+        }
     }
 
     /// Keeps the swipes in step with everything else that happened: pages slide only on the island and

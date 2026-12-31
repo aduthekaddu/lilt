@@ -129,7 +129,10 @@ public struct AgentBoard: Equatable, Sendable {
 
     /// What the front session offers, in the order of the number keys.
     public var actions: [ActivityAction] {
-        if let request = front.request { return AgentAction.answers(to: request) }
+        if let request = front.request {
+            // The way to the window that can allow it stands where Allow does.
+            return (request.allow == .inItsWindow ? handOver.map { [$0] } ?? [] : []) + AgentAction.answers(to: request)
+        }
         guard let place = front.place else { return [] }
         return [ActivityAction(id: AgentAction.jump(focus).id, title: place.name, symbol: "arrow.up.forward", role: .normal)]
     }
@@ -142,8 +145,11 @@ public struct AgentBoard: Equatable, Sendable {
         } + (answerElsewhere.map { [$0] } ?? [])
     }
 
+    /// The way to the agent's own window, unless it is among `actions`.
+    public var answerElsewhere: ActivityAction? { front.request?.allow == .inItsWindow ? nil : handOver }
+
     /// Hands what the front session asks over to the agent's own window.
-    public var answerElsewhere: ActivityAction? {
+    private var handOver: ActivityAction? {
         guard front.request != nil, let place = front.place else { return nil }
         return ActivityAction(id: AgentAction.jump(focus).id, title: "Answer in \(place.name)", symbol: "arrow.up.forward", role: .normal)
     }
@@ -170,14 +176,6 @@ public enum AgentAction: Equatable, Sendable {
         }
     }
 
-    /// It decides something for the agent.
-    public var isAnswer: Bool {
-        switch self {
-        case .allow, .always, .deny, .pick, .send: true
-        case .jump, .focus, .dismiss: false
-        }
-    }
-
     public init?(id: String, sessions: [AgentSession]) {
         guard let colon = id.firstIndex(of: ":") else { return nil }
         let verb = String(id[..<colon]), rest = String(id[id.index(after: colon)...])
@@ -199,9 +197,10 @@ public enum AgentAction: Equatable, Sendable {
     static func answers(to request: AgentRequest) -> [ActivityAction] {
         switch request.subject {
         case .permission(_, let warning):
-            var all = [ActivityAction(id: allow(request.id).id, title: "Allow", symbol: "checkmark", role: .normal)]
+            var all: [ActivityAction] = []
+            if request.allow != .inItsWindow { all.append(ActivityAction(id: allow(request.id).id, title: "Allow", symbol: "checkmark", role: .normal)) }
             // What is hard to take back is allowed one at a time.
-            if request.allowsAlways, warning == nil { all.append(ActivityAction(id: always(request.id).id, title: "Always", symbol: "checkmark.circle", role: .normal)) }
+            if request.allow == .always, warning == nil { all.append(ActivityAction(id: always(request.id).id, title: "Always", symbol: "checkmark.circle", role: .normal)) }
             all.append(ActivityAction(id: deny(request.id).id, title: "Deny", symbol: "xmark", role: .destructive))
             return all
         case .plan:

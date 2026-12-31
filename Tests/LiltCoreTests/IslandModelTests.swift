@@ -576,11 +576,12 @@ struct EventStormTests {
         var rng = SplitMix64(seed: seed)
         var model = IslandModel()
         var issued: [TimerToken] = []
+        var hasKeyboard = false
         var now = t0
         let ids: [ActivityID] = ["a", "b", "c"]
         let agents = ["1", "2", "3", "4"].map { AgentSessionKey(agent: .claude, id: $0) }
         var slides = 0
-        for _ in 0..<5_000 {
+        for _ in 0..<20_000 {
             now = now.addingTimeInterval(Double(rng.next() % 300) / 1000)
             let event: IslandEvent
             switch rng.next() % 45 {
@@ -606,7 +607,7 @@ struct EventStormTests {
             case 15: event = .pointerRested
             case 16: event = .selectPage(.activity(ids[Int(rng.next() % 3)]))
             case 17: event = .setBehavior(IslandBehavior(expandOnHover: rng.next() % 4 != 0, swipeGestures: rng.next() % 4 != 0,
-                                                              swipeBetweenPages: rng.next() % 4 != 0))
+                                                              swipeBetweenPages: rng.next() % 4 != 0, voiceOver: rng.next() % 2 == 0))
             case 18: event = .menuTracking(rng.next() % 2 == 0)
             case 19: event = .editing(rng.next() % 2 == 0)
             case 20: event = .pointerEnteredBubble
@@ -637,13 +638,24 @@ struct EventStormTests {
                 event = .timerFired(issued[Int(rng.next() % UInt64(issued.count))])
             }
             for effect in model.reduce(event, now: now) {
-                if case .schedule(let token, let delay) = effect {
+                switch effect {
+                case .schedule(let token, let delay):
                     issued.append(token)
                     #expect(delay >= 0)
+                case .claimKeyboardFocus: hasKeyboard = true
+                case .releaseKeyboardFocus: hasKeyboard = false
+                default: break
                 }
             }
 
             #expect(!(model.isExpanded && model.isSuppressed))
+            // The keyboard never stays behind in a closed island, and VoiceOver gets into any open
+            // one that a drag did not open.
+            if case .expanded(_, let origin) = model.expansion {
+                if model.behavior.voiceOver, origin != .drag { #expect(hasKeyboard) }
+            } else {
+                #expect(!hasKeyboard)
+            }
             if let peek = model.peek {
                 #expect(model.activities[peek] != nil)
                 #expect(!model.isExpanded)
@@ -754,7 +766,7 @@ struct DragTests {
         h.send(.dragEntered)
         h.send(.upsert(shelf(["a.pdf"]), alert: false))
         h.send(.dropped)
-        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drop))
         h.fire(.collapse)
         #expect(!h.model.isExpanded)
     }
@@ -830,7 +842,7 @@ struct DragTests {
         let collapse = h.pending[.collapse]
         h.send(.dragEnded)
         #expect(h.pending[.collapse] == collapse)
-        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drag))
+        #expect(h.model.expansion == .expanded(page: .activity(IslandModel.shelfID), origin: .drop))
     }
 
     @Test func dismissingDuringADragEndsIt() {

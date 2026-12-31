@@ -197,6 +197,7 @@ final class PointedIsland {
     let timers: TimerSource
     let actions = IslandActions()
     let pointer: OffscreenPointer
+    private let host: IslandHostView
     private let size: CGSize
 
     init() {
@@ -216,7 +217,7 @@ final class PointedIsland {
         self.shelf = shelf
         self.timers = timers
         size = controller.canvasSize
-        let host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
+        host = IslandHostView(controller: controller, actions: actions, artwork: ArtworkProvider())
         pointer = OffscreenPointer(host, hosting: host.focusTarget, size: size)
         pointer.panel.keyContent = host.focusTarget
         pointer.panel.isTyping = { [controller] in controller.model.isEditing }
@@ -236,6 +237,16 @@ final class PointedIsland {
     func open() async {
         controller.send(.command(.expand))
         await pointer.settle(0.1)
+    }
+
+    /// Opens the island with a pointer that rests on the notch and stays there. The host has to find it there:
+    /// it looks whenever AppKit asks for tracking areas, which macOS 26 does again after the island has opened,
+    /// and closes the island when the pointer is somewhere else.
+    func hover() {
+        let notch = pointer.panel.convertPoint(toScreen: host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.maxY - 1), to: nil))
+        host.mouseLocation = { notch }
+        host.updateTrackingAreas()
+        controller.send(.pointerRested)
     }
 
     /// As the shared `until`, with the page laid out before each new look.

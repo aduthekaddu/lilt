@@ -371,6 +371,11 @@ public struct AgentSlide: Equatable, Sendable {
         self.beside = beside
     }
 
-    /// The agent that comes in, and how much of the way it has come.
-    public var coming: (agent: AgentSessionKey, share: Double)? { beside[offset > 0 ? -1 : 1].map { ($0, min(1, abs(offset))) } }
+    /// How much of the way between two places this agent's card fills: 1 when it is in the middle of the page.
+    /// The last one keeps all of it when it is pulled further.
+    public func share(of agent: AgentSessionKey, front: AgentSessionKey) -> Double {
+        let step = offset > 0 ? -1 : 1, passed = Int(abs(offset)), way = abs(offset) - Double(passed)
+        let leaving = passed == 0 ? front : beside[passed * step], coming = beside[(passed + 1) * step]
+        return agent == coming ? way : agent == leaving ? (coming == nil ? 1 : 1 - way) : 0
+    }
 }

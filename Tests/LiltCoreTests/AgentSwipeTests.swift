@@ -58,7 +58,7 @@ private struct Agents {
     }
 
     mutating func ask(_ key: AgentSessionKey, _ request: String) {
-        hear(key, .asked(.permission(AgentToolCall(name: "Bash", subject: "ls", stage: .command(AgentCommand("ls"))), warning: nil), allowsAlways: false), request: request)
+        hear(key, .asked(.permission(AgentToolCall(name: "Bash", subject: "ls", stage: .command(AgentCommand("ls"))), warning: nil), allow: .once), request: request)
     }
 
     mutating func answeredElsewhere(_ request: String) { take(ledger.reduce(.requestGone(request), now: now)) }
@@ -138,10 +138,39 @@ struct AgentSwipeTests {
         #expect(agents.model.agentSlide?.beside == [1: docs])
         agents.move(0, 100)
         #expect(agents.offset > 0 && agents.model.agentSlide?.beside == [-1: lilt])
-        #expect(try #require(agents.model.agentSlide?.coming).agent == lilt)
+        #expect(try #require(agents.model.agentSlide).share(of: lilt, front: web) > 0)
         agents.move(0, -30)
         agents.lift()
         #expect(agents.agent == web, "too short to go anywhere")
+    }
+
+    /// The light behind the faces goes along with the cards, also when one pull brings in the agent after the next.
+    @Test func eachAgentHasTheShareOfThePageThatItsCardHas() throws {
+        var agents = Agents()
+        func shares(of front: AgentSessionKey) throws -> [Double] {
+            let slide = try #require(agents.model.agentSlide)
+            return [lilt, web, docs].map { slide.share(of: $0, front: front) }
+        }
+        agents.down()
+        agents.move(0, -110)
+        var share = try shares(of: lilt)
+        #expect(abs(share[0] - 0.5) < 0.02 && abs(share[1] - 0.5) < 0.02 && share[2] == 0)
+        agents.move(0, -200)
+        let reach = -agents.offset
+        #expect(reach > 1.1)
+        share = try shares(of: lilt)
+        #expect(share[0] == 0 && abs(share[1] - (2 - reach)) < 0.001 && abs(share[2] - (reach - 1)) < 0.001)
+        agents.lift()
+        #expect(agents.agent == web)
+        let after = try shares(of: web)
+        #expect(zip(share, after).allSatisfy { abs($0 - $1) < 0.001 }, "nothing jumps when they let go")
+        // Past the last agent there is nobody to give a share to.
+        agents.wait(1)
+        agents.swipe(-120)
+        agents.wait(1)
+        agents.down()
+        agents.move(0, -200)
+        #expect(try shares(of: docs) == [0, 0, 1])
     }
 
     @Test(arguments: [(0, 300.0), (2, -300)])
@@ -245,6 +274,40 @@ struct AgentSwipeTests {
         #expect(agents.agent == lilt)
         agents.ask(docs, "s")
         #expect(agents.agent == docs)
+    }
+
+    /// One that has waited all along does not come back in its place.
+    @Test func aNewRequestComesToTheFrontWhileAnotherWaits() {
+        var agents = Agents()
+        agents.ask(web, "r")
+        agents.swipe(120)
+        #expect(agents.agent == lilt)
+        agents.ask(docs, "s")
+        #expect(agents.agent == docs)
+        agents.send(.pressAction(index: 0))
+        #expect(agents.replies == ["s": .allow])
+        #expect(agents.agent == web, "the one that still waits is next")
+    }
+
+    /// The page that slides in shows the agent it stands on when it is there.
+    @Test func thePageSlidesInWithTheAgentThatWasInView() throws {
+        var agents = Agents()
+        agents.ask(web, "r")
+        agents.swipe(120)
+        agents.wait(1)
+        agents.down()
+        agents.move(-300, 0)
+        agents.lift()
+        agents.wait(1)
+        #expect(agents.model.expansion.page != .activity(AgentLedger.activityID))
+        agents.down()
+        agents.move(100, 0)
+        let page = try #require(agents.model.pageSlide?.beside.first { $0.page == .activity(AgentLedger.activityID) })
+        guard case .agents(let board)? = page.activity?.content else { Issue.record("no agents"); return }
+        #expect(board.focus == lilt)
+        agents.move(200, 0)
+        agents.lift()
+        #expect(agents.agent == lilt)
     }
 
     /// Nothing slides under a press that is on its way, and each press reaches the agent it was meant for.

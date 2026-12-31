@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
+    /// Tells when VoiceOver is turned on or off.
+    private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
                                                               hotKey: hotKey)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
@@ -97,6 +99,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityChanged),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.controller.send(.setBehavior(self.preferences.behavior))
+            }
+        }
 
         if preferences.debugInterface {
             controller.state.reportsMorphFrames = true
@@ -373,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func accessibilityChanged() {
+        preferences.macReducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         controller.updateMotion(preferences.motion)
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)

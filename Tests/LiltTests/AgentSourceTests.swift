@@ -89,6 +89,27 @@ struct AgentSourceTests {
         for waiting in [first, second] { #expect(AgentHookProtocol.decode(try #require(await answer(waiting))) == .allow) }
     }
 
+    /// The agent in view can be another than the one that has waited longest.
+    @Test func aPressMeantForTheAgentBeforeDoesNotAnswerTheOneThatCameIntoView() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let first = try rig.hook(Self.asks)
+        defer { close(first) }
+        #expect(await until(looks: 200) { rig.board?.waiting == 1 })
+        let second = try rig.hook(Self.asks.merging(["session_id": "t", "tool_input": ["command": "git push"]]) { $1 })
+        #expect(await until(looks: 200) { rig.board?.waiting == 2 })
+        let other = AgentSessionKey(agent: .claude, id: "t")
+        rig.controller.send(.command(.expand))
+        rig.now += 5
+        rig.controller.send(.showAgent(other, drawn: 0))
+        let request = try #require(rig.board?.sessions.first { $0.key == other }?.request?.id)
+        rig.act(.allow(request), after: 0.2)
+        #expect(rig.board?.waiting == 2)
+        rig.act(.allow(request), after: 0.4)
+        #expect(rig.board?.waiting == 1)
+        #expect(AgentHookProtocol.decode(try #require(await answer(second))) == .allow)
+    }
+
     @Test func anAgentThatStopsWaitingTakesItsRequestAway() async throws {
         let rig = Rig()
         defer { rig.close() }
@@ -96,6 +117,51 @@ struct AgentSourceTests {
         #expect(await until(looks: 200) { rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == true })
         close(waiting)
         #expect(await until(looks: 200) { rig.controller.model.activities[AgentLedger.activityID]?.holdsPeek == false })
+    }
+
+    /// Claude ignores a hook that allows such a tool, and takes one that denies it.
+    private static let marked: [String: Any] = ["session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "mcp__computer-use__request_access",
+                                                "tool_input": ["apps": ["Notes"]], "mcp_server": ["name": "computer-use", "source": "sdk"], "permission_suggestions": [Any]()]
+    private static let claude = ["bundle_id": "com.anthropic.claudefordesktop"]
+
+    @Test func aToolThatOnlyClaudesOwnWindowCanAllowIsDeniedHere() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let waiting = try rig.hook(Self.marked, place: Self.claude)
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        #expect(rig.board?.actions.map(\.title) == ["Answer in Claude", "Deny"])
+        rig.act(.deny(try #require(rig.board?.front.request?.id)))
+        #expect(AgentHookProtocol.decode(try #require(await answer(waiting))) == .deny)
+        #expect(rig.jumps.isEmpty)
+    }
+
+    /// The hook ends without an answer, and Claude's own prompt stays.
+    @Test func aToolThatOnlyClaudesOwnWindowCanAllowIsAllowedThere() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let waiting = try rig.hook(Self.marked, place: Self.claude)
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        rig.act(.jump(try #require(rig.board?.focus)))
+        #expect(await answer(waiting) == Data())
+        #expect(rig.jumps.map(\.bundleID) == ["com.anthropic.claudefordesktop"])
+        #expect(rig.board?.front.phase == .calling)
+    }
+
+    /// Where Allow was, the way to Claude's window comes up next.
+    @Test func theSecondHalfOfADoubleClickDoesNotLeaveForTheWindow() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let first = try rig.hook(Self.asks), second = try rig.hook(Self.marked, place: Self.claude)
+        defer { close(second) }
+        #expect(await until(looks: 200) { rig.board?.front.requests.count == 2 })
+        let board = try #require(rig.board)
+        rig.act(.allow(try #require(board.front.request?.id)))
+        #expect(AgentHookProtocol.decode(try #require(await answer(first))) == .allow)
+        rig.act(.jump(board.focus), after: 0.2)
+        #expect(rig.jumps.isEmpty)
+        #expect(rig.board?.front.requests.count == 1)
+        rig.act(.jump(board.focus), after: 0.4)
+        #expect(rig.jumps.count == 1)
     }
 
     /// The agent runs on: only a request makes it wait.

@@ -33,6 +33,8 @@ final class Preferences {
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
+    /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
+    var macReducesMotion: Bool
     var hideInFullscreen: Bool { didSet { save(.hideInFullscreen, hideInFullscreen) } }
     var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
     /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
@@ -76,8 +78,9 @@ final class Preferences {
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
     let isFirstLaunch: Bool
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         self.defaults = defaults
+        self.macReducesMotion = macReducesMotion
         // The stored values alone, without the fallbacks below and what the command line sets.
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
@@ -178,12 +181,13 @@ final class Preferences {
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
 
+    /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {
         let range = IslandBehavior.hoverDelayRange
         return IslandBehavior(expandOnHover: expandOnHover, hoverDelay: max(range.lowerBound, min(range.upperBound, hoverDelay)),
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
-                              swipeBetweenPages: swipeBetweenPages)
+                              swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     var dragOptions: DragWatcher.Options {
@@ -191,10 +195,10 @@ final class Preferences {
                             approach: openShelfOnApproach)
     }
 
-    /// Lilt's own toggle, or the system's Reduce Motion setting.
+    /// Lilt's own toggle, or the Mac's Reduce Motion setting.
     var motion: MotionSystem {
         let preset = MotionPreset.all.first { $0.name == motionPresetName } ?? .balanced
-        return MotionSystem(preset: preset, reduceMotion: reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        return MotionSystem(preset: preset, reduceMotion: reduceMotion || macReducesMotion)
     }
 
     /// Called as the welcome starts, so quitting or crashing in the middle does not bring it back.

@@ -64,6 +64,24 @@ extension PointerTests {
             #expect(frame.width >= needed)
         }
 
+        /// Beside Deny it has half a row.
+        @Test(arguments: ["com.apple.Terminal", "com.microsoft.VSCode", "com.google.antigravity", "com.anthropic.claudefordesktop"])
+        func aPopUpNeverCutsTheWayToTheWindowThatCanAllow(app: String) throws {
+            let key = AgentSessionKey(agent: .claude, id: "s")
+            var session = AgentSession(key: key, project: "lilt", startedAt: Date())
+            session.place = AgentPlace(bundleID: app)
+            session.requests = [AgentRequest(id: "r", subject: .permission(AgentToolCall(name: "computer-use request access"), warning: nil), allow: .inItsWindow)]
+            let activity = Activity(id: AgentLedger.activityID, source: AgentLedger.source, priority: .urgent,
+                                    content: .agents(AgentBoard(sessions: [session], focus: key)), startedAt: Date(), holdsPeek: true)
+            let frames = IslandLayout(notch: NotchMetrics(width: 185, height: 32, hasNotch: true)).peekActionFrames(for: activity)
+            #expect(activity.actions.map(\.title) == ["Answer in \(AgentPlace(bundleID: app).name)", "Deny"])
+            try #require(frames.count == activity.actions.count)
+            for (action, frame) in zip(activity.actions, frames) {
+                let needed = NSHostingView(rootView: AgentButton(activity: activity.id, action: action, isMain: false, height: AgentPeek.buttonHeight, size: 12).fixedSize()).fittingSize.width
+                #expect(frame.width >= needed)
+            }
+        }
+
         /// From the face at the top of the tile down to its name.
         @Test(arguments: [12.0, 28.0, 44.0, 60.0])
         func aSkinIsPickedByItsFaceAndByItsName(y: Double) async {

@@ -10,7 +10,7 @@ public struct AgentHookEvent: Equatable, Sendable {
         /// How many more agents work for this one: 1 or -1.
         case helpers(Int)
         /// The agent waits for an answer on this connection.
-        case asked(AgentRequest.Subject, allowsAlways: Bool)
+        case asked(AgentRequest.Subject, allow: AgentRequest.Allow)
         /// The agent waits for something only its own window can give.
         case calling(String)
         case finished(String?)
@@ -32,6 +32,8 @@ public struct AgentHookEvent: Equatable, Sendable {
     public var tasks: AgentTaskChange?
     /// An agent working for the session did this, not the session itself.
     public var isHelper = false
+    /// Claude tells that a prompt is still open. A request may have told about it before.
+    public var isReminder = false
     public var kind: Kind
 
     public init(key: AgentSessionKey, folder: String? = nil, place: AgentPlace? = nil, model: String? = nil, process: Int32? = nil,
@@ -80,6 +82,7 @@ public enum AgentHookProtocol {
         event.process = root.number("pid").flatMap { Int32(exactly: $0) }.flatMap { $0 > 1 ? $0 : nil }
         event.transcript = payload.string("transcript_path", "transcriptPath")
         event.isHelper = payload.string("agent_id") != nil
+        event.isReminder = payload.string("notification_type") == "permission_prompt"
         switch kind {
         case .toolStarted, .toolEnded(_, failed: false): event.tasks = tasks(payload, tool: call.name)
         default: break
@@ -168,10 +171,10 @@ public enum AgentHookProtocol {
         if agent == .claude, let input = payload.object("tool_input") {
             if call.isQuestion {
                 guard let questions = questions(input) else { return .calling("Has a question") }
-                return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allowsAlways: false)
+                return .asked(.questions(questions, picks: questions.map { _ in [] }, position: 0), allow: .once)
             }
             if call.isPlan, let plan = input.string("plan") {
-                return .asked(.plan(self.plan(plan, input)), allowsAlways: false)
+                return .asked(.plan(self.plan(plan, input)), allow: .once)
             }
         }
         var warning: String?
@@ -181,10 +184,21 @@ public enum AgentHookProtocol {
             warning = "Outside the project's folder"
         }
         var call = whole(call, payload, folder: folder)
+        if agent == .claude, onlyItsWindowCanAllow(payload) {
+            call.details.append("Only Claude's own window can allow this.")
+            return .asked(.permission(call, warning: warning), allow: .inItsWindow)
+        }
         let suggestions = payload.raw["permission_suggestions"] as? [Any] ?? []
         // Beside a warning there is no Always.
         if !suggestions.isEmpty, warning == nil { call.details += lines(of: suggestions.map(rule).joined(separator: ", "), after: "Always covers: ") }
-        return .asked(.permission(call, warning: warning), allowsAlways: !suggestions.isEmpty)
+        return .asked(.permission(call, warning: warning), allow: suggestions.isEmpty ? .once : .always)
+    }
+
+    /// An MCP server can mark a tool with `anthropic/requiresUserInteraction`. Claude then ignores a hook that allows the call, keeps its own prompt, and still takes a hook that denies the call.
+    /// The payload does not carry the mark. It shows in the rules Claude suggests to save: the list is there and empty.
+    /// An unmarked MCP tool has a rule in the list, or no list (an ask rule, a hook that asks, plan mode), and a hook can allow the call.
+    private static func onlyItsWindowCanAllow(_ payload: AgentFields) -> Bool {
+        payload.object("mcp_server") != nil && (payload.raw["permission_suggestions"] as? [Any])?.isEmpty == true
     }
 
     /// The agent's plan, and what else a press on Start lets it do.

@@ -121,27 +121,34 @@ struct PageSwipeViewTests {
         island.lift()
     }
 
-    @Test func withReduceMotionNothingSlidesAndOneSwipeChangesOnePage() async throws {
-        let island = SwipedIsland(on: "tea", motion: MotionSystem(reduceMotion: true))
-        defer { island.close() }
-        let rest = try await island.atRest()
-        island.down()
-        for _ in 0..<20 { island.move(10, in: 0.03) }
-        try await island.draw()
-        #expect(try island.stray([(rest, 0)]) == nil)
-        island.lift()
-        #expect(island.controller.model.expansion.page == .activity("music"))
-        // The new page's cover fades in where it stays.
-        var covers: [ClosedRange<Double>] = []
-        await until(looks: 100) {
-            covers += (try? island.picture().cover()).map { [$0] } ?? []
-            return covers.count == 5
+    /// Also when the whole Mac reduces motion: SwiftUI then replaces every transition that may move something.
+    @Test(arguments: [false, true])
+    func withReduceMotionNothingSlidesAndOneSwipeChangesOnePage(onTheWholeMac: Bool) async throws {
+        try await withMacReducingMotion(onTheWholeMac) {
+            let island = SwipedIsland(on: "tea", motion: MotionSystem(reduceMotion: true))
+            defer { island.close() }
+            let rest = try await island.atRest()
+            island.down()
+            for _ in 0..<20 { island.move(10, in: 0.03) }
+            try await island.draw()
+            #expect(try island.stray([(rest, 0)]) == nil)
+            island.lift()
+            #expect(island.controller.model.expansion.page == .activity("music"))
+            // The new page's cover fades in where it stays, and the old page is gone before it is half in.
+            var covers: [ClosedRange<Double>] = [], rings: [Int] = []
+            await until(looks: 100) {
+                guard let picture = try? island.picture(), let cover = picture.cover() else { return false }
+                covers.append(cover)
+                rings.append(picture.ring())
+                return covers.count == 5
+            }
+            #expect(rings.allSatisfy { $0 < 24 }, "The old page's ring, 241 at rest: \(rings).")
+            let music = try await SwipedIsland.atRest(on: "music")
+            let atRest = try #require(music.picture.cover())
+            #expect(covers == Array(repeating: atRest, count: 5))
+            island.runTimers()
+            #expect(island.controller.model.pageSwipe == .idle)
         }
-        let music = try await SwipedIsland.atRest(on: "music")
-        let atRest = try #require(music.picture.cover())
-        #expect(covers == Array(repeating: atRest, count: 5))
-        island.runTimers()
-        #expect(island.controller.model.pageSwipe == .idle)
     }
 
     /// A page that ends under the fingers, a menu and a page button leave no page half way.
@@ -307,6 +314,11 @@ private extension DrawnIsland.Picture {
         guard most > 65 else { return nil }
         let cover = row.filter { $0.green > most / 2 }
         return cover.first!.x ... cover.last!.x
+    }
+
+    /// How red it is where the timer's orange ring shows and the cover does not reach.
+    func ring() -> Int {
+        Int(rep.bitmapData![Int(90 * scale) * rep.bytesPerRow + (rep.pixelsWide / 2 + Int(-138 * scale)) * 4])
     }
 
     /// The rows in which the column at `x` differs from the one at `other` in `picture`, or from black.
