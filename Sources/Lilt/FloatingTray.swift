@@ -257,13 +257,14 @@ final class FloatingTray {
             service.perform(withItems: urls)
             finish(action, ticket, ok: true)
         case .optimize:
+            let hasImages = urls.contains { FileTransformPlan.isImage($0.lastPathComponent) }
             Task {
                 if let result = await FileTransformer.run(.optimizeImage, on: urls) {
                     _ = self.keep(result.outputs)
                     SoundEngine.shared.play(.drop)
                     self.finish(action, ticket, ok: true, note: result.summary)
                 } else {
-                    self.finish(action, ticket, ok: false, reason: "Images only")
+                    self.finish(action, ticket, ok: false, reason: hasImages ? "Static images only" : "Images only")
                 }
             }
         case .toPDF:

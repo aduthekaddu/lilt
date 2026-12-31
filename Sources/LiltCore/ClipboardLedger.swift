@@ -375,6 +375,10 @@ public struct ClipboardLedger: Sendable {
                 let existing = items.remove(at: existingIndex)
                 incoming.id = existing.id
                 incoming.isPinned = existing.isPinned
+                if case .image = existing.kind, case .image = incoming.kind {
+                    // Keep the already-persisted cached PNG path so a failed JSON save cannot orphan the record.
+                    incoming.text = existing.text
+                }
                 incoming.copiedAt = now
                 items.insert(incoming, at: 0)
             } else {
@@ -412,9 +416,12 @@ public struct ClipboardLedger: Sendable {
         case .undo:
             guard let restored = undo.take() else { break }
             var merged = items
-            let existingKeys = Set(merged.map(\.dedupeKey))
-            for item in restored where !existingKeys.contains(item.dedupeKey) {
-                merged.append(item)
+            for item in restored {
+                if let idx = merged.firstIndex(where: { $0.dedupeKey == item.dedupeKey }) {
+                    if item.isPinned { merged[idx].isPinned = true }
+                } else {
+                    merged.append(item)
+                }
             }
             items = trim(ordered(merged))
 
@@ -459,10 +466,6 @@ public struct ClipboardLedger: Sendable {
             clearedScratchpad = nil
         }
 
-        let discarded = beforeRetained.subtracting(retainedImagePaths)
-        if !discarded.isEmpty {
-            effects.append(.discardImagePaths(discarded.sorted()))
-        }
         let orderedItems = ordered(items)
         if orderedItems != persistedItems {
             persistedItems = orderedItems
@@ -471,6 +474,11 @@ public struct ClipboardLedger: Sendable {
         if scratchpad != persistedScratchpad {
             persistedScratchpad = scratchpad
             effects.append(.saveScratchpad(scratchpad))
+        }
+        // Save updated history before deleting any discarded image files.
+        let discarded = beforeRetained.subtracting(retainedImagePaths)
+        if !discarded.isEmpty {
+            effects.append(.discardImagePaths(discarded.sorted()))
         }
         let updated = content
         if updated != beforeContent {

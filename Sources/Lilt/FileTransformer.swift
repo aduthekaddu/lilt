@@ -49,6 +49,7 @@ enum FileTransformer {
         guard !imageURLs.isEmpty else { return nil }
 
         var outputs: [URL] = []
+        var skippedAnimated = 0
         var totalOriginal: Int64 = 0
         var totalOutput: Int64 = 0
 
@@ -56,6 +57,7 @@ enum FileTransformer {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { continue }
             // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
             if (kind == .optimizeImage || kind == .stripMetadata), CGImageSourceGetCount(source) > 1 {
+                skippedAnimated += 1
                 continue
             }
             guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
@@ -121,13 +123,17 @@ enum FileTransformer {
         let summary: String
         switch kind {
         case .optimizeImage:
-            summary = FileTransformPlan.savingsSummary(originalBytes: totalOriginal, outputBytes: totalOutput)
+            if skippedAnimated > 0 {
+                summary = "\(outputs.count) saved, \(skippedAnimated) skipped"
+            } else {
+                summary = FileTransformPlan.savingsSummary(originalBytes: totalOriginal, outputBytes: totalOutput)
+            }
         case .convertToJPEG:
             summary = outputs.count == 1 ? "Saved JPEG" : "\(outputs.count) JPEGs"
         case .convertToPNG:
             summary = outputs.count == 1 ? "Saved PNG" : "\(outputs.count) PNGs"
         case .stripMetadata:
-            summary = "Cleaned EXIF"
+            summary = skippedAnimated > 0 ? "\(outputs.count) clean, \(skippedAnimated) skipped" : "Cleaned EXIF"
         default:
             summary = "Done"
         }

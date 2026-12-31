@@ -75,7 +75,11 @@ public enum FileTransformPlan {
         }
         let allImages = names.allSatisfy(isImage)
         if allImages {
-            return [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
+            let hasNonGIF = names.contains { fileExtension(of: $0) != "gif" }
+            if hasNonGIF {
+                return [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
+            }
+            return [.convertToJPEG, .convertToPNG, .mergePDF, .compress]
         }
         let allPDFOrImage = names.allSatisfy { isPDF($0) || isImage($0) }
         if allPDFOrImage && names.count >= 2 {

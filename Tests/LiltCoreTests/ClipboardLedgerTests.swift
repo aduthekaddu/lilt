@@ -111,7 +111,7 @@ struct ClipboardLedgerTests {
         _ = discarded
     }
 
-    @Test func deduplicatesImagesByContentHashAndDiscardsSupersededFile() {
+    @Test func deduplicatesImagesByContentHashAndPreservesPersistedPath() {
         var ledger = ClipboardLedger()
         _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
 
@@ -127,8 +127,34 @@ struct ClipboardLedgerTests {
         #expect(ledger.content.items.count == 1)
         #expect(ledger.content.items.first?.id == first.id)
         #expect(ledger.content.items.first?.isPinned == true)
-        #expect(ledger.content.items.first?.text == "/cache/clip-b.png")
-        #expect(effects.contains(.discardImagePaths(["/cache/clip-a.png"])))
+        #expect(ledger.content.items.first?.text == "/cache/clip-a.png")
+        #expect(effects.contains(.discardImagePaths(["/cache/clip-b.png"])))
+        // saveItems always precedes discardImagePaths so a failed save never leaves a dangling path.
+        if let saveIdx = effects.firstIndex(where: { if case .saveItems = $0 { true } else { false } }),
+           let discardIdx = effects.firstIndex(where: { if case .discardImagePaths = $0 { true } else { false } }) {
+            #expect(saveIdx < discardIdx)
+        }
+    }
+
+    @Test func undoRestoresPinFlagWhenIdenticalImageWasRecopied() {
+        var ledger = ClipboardLedger()
+        _ = ledger.reduce(.launch(items: [], scratchpad: ""), now: baseTime)
+
+        let first = ClipboardItem(kind: .image(pixelWidth: 32, pixelHeight: 32), text: "/cache/pin-a.png",
+                                  preview: "Image 32×32", copiedAt: baseTime, contentHash: "sha256-pin")
+        _ = ledger.reduce(.captured(first), now: baseTime)
+        _ = ledger.reduce(.togglePin(first.id), now: baseTime.addingTimeInterval(1))
+        _ = ledger.reduce(.remove(first.id), now: baseTime.addingTimeInterval(2))
+
+        // Recopy the identical image unpinned before Undo expires, then click Undo.
+        let recopied = ClipboardItem(kind: .image(pixelWidth: 32, pixelHeight: 32), text: "/cache/pin-b.png",
+                                     preview: "Image 32×32", copiedAt: baseTime.addingTimeInterval(3), contentHash: "sha256-pin")
+        _ = ledger.reduce(.captured(recopied), now: baseTime.addingTimeInterval(3))
+        #expect(ledger.content.items.first?.isPinned == false)
+
+        _ = ledger.reduce(.undo, now: baseTime.addingTimeInterval(4))
+        #expect(ledger.content.items.count == 1)
+        #expect(ledger.content.items.first?.isPinned == true)
     }
 
     @Test func discardsIncomingImageRejectedWhenAllHistorySlotsArePinned() {
