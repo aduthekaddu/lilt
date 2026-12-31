@@ -831,6 +831,8 @@ struct ActionPillStyle: ButtonStyle {
 struct ProgressBar: View {
     let progress: Double
     let color: Color
+    /// It follows a finger, so it is where the finger is.
+    var isHeld = false
     @Environment(\.islandMotion) private var motion
 
     var body: some View {
@@ -842,7 +844,7 @@ struct ProgressBar: View {
             }
         }
         .jumpsWithReduceMotion()
-        .animation(spring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: progress)
+        .animation(isHeld ? nil : spring.map { .spring(response: $0.response, dampingFraction: $0.dampingRatio) }, value: progress)
     }
 }
 

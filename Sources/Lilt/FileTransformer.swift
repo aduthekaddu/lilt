@@ -101,6 +101,11 @@ private struct Job {
 
         var outputs: [URL] = [], originalBytes: Int64 = 0
         for file in staged {
+            // Between two disks each of them is copied, which can take its time.
+            guard !control.isStopped else {
+                outputs.forEach { try? FileManager.default.removeItem(at: $0) }
+                return .nothing([])
+            }
             guard let url = place(file.file, beside: file.folder, as: file.name) else {
                 refusals.append(.failed)
                 continue
@@ -176,6 +181,7 @@ private struct Job {
                     let bytes = fileSize(file)
                     isMade = bytes <= limit
                     if !isMade { plan = plan.tighter(bytes, for: limit) }
+                    if !isMade, attempt == 2 { return .failure(.tooLong) }
                 }
             } else {
                 guard let plan = MediaPlan.smaller(facts) else { return .failure(.small) }
@@ -188,7 +194,7 @@ private struct Job {
     }
 
     private func stage(_ kind: FileTransformKind, _ url: URL, as file: URL) -> Result<Staged, FileTransformRefusal> {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), UprightPicture.pixels(of: source) <= UprightPicture.mostPixels else { return .failure(.failed) }
         // Never silently flatten animated multi-frame images (such as animated GIFs) when optimizing or cleaning.
         if FileTransformPlan.keepsEveryFrame(kind), CGImageSourceGetCount(source) > 1 { return .failure(.animated) }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -235,6 +241,8 @@ private struct Job {
         guard CGImageDestinationFinalize(destination), UprightPicture.isWhole(file) else {
             return .failure(reason(in: file.deletingLastPathComponent(), bytes: bytes))
         }
+        // An original that is still being downloaded gives a picture whose rest is grey.
+        guard UprightPicture.isWhole(source) else { return .failure(.failed) }
         return .success(Staged(file: file, folder: url.deletingLastPathComponent(),
                                name: FileTransformPlan.outputFilename(for: kind, inputs: [name], prefersPNGForOptimize: type == .png), originalBytes: bytes))
     }
@@ -259,7 +267,7 @@ private struct Job {
                 for index in 0..<document.pageCount {
                     if let page = document.page(at: index) { merged.insert(page, at: merged.pageCount) }
                 }
-            } else if FileTransformPlan.isImage(name), let image = NSImage(contentsOf: url), let page = PDFPage(image: image) {
+            } else if FileTransformPlan.isImage(name), UprightPicture.isWhole(url), let image = NSImage(contentsOf: url), let page = PDFPage(image: image) {
                 merged.insert(page, at: merged.pageCount)
             }
             if merged.pageCount == before { refusals.append(.failed) }
@@ -358,35 +366,50 @@ private struct Job {
     }
 
     private func fileSize(_ url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-        return Int64(values?.fileSize ?? 0)
+        // Asked anew each time. A URL would remember what it said before.
+        var info = stat()
+        return stat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? Int64(info.st_size) : 0
     }
 }
 
 /// Reads pictures the way they are looked at.
 enum UprightPicture {
-    /// The first picture of a file in full size and turned upright, or nil when there is none.
-    static func read(_ source: CGImageSource) -> CGImage? {
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    /// More than any camera or scanner takes at once. A file of a few bytes can claim any size, and all of it would have
+    /// to be in memory.
+    static let mostPixels = 200_000_000
+
+    static func pixels(of source: CGImageSource, at index: Int = 0) -> Int {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let (pixels, isTooMany) = width.multipliedReportingOverflow(by: height)
+        return isTooMany ? .max : pixels
+    }
+
+    /// A picture of a file in full size and turned upright, or nil when there is none.
+    static func read(_ source: CGImageSource, at index: Int = 0) -> CGImage? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
         // As it is in the file, with all its colours, unless it has to be turned.
         guard let turn = properties?[kCGImagePropertyOrientation] as? Int, turn != 1,
               let width = properties?[kCGImagePropertyPixelWidth] as? Int, let height = properties?[kCGImagePropertyPixelHeight] as? Int else {
-            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+            return CGImageSourceCreateImageAtIndex(source, index, nil)
         }
-        return read(source, side: max(width, height))
+        return read(source, at: index, side: max(width, height))
     }
 
     /// At most `side` pixels wide and high. A picture is not made larger.
-    static func read(_ source: CGImageSource, side: Int) -> CGImage? {
-        CGImageSourceCreateThumbnailAtIndex(source, 0, [
+    static func read(_ source: CGImageSource, at index: Int = 0, side: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side,
         ] as CFDictionary)
     }
 
     static func isWhole(_ file: URL) -> Bool {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return false }
-        return CGImageSourceGetStatus(source) == .statusComplete && CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+        CGImageSourceCreateWithURL(file as CFURL, nil).map(isWhole) ?? false
+    }
+
+    static func isWhole(_ source: CGImageSource) -> Bool {
+        CGImageSourceGetStatus(source) == .statusComplete && CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
     }
 }
 
