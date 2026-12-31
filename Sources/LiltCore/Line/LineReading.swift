@@ -51,11 +51,14 @@ public struct LineSnippet: Equatable, Sendable, Codable, Identifiable {
 public struct LineCommand: Equatable, Sendable, Codable, Identifiable {
     public var name: String
     public var script: String
+    /// Whether the last line it wrote stands on the closed island, where others can see it.
+    public var showsOutput: Bool
     public var id: String { name.lowercased() }
 
-    public init(name: String, script: String) {
+    public init(name: String, script: String, showsOutput: Bool = false) {
         self.name = name
         self.script = script
+        self.showsOutput = showsOutput
     }
 }
 

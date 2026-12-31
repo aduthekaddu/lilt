@@ -371,7 +371,7 @@ final class QuickLineSource: ActionHandling {
                 self.runs[id] = nil
                 return
             }
-            self.host.upsert(Self.result(of: running, end: end, after: duration, output: run.output, wroteTooMuch: run.wroteTooMuch), alert: true)
+            self.host.upsert(Self.result(of: running, end: end, after: duration, output: run.output, isShown: command.showsOutput, wroteTooMuch: run.wroteTooMuch), alert: true)
         }) else {
             return receipt(command.name, "Could not start", symbol: "xmark.circle.fill")
         }
@@ -380,11 +380,15 @@ final class QuickLineSource: ActionHandling {
         host.upsert(running, alert: false)
     }
 
-    /// The last line a command wrote says more than that it is done.
-    static func result(of running: Activity, end: ProcessEnd, after duration: TimeInterval, output: String?, wroteTooMuch: Bool = false, now: Date = Date()) -> Activity {
+    /// Says how a command ended. What it wrote can be anything, a key too, so it is on the closed island only where the user asked for that.
+    static func result(of running: Activity, end: ProcessEnd, after duration: TimeInterval, output: String?, isShown: Bool, wroteTooMuch: Bool = false, now: Date = Date()) -> Activity {
         var result = CommandRun.result(of: running, end: end, after: duration, now: now)
         guard case .generic(var content) = result.content, let output else { return result }
-        if wroteTooMuch { content.subtitle = "Stopped, it wrote too much" } else if end == .exited(0), let last = LineOutput.lastLine(of: output) { content.subtitle = last }
+        if wroteTooMuch {
+            content.subtitle = "Stopped, it wrote too much"
+        } else if isShown, end == .exited(0), let last = LineOutput.lastLine(of: output) {
+            content.subtitle = last
+        }
         content.actions = [ActivityAction(id: copyAction, title: "Copy Output", symbol: "doc.on.doc")]
         result.content = .generic(content)
         return result
@@ -401,8 +405,14 @@ final class LineRun {
     private(set) var output: String?
     private(set) var wroteTooMuch = false
     private static let mostOutput = 200_000
-    /// Looks at how much was written, while the command runs and no longer.
-    private var watch: DispatchSourceTimer?
+    private let mostWritten: Int64
+    private let watchEvery: TimeInterval
+    /// Tells of writing. A command that writes nothing wakes nobody.
+    private var watch: DispatchSourceFileSystemObject?
+    /// The command and what it started, as the system knows them.
+    private var group: pid_t = 0
+    /// The commands that are done and left a program behind, which can still write.
+    private static var left: [LineRun] = []
 
     init?(_ command: LineCommand, words: [String], shell: String = LineRun.userShell, mostWritten: Int64 = 100_000_000, watchEvery: TimeInterval = 2,
           onEnd: @escaping @MainActor (LineRun, ProcessEnd, TimeInterval) -> Void) {
@@ -412,6 +422,9 @@ final class LineRun {
         // Only the two open handles keep it from here on.
         try? FileManager.default.removeItem(at: path)
         self.written = written
+        self.mostWritten = mostWritten
+        self.watchEvery = watchEvery
+        Self.left.removeAll { !$0.hasLeft }
         process.executableURL = URL(fileURLWithPath: shell)
         // The words are the script's arguments. Nothing in them is read as a command.
         process.arguments = ["-l", "-c", command.script(takes: !words.isEmpty), command.name] + words
@@ -427,40 +440,68 @@ final class LineRun {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.isRunning = false
-                    self.watch?.cancel()
                     self.readOutput()
+                    if self.hasLeft { Self.left.append(self) }
                     onEnd(self, end, duration)
                 }
             }
         }
         guard (try? process.run()) != nil else { return nil }
-        // Nobody sees the file, so nobody would see it fill the disk.
-        let watch = DispatchSource.makeTimerSource(queue: .main)
-        watch.schedule(deadline: .now() + watchEvery, repeating: watchEvery, leeway: .milliseconds(Int(watchEvery * 200)))
-        watch.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.isRunning, !self.wroteTooMuch, self.hasWritten(moreThan: mostWritten) else { return }
-                self.wroteTooMuch = true
-                self.stop()
-            }
-        }
-        watch.resume()
-        self.watch = watch
+        let id = process.processIdentifier
+        if getpgid(id) == id { group = id }
+        watchTheFile()
     }
 
-    private func hasWritten(moreThan size: Int64) -> Bool {
-        var found = stat()
-        return fstat(written.fileDescriptor, &found) == 0 && Int64(found.st_blocks) * 512 > size
+    deinit { watch?.cancel() }
+
+    /// Nobody sees the file, so nobody would see it fill the disk.
+    private func watchTheFile() {
+        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: written.fileDescriptor, eventMask: [.write, .extend], queue: .main)
+        watch.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let watch = self.watch else { return }
+                self.checkSize()
+                // One that writes all the time is looked at now and then.
+                watch.suspend()
+                DispatchQueue.main.asyncAfter(deadline: .now() + self.watchEvery) { watch.resume() }
+            }
+        }
+        // The file has to be open for as long as it is watched.
+        watch.setCancelHandler { [written] in withExtendedLifetime(written) {} }
+        self.watch = watch
+        watch.resume()
     }
+
+    private func checkSize() {
+        if isRunning {
+            guard !wroteTooMuch, size > mostWritten else { return }
+            wroteTooMuch = true
+            stop()
+        } else if !hasLeft {
+            Self.left.removeAll { $0 === self }
+        } else if size > mostWritten {
+            // Nobody reads this any more. The program goes on, and the disk is free again.
+            try? written.truncate(atOffset: 0)
+        }
+    }
+
+    /// What the file takes on the disk.
+    var size: Int64 {
+        var found = stat()
+        return fstat(written.fileDescriptor, &found) == 0 ? Int64(found.st_blocks) * 512 : 0
+    }
+
+    /// The command is done and something it started is not.
+    var hasLeft: Bool { !isRunning && group != 0 && kill(-group, 0) == 0 }
 
     /// Asks the command to stop, with everything it started if they are a group of their own.
     func stop() {
         guard isRunning else { return }
-        let id = process.processIdentifier
-        if getpgid(id) == id { kill(-id, SIGTERM) } else { process.terminate() }
+        if group != 0 { kill(-group, SIGTERM) } else { process.terminate() }
     }
 
     private func readOutput() {
+        defer { try? written.truncate(atOffset: 0) }
         guard let end = try? written.seekToEnd(), end > 0 else { return }
         // The end of a long log is the part worth having.
         try? written.seek(toOffset: end > UInt64(Self.mostOutput) ? end - UInt64(Self.mostOutput) : 0)

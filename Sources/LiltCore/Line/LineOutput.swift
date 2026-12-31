@@ -14,11 +14,7 @@ public enum LineOutput {
         return String(String.UnicodeScalarView(marks)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The last line, for the closed island, where anyone can read it. Nil for one that looks like a key or a token.
     public static func lastLine(of text: String) -> String? {
-        guard let last = text.split(whereSeparator: \.isNewline).last(where: { !$0.allSatisfy(\.isWhitespace) }) else { return nil }
-        let line = last.trimmingCharacters(in: .whitespaces)
-        let isKey = line.count >= 20 && !line.contains { $0.isWhitespace || $0 == "/" } && line.contains(where: \.isLetter) && line.contains(where: \.isNumber)
-        return isKey ? nil : LineReader.oneLine(line)
+        text.split(whereSeparator: \.isNewline).last { !$0.allSatisfy(\.isWhitespace) }.map { LineReader.oneLine(String($0)) }
     }
 }

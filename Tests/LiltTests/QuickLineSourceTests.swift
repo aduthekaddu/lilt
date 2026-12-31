@@ -274,14 +274,14 @@ struct QuickLineSourceTests {
 
     // MARK: Commands
 
-    private func desk(_ name: String, _ script: String) -> Desk {
+    private func desk(_ name: String, _ script: String, showsOutput: Bool = false) -> Desk {
         let desk = Desk()
-        desk.source.change { $0.commands = [LineCommand(name: name, script: script)] }
+        desk.source.change { $0.commands = [LineCommand(name: name, script: script, showsOutput: showsOutput)] }
         return desk
     }
 
-    @Test func aCommandRunsAndItsLastLineIsShown() async {
-        let desk = desk("greet", "echo working; echo hello")
+    @Test func aCommandRunsAndItsLastLineIsShownWhereThatIsWanted() async {
+        let desk = desk("greet", "echo working; echo hello", showsOutput: true)
         defer { desk.close() }
         desk.enter("greet")
         #expect(!desk.controller.model.isExpanded)
@@ -293,7 +293,7 @@ struct QuickLineSourceTests {
     }
 
     @Test func typedWordsAreArgumentsAndNeverPartOfTheScript() async {
-        let desk = desk("say", "printf '[%s]'")
+        let desk = desk("say", "printf '[%s]'", showsOutput: true)
         defer { desk.close() }
         desk.enter("say $(whoami) a;b it's \"x")
         #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle == "[$(whoami)][a;b][it's][\"x]" })
@@ -342,7 +342,24 @@ struct QuickLineSourceTests {
 
     @MainActor private final class Ended { var isTrue = false }
 
-    @Test func aKeyThatACommandWroteIsCopiedAndNotShown() async {
+    /// The program a command leaves in the background keeps the file that nobody sees.
+    @Test func whatACommandLeavesBehindDoesNotFillTheDisk() async throws {
+        let ended = Ended()
+        let script = "(for i in $(seq 300); do printf '%010000d' 0; sleep 0.002; done) & echo started"
+        let run = try #require(LineRun(LineCommand(name: "serve", script: script), words: [], mostWritten: 200_000, watchEvery: 0.05) { _, _, _ in ended.isTrue = true })
+        #expect(await until { ended.isTrue })
+        #expect(run.output?.hasPrefix("started") == true || run.output?.hasSuffix("started") == true)
+        #expect(run.hasLeft && !run.wroteTooMuch)
+        var most: Int64 = 0
+        #expect(await until(looks: 1500) {
+            most = max(most, run.size)
+            return !run.hasLeft
+        })
+        // It wrote three million.
+        #expect(most > 0 && most < 1_500_000, "\(most)")
+    }
+
+    @Test func whatACommandWroteIsCopiedAndNotShown() async {
         let desk = desk("token", "echo k3y-16C7e42F292c6912E7710c838347")
         defer { desk.close() }
         desk.enter("token")

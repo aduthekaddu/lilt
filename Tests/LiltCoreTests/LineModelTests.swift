@@ -185,8 +185,6 @@ import Testing
         #expect(!LineOutput.plain("\u{1B}[\u{1B}[0m201~x\u{9B}5Dy\u{08}").unicodeScalars.contains { $0.properties.generalCategory == .control })
         #expect(LineOutput.plain("a\tb\n\nc") == "a\tb\n\nc")
         #expect(LineOutput.lastLine(of: "one\n  two words 2 \n\n") == "two words 2")
-        #expect(LineOutput.lastLine(of: "ghx_16C7e42F292c6912E7710c838347Ae178B4a") == nil)
-        #expect(LineOutput.lastLine(of: "/Users/ada/report-2026-12-31.pdf") != nil)
         #expect(LineOutput.lastLine(of: "") == nil)
     }
 

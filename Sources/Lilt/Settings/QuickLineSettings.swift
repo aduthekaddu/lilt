@@ -44,8 +44,14 @@ struct QuickLineSettings: View {
             Section {
                 ForEach(Array(book.commands.enumerated()), id: \.offset) { index, command in
                     LineBookRow(name: command.name, text: command.script, isTaken: book.commands[..<index].contains { $0.id == command.id }, isCode: true,
-                                prompt: "Shell command") { name, script in
-                        source.change { if $0.commands.indices.contains(index) { $0.commands[index] = LineCommand(name: name, script: LineCommand.plain(script)) } }
+                                prompt: "Shell command", shows: command.showsOutput) { name, script in
+                        source.change {
+                            guard $0.commands.indices.contains(index) else { return }
+                            $0.commands[index].name = name
+                            $0.commands[index].script = LineCommand.plain(script)
+                        }
+                    } show: { shows in
+                        source.change { if $0.commands.indices.contains(index) { $0.commands[index].showsOutput = shows } }
                     } remove: {
                         source.change { if $0.commands.indices.contains(index) { $0.commands.remove(at: index) } }
                     }
@@ -55,7 +61,7 @@ struct QuickLineSettings: View {
             } header: {
                 Text("Commands")
             } footer: {
-                Text("A command runs in your login shell each time you type its name and press Return, and never from pasted text. Words after the name go to it as its arguments.")
+                Text("A command runs in your login shell each time you type its name and press Return, and never from pasted text. Words after the name go to it as its arguments. What it writes can be copied from the island when it is done.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -86,7 +92,10 @@ private struct LineBookRow: View {
     let isTaken: Bool
     let isCode: Bool
     let prompt: String
+    var shows = false
     let change: (String, String) -> Void
+    /// Only a command has something to show.
+    var show: ((Bool) -> Void)?
     let remove: () -> Void
 
     var body: some View {
@@ -103,6 +112,12 @@ private struct LineBookRow: View {
                     .buttonStyle(.borderless)
                     .help("Remove")
                     .accessibilityLabel(Text("Remove \(name)"))
+            }
+            if let show {
+                Toggle("Show the last line it writes on the closed island", isOn: Binding(get: { shows }, set: { show($0) }))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .padding(.leading, 128)
             }
             if isTaken { Text("The one above has this name already").font(.caption).foregroundStyle(.orange) }
         }
