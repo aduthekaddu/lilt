@@ -196,19 +196,17 @@ final class QuickLine {
         guard let shown = chosen, shown.state == .ready else { return refuse() }
         // "at 5pm" was so many minutes away when it was typed, and is fewer now.
         read()
-        let fresh = readings.first { $0.kind == shown.kind && $0.answer == shown.answer }
+        let fresh = readings.first { $0 == shown } ?? readings.first { $0.kind == shown.kind && $0.answer == shown.answer }
         if let index = fresh.flatMap(readings.firstIndex(of:)) { choice = index }
         switch shown.act {
         case .startTimer, .focus, .stayAwake:
             guard let fresh else { return refuse() }
             take(fresh, fresh.act)
-        case .copy(_, let words) where whole:
-            take(shown, .copy(words, shown: words))
-        case .run, .copySnippet:
-            // Edited in Settings since it was shown. Now the new one is, and the next Return takes that.
-            guard fresh?.act == shown.act else { return refuse() }
-            take(shown, shown.act)
+        case .copy(_, let words):
+            take(shown, whole ? .copy(words, shown: words) : shown.act)
         default:
+            // A command edited in Settings or a timer paused elsewhere: the line shows what is so now, and the next Return takes that.
+            guard fresh?.act == shown.act else { return refuse() }
             take(shown, shown.act)
         }
     }

@@ -116,6 +116,35 @@ struct QuickLineSourceTests {
         #expect(desk.controller.model.isExpanded)
     }
 
+    @Test func aTimerThatWasPausedElsewhereIsNotResumedByPausingIt() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("15m tea")
+        let id = try #require(desk.controller.model.activities.ranked.first { $0.source == "timer" }?.id)
+        desk.controller.send(.openLine)
+        for key in "pause tea" { desk.line.type(desk.line.text + String(key)) }
+        #expect(desk.line.chosen?.answer == "Pause Tea")
+        desk.timers.toggle(id)
+        desk.line.accept()
+        guard case .timer(let timer)? = desk.host.activity(id)?.content else { return #expect(Bool(false), "the timer is gone") }
+        #expect({ if case .paused = timer.phase { true } else { false } }())
+        #expect(desk.line.chosen?.answer != "Pause Tea")
+    }
+
+    @Test func twoCommandsWithOneNameRunTheOneThatWasChosen() async {
+        let desk = desk("greet", "echo first")
+        defer { desk.close() }
+        desk.source.change { $0.commands.append(LineCommand(name: "greet", script: "echo second")) }
+        desk.controller.send(.openLine)
+        for key in "greet" { desk.line.type(desk.line.text + String(key)) }
+        let second = desk.line.readings.firstIndex { $0.reading == "echo second" }
+        #expect(second != nil)
+        desk.line.accept(second ?? 0)
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Done") == true })
+        desk.source.perform("copy", on: "line.run.1")
+        #expect(desk.copied == "second")
+    }
+
     @Test func aRunningTimerIsPausedLengthenedAndStoppedByName() throws {
         let desk = Desk()
         defer { desk.close() }

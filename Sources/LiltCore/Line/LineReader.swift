@@ -261,35 +261,46 @@ private struct LineWords {
                 var before = Array(words[..<index]), beforeNames = Array(names[..<index])
                 var after = Array(words[(index + clock.words)...]), afterNames = Array(names[(index + clock.words)...])
                 if isLinked { before.removeLast(); beforeNames.removeLast() }
+                // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day.
+                var there = moment, zone: LineZone?
+                for start in 0...min(4, after.count) where isAsked && zone == nil && (start == 0 || moment.day(after.prefix(start)) != nil) {
+                    guard let found = LineZone.first(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
+                    zone = found.zone
+                    there.calendar.timeZone = found.zone.zone
+                    after.removeSubrange(start..<(start + found.count))
+                    afterNames.removeSubrange(start..<(start + found.count))
+                }
                 // The day stands right beside the time, as in "on friday at 5pm" and "at 9 tomorrow", or first of all.
                 var day = LineMoment.Day()
                 func take(_ found: LineMoment.Day) {
                     day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure)
                 }
                 for _ in 0..<2 {
-                    if let count = (1...4).reversed().first(where: { $0 <= before.count && moment.day(before.suffix($0)) != nil }) {
-                        take(moment.day(before.suffix(count))!)
+                    if let count = (1...4).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }) {
+                        take(there.day(before.suffix(count))!)
                         before.removeLast(count)
                         beforeNames.removeLast(count)
                     }
-                    if let count = (1...4).reversed().first(where: { $0 <= after.count && moment.day(after.prefix($0)) != nil }) {
-                        take(moment.day(after.prefix(count))!)
+                    if let count = (1...4).reversed().first(where: { $0 <= after.count && there.day(after.prefix($0)) != nil }) {
+                        take(there.day(after.prefix(count))!)
                         after.removeFirst(count)
                         afterNames.removeFirst(count)
                     }
                 }
-                if isAsked, day.date == nil, let count = (1...4).reversed().first(where: { $0 <= before.count && moment.day(before.prefix($0)) != nil }) {
-                    take(moment.day(before.prefix(count))!)
+                if isAsked, day.date == nil, let count = (1...4).reversed().first(where: { $0 <= before.count && there.day(before.prefix($0)) != nil }) {
+                    take(there.day(before.prefix(count))!)
                     before.removeFirst(count)
                     beforeNames.removeFirst(count)
                 }
                 guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { continue }
                 let isSure = isAsked || before.isEmpty
                 if day.isUnsure { return refused("Timers go up to 24 hours", "") }
-                guard let date = moment.next(clock, on: day.date, half: day.half) else {
+                guard let date = there.next(clock, on: day.date, half: day.half) else {
                     return (LineReading(.timer, "That time has passed", state: .refused), isSure)
                 }
-                return (timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date), isSure)
+                var reading = timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date)
+                if let zone, reading.state == .ready { reading.reading = "\(there.time(date)) in \(zone.name)" }
+                return (reading, isSure)
             }
         }
         // "timer 20" is in minutes, as on Home. "alarm 20" is not.

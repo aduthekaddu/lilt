@@ -54,6 +54,10 @@ import Testing
         ("call tomorrow at 9", 68_400, "Call"), ("remind me to call at 9 tomorrow", 68_400, "Call"), ("remind me tomorrow to call at 9", 68_400, "Call"), ("call tomorrow at 1", 82_800, "Call"),
         ("remind me tomorrow morning at 8", 64_800, "8:00 AM"), ("remind me tonight at 8", 21_600, "8:00 PM"), ("remind me tonight at 12", 36_000, "12:00 AM"), ("remind me at 9 in the morning", 68_400, "9:00 AM"),
         ("remind me to send friday report at 5pm", 10_800, "Send friday report"), ("remind me to call at 5:30", 12_600, "Call"), ("tomorrow at 9am", 68_400, "9:00 AM"),
+        // On another clock.
+        ("remind me at 9am UTC", 1800, "2:30 PM"), ("remind me at 9am utc to call", 1800, "Call"), ("alarm 9am Tokyo time", 55_800, "5:30 AM"),
+        ("remind me to ship at 5pm PST", 59_400, "Ship"), ("remind me at 8am tomorrow in London to call", 84_600, "Call"), ("remind me at 9 am UTC+1 to call", 84_600, "Call"),
+        ("remind me at 5pm Paris trip", 10_800, "Paris trip"), ("remind me at 5pm eat", 10_800, "Eat"),
     ] as [(String, TimeInterval, String)])
     func timers(line: String, seconds: TimeInterval, label: String) {
         #expect(first(line)?.act == .startTimer(seconds, label: label))
@@ -91,6 +95,8 @@ import Testing
         #expect(first("15m tea")?.reading == "Rings at 2:15 PM")
         #expect(first("remind me to ship at 5pm")?.answer == "Ship, at 5:00 PM")
         #expect(first("remind me to ship at 5pm")?.reading == "In 3 h")
+        #expect(first("remind me at 9am UTC")?.answer == "Ring at 2:30 PM")
+        #expect(first("remind me at 9am UTC")?.reading == "9:00 AM in UTC")
         #expect(first("alarm 7am")?.answer == "Ring tomorrow at 7:00 AM")
         #expect(first("timer 30h")?.answer == "Timers go up to 24 hours")
         #expect(first("timer 30h")?.act == LineAct.none)
