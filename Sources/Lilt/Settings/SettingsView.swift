@@ -36,7 +36,6 @@ struct SettingsView: View {
         do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
         state.found = nil
     }
-
 }
 
 /// The chosen page.

@@ -48,20 +48,18 @@ struct BackupSettings: View {
                     Text("Everything is as Lilt came.").foregroundStyle(.secondary)
                 }
                 ForEach(changed, id: \.key) { entry in
-                    ChangedSetting(entry: entry, value: entry.read(preferences)) { state.show(entry.key) } reset: { preferences.reset([entry]) }
+                    ChangedSetting(entry: entry, value: entry.read(preferences)) { state.show(entry.key) } reset: {
+                        reset([entry], words: "“\(SettingsItem.withID(entry.key)?.title ?? entry.key)” is as Lilt came.")
+                    }
                 }
             } header: {
                 HStack {
                     Text("What you changed")
                     Spacer()
                     if !changed.isEmpty {
-                        Button("Reset All") {
-                            let before = preferences.backup(app: Self.version)
-                            preferences.reset(changed)
-                            outcome = Outcome(words: "Every setting is as Lilt came.", before: before)
-                        }
-                        .buttonStyle(.link)
-                        .font(.callout)
+                        Button("Reset All") { reset(changed, words: "Every setting is as Lilt came.") }
+                            .buttonStyle(.link)
+                            .font(.callout)
                     }
                 }
             } footer: {
@@ -73,6 +71,12 @@ struct BackupSettings: View {
     private static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
     private func note(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+
+    private func reset(_ entries: [Preferences.Entry], words: String) {
+        let before = preferences.backup(app: Self.version)
+        preferences.reset(entries)
+        outcome = Outcome(words: words, before: before)
+    }
 
     private func exportFile() {
         let panel = NSSavePanel()
