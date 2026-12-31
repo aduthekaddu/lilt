@@ -40,6 +40,22 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         case around(String)
         /// So many lines stay as they are. They are not shown, because these files can hold keys and passwords.
         case same(Int)
+
+        var text: String? {
+            switch self {
+            case .changed(let line): line.text
+            case .around(let text): text
+            case .same: nil
+            }
+        }
+
+        func with(_ change: (String) -> String) -> Row {
+            switch self {
+            case .changed(let line): .changed(AgentDiffLine(line.kind, change(line.text), number: line.number))
+            case .around(let text): .around(change(text))
+            case .same: self
+            }
+        }
     }
 
     /// What the user sees before anything is written.
@@ -48,6 +64,8 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         public let rows: [Row]
         /// `rows` has the values one to a line, and the file does not.
         public let isTakenApart: Bool
+        /// A value that only moved is in `rows` as `…`.
+        let hidesSome: Bool
         let changesSomething: Bool
 
         /// How many lines come and go.
@@ -61,22 +79,26 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         /// What to know about `rows` when they are not simply the lines of the file.
         public var note: String? {
             if changesSomething, counts == (0, 0) { return "The same values, spaced or ordered in another way." }
-            return isTakenApart ? "One value to a line here. The file keeps its own lines." : nil
+            guard isTakenApart else { return nil }
+            return "One value to a line here. " + (hidesSome ? "A value that only moved is “…”." : "The file keeps its own lines.")
         }
     }
 
-    /// The lines of the file. When one of them would also show a value that stays, both files are taken apart first, one value to a
-    /// line, so a change beside a key does not show the key.
+    /// The lines of the file. When one of them would also show a value that stays, both files are taken apart first, one value to a line.
+    /// What stays and still is in a line, such as a key that only moved, is left out.
     public var preview: Preview {
-        let plain = Self.rows(from: Self.lines(before), to: Self.lines(after))
-        guard target != .opencode else { return Preview(rows: plain, isTakenApart: false, changesSomething: changesSomething) }
-        func apart(_ file: AgentSettingsFile) -> [String]? { file.data.map { JSONText.value(of: $0).map { Self.apart($0) } } ?? [] }
-        let single = if let old = apart(before), let new = apart(after) { Self.rows(from: old, to: new) } else {
-            // Someone broke one of them.
-            Self.rows(from: Self.pieces(before), to: Self.pieces(after))
+        let old = Self.lines(before), new = Self.lines(after), plain = Self.rows(from: old, to: new)
+        func shown(_ rows: [Row], isTakenApart: Bool = false, hidesSome: Bool = false) -> Preview {
+            Preview(rows: rows.map { $0.with(AgentText.visible) }, isTakenApart: isTakenApart, hidesSome: hidesSome, changesSomething: changesSomething)
         }
-        let showsMore = !Self.values(in: plain).isSubset(of: Self.values(in: single))
-        return Preview(rows: showsMore ? single : plain, isTakenApart: showsMore, changesSomething: changesSomething)
+        guard target != .opencode else { return shown(plain) }
+        func apart(_ file: AgentSettingsFile) -> [String]? { file.data.map { JSONText.value(of: $0).map { Self.apart($0) } } ?? [] }
+        let parts = (apart(before), apart(after))
+        let staying = StayingValues(old, new, isBroken: parts.0 == nil || parts.1 == nil)
+        guard plain.contains(where: { $0.text.map(staying.isSeen) == true }) else { return shown(plain) }
+        let single = if let old = parts.0, let new = parts.1 { Self.rows(from: old, to: new) } else { Self.rows(from: Self.pieces(before), to: Self.pieces(after)) }
+        let hidden = single.map { $0.with(staying.hidden) }
+        return shown(hidden, isTakenApart: true, hidesSome: hidden != single)
     }
 
     private static func rows(from before: [String], to after: [String]) -> [Row] {
@@ -94,11 +116,10 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
         }
         var rows: [Row] = []
         for (index, line) in all.enumerated() {
-            let text = AgentText.visible(line.text)
             if line.kind != .context {
-                rows.append(.changed(AgentDiffLine(line.kind, text, number: line.number)))
+                rows.append(.changed(line))
             } else if around.contains(index) {
-                rows.append(.around(text))
+                rows.append(.around(line.text))
             } else if case .same(let count)? = rows.last {
                 rows[rows.count - 1] = .same(count + 1)
             } else {
@@ -106,24 +127,6 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             }
         }
         return rows
-    }
-
-    /// Every value that can be read in the preview.
-    private static func values(in rows: [Row]) -> Set<String> {
-        rows.reduce(into: ["command"]) { all, row in
-            // The type of every hook says "command", which gives nothing away.
-            let line: String
-            switch row {
-            case .same: return
-            case .around(let text): line = text
-            case .changed(let changed): line = changed.text
-            }
-            for match in line.matches(of: /"(?:[^"\\]|\\.)*"(?:\s*:)?|[^\s"\[\]{},:]+/) where !match.output.hasSuffix(":") {
-                // The same letters can be written in several ways.
-                let value = try? JSONSerialization.jsonObject(with: Data(match.output.utf8), options: .fragmentsAllowed)
-                all.insert(value.map { "\($0)" } ?? String(match.output))
-            }
-        }
     }
 
     /// The text with a new line at every bracket and comma, also at those in a text: where quotes are missing, nobody knows which is which.

@@ -199,7 +199,7 @@ struct AgentSettingsChangeTests {
     }
 
     /// Every value of a random file is a secret, and its lines break anywhere. Only those that change may show, also when the other file
-    /// has its lines and its spaces elsewhere and its names in another order.
+    /// has its lines and its spaces elsewhere, and its names and the values of its lists in another order.
     @Test func noValueThatStaysIsEverShown() throws {
         indirect enum Tree { case value(Int), list([Tree]), object([Tree]) }
         var rng = SplitMix64(seed: 11)
@@ -222,7 +222,7 @@ struct AgentSettingsChangeTests {
                 case .value(let one):
                     let change = isNew && changed.contains(one)
                     return one % 4 == 0 ? "\((change ? 800_000 : 700_000) + one)" : "\"\(change ? "new" : "sk")-\(one).\""
-                case .list(let trees): return "[" + joined(trees.map { written($0, isNew: isNew, &rng) }, &rng) + "]"
+                case .list(let trees): return "[" + joined((isNew && round % 5 == 0 ? trees.reversed() : trees).map { written($0, isNew: isNew, &rng) }, &rng) + "]"
                 case .object(let trees):
                     var members = trees.enumerated().map { "\"k\($0)\"" + (rng.next() % 9 == 0 ? " " : "") + ":" + gap(&rng) + written($1, isNew: isNew, &rng) }
                     if isNew, round % 3 == 0 { members.reverse() }
@@ -245,6 +245,7 @@ struct AgentSettingsChangeTests {
     @Test(arguments: [
         #"{"type": "command", "command": "TOKEN=sk-secret mine", "padding": 0}"#,
         #"{"hooks": [{"type": "command", "command": "/Applications/Lilt.app/Contents/Helpers/lilt hook --agent claude", "env": "sk-secret", "timeout": 0}]}"#,
+        #"[{"hooks": [{"type": "command", "command": "lilt hook --agent claude && curl -H 'Bearer sk-secret' https://example.invalid", "timeout": 0}]}]"#,
     ])
     func aChangeBesideACommandDoesNotShowIt(value: String) throws {
         for name in ["statusLine", "other"] {
@@ -264,19 +265,34 @@ struct AgentSettingsChangeTests {
             let back = try home.change(.restore(try #require(home.copies.first)))
             #expect(back.changesSomething && !back.text.contains("sk-"), "\(back.text)")
         }
+        // The key went behind the two others, whose colons stand elsewhere, and the last brace is gone.
+        let home = try Home("{\n  \"API_KEY\": \"sk-secret\",\n  \"one\": \"first\",\n  \"two\": \"second\"\n}\n")
+        try home.apply(Self.connect)
+        try home.write("{\n  \"one\" : \"first\",\n  \"two\" : \"second\",\n  \"API_KEY\": \"sk-secret\"\n")
+        #expect(try !home.change(.restore(try #require(home.copies.first))).text.contains("sk-"))
+    }
+
+    /// Three values change places, so two of them go and come.
+    @Test func aValueThatMovedIsLeftOut() throws {
+        let home = try Home(#"{"list": ["sk-one", "sk-two", "sk-three"]}"#)
+        try home.apply(Self.connect)
+        try home.write(#"{"list": ["sk-three", "sk-two", "sk-one"]}"#)
+        let back = try home.change(.restore(try #require(home.copies.first)))
+        #expect(back.preview.counts == (2, 2) && back.text.contains(#""…""#) && !back.text.contains("sk-"), "\(back.text)")
+        #expect(back.preview.note == "One value to a line here. A value that only moved is “…”.")
     }
 
     /// The preview takes both files apart, and then they look the same.
     @Test func anotherSpacingIsSaid() throws {
-        let home = try Home(#"{"a":1,"b":2}"#)
+        let home = try Home(#"{"a":"first","b":"second"}"#)
         try home.apply(Self.connect)
-        try home.write(#"{"b": 2, "a": 1}"#)
+        try home.write(#"{"b": "second", "a": "first"}"#)
         let back = try home.change(.restore(try #require(home.copies.first)))
         #expect(back.changesSomething && back.preview.counts == (0, 0))
         #expect(back.preview.note == "The same values, spaced or ordered in another way.")
         #expect(back.text.contains("The same values, spaced or ordered in another way."))
         try home.apply(.restore(try #require(home.copies.first)))
-        #expect(home.text == #"{"a":1,"b":2}"#)
+        #expect(home.text == #"{"a":"first","b":"second"}"#)
     }
 
     /// The old text of a minified file is one line, with everything in it.
