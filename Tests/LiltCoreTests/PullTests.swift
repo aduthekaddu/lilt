@@ -24,6 +24,7 @@ struct PullTests {
             (island(.upsert(Self.music, alert: false)), true, false),
             (island(peek), true, true),
             (island(.hud(HUDState(kind: .volume, level: 0.5))), true, true),
+            (island(.suppress(.fullscreen, true), .hud(HUDState(kind: .volume, level: 0.5))), false, true),
             (island(.command(.expand)), false, true),
             (island(behavior: IslandBehavior(haptics: false, swipeGestures: false)), false, false),
         ]
@@ -111,6 +112,12 @@ struct PullTests {
         #expect(pushed.height == open.height - 20 && pushed.width < open.width)
         // Opening goes on from the pulled shape, and never back.
         #expect(open.height > pulled.height && open.width > pulled.width)
+    }
+
+    @Test func aHUDDrawsInAtTheSidesAndStaysAsTallAsTheNotch() {
+        let hud = Presentation.hud(HUDState(kind: .volume, level: 0.5))
+        let rest = layout.geometry(for: hud), pushed = layout.geometry(for: hud, pull: -20)
+        #expect(pushed.width == rest.width - 10 && pushed.height == rest.height)
     }
 
     @Test func aPeekIsNeverPushedPastTheNotch() {

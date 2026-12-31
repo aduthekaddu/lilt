@@ -117,6 +117,37 @@ struct PageSwipeInputTests {
         #expect(rig.controller.model.pull == 10)
     }
 
+    /// A HUD is all there is to push over a fullscreen app.
+    @Test func aPushSendsTheHUDAwayOverAFullscreenApp() throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.send(.suppress(.fullscreen, true))
+        rig.controller.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        var trackpad = Trackpad(naturalScrolling: true)
+        let up = try trackpad.gesture(x: 0, y: -8, steps: 7)
+        for event in up.prefix(5) { rig.host.scrolled(event) }
+        #expect(rig.controller.state.presentation.kind == .hud && rig.controller.state.pull == -14)
+        for event in up.dropFirst(5) { rig.host.scrolled(event) }
+        #expect(rig.controller.state.presentation.kind == .hidden)
+    }
+
+    /// The pointer rested while the fingers pulled, which opens nothing. It does so again once they have let go.
+    @Test func aPointerThatGoesOnAfterAPullCanRestAgain() throws {
+        let rig = try open()
+        defer { rig.close() }
+        rig.controller.send(.command(.collapse))
+        rig.jump(to: NSPoint(x: rig.host.islandRect.midX, y: rig.host.islandRect.midY))
+        var trackpad = Trackpad(naturalScrolling: true)
+        let down = try trackpad.gesture(x: 0, y: 5, steps: 6)
+        for event in down.dropLast() { rig.host.scrolled(event) }
+        rig.moveSlowly(for: 0.6, speed: 20)
+        #expect(!rig.controller.model.isExpanded && rig.controller.model.pull == 20)
+        rig.host.scrolled(down.last!)
+        #expect(!rig.controller.model.isExpanded && rig.controller.model.pull == 0)
+        rig.moveSlowly(for: 0.6, speed: 20)
+        #expect(rig.controller.model.isExpanded)
+    }
+
     @Test func withReduceMotionTheIslandWaitsForTheWholeSwipe() throws {
         let rig = try open()
         defer { rig.close() }

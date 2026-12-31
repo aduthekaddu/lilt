@@ -910,8 +910,8 @@ public struct IslandModel: Equatable, Sendable {
 
     /// Whether two fingers that go on this way will do something: open the island, close it, or put away what it shows.
     private var givesWay: Bool {
-        guard pull != 0, takesSwipes, !isSuppressed else { return false }
-        return pull > 0 ? !isExpanded : isExpanded || hud != nil || peek != nil
+        guard pull != 0, takesSwipes else { return false }
+        return pull > 0 ? !isExpanded && !isSuppressed : isExpanded || hud != nil || peek != nil
     }
 
     /// Gives a hold or a glide the timer that ends it. Returns how long it takes the page to land.

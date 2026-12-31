@@ -403,9 +403,9 @@ final class IslandHostView: NSView {
 
     /// Sends the tracker's event, if any, and keeps the rest check in step with its deadline.
     /// A rest on one of a peek's buttons is withdrawn: the user is about to press the button, and
-    /// opening the island would take it away. Moving off the button can lead to another rest.
+    /// opening the island would take it away. So is one while two fingers pull. Moving on can lead to another rest.
     private func deliver(_ event: IslandEvent?) {
-        if event == .pointerRested, isPointerOnPeekButton {
+        if event == .pointerRested, isPointerOnPeekButton || controller.model.pull != 0 {
             tracker.withdrawRest()
         } else if let event {
             controller.send(event)
