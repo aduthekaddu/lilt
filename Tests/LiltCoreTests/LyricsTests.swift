@@ -234,6 +234,40 @@ struct LyricsSessionTests {
         #expect(session.handle(.page(isSeen: true)) == [.look(a)])
     }
 
+    /// The server may know the times as well and not have said so in time. Final words come from a file at once.
+    @Test func wordsWithoutTimesAreLookedUpAgainTheNextTimeSomebodyLooks() {
+        var session = opened()
+        #expect(session.handle(.found(.plain("la"), for: a)) == [])
+        #expect(session.handle(.page(isSeen: false)) == [])
+        #expect(session.handle(.page(isSeen: true)) == [.look(a)])
+        #expect(session.drawer == .showing(.plain("la")))
+        // No answer at all is no reason to take the words away.
+        #expect(session.handle(.found(.failed, for: a)) == [])
+        #expect(session.drawer == .showing(.plain("la")))
+        _ = session.handle(.page(isSeen: false))
+        #expect(session.handle(.page(isSeen: true)) == [.look(a)])
+        #expect(session.handle(.found(.instrumental, for: a)) == [])
+        #expect(session.drawer == .showing(.instrumental))
+        _ = session.handle(.page(isSeen: false))
+        #expect(session.handle(.page(isSeen: true)) == [])
+    }
+
+    /// The words were let go in the meantime, so there is nothing to improve, and a failure is one.
+    @Test func aFailureIsNotAskedAboutInALoop() {
+        var session = opened()
+        _ = session.handle(.found(.plain("la"), for: a))
+        _ = session.handle(.page(isSeen: false))
+        _ = session.handle(.page(isSeen: true))
+        for number in 1...20 {
+            let other = LyricsQuery(NowPlayingContent(title: "Song \(number)", artist: "Somebody", isPlaying: true, elapsedAnchor: .now))!
+            _ = session.handle(.track(other))
+            _ = session.handle(.found(.instrumental, for: other))
+        }
+        #expect(session.handle(.track(a)) == [.look(a)])
+        #expect(session.handle(.found(.failed, for: a)) == [])
+        #expect(session.drawer == .showing(.failed))
+    }
+
     @Test func aTrackWithoutAnArtistHasNoWords() {
         var session = opened()
         #expect(session.handle(.track(nil)) == [.cancel])
