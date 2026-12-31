@@ -217,6 +217,10 @@ public enum IslandEvent: Equatable, Sendable {
     case escape
     case upsert(Activity, alert: Bool)
     case end(ActivityID)
+    /// The activity was pulled out of the island and floats now (`PieceMotion`).
+    case float(ActivityID)
+    /// It is back in.
+    case dock(ActivityID)
     case hud(HUDState)
     case timerFired(TimerToken)
     case suppress(Suppression, Bool)
@@ -266,6 +270,8 @@ public enum IslandEffect: Equatable, Sendable {
     case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
+    /// An activity that floats has news, which its piece shows instead of a peek.
+    case alertPiece(ActivityID)
     /// A horizontal swipe on the closed Now Playing wings requested next or previous track.
     case mediaSkip(next: Bool)
 }
@@ -372,7 +378,7 @@ public struct IslandModel: Equatable, Sendable {
 
     /// Pages the expanded island can show, in display order.
     public var pages: [ExpandedPage] {
-        openPages ?? (activities.ranked.map { ExpandedPage.activity($0.id) } + [.home])
+        openPages ?? (activities.housed.map { ExpandedPage.activity($0.id) } + [.home])
     }
 
     /// The pages two fingers go through. Two activities side by side are in the place of the first one, also while they
@@ -569,7 +575,8 @@ public struct IslandModel: Equatable, Sendable {
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
             if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
-            if previous == nil { openPages?.append(.activity(stored.id)) }
+            let isLoose = activities.loose.contains(stored.id)
+            if previous == nil, !isLoose { openPages?.append(.activity(stored.id)) }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
             } else if timers[.expiry(stored.id)] != nil {
@@ -577,7 +584,7 @@ public struct IslandModel: Equatable, Sendable {
             }
             // A background activity that starts quietly is not news: the shelf does at launch, and
             // when a file check finds its files again.
-            if !isExpanded, alert || (previous == nil && stored.priority > .background) {
+            if !isExpanded, !isLoose, alert || (previous == nil && stored.priority > .background) {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
@@ -588,8 +595,11 @@ public struct IslandModel: Equatable, Sendable {
                 if peek == stored.id { clearPeek(&effects) }
             }
             let isSeen = seenAsks[stored.id].map { $0.asks == stored.content.asks && $0.waiting >= stored.content.waiting } ?? false
-            if alert, stored.holdsPeek, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
-            if alert, !isSuppressed, !isDragging {
+            if alert, stored.holdsPeek, !isLoose, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
+            if alert, isLoose {
+                effects.append(.alertPiece(stored.id))
+                if stored.priority == .urgent { effects.append(.feedback(stored.content.hasOwnSound ? .voicedAlert : .alert)) }
+            } else if alert, !isSuppressed, !isDragging {
                 if isExpanded, page?.contains(stored.id) != true {
                     includeInRing(stored, now: now)
                     headerID = stored.id
@@ -608,6 +618,27 @@ public struct IslandModel: Equatable, Sendable {
 
         case .end(let id):
             removeActivity(id, &effects)
+
+        case .float(let id):
+            guard let activity = activities[id], activity.canFloat, !activities.loose.contains(id) else { break }
+            activities.release(id)
+            openPages?.removeAll { $0 == .activity(id) }
+            newActivities.remove(id)
+            heldPeeks.removeAll { $0 == id }
+            if deferredPeek == id { deferredPeek = nil }
+            if headerID == id { headerID = nil }
+            if peek == id { clearPeek(&effects) }
+            // The page went with it.
+            if expansion.page?.contains(id) == true { collapse(now: now, &effects) }
+
+        case .dock(let id):
+            guard activities.loose.contains(id) else { break }
+            activities.house(id)
+            guard let activity = activities[id] else { break }
+            openPages?.append(.activity(id))
+            if !isExpanded { newActivities.insert(id) }
+            // It waits for an answer, now below the notch again.
+            if activity.holdsPeek, !heldPeeks.contains(id) { heldPeeks.append(id) }
 
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
@@ -1000,7 +1031,7 @@ public struct IslandModel: Equatable, Sendable {
     /// Home when nothing is live.
     private func openingPage(now: Date) -> ExpandedPage? {
         if let peek, activities[peek] != nil { return .activity(peek) }
-        let new = activities.ranked.first { newActivities.contains($0.id) }
+        let new = activities.housed.first { newActivities.contains($0.id) }
         let page = new.map { .activity($0.id) } ?? rememberedPage(now: now) ?? topActivityPage
         guard behavior.autoDuo, case .activity(let id)? = page, activities[id]?.asksSomething == false,
               let pair = activities.duoPair, pair.primary.id == id || pair.secondary.id == id else { return page }
@@ -1131,6 +1162,7 @@ public struct IslandModel: Equatable, Sendable {
 
     private mutating func removeActivity(_ id: ActivityID, _ effects: inout [IslandEffect]) {
         guard activities.remove(id) != nil else { return }
+        if !Activity.standing.contains(id) { activities.house(id) }
         openPages?.removeAll { $0 == .activity(id) }
         newActivities.remove(id)
         heldPeeks.removeAll { $0 == id }

@@ -10,6 +10,8 @@ struct GalleryScene {
         case compact, peek, open(ActivityID?), duo
         /// The agents' page while two fingers hold the card so many points from its place.
         case swiping(Double)
+        /// An activity outside the island, with the pointer on it or not.
+        case piece(ActivityID, PieceForm, pointer: Bool = false)
     }
 
     let name: String
@@ -72,6 +74,17 @@ struct GalleryScene {
             for event: IslandEvent in [.dismissPeek, .command(.expand), .selectPage(.activity(AgentLedger.activityID))] { rig.controller.send(event) }
             rig.controller.agentSwipeBegan(at: 0)
             for y in [points < 0 ? -10 : 10, points] { rig.controller.send(.agentSwipe(.moved(x: 0, y: y, at: 0.1))) }
+        case .piece:
+            break
+        }
+        if case .piece(let id, let form, let isUnderPointer) = look {
+            guard let activity = rig.controller.model.activities[id] else { return }
+            let piece = PieceState(activity: activity)
+            (piece.form, piece.next, piece.isUnderPointer) = (form, form == .full ? .drop : .full, isUnderPointer)
+            let canvas = CGSize(width: piece.shape.width + 70, height: piece.shape.height + 70)
+            let view = PieceView(piece: piece, island: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, commands: PieceCommands())
+                .frame(width: canvas.width, height: canvas.height).background(Self.wallpaper)
+            return try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + ".png"))
         }
         let canvas = rig.controller.canvasSize
         let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
@@ -266,6 +279,45 @@ extension GalleryScene {
             items: items, copyStack: items.count > 1 ? [items[1].id] : [], scratchpad: note, mode: mode, isUnsaved: isUnsaved)), startedAt: rig.clock), alert: false)
     }
 
+    /// Every form of a piece, with short words and long ones.
+    private static let pieces: [GalleryScene] = {
+        let long = "Everything We Said We Would Do Before the Summer Was Over"
+        let command = ["command": "git fetch --all --prune && git log --oneline -20 && swift build -c release && swift test --parallel && rm -rf ~/Documents"]
+        func each(_ name: String, _ id: ActivityID, _ forms: [PieceForm] = PieceForm.allCases, pointer: Bool = false, _ feed: @escaping @MainActor (Rig) -> Void) -> [GalleryScene] {
+            forms.map { GalleryScene(name: "piece-\(name)-\($0.rawValue)", look: .piece(id, $0, pointer: pointer), feed: feed) }
+        }
+        func tea(_ phase: TimerContent.Phase) -> @MainActor (Rig) -> Void { { timer($0, TimerContent(label: "Tea", duration: 240, phase: phase)) } }
+        @MainActor func write(_ rig: Rig) { timer(rig, TimerContent(label: "Write the chapter about the harbour", duration: 7200, endsAt: rig.clock + 4210)) }
+        return each("music", "nowplaying") { music($0) }
+            + each("music-pointer", "nowplaying", [.card, .full], pointer: true) { music($0, isPlaying: false, title: long, hue: 0.6) }
+            + each("music-bare", "nowplaying") { rig in
+                rig.host.upsert(Activity(id: "nowplaying", source: "nowplaying", priority: .ambient, content: .nowPlaying(NowPlayingContent(
+                    title: "Live radio", artist: "", album: "", sourceBundleID: nil, isPlaying: true, duration: nil, elapsed: 0, elapsedAnchor: rig.clock, artworkID: nil)), startedAt: rig.clock))
+            }
+            + each("timer", "tea") { timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)) }
+            + each("timer-pointer", "tea", [.card, .full], pointer: true) { write($0) }
+            + each("timer-long", "tea", [.drop]) { write($0) }
+            + each("timer-paused", "tea", PieceForm.allCases, tea(.paused(remaining: 130)))
+            + each("timer-done", "tea", PieceForm.allCases, tea(.finished))
+            + each("timer-stopped", "tea", [.card, .full], tea(.stopped(remaining: 80)))
+            + each("focus-done", "tea", [.card, .full]) { timer($0, TimerContent(label: "Focus", duration: 1500, phase: .finished, focus: FocusSession())) }
+            + each("agent", AgentLedger.activityID) { working($0) }
+            + each("agent-pointer", AgentLedger.activityID, [.card, .full], pointer: true) { working($0); others($0) }
+            + each("agent-done", AgentLedger.activityID, [.drop, .card]) { working($0, isDone: true) }
+            + each("agent-asking", AgentLedger.activityID) { working($0, isDone: true); ask($0, "Bash", command) }
+            + each("build", "build", [.drop, .card]) { build($0) }
+            + each("build-pointer", "build", [.card], pointer: true) { rig in
+                rig.host.upsert(Activity(id: "build", source: "external", priority: .active, content: .generic(GenericContent(
+                    title: "Uploading the photos from the trip", subtitle: "3 of 214, about an hour left on this connection", symbol: "arrow.up.circle.fill",
+                    accent: ActivityColor(red: 0.3, green: 0.8, blue: 0.5))), startedAt: rig.clock))
+            }
+            + each("awake", "awake", [.drop, .card]) { rig in
+                rig.host.upsert(Activity(id: "awake", source: "awake", priority: .active, content: .generic(GenericContent(
+                    title: "Staying awake", subtitle: "Until you stop it", symbol: "cup.and.saucer.fill", accent: ActivityColor(red: 1, green: 0.7, blue: 0.3),
+                    actions: [ActivityAction(id: "stop", title: "Stop", symbol: "xmark", role: .normal), ActivityAction(id: "hour", title: "One more hour", symbol: nil, role: .normal)])), startedAt: rig.clock))
+            }
+    }()
+
     private static let pages: [GalleryScene] = [
         GalleryScene(name: "music", look: .open("nowplaying")) { music($0); timer($0, TimerContent(label: "Tea", duration: 240, endsAt: $0.clock + 97)); clipboard($0) },
         GalleryScene(name: "music-paused", look: .open("nowplaying")) { music($0, isPlaying: false, title: "Everything We Said We Would Do Before the Summer Was Over", hue: 0.6) },
@@ -359,7 +411,7 @@ extension GalleryScene {
         },
     ]
 
-    static let all: [GalleryScene] = pages + [
+    static let all: [GalleryScene] = pages + pieces + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),

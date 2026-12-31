@@ -115,6 +115,8 @@ final class IslandController {
     var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
+    /// An activity that floats has news.
+    var onPieceAlert: ((ActivityID) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
     var onSound: ((SoundCue) -> Void)?
     /// Two-finger sideways swipe on closed Now Playing wings requested next or previous track.
@@ -144,6 +146,8 @@ final class IslandController {
     }
     /// Since when it has been that offer, in system uptime.
     private(set) var offeredSince = -TimeInterval.infinity
+    /// The buttons of a piece are others now, as when an offer in the island changes.
+    func buttonsChanged() { offeredSince = uptime() }
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.
@@ -472,27 +476,8 @@ final class IslandController {
                 }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
-            case .feedback(let kind):
-                let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand, .pageTurn, .approve, .drop, .pin: .alignment
-                case .collapse, .poke, .levelEdge: .levelChange
-                case .alert, .voicedAlert, .deny: .generic
-                }
-                if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
-                let cue: SoundCue? = switch kind {
-                case .expand: .open
-                case .collapse: .close
-                case .pageTurn: .pageTurn
-                case .alert: .approval
-                case .voicedAlert: nil
-                case .approve: .approve
-                case .deny: .deny
-                case .poke: .poke
-                case .drop: .drop
-                case .levelEdge: .levelEdge
-                case .pin: .pin
-                }
-                if let cue { onSound?(cue) }
+            case .feedback(let kind): feedback(kind)
+            case .alertPiece(let id): onPieceAlert?(id)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:
@@ -507,6 +492,30 @@ final class IslandController {
                 onMediaSkip?(next)
             }
         }
+    }
+
+    /// What a hand feels and an ear hears of it.
+    func feedback(_ kind: HapticKind, isSilent: Bool = false) {
+        let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
+        case .expand, .pageTurn, .approve, .drop, .pin: .alignment
+        case .collapse, .poke, .levelEdge: .levelChange
+        case .alert, .voicedAlert, .deny: .generic
+        }
+        if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
+        let cue: SoundCue? = switch kind {
+        case .expand: .open
+        case .collapse: .close
+        case .pageTurn: .pageTurn
+        case .alert: .approval
+        case .voicedAlert: nil
+        case .approve: .approve
+        case .deny: .deny
+        case .poke: .poke
+        case .drop: .drop
+        case .levelEdge: .levelEdge
+        case .pin: .pin
+        }
+        if let cue, !isSilent { onSound?(cue) }
     }
 
     /// A global monitor exists only while the island is expanded, so idle costs nothing.

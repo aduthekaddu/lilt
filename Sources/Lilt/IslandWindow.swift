@@ -25,6 +25,8 @@ final class IslandWindow {
     let panel: IslandPanel
     let host: IslandHostView
     var onPaste: (() -> Bool)?
+    /// Command-T: this activity is to float. Nil for Shift-Command-T, which puts all of them back.
+    var onFloat: ((ActivityID?) -> Void)?
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
@@ -44,6 +46,10 @@ final class IslandWindow {
             }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isToggleDuo, controller.model.canShowDuo {
                 if !chord.isRepeat { controller.send(.toggleDuo) }
+                return true
+            }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isFloat || chord.isDockAll {
+                if chord.isDockAll { self?.onFloat?(nil) } else if !chord.isRepeat, let id = controller.model.pullable(from: .inside) { self?.onFloat?(id) }
                 return true
             }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }

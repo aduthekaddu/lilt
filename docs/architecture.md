@@ -66,6 +66,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
+  PieceMotion, PieceNeck         a piece pulled out of the island: where it is, what holds it, and the neck that ties it to the notch
+  Piece                          its forms and sizes, where it rests (PiecePlace, PieceLanding, PieceStack) and what is kept (PieceBook)
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   MagneticField                  hover 3D tilt, pull, spotlight, and live swipe-indicator track math
@@ -89,7 +91,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubbles and the pointer's foothold
-  Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
+  PieceController                a window for each activity that floats; follows the hand and keeps the places
+  Views                          SwiftUI: PieceView, IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
   FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
@@ -242,6 +245,20 @@ Two fingers that go down on the closed island stretch it, and two that go up dra
 - **What moves with it.** Only what was already drawn has that speed. A view that comes in as the island opens or closes starts without it, and trails the outline by up to 18 pt. So the glow along the edge is always there and only fades, and the progress line lights up after the island has closed.
 - **What stays.** The pointer is measured against the shape at rest, so a stretched island does not count as the pointer coming or leaving. With Reduce Motion the island does not stretch, and opens and closes after the same distance.
 
+### Tearing an activity off
+
+An activity can be pulled out of the island and float in a window of its own, a *piece*. `ActivityStore.loose` says which ones do, so an activity is in one place: the island's wings, bubbles, pages and peeks read `housed`, and `PieceController` has a window for each of the others. `.float` and `.dock` are the only ways between the two. The shelf, the clipboard, the battery and what passes by itself stay in the island (`Activity.canFloat`).
+
+- **The pull.** A press opens the island at once, as before. When the hand moves on by 9 points, and not up, `PieceController` takes the activity out and the island closes over the rest. Up to 26 points it still counts as a click, and the island opens again. The hand is read in each frame (`NSEvent.mouseLocation`), not from events, because giving the keyboard back orders the island's window out and in, and that can lose the mouse-up.
+- **The motion.** `PieceMotion` is one value from the first pull until the piece is back. Its place is a base that the state gives (under the hand, short of the hand while the neck pulls back, where it rests, in the notch) plus the rest of the way, which runs out on Lilt's own springs. A new state keeps the place and the speed and only starts a new rest of the way, so a piece can be caught, thrown or torn off at any moment without a jump. The app steps it with a display link, since SwiftUI's springs cannot be caught by a hand ([Decisions](#decisions-and-the-alternatives-that-lost)).
+- **The neck.** It parts at 118 points and forms again at 58, so it does not flicker between the two. `PieceNeck` draws it as a liquid bridge: on either side one round hollow touches both the edge and the drop. It slides along the edge with the piece. It is drawn in a window under the island, which has the notch's width and lets clicks through. That window exists only while there is a neck.
+- **Landing.** A piece goes where a throw would come to a stop, and an edge within 64 points draws it in. One thrown up at the notch goes in, and one thrown along the top to a corner passes by (`PieceLanding`). Its place is a share of what the menu bar and the Dock leave of the display, with the display's UUID, so a piece in a corner stays in the corner when any of them changes. A display that is unplugged lends its pieces to the island's and gets them back. Pieces in one place stack (`PieceStack`).
+- **Forms.** Disc, card and full size. A piece opens away from its corner. The pointer or news opens a disc for a while and the piece keeps the size it was given. An agent's full piece is `AgentExpanded` at the page's own size, so the rule that Allow covers only what is shown whole holds there. The smaller forms have no answers, only a way to read. A form that changes under the pointer counts as new buttons (`IslandController.buttonsChanged`).
+- **What is kept.** `PieceBook` in the preferences, by activity ID, or by when a timer was started, since timers get new IDs at each launch. Music and agents keep their place when they end. A break takes the place of the focus block before it.
+- **At rest.** No display link, no timer and no monitor. A song's ring is drawn when it has moved by a pixel (`ProgressLine.nextDrawing`), and not at all in Low Power Mode. The window goes from above the menu bar to `.floating`.
+- **Reduce Motion.** No neck, no stretch and no flight. The piece fades in under the hand, and out and in again where it belongs.
+- **Hidden.** Hide Island hides the pieces too. The setting that hides the island in a fullscreen app hides those on that display.
+
 ### Sliding between agents
 
 On the agents' page two fingers that go up or down take the agent's card with them. It is the same gesture: `PageSwipe` and `AgentSwipe` are both `Swipe`, one along each axis, so the distances, the glide, the rubber band past the ends and Reduce Motion are those of the pages. One setting turns both off. A click on a face glides to its card in the same way (`Swipe.turn`).
@@ -252,6 +269,7 @@ On the agents' page two fingers that go up or down take the agent's card with th
 
 ### Windows and input
 
+- One `PiecePanel` for each activity that [floats](#tearing-an-activity-off). It can never be key. Its clear pixels let clicks through, as the island's do, so it is as large as the piece's largest form in every direction and does not resize.
 - One `IslandPanel` per island: borderless, non-activating, level just below pop-up menus, on all Spaces, beside fullscreen apps. It is fixed-size (the largest island plus shadow margin), so it never resizes during a morph.
 - Hit testing is the window server's: transparent pixels pass clicks through to the menu bar, and the island's own black pixels receive them. The dormant island is an opaque shape exactly under the hardware notch: invisible, but it receives the pointer.
 - Hover uses an `NSTrackingArea` on the island's bounds and another on the bubble's or the [pointer's foothold](#sliding-between-pages), so Lilt hears about the pointer only while it is over one of them. The space between the island and the bubble, and the corners of the bubble's square, belong to neither. There are no global mouse monitors. An outside-click monitor exists only while expanded.
@@ -276,6 +294,7 @@ On the agents' page two fingers that go up or down take the agent's card with th
 | --- | --- | --- |
 | Island state | Pure reducer with tokened timers | Observable controller with flags (Alcove): invalid combinations are representable, and interruption logic scatters. Phase enum inside a view (Droppy): cannot be tested away from the UI. |
 | Motion engine | SwiftUI springs on an `Animatable` shape, with content in the same transaction | Custom integrator on a display link: needs a second animation system kept in sync with SwiftUI content. Core Animation springs: smooth under main-thread load, but retargeting needs presentation-layer reads and velocity estimates, and content would run on another timeline. Revisit only if captures show jank. The pages under two fingers are the exception ([Sliding between pages](#sliding-between-pages)): they have to be caught in the middle, and only their offset and the outline's size move. |
+| Moving a piece | `PieceMotion` stepped by a display link, and the window's origin set in each frame | A SwiftUI spring on an offset in one display-sized window: it cannot be caught with its speed, and a clear window that large is composited all day. `performDrag(with:)`: the window server moves the window, so there is no neck, no speed to throw with and no way to tell when it nears the notch. |
 | Hover | Tracking area on the island's own pixels | Global mouse monitors: measured ~9× idle CPU and 50+ wakeups/s while the mouse moves anywhere (Droppy). Polling: wakes constantly. |
 | Open sizes | Every length and point size on a page goes through `OpenSize.scale` | One `scaleEffect` on the page: it moves hit areas, accessibility frames and morph places correctly, but text is drawn at Standard and then stretched, which blurs it at Large and Compact. The elements that travel are drawn outside the page and would need their own scale anyway. |
 | Extensions | Declarative activities over IPC | In-process dylibs (Droppy): a crash in one takes down the island, and library validation must be disabled. |

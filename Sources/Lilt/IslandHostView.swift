@@ -92,9 +92,11 @@ final class IslandHostView: NSView {
         controller.everyFrame = { [weak self] in self?.everyFrame($0) }
         // These events only reach this app while the pointer is over the island's pixels, so a
         // local monitor is free the rest of the time.
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp]) { [weak self] event in
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if event.type == .leftMouseUp {
+            if event.type == .leftMouseDown {
+                self.pressedCover(at: self.convert(event.locationInWindow, from: nil))
+            } else if event.type == .leftMouseUp {
                 // A press opens the island, and AppKit does not track an area installed during a press:
                 // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
                 self.updateTrackingAreas()
@@ -476,11 +478,27 @@ final class IslandHostView: NSView {
             window?.makeFirstResponder(hosting)
             return
         }
-        switch part(at: point) {
-        case .onBubble: controller.send(.clickedBubble)
-        case .onLeftBubble: controller.send(.clickedLeftBubble)
-        default: controller.send(.clicked)
+        let part = part(at: point), wasExpanded = controller.model.isExpanded
+        let pulled = controller.model.pullable(from: part, isLeadingHalf: point.x < bounds.midX)
+        let click: IslandEvent = switch part {
+        case .onBubble: .clickedBubble
+        case .onLeftBubble: .clickedLeftBubble
+        default: .clicked
         }
+        controller.send(click)
+        if let pulled { onPress?(pulled, wasExpanded ? nil : click) }
+    }
+
+    /// The mouse went down on an activity that can be pulled out (`PieceController.pressed`), and what that opened.
+    var onPress: ((ActivityID, IslandEvent?) -> Void)?
+
+    /// The cover on the open page is a button, so its press does not come here by itself.
+    private func pressedCover(at point: NSPoint) {
+        guard case .expanded(_, let activity?, nil) = controller.state.presentation, case .nowPlaying = activity.content else { return }
+        let size = controller.layout.openSize, side = MorphMetrics.size(.artwork, template: .nowPlaying, stage: .expanded, openSize: size).width
+        let cover = NSRect(x: islandRect.minX + target.topRadius + size.scale(IslandLayout.pageInset),
+                           y: bounds.maxY - controller.layout.notch.height - size.scale(IslandLayout.pageTop) - side, width: side, height: side)
+        if cover.contains(point) { onPress?(activity.id, nil) }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -670,7 +688,7 @@ private final class FootholdView: NSView {
 
 /// Turns a display link's frames into the time since they began. The link keeps it alive.
 @MainActor
-private final class FrameClock: NSObject {
+final class FrameClock: NSObject {
     private let draw: (TimeInterval) -> Void
     private var start: TimeInterval?
 
