@@ -27,6 +27,7 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
     public let edit: AgentSettingsEdit
     /// The file itself, where a link leads.
     public let file: URL
+    var isLinked = false
     public let before: AgentSettingsFile
     public let after: AgentSettingsFile
 
@@ -60,13 +61,10 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
 
     /// What the user sees before anything is written.
     public struct Preview: Equatable, Sendable {
-        /// Every line that changes, and where it is.
+        /// Every line that changes, and where it is. Empty when one of the files is not plain JSON, or when nothing changes.
         public let rows: [Row]
-        /// `rows` has the values one to a line, and the file does not.
-        public let isTakenApart: Bool
-        /// A value that only moved is in `rows` as `…`.
-        let hidesSome: Bool
-        let changesSomething: Bool
+        /// What to know about `rows` when they are not simply the lines of the file.
+        public let note: String?
 
         /// How many lines come and go.
         public var counts: (added: Int, removed: Int) {
@@ -75,30 +73,26 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
                 if line.kind == .added { counts.0 += 1 } else { counts.1 += 1 }
             }
         }
-
-        /// What to know about `rows` when they are not simply the lines of the file.
-        public var note: String? {
-            if changesSomething, counts == (0, 0) { return "The same values, spaced or ordered in another way." }
-            guard isTakenApart else { return nil }
-            return "One value to a line here. " + (hidesSome ? "A value that only moved is “…”." : "The file keeps its own lines.")
-        }
     }
 
     /// The lines of the file. When one of them would also show a value that stays, both files are taken apart first, one value to a line.
     /// What stays and still is in a line, such as a key that only moved, is left out.
     public var preview: Preview {
-        let old = Self.lines(before), new = Self.lines(after), plain = Self.rows(from: old, to: new)
-        func shown(_ rows: [Row], isTakenApart: Bool = false, hidesSome: Bool = false) -> Preview {
-            Preview(rows: rows.map { $0.with(AgentText.visible) }, isTakenApart: isTakenApart, hidesSome: hidesSome, changesSomething: changesSomething)
+        let old = Self.lines(before), new = Self.lines(after)
+        func shown(_ rows: [Row], _ note: String? = nil) -> Preview {
+            let all = Preview(rows: rows.map { $0.with(AgentText.visible) }, note: note)
+            return changesSomething && all.counts == (0, 0) ? Preview(rows: all.rows, note: "The same values, spaced or ordered in another way.") : all
         }
-        guard target != .opencode else { return shown(plain) }
-        func apart(_ file: AgentSettingsFile) -> [String]? { file.data.map { JSONText.value(of: $0).map { Self.apart($0) } } ?? [] }
-        let parts = (apart(before), apart(after))
-        let staying = StayingValues(old, new, isBroken: parts.0 == nil || parts.1 == nil)
+        guard target != .opencode else { return shown(Self.rows(from: old, to: new)) }
+        // Nobody can say where a value starts in a file that is broken, so there is no telling what stays.
+        guard [before, after].allSatisfy({ $0.data.map(JSONText.isPlain) ?? true }) else {
+            return Preview(rows: [], note: "Its lines are not shown, because the file is not plain JSON and one of them could hold a key.")
+        }
+        let plain = Self.rows(from: old, to: new), staying = StayingValues(old, new)
         guard plain.contains(where: { $0.text.map(staying.isSeen) == true }) else { return shown(plain) }
-        let single = if let old = parts.0, let new = parts.1 { Self.rows(from: old, to: new) } else { Self.rows(from: Self.pieces(before), to: Self.pieces(after)) }
-        let hidden = single.map { $0.with(staying.hidden) }
-        return shown(hidden, isTakenApart: true, hidesSome: hidden != single)
+        func apart(_ file: AgentSettingsFile) -> [String] { file.data.flatMap(JSONText.value).map { Self.apart($0) } ?? [] }
+        let single = Self.rows(from: apart(before), to: apart(after)), hidden = single.map { $0.with(staying.hidden) }
+        return shown(hidden, "One value to a line here. " + (hidden == single ? "The file keeps its own lines." : "A value that only moved is “…”."))
     }
 
     private static func rows(from before: [String], to after: [String]) -> [Row] {
@@ -127,12 +121,6 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             }
         }
         return rows
-    }
-
-    /// The text with a new line at every bracket and comma, also at those in a text: where quotes are missing, nobody knows which is which.
-    private static func pieces(_ file: AgentSettingsFile) -> [String] {
-        lines(file).flatMap { $0.replacing(/[\[\]{},]/) { "\($0.output)\n" }.split(separator: "\n") }
-            .map { $0.trimmingCharacters(in: .whitespaces).replacing(/"\s*:\s*/, with: "\": ") }.filter { !$0.isEmpty }
     }
 
     /// The file with every value on a line of its own, and a hook of Lilt in one piece.
@@ -200,7 +188,7 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
     /// The file as a person writes it, and where it is when that is a link.
     public var path: String {
         let own = "~/" + target.configPath
-        return file.path.hasSuffix("/" + target.configPath) ? own : own + ", a link to " + (file.path as NSString).abbreviatingWithTildeInPath
+        return !isLinked ? own : own + ", a link to " + (file.path as NSString).abbreviatingWithTildeInPath
     }
 
     /// The change as text, for `--dry-run`.
@@ -213,6 +201,6 @@ public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
             case .same(let count): "  … \(count) \(count == 1 ? "line stays as it is" : "lines stay as they are")"
             }
         }
-        return ([path] + (preview.note.map { ["(\($0))"] } ?? []) + lines + ["\(added) added, \(removed) removed"]).joined(separator: "\n")
+        return ([path] + (preview.note.map { ["(\($0))"] } ?? []) + lines + (lines.isEmpty ? [] : ["\(added) added, \(removed) removed"])).joined(separator: "\n")
     }
 }

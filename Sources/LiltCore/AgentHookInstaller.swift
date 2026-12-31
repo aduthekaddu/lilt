@@ -127,23 +127,26 @@ public enum AgentHookInstaller {
         }
         // Copilot's file is Lilt's own, unless someone added to it.
         let isEmpty = target == .copilot && edit == .disconnect && after.data.flatMap(JSONText.value)?.isEmpty == true
-        let change = AgentSettingsChange(target: target, edit: edit, file: file, before: before, after: isEmpty ? .missing : after)
+        let change = AgentSettingsChange(target: target, edit: edit, file: file, isLinked: file != home.appendingPathComponent(target.configPath), before: before, after: isEmpty ? .missing : after)
         if change.changesSomething, before != .missing, access(file.path, W_OK) != 0 { throw InstallError.readOnly(file.path) }
         return change
     }
 
     /// Keeps a copy of the file, and then makes it exactly what `change` says. Either all of it happens or nothing does.
     public static func apply(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws {
-        try apply(change, home: home, now: now, atTheLastMoment: {})
+        try apply(change, home: home, now: now, meanwhile: { _ in })
     }
 
-    /// - Parameter atTheLastMoment: Runs after the last look at the file and before it changes, for tests.
-    static func apply(_ change: AgentSettingsChange, home: URL, now: Date, atTheLastMoment: () throws -> Void) throws {
+    /// The two moments in which someone else can save the file unseen: before it changes, and before it goes back.
+    enum Moment { case change, back }
+
+    /// - Parameter meanwhile: Runs in each of these moments, for tests.
+    static func apply(_ change: AgentSettingsChange, home: URL, now: Date, meanwhile: (Moment) throws -> Void) throws {
         guard change.changesSomething else { return }
         let copies = AgentSettingsCopies(change.target, home: home), copy: AgentSettingsCopy
         do { copy = try copies.save(change, at: now) }
         catch { throw InstallError.noCopy(change.file.path, reason: error.localizedDescription) }
-        do { try write(change, at: now, atTheLastMoment) }
+        do { try write(change, at: now, meanwhile) }
         catch {
             // The file is as it was, so this copy would only take the place of another one.
             copies.remove(copy)
@@ -390,7 +393,7 @@ public enum AgentHookInstaller {
 
     private static func rewritten(_ before: AgentSettingsFile, _ file: URL, _ change: ([String: Any]) throws -> [String: Any]) throws -> AgentSettingsFile {
         let data = before.data ?? Data()
-        do { return .present(try JSONText.rewritten(data, to: change(JSONText.value(of: data) ?? [:])), mode: before.mode) }
+        do { return .present(try JSONText.rewritten(data, to: change(JSONText.value(of: data) ?? [:]), isOurs: isOnlyLilt), mode: before.mode) }
         catch JSONText.Problem.notJSON { throw InstallError.invalidJSON(file.path) }
         catch { throw InstallError.uncertain(file.path) }
     }
@@ -402,7 +405,7 @@ public enum AgentHookInstaller {
         return old
     }
 
-    private static func write(_ change: AgentSettingsChange, at now: Date, _ atTheLastMoment: () throws -> Void) throws {
+    private static func write(_ change: AgentSettingsChange, at now: Date, _ meanwhile: (Moment) throws -> Void) throws {
         let files = FileManager.default, file = change.file, folder = file.deletingLastPathComponent()
         let prefix = ".\(file.lastPathComponent).lilt-"
         // First the new file, and after the two change places, the old one.
@@ -422,7 +425,7 @@ public enum AgentHookInstaller {
                 try PrivateFile.create(data, at: other, mode: mode)
             }
             guard try look(at: file) == change.before else { throw InstallError.changedMeanwhile(file.path) }
-            try atTheLastMoment()
+            try meanwhile(.change)
             // The agent and editors write to this file too, so what the change takes away is looked at once more, and goes back
             // when someone saved the file just now.
             switch (change.before, change.after) {
@@ -440,7 +443,19 @@ public enum AgentHookInstaller {
             default:
                 if renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 {
                     if (try? look(at: other)) == change.before { break }
-                    keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) != 0
+                    // Their file goes back. When another one came out for it, that one is newer and goes back in turn.
+                    var last: AgentSettingsFile? = change.after
+                    for _ in 0..<9 {
+                        try meanwhile(.back)
+                        let next = try? look(at: other)
+                        guard renamex_np(other.path, file.path, UInt32(RENAME_SWAP)) == 0 else {
+                            // Someone took the file away. If there is a new one by now, it is the newest.
+                            keepsOther = renamex_np(other.path, file.path, UInt32(RENAME_EXCL)) != 0 && errno != EEXIST
+                            break
+                        }
+                        if (try? look(at: other)) == last { break }
+                        last = next
+                    }
                     throw InstallError.changedMeanwhile(file.path)
                 }
                 if errno == ENOENT { throw InstallError.changedMeanwhile(file.path) }

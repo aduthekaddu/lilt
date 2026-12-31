@@ -114,4 +114,12 @@ struct JSONTextTests {
             }
         }
     }
+
+    /// When the first of two items goes, the second is not written into its place.
+    @Test func anItemOfOursNeverBecomesAnother() throws {
+        let ours = #"{"id": "ours"}"#, theirs = #"{"say": "\/x \u00e9", "wait": 1.50, "more": {"id": "ours"}}"#
+        let root: [String: Any] = ["a": [["say": "/x é", "wait": 1.5]]]
+        let new = try JSONText.rewritten(Data("{\"a\": [\(ours), \(theirs)]}".utf8), to: root) { ($0 as? [String: Any])?["id"] as? String == "ours" }
+        #expect(String(decoding: new, as: UTF8.self) == #"{"a": [{"say": "\/x \u00e9", "wait": 1.50}]}"#)
+    }
 }

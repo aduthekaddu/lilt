@@ -30,21 +30,32 @@ struct JSONText {
     private var place = 0
     private var edits: [Edit] = []
 
-    private init(_ data: Data) { bytes = Array(data) }
+    private let isOurs: (Any) -> Bool
+
+    private init(_ data: Data, isOurs: @escaping (Any) -> Bool = { _ in false }) { (bytes, self.isOurs) = (Array(data), isOurs) }
 
     /// `data` with `root` as its value.
-    static func rewritten(_ data: Data, to root: [String: Any]) throws -> Data {
+    /// - Parameter isOurs: An item of a list that never becomes another one. It goes, or it changes into one that is ours too.
+    static func rewritten(_ data: Data, to root: [String: Any], isOurs: @escaping (Any) -> Bool = { _ in false }) throws -> Data {
         let old = data.allSatisfy(isSpace) ? [:] : value(of: data)
         guard let old else { throw Problem.notJSON }
         if isSame(old, root) { return data }
         guard !old.isEmpty else { return Data((written(root, indent: "", unit: "  ", isRoot: true) + "\n").utf8) }
-        var text = JSONText(data)
+        var text = JSONText(data, isOurs: isOurs)
         let node = try text.read()
         try text.change(node, from: old, to: root)
         let new = text.applied
         // Whatever goes wrong above, a file never gets a text that says something else.
         guard let result = value(of: new), isSame(result, root) else { throw Problem.notCertain }
         return new
+    }
+
+    /// Whether this file can be read in one way only: JSON in the letters every editor uses, and no key that is there twice.
+    static func isPlain(_ data: Data) -> Bool {
+        if data.allSatisfy(isSpace) { return true }
+        guard String(data: data, encoding: .utf8) != nil, !data.contains(0), value(of: data) != nil else { return false }
+        var text = JSONText(data)
+        return (try? text.read()) != nil
     }
 
     static func value(of data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
@@ -130,7 +141,7 @@ struct JSONText {
             replace(in: range, parts: members.map { $0.start..<$0.value.range.upperBound }, stays: members.map { new[$0.key] != nil },
                     adding: new.keys.filter { !known.contains($0) }.sorted().map { (Self.quoted($0) + ": ", new[$0]!) })
         case (.array(let items, let range), let old as [Any], let new as [Any]) where items.count == old.count:
-            guard let (stays, pairs) = Self.matched(old, new) else { return edits.append(Edit(range: range, text: Self.written(new, indent: indent(at: range.lowerBound), unit: unit))) }
+            guard let (stays, pairs) = matched(old, new) else { return edits.append(Edit(range: range, text: Self.written(new, indent: indent(at: range.lowerBound), unit: unit))) }
             for (before, after) in pairs { try change(items[before], from: old[before], to: new[after]) }
             replace(in: range, parts: items.map(\.range), stays: stays, adding: new.suffix(new.count - stays.count { $0 }).map { ("", $0) })
         default:
@@ -139,14 +150,14 @@ struct JSONText {
     }
 
     /// Which items of `old` stay, and what each of them becomes, when the rest of `new` only comes after them. Nil when it does not.
-    private static func matched(_ old: [Any], _ new: [Any]) -> (stays: [Bool], pairs: [(Int, Int)])? {
+    private func matched(_ old: [Any], _ new: [Any]) -> (stays: [Bool], pairs: [(Int, Int)])? {
         var stays = old.map { _ in false }, pairs: [(Int, Int)] = [], next = 0
         for (index, item) in old.enumerated() where next < new.count {
             // An item that is gone gives its place to the next one, and an item that changed keeps it.
-            let isGone = !isSame(item, new[next]) && old[(index + 1)...].contains { isSame($0, new[next]) }
+            let isGone = !Self.isSame(item, new[next]) && (isOurs(item) && !isOurs(new[next]) || old[(index + 1)...].contains { Self.isSame($0, new[next]) })
             if isGone { continue }
             let isLikeIt = (item is [String: Any] && new[next] is [String: Any]) || (item is [Any] && new[next] is [Any])
-            guard isSame(item, new[next]) || isLikeIt else { return nil }
+            guard Self.isSame(item, new[next]) || isLikeIt else { return nil }
             stays[index] = true
             pairs.append((index, next))
             next += 1
