@@ -35,6 +35,10 @@ final class IslandWindow {
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller, weak self] chord in
             guard let controller else { return false }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isPinToggle {
+                controller.send(.togglePin)
+                return true
+            }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPaste {
                 return self?.onPaste?() ?? false
             }

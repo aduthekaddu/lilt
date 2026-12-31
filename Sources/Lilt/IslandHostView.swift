@@ -132,7 +132,7 @@ final class IslandHostView: NSView {
             return event.hasPreciseScrollingDeltas
         }
         guard !scrollsText else { return false }
-        if let direction = swipe.consume(event) { controller.send(.swipe(direction)) }
+        if let direction = swipe.consume(event, allowHorizontal: !controller.model.isExpanded) { controller.send(.swipe(direction)) }
         return false
     }
 
@@ -622,16 +622,18 @@ struct IslandEnvironment: View {
             .environment(\.visualizerMode, state.visualizerMode)
             .environment(\.islandAccent, state.accent.map { LiltStyle.accent($0) })
             .environment(\.islandOpenSize, state.openSize)
+            .environment(\.islandPinned, state.isPinned)
     }
 }
 
-/// Turns a two-finger trackpad gesture into at most one vertical swipe per gesture.
+/// Turns a two-finger trackpad gesture into at most one swipe per gesture. Horizontal swipes
+/// fire only while closed (`allowHorizontal`); while open, horizontal motion belongs to `PageSwipe`.
 struct SwipeAccumulator {
     private var dx: CGFloat = 0
     private var dy: CGFloat = 0
     private var fired = false
 
-    mutating func consume(_ event: NSEvent) -> SwipeDirection? {
+    mutating func consume(_ event: NSEvent, allowHorizontal: Bool = false) -> SwipeDirection? {
         guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return nil }
         if event.phase.contains(.began) {
             dx = 0
@@ -654,6 +656,7 @@ struct SwipeAccumulator {
         // A sideways gesture belongs to the open pages (`Swipe`), and drift in it can't fire a vertical swipe.
         if abs(dx) > 40, abs(dx) > abs(dy) * 1.2 {
             fired = true
+            return allowHorizontal ? (dx < 0 ? .left : .right) : nil
         }
         return nil
     }

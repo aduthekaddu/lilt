@@ -273,6 +273,18 @@ public enum LiltCommand {
             return Delivery(name: notificationName, object: "collapse")
         case "toggle":
             return Delivery(name: notificationName, object: "toggle")
+        case "pin":
+            if positional.count == 1 {
+                return Delivery(name: notificationName, object: "pin")
+            }
+            guard positional.count == 2 else {
+                throw Refusal(message: "pin takes on, off, or no argument", status: usageStatus)
+            }
+            switch positional[1] {
+            case "on": return Delivery(name: notificationName, object: "pin:on")
+            case "off": return Delivery(name: notificationName, object: "pin:off")
+            default: throw Refusal(message: "pin takes on, off, or no argument", status: usageStatus)
+            }
         case "settings":
             return Delivery(name: notificationName, object: "settings")
         case "state":

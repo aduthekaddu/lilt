@@ -248,6 +248,7 @@ public struct IslandLayout: Equatable, Sendable {
             geometry.width += Self.breathingGrow.width
             geometry.height += Self.breathingGrow.height
             geometry.bottomRadius += 2
+            if geometry.topRadius == 0 { geometry.topRadius = 4 }
         }
         if presentation.bubble != nil {
             geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)

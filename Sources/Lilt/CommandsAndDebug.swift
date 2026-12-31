@@ -50,6 +50,12 @@ final class CommandReceiver: NSObject {
         case "expand": controller.send(.command(.expand))
         case "collapse": controller.send(.command(.collapse))
         case "toggle": controller.send(.command(.toggle))
+        case "pin":
+            switch parts.dropFirst().first {
+            case "on": controller.send(.command(.pin))
+            case "off": controller.send(.command(.unpin))
+            default: controller.send(.command(.togglePin))
+            }
         case "settings": openSettings()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {
@@ -148,6 +154,8 @@ final class DebugInterface: NSObject {
         case .selectAction: name = "selectAction"
         case .pressSelectedAction: name = "pressSelectedAction"
         case .pressAction: name = "pressAction"
+        case .togglePin: name = "togglePin"
+        case .setPinned: name = "setPinned"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"
@@ -210,6 +218,7 @@ final class DebugInterface: NSObject {
             "breathing": state.hover != .outside,
             "pointer": model.pointer.name,
             "expanded": model.isExpanded,
+            "pinned": model.isPinned,
             "activities": model.activities.ranked.map { activity -> [String: Any] in
                 var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
                 if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }

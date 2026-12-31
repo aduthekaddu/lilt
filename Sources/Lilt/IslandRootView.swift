@@ -8,6 +8,7 @@ struct IslandRootView: View {
     /// Shared elements are matched within this namespace as they travel between presentations.
     @Namespace private var morph
     @Environment(\.artwork) private var artwork
+    @Environment(\.companion) private var companion
 
     private var ambientTint: Color? {
         guard state.ambientGlow else { return nil }
@@ -17,7 +18,9 @@ struct IslandRootView: View {
         default: nil
         }
         if let fixed = state.accent { return LiltStyle.accent(fixed) }
-        guard let activity else { return LiltStyle.defaultAccent }
+        guard let activity else {
+            return companion.map { LiltStyle.accent($0.skin.glowColor) } ?? LiltStyle.defaultAccent
+        }
         switch activity.content {
         case .nowPlaying:
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent

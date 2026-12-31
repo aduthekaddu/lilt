@@ -30,6 +30,7 @@ struct NowPlayingExpanded: View {
                                 .accessibilityLabel(Text("Open player"))
                         }
                     }
+                    .magneticSurface(maxTilt: 7, maxShift: 2, cornerRadius: openSize.scale(13), spotlightOpacity: 0.16)
                 // A new track's words are replaced, as everywhere else, while its cover turns over.
                 // A line that does not fit scrolls; where the words come from is unchanged.
                 VStack(alignment: .leading, spacing: openSize.scale(2)) {
@@ -79,8 +80,8 @@ struct NowPlayingExpanded: View {
 /// One line of the open Now Playing page. When the words do not fit, they rest, ease to the end,
 /// rest, and ease back (`LineScroll`), and repeat while this line is on screen. Reduce Motion
 /// keeps the ellipsis. A line that fits, and the compact and peek titles, are unchanged.
-/// While the line scrolls, both edges fade over a few points so a letter is not cut in half.
-/// The full words stay available to VoiceOver whether or not the line is moving.
+/// While the line scrolls, only edges that currently clip text fade over a few points so the first
+/// character stays sharp at rest. The full words stay available to VoiceOver at all times.
 private struct GentleLine: View {
     let text: String
     let font: Font
@@ -106,6 +107,8 @@ private struct GentleLine: View {
 
     var body: some View {
         let _ = meter?.lineBody()
+        let leadingFade: CGFloat = scrolls && shift > 0.5 ? Self.edgeFade : 0
+        let trailingFade: CGFloat = scrolls && (overflow - shift) > 0.5 ? Self.edgeFade : 0
         // The moving copy is hidden from VoiceOver. Opacity zero would drop the words from the
         // accessibility tree, so the label lives on this container and is always the full line.
         return ZStack(alignment: .leading) {
@@ -127,7 +130,7 @@ private struct GentleLine: View {
                     }
                 }
                 .clipped()
-                .modifier(ScrollEdgeFade(amount: scrolls ? Self.edgeFade : 0, width: width))
+                .modifier(ScrollEdgeFade(leading: leadingFade, trailing: trailingFade, width: width))
                 .background {
                     GeometryReader { proxy in
                         Color.clear
@@ -168,28 +171,24 @@ private struct ScrollIdentity: Hashable {
     var reduce: Bool
 }
 
-/// Fades a scrolling line at both ends of its frame. `amount` of zero leaves the line alone,
-/// which is a line that fits or Reduce Motion's ellipsis.
+/// Fades whichever edges of a scrolling line currently clip text. At rest (`leading == 0`), the
+/// first character remains crisp and unmasked.
 private struct ScrollEdgeFade: ViewModifier {
-    var amount: CGFloat
+    var leading: CGFloat
+    var trailing: CGFloat
     var width: CGFloat
 
     func body(content: Content) -> some View {
-        if amount > 0, width > 1 {
-            let reach = min(amount, width / 2)
-            let fraction = reach / width
-            content.mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0), location: 0),
-                        .init(color: .black, location: fraction),
-                        .init(color: .black, location: 1 - fraction),
-                        .init(color: .black.opacity(0), location: 1),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
+        if (leading > 0 || trailing > 0), width > 1 {
+            let leadFrac = min(0.45, max(0, leading / width))
+            let trailFrac = min(0.45, max(0, trailing / width))
+            let stops: [Gradient.Stop] = [
+                .init(color: .black.opacity(leadFrac > 0 ? 0 : 1), location: 0),
+                .init(color: .black, location: leadFrac),
+                .init(color: .black, location: 1 - trailFrac),
+                .init(color: .black.opacity(trailFrac > 0 ? 0 : 1), location: 1),
+            ]
+            content.mask(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
         } else {
             content
         }
@@ -212,6 +211,8 @@ struct Scrubber: View {
     let seek: (TimeInterval) -> Void
     /// The finger's place, and whether the drag is still open. See `ScrubberDrag`.
     @LocalState private var drag = ScrubberDrag()
+    /// Normalized cursor position along the bar while hovering, nil at rest (zero work when unhovered).
+    @LocalState private var hoverFraction: Double? = nil
     @Environment(\.renderMeter) private var meter
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
@@ -220,7 +221,9 @@ struct Scrubber: View {
     private var elapsedWidth: CGFloat { openSize.scale(36) }
     private var remainingWidth: CGFloat { openSize.scale(40) }
     private var rowSpacing: CGFloat { openSize.scale(8) }
-    private func barHeight(dragging: Bool) -> CGFloat { openSize.scale(dragging ? 6 : 4) }
+    private func barHeight(dragging: Bool, hovering: Bool) -> CGFloat {
+        openSize.scale(dragging ? 7 : (hovering ? 5 : 4))
+    }
 
     var body: some View {
         let _ = meter?.scrubberBody()
@@ -233,7 +236,10 @@ struct Scrubber: View {
         .background { SpokenPosition(content: content, seek: seek) }
         // A drag cut short by the duration going away must not come back with it.
         .onChange(of: content.duration) { _, duration in
-            if (duration ?? 0) <= 0 { drag.ended() }
+            if (duration ?? 0) <= 0 {
+                drag.ended()
+                hoverFraction = nil
+            }
         }
         .onChange(of: content.isPlaying) { _, _ in
             // The preview lives here and the gesture used to live in a clock view that play
@@ -263,21 +269,48 @@ struct Scrubber: View {
         return HStack(spacing: rowSpacing) {
             Color.clear.frame(width: elapsedWidth).allowsHitTesting(false)
             GeometryReader { proxy in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let width = proxy.size.width
-                            guard width > 0 else { return }
-                            drag.moved(to: value.location.x / width)
+                ZStack(alignment: .leading) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            guard canSeek, proxy.size.width > 0 else {
+                                if hoverFraction != nil { hoverFraction = nil }
+                                return
+                            }
+                            switch phase {
+                            case .active(let point):
+                                hoverFraction = min(1, max(0, Double(point.x / proxy.size.width)))
+                            case .ended:
+                                hoverFraction = nil
+                            }
                         }
-                        .onEnded { value in
-                            // Read the duration now. The one captured when the drag began may
-                            // have since gone away, and that release must not seek.
-                            let position = drag.release(at: value.location.x, width: proxy.size.width, duration: content.duration ?? 0)
-                            drag.ended()
-                            if let position { seek(position) }
-                        }, including: canSeek ? .all : .none)
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let width = proxy.size.width
+                                guard width > 0 else { return }
+                                drag.moved(to: value.location.x / width)
+                            }
+                            .onEnded { value in
+                                // Read the duration now. The one captured when the drag began may
+                                // have since gone away, and that release must not seek.
+                                let position = drag.release(at: value.location.x, width: proxy.size.width, duration: content.duration ?? 0)
+                                drag.ended()
+                                if let position { seek(position) }
+                            }, including: canSeek ? .all : .none)
+                    if canSeek, let previewFraction = drag.fraction ?? hoverFraction, proxy.size.width > 0 {
+                        let clampedX = min(max(openSize.scale(18), proxy.size.width * previewFraction),
+                                           max(openSize.scale(18), proxy.size.width - openSize.scale(18)))
+                        Text(Self.format(previewFraction * duration))
+                            .font(.system(size: openSize.scale(9), weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(LiltStyle.primary)
+                            .padding(.horizontal, openSize.scale(5))
+                            .padding(.vertical, openSize.scale(1.5))
+                            .background(Capsule().fill(Color.black.opacity(0.86)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                            .position(x: clampedX, y: -openSize.scale(7))
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             Color.clear.frame(width: remainingWidth).allowsHitTesting(false)
         }
@@ -290,25 +323,34 @@ struct Scrubber: View {
         // Without a duration there is nothing to seek within: no scrubbing, no time left.
         let canSeek = duration > 0
         let dragging = canSeek ? drag.fraction : nil
+        let hovering = canSeek && hoverFraction != nil
         let position = content.position(at: date)
         let fraction = dragging ?? (canSeek ? position / duration : 0)
         // While dragging, both labels and the bar preview the seek position.
         let shown = dragging.map { $0 * duration } ?? position
+        let reduce = motion?.reduceMotion == true
+        let activeHeight = barHeight(dragging: dragging != nil, hovering: hovering)
         return HStack(spacing: rowSpacing) {
             Text(Self.format(shown))
+                .contentTransition(reduce ? .identity : .numericText())
                 .frame(width: elapsedWidth, alignment: .leading)
             GeometryReader { proxy in
                 let micro = (motion ?? MotionSystem()).spring(.micro)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(LiltStyle.track).frame(height: barHeight(dragging: dragging != nil))
-                    Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.85) : tint)
-                        .frame(width: max(barHeight(dragging: false), proxy.size.width * fraction), height: barHeight(dragging: dragging != nil))
+                    Capsule().fill(LiltStyle.track).frame(height: activeHeight)
+                    if let hoverFraction, dragging == nil, canSeek {
+                        Capsule().fill(Color.white.opacity(0.16))
+                            .frame(width: max(activeHeight, proxy.size.width * hoverFraction), height: activeHeight)
+                    }
+                    Capsule().fill(dragging == nil && !tintsProgress ? LiltStyle.primary.opacity(0.88) : tint)
+                        .frame(width: max(barHeight(dragging: false, hovering: false), proxy.size.width * fraction), height: activeHeight)
                 }
                 .frame(maxHeight: .infinity)
                 .jumpsWithReduceMotion()
-                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: dragging == nil)
+                .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: activeHeight)
             }
             Text(canSeek ? "-" + Self.format(max(0, duration - shown)) : "")
+                .contentTransition(reduce ? .identity : .numericText())
                 .frame(width: remainingWidth, alignment: .trailing)
         }
         .font(.system(size: openSize.scale(10), weight: .medium, design: .rounded).monospacedDigit())

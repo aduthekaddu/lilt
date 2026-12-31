@@ -285,6 +285,7 @@ struct PeekAnswers: View {
 struct PeekDismissButton: View {
     let shows: Bool
     let dismiss: () -> Void
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         Button(action: dismiss) {
@@ -294,6 +295,7 @@ struct PeekDismissButton: View {
                 .frame(width: 16, height: 16)
                 .background(Circle().fill(Color.white.opacity(0.2)))
                 .opacity(shows ? 1 : 0)
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: shows)
                 .frame(width: IslandLayout.peekDismissSide, height: IslandLayout.peekDismissSide)
                 .contentShape(Rectangle())
         }

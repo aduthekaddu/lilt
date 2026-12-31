@@ -163,6 +163,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func wireDragWatcher() {
         tray.keep = { [weak self] urls in self?.keep(urls) ?? false }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
+        tray.look = { [weak self] in
+            guard let self else { return FloatingTray.Look() }
+            return FloatingTray.Look(
+                usesGlass: self.controller.state.usesGlass,
+                ambientGlow: self.preferences.ambientGlow,
+                accent: self.preferences.fixedAccent,
+                companionSkin: self.preferences.showCompanion ? self.companion.skin : nil
+            )
+        }
         dragWatcher.dropZone = { [weak self] in
             guard let self, self.placement != nil else { return nil }
             let frame = self.window.panel.frame
@@ -259,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
+        controller.onMediaSkip = { [weak self] next in self?.nowPlaying.send(next ? .next : .previous) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)

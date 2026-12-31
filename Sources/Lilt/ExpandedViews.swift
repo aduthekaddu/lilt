@@ -20,6 +20,7 @@ struct ExpandedView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandPinned) private var isPinned
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
@@ -112,24 +113,29 @@ struct ExpandedView: View {
                         .id(alert.id)
                         .transition(fade)
                 } else {
-                    // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
-                    InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
-                        HStack(spacing: openSize.scale(5)) {
-                            Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
-                                .accessibilityHidden(true)
-                            Text(label.title)
-                                .font(.system(size: openSize.scale(11), weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .allowsTightening(true)
-                                .minimumScaleFactor(Self.headerMinimumScale)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                // The full page name, including the part an ellipsis hides.
-                                .accessibilityLabel(Text(label.title))
+                    HStack(spacing: openSize.scale(4)) {
+                        if page != .dropZone {
+                            PinHeaderButton(isPinned: isPinned) { send(.togglePin) }
                         }
+                        // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
+                        InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
+                            HStack(spacing: openSize.scale(5)) {
+                                Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
+                                    .accessibilityHidden(true)
+                                Text(label.title)
+                                    .font(.system(size: openSize.scale(11), weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .allowsTightening(true)
+                                    .minimumScaleFactor(Self.headerMinimumScale)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    // The full page name, including the part an ellipsis hides.
+                                    .accessibilityLabel(Text(label.title))
+                            }
+                        }
+                        .foregroundStyle(LiltStyle.secondary)
+                        .lineLimit(1)
                     }
-                    .foregroundStyle(LiltStyle.secondary)
-                    .lineLimit(1)
                     .frame(width: labelWidth, alignment: .leading)
                     .clipped()
                     .transition(fade)
@@ -139,7 +145,9 @@ struct ExpandedView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if page != .dropZone {
-                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
+                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {
+                        send(.selectPage($0))
+                    }
                 }
             }
             .padding(.leading, row.lowerBound)
@@ -148,14 +156,47 @@ struct ExpandedView: View {
     }
 }
 
+/// Compact pin toggle in the open island's header so the island can stay open while working elsewhere.
+private struct PinHeaderButton: View {
+    let isPinned: Bool
+    let toggle: () -> Void
+    @LocalState private var hovering = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+    @Environment(\.islandAccent) private var accent
+
+    var body: some View {
+        let side = openSize.scale(16)
+        let activeColor = accent ?? LiltStyle.defaultAccent
+        Button(action: toggle) {
+            Image(systemName: isPinned ? "pin.fill" : "pin")
+                .font(.system(size: openSize.scale(9), weight: .semibold))
+                .foregroundStyle(isPinned ? activeColor : (hovering ? LiltStyle.primary : LiltStyle.tertiary))
+                .frame(width: side, height: side)
+                .background(
+                    Circle().fill(isPinned ? activeColor.opacity(0.20) : Color.white.opacity(hovering ? 0.10 : 0))
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isPinned)
+        .onHover { hovering = $0 }
+        .help(isPinned ? "Unpin island (⌘P)" : "Pin island open (⌘P)")
+        .accessibilityLabel(Text(isPinned ? "Unpin island" : "Pin open"))
+        .accessibilityAddTraits(isPinned ? .isSelected : [])
+    }
+}
+
 /// One small button per page in the header's right wing. The current page sits in a capsule
-/// that slides between buttons, or jumps with Reduce Motion. Pages that do not fit (`IslandLayout.pageButtonSlots`) are
-/// listed in an overflow menu on the last button; the host pops it up so the island knows
-/// exactly how long it is open.
+/// that slides between buttons (and tracks two-finger `PageSwipe` live), or jumps with Reduce Motion.
+/// Pages that do not fit (`IslandLayout.pageButtonSlots`) are listed in an overflow menu on the last
+/// button; the host pops it up so the island knows exactly how long it is open.
 struct PageButtons: View {
     let pages: [PageLabel]
     let current: ExpandedPage
     let slots: Int
+    var slide: PageSlide? = nil
     let select: (ExpandedPage) -> Void
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
@@ -170,13 +211,21 @@ struct PageButtons: View {
             let direct = Array(pages.prefix(split.direct))
             let rest = Array(pages.dropFirst(split.direct))
             let restSelected = split.overflow && rest.contains { $0.page == current }
-            let selected = direct.firstIndex { $0.page == current } ?? (restSelected ? split.direct : nil)
+            let reduce = motion?.reduceMotion == true
+            let slot = PageIndicatorTrack.slotPosition(
+                pages: pages.map(\.page),
+                current: current,
+                direct: split.direct,
+                overflow: split.overflow,
+                slide: slide,
+                reduceMotion: reduce
+            )
             ZStack(alignment: .leading) {
-                if let selected {
+                if let slot {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: CGFloat(selected) * width)
+                        .offset(x: CGFloat(slot) * width)
                 }
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
@@ -195,11 +244,11 @@ struct PageButtons: View {
                 }
             }
             .jumpsWithReduceMotion()
-            .animation(slide, value: selected)
+            .animation(slide == nil ? slideAnimation : nil, value: slot)
         }
     }
 
-    private var slide: Animation {
+    private var slideAnimation: Animation {
         let spring = (motion ?? MotionSystem()).spring(.shift)
         return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
     }
@@ -308,7 +357,8 @@ struct IslandButtonStyle: ButtonStyle {
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
+                .background(Circle().fill(Color.white.opacity(prominent ? (hovering ? 0.26 : 0.20) : (hovering ? 0.17 : 0.09))))
+                .overlay(Circle().strokeBorder(Color.white.opacity(hovering ? 0.16 : (prominent ? 0.10 : 0)), lineWidth: 0.75))
                 .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
                 .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
@@ -318,16 +368,34 @@ struct IslandButtonStyle: ButtonStyle {
 }
 
 struct PillButtonStyle: ButtonStyle {
-    @Environment(\.islandOpenSize) private var openSize
+    var tint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
-            .foregroundStyle(LiltStyle.primary)
-            .padding(.horizontal, openSize.scale(11))
-            .frame(height: openSize.scale(26))
-            .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.11)))
-            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+        StyledPillButton(configuration: configuration, tint: tint)
+    }
+
+    private struct StyledPillButton: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: Color?
+        @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
+
+        var body: some View {
+            let base = tint ?? Color.white
+            let fillOpacity = configuration.isPressed ? 0.26 : (hovering ? 0.19 : (tint != nil ? 0.22 : 0.11))
+            configuration.label
+                .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
+                .foregroundStyle(tint ?? LiltStyle.primary)
+                .padding(.horizontal, openSize.scale(11))
+                .frame(height: openSize.scale(26))
+                .background(Capsule().fill(base.opacity(fillOpacity)))
+                .overlay(Capsule().strokeBorder(base.opacity(hovering || tint != nil ? 0.22 : 0), lineWidth: 0.75))
+                .contentShape(Capsule())
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -524,18 +592,34 @@ struct ActionPillStyle: ButtonStyle {
     let destructive: Bool
     /// In a peek, whose size does not change with the open size.
     var compact = false
-    @Environment(\.islandOpenSize) private var openSize
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: compact ? 11 : openSize.scale(12), weight: .semibold, design: .rounded))
-            .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
-            .padding(.horizontal, compact ? 8 : openSize.scale(11))
-            .frame(height: compact ? IslandLayout.peekActionSize.height : openSize.scale(26))
-            .frame(maxWidth: compact ? .infinity : nil)
-            .background(Capsule().fill((destructive ? LiltStyle.warning : Color.white).opacity(configuration.isPressed ? 0.26 : 0.14)))
-            .contentShape(Capsule())
-            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+        StyledActionPill(configuration: configuration, destructive: destructive, compact: compact)
+    }
+
+    private struct StyledActionPill: View {
+        let configuration: ButtonStyleConfiguration
+        let destructive: Bool
+        let compact: Bool
+        @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
+
+        var body: some View {
+            let base = destructive ? LiltStyle.warning : Color.white
+            configuration.label
+                .font(.system(size: compact ? 11 : openSize.scale(12), weight: .semibold, design: .rounded))
+                .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
+                .padding(.horizontal, compact ? 8 : openSize.scale(11))
+                .frame(height: compact ? IslandLayout.peekActionSize.height : openSize.scale(26))
+                .frame(maxWidth: compact ? .infinity : nil)
+                .background(Capsule().fill(base.opacity(configuration.isPressed ? 0.26 : (hovering ? 0.20 : 0.14))))
+                .overlay(Capsule().strokeBorder(base.opacity(hovering ? 0.22 : 0), lineWidth: 0.75))
+                .contentShape(Capsule())
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -788,6 +872,7 @@ struct ShelfExpanded: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.shelfSelection) private var selection
+    @Environment(\.companion) private var companion
     private var tileHeight: CGFloat { openSize.scale(ShelfItemView.tileSize.height) }
 
     var body: some View {
@@ -795,6 +880,10 @@ struct ShelfExpanded: View {
         let shown = ShelfPage(turned: selection.turned, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: openSize.scale(8)) {
             HStack(spacing: openSize.scale(6)) {
+                if dropping, let companion {
+                    PipView(mood: .swallowing, tint: companion.skin.primaryColor, size: openSize.scale(22), isTiny: true)
+                        .accessibilityHidden(true)
+                }
                 if !dropping, !selection.paths.isEmpty {
                     Text("\(selection.paths.count) selected")
                         .font(.system(size: openSize.scale(12), weight: .semibold))
@@ -893,17 +982,40 @@ struct ShelfExpanded: View {
     }
 
     private func pager(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        ShelfPagerButton(symbol: symbol, help: help, height: tileHeight, action: action)
+    }
+}
+
+private struct ShelfPagerButton: View {
+    let symbol: String
+    let help: String
+    let height: CGFloat
+    let action: () -> Void
+    @LocalState private var hovering = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: openSize.scale(12), weight: .semibold))
-                .foregroundStyle(LiltStyle.secondary)
-                .frame(width: openSize.scale(26), height: tileHeight)
-                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(0.06)))
+                .foregroundStyle(hovering ? LiltStyle.primary : LiltStyle.secondary)
+                .frame(width: openSize.scale(26), height: height)
+                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(hovering ? 0.14 : 0.06)))
+                .overlay(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).strokeBorder(Color.white.opacity(hovering ? 0.16 : 0), lineWidth: 0.75))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShelfPagerButtonStyle())
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+        .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(Text(help))
+    }
+}
+
+private struct ShelfPagerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(PressDip(isPressed: configuration.isPressed, scale: 0.92))
     }
 }
 
@@ -1172,6 +1284,7 @@ struct ShelfItemView: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
     @LocalState private var hovering = false
     @LocalState private var icon: NSImage?
     @LocalState private var thumbnail: NSImage?
@@ -1198,6 +1311,7 @@ struct ShelfItemView: View {
     var body: some View {
         // A thumbnail made before shows at once (turning shelf pages, reopening) while a current one is checked for.
         let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
+        let hoverDuration = (motion ?? MotionSystem()).hoverDuration
         VStack(spacing: openSize.scale(3)) {
             Group {
                 if item.link != nil {
@@ -1220,11 +1334,14 @@ struct ShelfItemView: View {
         .frame(width: openSize.scale(Self.tileSize.width), height: openSize.scale(Self.tileSize.height), alignment: .top)
         .background {
             let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
-            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.12 : 0.06))
+            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.13 : 0.06))
             if selected {
                 shape.strokeBorder(LiltStyle.defaultAccent, lineWidth: selection.focus == item.path ? 2.5 : 1)
+            } else if hovering {
+                shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
             }
         }
+        .magneticSurface(maxTilt: 5, maxShift: 1.5, cornerRadius: openSize.scale(12), spotlightOpacity: 0.12)
         .overlay {
             ShelfPickup(files: files) { event in
                 if event.modifierFlags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
@@ -1236,17 +1353,19 @@ struct ShelfItemView: View {
         }
         .overlay(alignment: .topTrailing) {
             // Inside the tile: the pointer has to stay on the tile to keep the button there.
-            if hovering {
-                Button { actions?.removeShelfItems([item.path]) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
-                        .frame(width: openSize.scale(24), height: openSize.scale(24))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove from Shelf")
-                .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
+            Button { actions?.removeShelfItems([item.path]) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
+                    .frame(width: openSize.scale(24), height: openSize.scale(24))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
+            .accessibilityHidden(!hovering)
+            .accessibilityLabel("Remove from Shelf")
+            .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
         }
+        .animation(.easeOut(duration: hoverDuration), value: hovering)
         .onHover { hovering = $0 }
         // Asked for again when the file comes back.
         .task(id: item) {

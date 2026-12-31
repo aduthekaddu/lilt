@@ -51,7 +51,9 @@ enum TrayAction: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class TrayState {
     enum Status: Equatable {
-        case idle, working, done
+        case idle, working
+        /// With an optional short summary such as "Saved 58%".
+        case done(String? = nil)
         /// With a short reason shown in place of the tile's title.
         case failed(String?)
     }
@@ -63,6 +65,10 @@ final class TrayState {
     var kept: [ShelfItem] = []
     var keptOverflow = 0
     var motion = MotionSystem()
+    var usesGlass = false
+    var ambientGlow = true
+    var accent: ActivityColor? = nil
+    var companionSkin: CompanionSkin? = nil
 }
 
 /// The floating tray a shake summons: one parked, non-activating panel, shown centred on the
@@ -73,9 +79,17 @@ final class FloatingTray {
     /// Room around the card for its shadow.
     static let margin: CGFloat = 30
 
+    struct Look {
+        var usesGlass = false
+        var ambientGlow = true
+        var accent: ActivityColor? = nil
+        var companionSkin: CompanionSkin? = nil
+    }
+
     /// Adds files to the shelf; returns whether any were kept.
     var keep: ([URL]) -> Bool = { _ in false }
     var motion: () -> MotionSystem = { MotionSystem() }
+    var look: () -> Look = { Look() }
 
     private let state = TrayState()
     private var panel: TrayPanel?
@@ -103,10 +117,15 @@ final class FloatingTray {
         let frame = card.insetBy(dx: -Self.margin, dy: -Self.margin)
         pointerInside = card.contains(NSEvent.mouseLocation)
 
+        let currentLook = look()
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
             state.motion = motion()
+            state.usesGlass = currentLook.usesGlass
+            state.ambientGlow = currentLook.ambientGlow
+            state.accent = currentLook.accent
+            state.companionSkin = currentLook.companionSkin
             state.actions = TrayAction.allCases.filter(\.isAvailable)
             state.status = [:]
             state.kept = []
@@ -133,7 +152,12 @@ final class FloatingTray {
         // Even with the panel already gone, a show still queued must not bring it back.
         let generation = presence.hide()
         guard let panel, panel.isVisible else { return }
-        withAnimation(.easeOut(duration: 0.14)) { state.isShown = false }
+        let close = state.motion.spring(.close)
+        if state.motion.reduceMotion {
+            withAnimation(.easeOut(duration: 0.12)) { state.isShown = false }
+        } else {
+            withAnimation(.spring(response: close.response * 0.65, dampingFraction: close.dampingRatio)) { state.isShown = false }
+        }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.presence.isCurrent(generation) else { return }
@@ -209,7 +233,7 @@ final class FloatingTray {
             let items = urls.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
             let spring = state.motion.spring(.content)
             withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) {
-                state.status[action] = .done
+                state.status[action] = .done()
                 // The shelf keeps the newest files, which come last in a drop.
                 state.kept = Array(items.suffix(4))
                 state.keptOverflow = max(0, min(items.count, ShelfContent.maximumItems) - 4)
@@ -237,15 +261,15 @@ final class FloatingTray {
     }
 
     /// Completes an accepted drop, showing its result only if its tray is still on screen.
-    private func finish(_ action: TrayAction, _ ticket: TrayDrops.Ticket, ok: Bool, reason: String? = nil) {
+    private func finish(_ action: TrayAction, _ ticket: TrayDrops.Ticket, ok: Bool, note: String? = nil, reason: String? = nil) {
         guard drops.complete(ticket) else { return }
-        finish(action, ok: ok, reason: reason)
+        finish(action, ok: ok, note: note, reason: reason)
     }
 
     /// Shows the tile's result, then fades the tray out.
-    private func finish(_ action: TrayAction, ok: Bool, reason: String? = nil) {
-        withAnimation(.easeOut(duration: 0.15)) { state.status[action] = ok ? .done : .failed(reason) }
-        scheduleHide(after: ok ? 0.8 : (reason == nil ? 1.4 : 2))
+    private func finish(_ action: TrayAction, ok: Bool, note: String? = nil, reason: String? = nil) {
+        withAnimation(.easeOut(duration: 0.15)) { state.status[action] = ok ? .done(note) : .failed(reason) }
+        scheduleHide(after: ok ? (note == nil ? 0.8 : 1.5) : (reason == nil ? 1.4 : 2))
     }
 
     // MARK: - Leaving

@@ -30,6 +30,10 @@ private struct AgentSlideKey: EnvironmentKey {
     static let defaultValue: AgentSlide? = nil
 }
 
+private struct IslandPinnedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// The user's fixed accent, or nil to follow the artwork and each element's own colour.
     var islandAccent: Color? {
@@ -46,6 +50,11 @@ extension EnvironmentValues {
     var agentSlide: AgentSlide? {
         get { self[AgentSlideKey.self] }
         set { self[AgentSlideKey.self] = newValue }
+    }
+
+    var islandPinned: Bool {
+        get { self[IslandPinnedKey.self] }
+        set { self[IslandPinnedKey.self] = newValue }
     }
 }
 
@@ -105,19 +114,24 @@ struct IslandSurface: View {
             }
             .overlay {
                 if showGlow, open, let ambientTint {
-                    Glow(tint: ambientTint.opacity(0.08), seen: shape)
+                    Glow(tint: ambientTint.opacity(0.11), seen: shape)
                 }
             }
             .shadow(color: .black.opacity(0.45 * shadow), radius: 20 * shadow, x: 0, y: 9 * shadow)
             // With Increase Contrast, a faint outline keeps the island legible over dark content;
-            // on glass or with ambient glow enabled, a graded rim marks the lower edge.
+            // on glass, keep the subtle white specular rim even when activity glow is also active.
             .overlay {
                 if highContrast, !dormant {
                     shape.stroke(Color.white.opacity(0.28), lineWidth: 1)
-                } else if showGlow, let ambientTint {
-                    Glow(tint: ambientTint.opacity(open ? 0.30 : 0.24), seen: shape.stroke(lineWidth: 1))
-                } else if glassShows {
-                    shape.stroke(Color.white.opacity(0.12), lineWidth: 1)
+                } else {
+                    ZStack {
+                        if glassShows {
+                            shape.stroke(Color.white.opacity(0.13), lineWidth: 1)
+                        }
+                        if showGlow, let ambientTint {
+                            Glow(tint: ambientTint.opacity(open ? 0.34 : 0.24), seen: shape.stroke(lineWidth: 1))
+                        }
+                    }
                 }
             }
         }
