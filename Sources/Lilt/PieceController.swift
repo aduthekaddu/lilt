@@ -310,6 +310,8 @@ final class PieceController {
         piece.ignoresPointer = true
         piece.state.isUnderPointer = false
         save(piece)
+        // Out of the hand first. Where it goes is decided among all that rest.
+        piece.motion.place(at: piece.motion.center)
         tied(piece)
         arrange()
     }
