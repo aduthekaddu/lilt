@@ -6,7 +6,7 @@ import Testing
 
 /// The kinds of open page, each with something of every kind it can show.
 enum OpenPage: CaseIterable, Sendable {
-    case home, nowPlaying, timer, battery, generic, shelf
+    case home, nowPlaying, timer, battery, generic, shelf, clipboard
 
     static let id: ActivityID = "page"
 
@@ -19,8 +19,18 @@ enum OpenPage: CaseIterable, Sendable {
         case .generic: .generic(GenericContent(title: "Backup", subtitle: "Copying", symbol: "externaldrive", progress: 0.4,
                                                actions: [ActivityAction(id: "eject", title: "Eject", symbol: "eject")]))
         case .shelf: Self.shelf(1...6)
+        case .clipboard: Self.clipboard()
         }
         return content.map { Activity(id: Self.id, source: "test", priority: .active, content: $0, startedAt: Date()) }
+    }
+
+    static func clipboard() -> ActivityContent {
+        let now = Date()
+        return .clipboard(ClipboardContent(items: [
+            ClipboardItem(kind: .text, text: "Deploy checklist ready", preview: "Deploy checklist ready", sourceApp: "Notes", copiedAt: now),
+            ClipboardItem(kind: .link(host: "github.com"), text: "https://github.com/aduthekaddu/lilt", preview: "https://github.com/aduthekaddu/lilt", sourceApp: "Safari", copiedAt: now.addingTimeInterval(-10)),
+            ClipboardItem(kind: .color(hex: "#5C9EFF", color: ActivityColor(red: 0.36, green: 0.62, blue: 1)), text: "#5C9EFF", preview: "#5C9EFF", sourceApp: "Figma", copiedAt: now.addingTimeInterval(-20)),
+        ]))
     }
 
     static func shelf(_ files: ClosedRange<Int>) -> ActivityContent {
@@ -187,12 +197,14 @@ struct OpenPageVoiceOverTests {
         defer { island.close() }
         let spoken = await island.spoken()
         let expected = switch page {
-        case .home: ["5 minute timer", "10 minute timer", "25 minute timer"]
-        case .nowPlaying: ["Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
-        case .timer: ["Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
-        case .battery: ["Battery", "Home"]
-        case .generic: ["Backup", "Home", "Dismiss Backup", "Eject"]
-        case .shelf: ["Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
+        case .home: ["Keep island open", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Another timer"]
+        case .nowPlaying: ["Keep island open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
+        case .timer: ["Keep island open", "Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
+        case .battery: ["Keep island open", "Battery", "Home"]
+        case .generic: ["Keep island open", "Backup", "Home", "Dismiss Backup", "Eject"]
+        case .shelf: ["Keep island open", "Shelf", "Home", "Select all files", "Clear", "2 older", "3.txt, text", "4.txt, text", "5.txt, text", "6.txt, text"]
+        case .clipboard: ["Keep island open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
+                          "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "Colour #5C9EFF"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])
@@ -289,7 +301,7 @@ struct OpenPageReduceMotionTests {
 
     @Test func theMarkOfTheCurrentPageJumps() async throws {
         try await expectJump(.battery, above: 12) { island in
-            let buttons = await island.spoken().filter { $0.role == .button }.map(island.pointer.area)
+            let buttons = await island.spoken().filter { $0.role == .button && $0.words != "Keep island open" }.map(island.pointer.area)
             let row = try #require(buttons.first).union(try #require(buttons.last))
             // Above the symbols, where only the mark is drawn.
             return CGRect(x: row.minX, y: row.minY + 1, width: row.width, height: 2)

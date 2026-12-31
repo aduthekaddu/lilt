@@ -908,6 +908,9 @@ struct ShelfContentTests {
 
     @Test func noRoomKeepsNothing() {
         #expect(ShelfContent(items: items(["a"])).adding(items(["b"]), limit: 0).items.isEmpty)
+        // Those that are kept take their places from the new ones too.
+        #expect(ShelfContent(items: items(["a", "b", "c"])).adding(items(["d", "e", "f"]), keeping: ["/tmp/a", "/tmp/b"], limit: 3).items.map(\.name)
+                == ["a", "b", "f"])
         #expect(ShelfContent(items: items(["a"])).adding(items(["b"]), limit: -1).items.isEmpty)
     }
 

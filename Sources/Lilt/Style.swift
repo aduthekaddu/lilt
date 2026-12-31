@@ -17,6 +17,16 @@ enum LiltStyle {
     /// The tint of a cover without colour, as bright as the darkest tint a coloured one gives.
     static let neutralTint = Color(red: 0.82, green: 0.82, blue: 0.82)
 
+    static let rest = Color(red: 0.36, green: 0.84, blue: 0.74)
+
+    /// Orange, and calmer in a break between two focus blocks.
+    static func tint(for timer: TimerContent) -> Color {
+        switch timer.focus?.kind {
+        case .shortBreak, .longBreak: rest
+        case .focus, nil: LiltStyle.timer
+        }
+    }
+
     static func accent(_ rgb: ActivityColor?) -> Color {
         guard let rgb else { return defaultAccent }
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
@@ -53,6 +63,23 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    var copyClipboardItem: (UUID) -> Bool = { _ in false }
+    var togglePinClipboardItem: (UUID) -> Void = { _ in }
+    var removeClipboardItem: (UUID) -> Void = { _ in }
+    var clearClipboard: () -> Void = {}
+    var undoClipboard: () -> Void = {}
+    var toggleClipboardStack: (UUID) -> Void = { _ in }
+    var popClipboardStack: () -> Void = {}
+    var setClipboardMode: (ClipboardViewMode) -> Void = { _ in }
+    var updateScratchpad: (String) -> Void = { _ in }
+    var clearScratchpad: () -> Void = {}
+    var undoScratchpad: () -> Void = {}
+    var copyScratchpad: () -> Void = {}
+    var startFocus: (FocusSession) -> Void = { _ in }
+    var advanceFocus: (ActivityID) -> Void = { _ in }
+    var toggleKeepAwake: () -> Void = {}
+    var startKeepAwake: (TimeInterval?) -> Void = { _ in }
+    var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
 }
 
 enum MediaCommand: Equatable {
@@ -77,6 +104,10 @@ private struct AgendaKey: EnvironmentKey {
 
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
+}
+
+private struct IslandKeepAwakeKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 extension EnvironmentValues {
@@ -104,6 +135,11 @@ extension EnvironmentValues {
     var artwork: ArtworkProvider? {
         get { self[ArtworkProviderKey.self] }
         set { self[ArtworkProviderKey.self] = newValue }
+    }
+
+    var islandKeepAwake: Bool {
+        get { self[IslandKeepAwakeKey.self] }
+        set { self[IslandKeepAwakeKey.self] = newValue }
     }
 }
 

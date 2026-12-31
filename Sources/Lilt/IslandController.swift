@@ -18,6 +18,8 @@ final class IslandViewState {
     var contentSize: CGSize
     /// The part of the closed island under the pointer.
     var hover = Pointer.outside
+    /// How far two fingers have pulled the island down, or pushed it up. Always 0 with Reduce Motion.
+    var pull = 0.0
     /// The HUD while the island is open, shown in its header. Nil while closed: then the HUD is the presentation.
     var openHUD: HUDState?
     var headerAlert: Activity?
@@ -31,6 +33,8 @@ final class IslandViewState {
     /// The action button the keyboard is on.
     var selectedAction: String?
     var shelfSelection = ShelfSelection()
+    var isPinned = false
+    var isKeepAwakeActive = false
     var visualizerMode: VisualizerMode = .smooth
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -39,6 +43,8 @@ final class IslandViewState {
     var accent: ActivityColor?
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow = false
+    /// Whether the closed island draws how far a song or a timer has come along its lower edge.
+    var showsProgressLine = false
     /// Whether Pip is shown on the open Home page.
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
@@ -105,10 +111,14 @@ final class IslandController {
     var onFollow: ((IslandModel) -> Void)?
     /// True asks the panel to become key without activating Lilt. False asks it to give key status up.
     var onKeyboardFocus: ((Bool) -> Void)?
+    /// The text field that had the keys has to give them back to the island.
+    var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
     var onSound: ((SoundCue) -> Void)?
+    /// Two-finger sideways swipe on closed Now Playing wings requested next or previous track.
+    var onMediaSkip: ((Bool) -> Void)?
 
     init(notch: NotchMetrics, behavior: IslandBehavior, motion: MotionSystem, openSize: OpenSize = .standard) {
         model = IslandModel(behavior: behavior)
@@ -164,7 +174,7 @@ final class IslandController {
 
     func updateNotch(_ notch: NotchMetrics) {
         guard notch != layout.notch else { return }
-        layout = IslandLayout(notch: notch, openSize: layout.openSize)
+        layout.notch = notch
         state.notch = notch
         render(force: true)
     }
@@ -173,8 +183,16 @@ final class IslandController {
     /// island springs to its new size, a closed one is untouched.
     func updateOpenSize(_ openSize: OpenSize) {
         guard openSize != layout.openSize else { return }
-        layout = IslandLayout(notch: layout.notch, openSize: openSize)
+        layout.openSize = openSize
         state.openSize = openSize
+        render(force: true)
+    }
+
+    /// The closed island is a little taller with the line, and springs to it.
+    func updateProgressLine(_ shows: Bool) {
+        guard shows != layout.showsProgressLine else { return }
+        layout.showsProgressLine = shows
+        state.showsProgressLine = shows
         render(force: true)
     }
 
@@ -322,6 +340,7 @@ final class IslandController {
         follow(model.pageSwipe, .pages) { $0.drawSlide() }
         follow(model.agentSwipe, .agents) { $0.drawAgentSlide() }
         let slide = slideToDraw(), agentSlide = agentSlideToDraw()
+        let pull = state.motion.reduceMotion ? 0 : model.pull
         // A page that comes any other way than by sliding, such as by its button, is drawn below.
         if slide != state.slide, presentation.kind == .expanded,
            slide != nil || !Presentation.swapsPage(from: state.presentation, to: presentation) {
@@ -332,7 +351,7 @@ final class IslandController {
            agentSlide != nil || presentation.agentInView == state.presentation.agentInView {
             drawAgentSlide()
         }
-        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover)
+        let target = slide.map { layout.geometry(for: presentation, sliding: $0) } ?? layout.geometry(for: presentation, hover: hover, pull: pull)
         let presentationChanged = presentation != state.presentation
         let pages = PageLabel.labels(for: model)
         let openHUD = model.isExpanded ? model.hud : nil
@@ -341,7 +360,8 @@ final class IslandController {
         if state.headerAlert != alert { state.headerAlert = alert }
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
-        guard force || presentationChanged || hover != state.hover || target != state.geometry else {
+        if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
+        guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
         }
@@ -350,12 +370,14 @@ final class IslandController {
         let token: MotionToken
         if oldKind != presentation.kind {
             token = MotionSystem.token(from: oldKind, to: presentation.kind)
+        } else if pull != state.pull {
+            token = pull == 0 ? .open : .follow
         } else if hover != state.hover {
             token = .micro
         } else {
             token = .shift
         }
-        let shapeMoves = hover != state.hover || target != state.geometry
+        let shapeMoves = hover != state.hover || pull != state.pull || target != state.geometry
 
         // Play, pause and a moving playhead leave the silhouette where it is. Putting that
         // assignment in the spring opens one with nowhere to go, and it keeps waking the process
@@ -390,6 +412,7 @@ final class IslandController {
         withAnimation(state.animation(token)) {
             state.presentation = presentation
             state.hover = hover
+            state.pull = pull
             state.slide = slide
             state.agentSlide = agentSlide
             state.geometry = target
@@ -451,7 +474,7 @@ final class IslandController {
                 timers.removeValue(forKey: slot)?.work.cancel()
             case .feedback(let kind):
                 let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand, .pageTurn, .approve, .drop: .alignment
+                case .expand, .pageTurn, .approve, .drop, .pin: .alignment
                 case .collapse, .poke, .levelEdge: .levelChange
                 case .alert, .voicedAlert, .deny: .generic
                 }
@@ -467,6 +490,7 @@ final class IslandController {
                 case .poke: .poke
                 case .drop: .drop
                 case .levelEdge: .levelEdge
+                case .pin: .pin
                 }
                 if let cue { onSound?(cue) }
             case .watchOutsideClicks(let on):
@@ -475,8 +499,12 @@ final class IslandController {
                 onKeyboardFocus?(true)
             case .releaseKeyboardFocus:
                 onKeyboardFocus?(false)
+            case .endEditing:
+                onEditingEnded?()
             case .performAction(let id, let action):
                 onAction?(id, action)
+            case .mediaSkip(let next):
+                onMediaSkip?(next)
             }
         }
     }

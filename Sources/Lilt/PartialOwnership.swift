@@ -1,11 +1,6 @@
 import Foundation
 import LiltCore
 
-enum ArchivePlacement {
-    case placed
-    case failed
-}
-
 struct OwnedRootRecord: Codable, Equatable {
     var volumeUUID: String
     var fileID: UInt64
@@ -96,19 +91,20 @@ final class OwnedArchiveJob {
         close(destinationFD)
     }
 
-    func publish(as name: String) -> ArchivePlacement {
+    /// Where the file is now: under the first numbered name that nothing had. Nil when it was not placed.
+    func publish(as name: String) -> URL? {
         gate.lock()
         defer { gate.unlock() }
-        guard !finished, PartialArchiveLedger.singleComponent(name) else { return .failed }
+        guard !finished, PartialArchiveLedger.singleComponent(name) else { return nil }
         for n in 1...10_000 {
             let candidate = FileNaming.numbered(name, n)
-            guard PartialArchiveLedger.singleComponent(candidate) else { return .failed }
+            guard PartialArchiveLedger.singleComponent(candidate) else { return nil }
             if renameatx_np(jobFD, record.payloadName, destinationFD, candidate, UInt32(RENAME_EXCL)) == 0 {
-                return .placed
+                return URL(fileURLWithPath: record.parentPath, isDirectory: true).appendingPathComponent(candidate)
             }
-            if errno != EEXIST { return .failed }
+            if errno != EEXIST { return nil }
         }
-        return .failed
+        return nil
     }
 
     func finish() {

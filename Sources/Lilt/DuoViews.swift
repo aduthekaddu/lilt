@@ -82,6 +82,9 @@ private struct DuoPane: View {
             DuoGenericPane(activity: activity, content: generic)
         case .shelf(let shelf):
             DuoShelfPane(shelf: shelf)
+        case .clipboard:
+            // Never half of a pair (`ActivityStore.duoPair`).
+            EmptyView()
         }
     }
 }

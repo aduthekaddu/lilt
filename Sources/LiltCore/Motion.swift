@@ -140,6 +140,8 @@ public struct TimingCurve: Equatable, Sendable {
 /// makes separate surfaces feel like one object.
 public enum MotionToken: String, Sendable, CaseIterable {
     case open, close, shift, hud, content, micro
+    /// The island giving way to two fingers. Short enough to stay under them, and it hands its speed on to the next spring.
+    case follow
     /// A cover turning over to the next track's artwork, and the bars easing to its tint.
     case flip
 }
@@ -291,6 +293,7 @@ public struct MotionSystem: Equatable, Sendable {
         case .hud: SpringSpec(response: 0.30, dampingRatio: 0.78)
         case .content: SpringSpec(response: 0.28, dampingRatio: 1.0)
         case .micro: SpringSpec(response: 0.22, dampingRatio: 0.72)
+        case .follow: SpringSpec(response: 0.12, dampingRatio: 1.0)
         case .flip: SpringSpec(response: 0.45, dampingRatio: 1.0)
         }
     }
@@ -337,7 +340,7 @@ public struct MotionSystem: Equatable, Sendable {
         // Nor does a cover turning over, which would show its edge rocking back and forth.
         let floor = (token == .close || token == .content) ? 0.92 : 0.5
         let damping = min(1.2, max(floor, base.dampingRatio + preset.dampingOffset))
-        let critical = token == .content || token == .flip
+        let critical = token == .content || token == .flip || token == .follow
         return SpringSpec(response: base.response * preset.responseScale, dampingRatio: critical ? 1 : damping)
     }
 

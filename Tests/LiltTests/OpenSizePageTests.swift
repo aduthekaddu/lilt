@@ -9,13 +9,14 @@ import Testing
 struct OpenSizePageTests {
     /// Every page, with whatever changes how tall it is.
     enum Page: CaseIterable, Sendable {
-        case home, nowPlaying, shelf, dropZone, timer, battery, script, scriptWithProgress, scriptWithButton, scriptWithBoth, longExplanation
+        case home, nowPlaying, shelf, clipboard, dropZone, timer, battery, script, scriptWithProgress, scriptWithButton, scriptWithBoth, longExplanation
 
         @MainActor func open() -> OpenIsland {
             let island = switch self {
             case .home, .dropZone: OpenIsland(.home)
             case .nowPlaying: OpenIsland(.nowPlaying)
             case .shelf: OpenIsland(.shelf)
+            case .clipboard: OpenIsland(.clipboard)
             case .timer: OpenIsland(.timer)
             case .battery: OpenIsland(.battery)
             case .script, .scriptWithProgress, .scriptWithButton, .scriptWithBoth, .longExplanation: OpenIsland(.generic)
@@ -28,7 +29,7 @@ struct OpenSizePageTests {
             case .scriptWithBoth: island.show(Self.script(progress: 0.4, button: true))
             case .longExplanation:
                 island.show(Self.script("The disk was not ejected because one or more programs may be using it at the moment.", button: true))
-            case .home, .nowPlaying, .shelf, .timer, .battery: break
+            case .home, .nowPlaying, .shelf, .clipboard, .timer, .battery: break
             }
             return island
         }

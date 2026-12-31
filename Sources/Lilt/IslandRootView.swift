@@ -8,28 +8,36 @@ struct IslandRootView: View {
     /// Shared elements are matched within this namespace as they travel between presentations.
     @Namespace private var morph
     @Environment(\.artwork) private var artwork
+    @Environment(\.companion) private var companion
 
     private var ambientTint: Color? {
         guard state.ambientGlow else { return nil }
         let activity: Activity? = switch state.presentation {
         case .expanded(_, let activity, _): activity
-        case .peek(let activity, _, _): activity
-        default: nil
+        case .peek(let activity, _, _), .compact(let activity, _, _): activity
+        case .hidden, .dormant, .hud: nil
         }
+        guard let activity else {
+            return state.accent.map { LiltStyle.accent($0) } ?? companion.map { LiltStyle.accent($0.skin.glowColor) } ?? LiltStyle.defaultAccent
+        }
+        return tint(of: activity)
+    }
+
+    /// The user's accent, or the colour the activity has of its own.
+    private func tint(of activity: Activity) -> Color {
         if let fixed = state.accent { return LiltStyle.accent(fixed) }
-        guard let activity else { return LiltStyle.defaultAccent }
         switch activity.content {
         case .nowPlaying:
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
-        case .timer:
-            return LiltStyle.timer
+        case .timer(let timer):
+            return LiltStyle.tint(for: timer)
         case .battery(let battery):
             return BatteryGlyph.color(for: battery)
         case .generic(let generic):
             return LiltStyle.accent(generic.accent)
         case .agents(let board):
             return LiltStyle.accent(board.focus.agent.tint)
-        case .shelf:
+        case .shelf, .clipboard:
             return LiltStyle.defaultAccent
         }
     }
@@ -44,10 +52,16 @@ struct IslandRootView: View {
             IslandSurface(geometry: geometry, notchHeight: state.notch.height, glass: state.usesGlass,
                           glassMounted: state.glassMounted, open: kind == .expanded, dormant: kind == .dormant,
                           highContrast: state.highContrast, ambientTint: ambientTint, peeking: kind == .peek)
+            if state.showsProgressLine, case .compact(let activity, _, _) = state.presentation, let line = activity.content.progressLine {
+                ClosedProgressLine(line: line, geometry: geometry, tint: tint(of: activity))
+                    .transition(.asymmetric(insertion: .identity, removal: .islandFade(state.motion)))
+            }
             IslandContentView(state: state, send: send)
                 .environment(\.morphNamespace, morph)
                 .environment(\.reportsMorphFrames, state.reportsMorphFrames)
                 .frame(width: state.contentSize.width, height: state.contentSize.height, alignment: .top)
+                // What two fingers push away goes a little into the distance.
+                .opacity(1 + min(0, state.pull) / 60)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .mask(shape)
         }

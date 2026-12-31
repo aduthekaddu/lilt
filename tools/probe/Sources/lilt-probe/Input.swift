@@ -150,6 +150,8 @@ enum Input {
     /// It takes `duration`, and then as long as the momentum lasts.
     static func swipe(dx: Int32, dy: Int32, duration: Double, lift: Bool, momentum: Int) {
         let fingers = ScrollPulse.fingers(dx: dx, dy: dy, duration: duration)
+        // As a trackpad says it, and a scroll view listens for it.
+        post(.resting)
         let begin = Clock.now()
         for (index, pulse) in fingers.enumerated() {
             if lift || pulse != .lifted { post(pulse) }
@@ -209,6 +211,7 @@ struct ScrollPulse: Equatable {
     /// How many a second. Slower ones would read as fingers that keep stopping.
     static let rate = 60.0
     static let lifted = ScrollPulse(phase: 4)
+    static let resting = ScrollPulse(phase: 128)
 
     /// Fingers that come down, move evenly and lift. The moves add up to exactly `dx` and `dy`: each
     /// takes its share of the running total, so no remainder is lost.

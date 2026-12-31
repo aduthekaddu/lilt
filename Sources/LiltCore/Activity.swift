@@ -50,6 +50,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
         case .shelf(let shelf): !shelf.items.isEmpty
         case .timer(let timer): !timer.isStopped
         case .agents(let board): board.showsWhenClosed
+        case .clipboard: false
         case .nowPlaying, .battery, .generic: true
         }
     }
@@ -62,6 +63,7 @@ public enum ActivityContent: Equatable, Sendable {
     case battery(BatteryContent)
     case generic(GenericContent)
     case agents(AgentBoard)
+    case clipboard(ClipboardContent)
 
     public var template: Template {
         switch self {
@@ -71,6 +73,7 @@ public enum ActivityContent: Equatable, Sendable {
         case .battery: .battery
         case .generic: .generic
         case .agents: .agents
+        case .clipboard: .clipboard
         }
     }
 
@@ -78,7 +81,7 @@ public enum ActivityContent: Equatable, Sendable {
     var hasOwnSound: Bool {
         switch self {
         case .agents, .timer: true
-        case .nowPlaying, .shelf, .battery, .generic: false
+        case .nowPlaying, .shelf, .battery, .generic, .clipboard: false
         }
     }
 
@@ -91,7 +94,7 @@ public enum ActivityContent: Equatable, Sendable {
     public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic, agents
+        case nowPlaying, shelf, timer, battery, generic, agents, clipboard
     }
 }
 
@@ -170,9 +173,11 @@ public struct ShelfContent: Equatable, Sendable {
 
     /// Puts items at the newest end, those already on the shelf included, and keeps the newest
     /// `limit`. Only the last `limit` distinct items are ever looked at, so a huge drop costs no
-    /// more than a small one.
-    public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, limit: Int = maximumItems) -> ShelfContent
+    /// more than a small one. Those at the paths `kept` do not make room for them.
+    public func adding<Incoming: BidirectionalCollection>(_ incoming: Incoming, keeping kept: Set<String> = [],
+                                                          limit: Int = maximumItems) -> ShelfContent
     where Incoming.Element == ShelfItem {
+        let limit = max(0, limit - items.count { kept.contains($0.path) })
         var seen = Set<String>()
         var fresh: [ShelfItem] = []
         for item in incoming.reversed() {
@@ -180,7 +185,13 @@ public struct ShelfContent: Equatable, Sendable {
             if seen.insert(item.path).inserted { fresh.append(item) }
         }
         let others = items.filter { !seen.contains($0.path) }
-        return ShelfContent(items: Array((others + fresh.reversed()).suffix(max(0, limit))))
+        var leaving = others.count { !kept.contains($0.path) } + fresh.count - limit
+        let staying = others.filter { item in
+            guard leaving > 0, !kept.contains(item.path) else { return true }
+            leaving -= 1
+            return false
+        }
+        return ShelfContent(items: staying + fresh.reversed())
     }
 
     /// Saved paths worth checking on launch: the newest `limit` distinct ones, oldest first.
@@ -215,6 +226,105 @@ public struct ShelfItem: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Pomodoro focus/break cycle metadata carried by a focus timer.
+public struct FocusSession: Equatable, Hashable, Sendable, Codable {
+    public enum Kind: String, Equatable, Hashable, Sendable, Codable {
+        case focus
+        case shortBreak
+        case longBreak
+    }
+
+    public var kind: Kind
+    /// Number of completed focus blocks so far in this streak.
+    public var completedFocusBlocks: Int
+    public var focusDuration: TimeInterval
+    public var shortBreakDuration: TimeInterval
+    public var longBreakDuration: TimeInterval
+    public var blocksBeforeLongBreak: Int
+
+    public static let defaultFocusDuration: TimeInterval = 25 * 60
+    public static let defaultShortBreakDuration: TimeInterval = 5 * 60
+    public static let defaultLongBreakDuration: TimeInterval = 15 * 60
+    public static let defaultBlocksBeforeLongBreak = 4
+
+    public init(kind: Kind = .focus,
+                completedFocusBlocks: Int = 0,
+                focusDuration: TimeInterval = defaultFocusDuration,
+                shortBreakDuration: TimeInterval = defaultShortBreakDuration,
+                longBreakDuration: TimeInterval = defaultLongBreakDuration,
+                blocksBeforeLongBreak: Int = defaultBlocksBeforeLongBreak) {
+        self.kind = kind
+        self.completedFocusBlocks = max(0, completedFocusBlocks)
+        self.focusDuration = max(60, focusDuration)
+        self.shortBreakDuration = max(60, shortBreakDuration)
+        self.longBreakDuration = max(60, longBreakDuration)
+        self.blocksBeforeLongBreak = max(1, blocksBeforeLongBreak)
+    }
+
+    public var label: String {
+        switch kind {
+        case .focus: "Focus"
+        case .shortBreak: "Short Break"
+        case .longBreak: "Long Break"
+        }
+    }
+
+    public var duration: TimeInterval {
+        switch kind {
+        case .focus: focusDuration
+        case .shortBreak: shortBreakDuration
+        case .longBreak: longBreakDuration
+        }
+    }
+
+    /// Short cycle status shown beside the timer name (e.g. "Block 1/4" or "2 done").
+    public var cycleBadge: String {
+        switch kind {
+        case .focus:
+            let blockInCycle = (completedFocusBlocks % blocksBeforeLongBreak) + 1
+            return "Block \(blockInCycle)/\(blocksBeforeLongBreak)"
+        case .shortBreak, .longBreak:
+            return completedFocusBlocks == 1 ? "1 block done" : "\(completedFocusBlocks) blocks done"
+        }
+    }
+
+    /// The blocks of this round: how many are done, and which one runs now. A long break ends a full round.
+    public var round: (done: Int, running: Int?) {
+        let done = completedFocusBlocks % blocksBeforeLongBreak
+        switch kind {
+        case .focus: return (done, done)
+        case .shortBreak: return (done, nil)
+        case .longBreak: return (blocksBeforeLongBreak, nil)
+        }
+    }
+
+    /// Advances to the next Pomodoro phase when this timer finishes.
+    public func next() -> FocusSession {
+        switch kind {
+        case .focus:
+            let done = completedFocusBlocks + 1
+            let nextKind: Kind = done.isMultiple(of: blocksBeforeLongBreak) ? .longBreak : .shortBreak
+            return FocusSession(kind: nextKind, completedFocusBlocks: done, focusDuration: focusDuration,
+                                shortBreakDuration: shortBreakDuration, longBreakDuration: longBreakDuration,
+                                blocksBeforeLongBreak: blocksBeforeLongBreak)
+        case .shortBreak, .longBreak:
+            return FocusSession(kind: .focus, completedFocusBlocks: completedFocusBlocks, focusDuration: focusDuration,
+                                shortBreakDuration: shortBreakDuration, longBreakDuration: longBreakDuration,
+                                blocksBeforeLongBreak: blocksBeforeLongBreak)
+        }
+    }
+
+    /// Action label offered on a finished focus/break timer.
+    public var nextActionTitle: String {
+        let upcoming = next()
+        let mins = Int((upcoming.duration / 60).rounded())
+        switch upcoming.kind {
+        case .focus: return "Next Focus"
+        case .shortBreak, .longBreak: return "Start \(mins)m Break"
+        }
+    }
+}
+
 public struct TimerContent: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case running(endsAt: Date)
@@ -227,18 +337,30 @@ public struct TimerContent: Equatable, Sendable {
     public var label: String
     public var duration: TimeInterval
     public var phase: Phase
+    /// Non-nil when this timer is part of a Focus Studio Pomodoro cycle.
+    public var focus: FocusSession?
     /// Only the alert names the other timers. Each page keeps its own label.
     public internal(set) var groupTitle: String?
 
-    public init(label: String, duration: TimeInterval, phase: Phase) {
+    public init(label: String, duration: TimeInterval, phase: Phase, focus: FocusSession? = nil) {
         self.label = label
         self.duration = duration
         self.phase = phase
+        self.focus = focus
     }
 
     /// A running timer.
-    public init(label: String, duration: TimeInterval, endsAt: Date) {
-        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt))
+    public init(label: String, duration: TimeInterval, endsAt: Date, focus: FocusSession? = nil) {
+        self.init(label: label, duration: duration, phase: .running(endsAt: endsAt), focus: focus)
+    }
+
+    /// Its page's symbol, and the one in its ring: a focus block, its break and any other timer are told apart.
+    public var symbol: String {
+        switch focus?.kind {
+        case .focus: "flame.fill"
+        case .shortBreak, .longBreak: "leaf.fill"
+        case nil: "timer"
+        }
     }
 
     public var isFinished: Bool { phase == .finished }
@@ -380,10 +502,16 @@ public struct BatteryContent: Equatable, Sendable {
     }
 }
 
-public struct ActivityColor: Equatable, Sendable, Codable {
+public struct ActivityColor: Equatable, Hashable, Sendable, Codable {
     public var red: Double
     public var green: Double
     public var blue: Double
+
+    /// Whether words on it are black rather than white, by the luminance of WCAG 2.
+    public var isLight: Bool {
+        func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.3
+    }
 
     public init(red: Double, green: Double, blue: Double) {
         self.red = red

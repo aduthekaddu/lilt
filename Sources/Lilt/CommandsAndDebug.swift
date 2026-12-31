@@ -29,6 +29,8 @@ final class CommandReceiver: NSObject {
     private let controller: IslandController
     private let timers: TimerSource
     var openSettings: () -> Void = {}
+    var openClipboard: () -> Void = {}
+    var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
 
     init(controller: IslandController, timers: TimerSource) {
         self.controller = controller
@@ -50,6 +52,14 @@ final class CommandReceiver: NSObject {
         case "expand": controller.send(.command(.expand))
         case "collapse": controller.send(.command(.collapse))
         case "toggle": controller.send(.command(.toggle))
+        case "pin":
+            switch parts.dropFirst().first {
+            case "on": controller.send(.command(.pin))
+            case "off": controller.send(.command(.unpin))
+            default: controller.send(.command(.togglePin))
+            }
+        case "clipboard": openClipboard()
+        case "awake": return keepAwake(parts.dropFirst().first)
         case "settings": openSettings()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {
@@ -126,6 +136,7 @@ final class DebugInterface: NSObject {
         case .dismissPeek: name = "dismissPeek"
         case .clickedOutside: name = "clickedOutside"
         case .swipe(let d): name = "swipe.\(d.rawValue)"
+        case .pull: name = "pull"
         case .pageSwipe(.began): name = "pageSwipe.began"
         case .pageSwipe(.moved): name = "pageSwipe.moved"
         case .pageSwipe(.lifted): name = "pageSwipe.lifted"
@@ -151,6 +162,8 @@ final class DebugInterface: NSObject {
         case .selectAction: name = "selectAction"
         case .pressSelectedAction: name = "pressSelectedAction"
         case .pressAction: name = "pressAction"
+        case .togglePin: name = "togglePin"
+        case .setPinned: name = "setPinned"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"
@@ -216,6 +229,7 @@ final class DebugInterface: NSObject {
             "breathing": state.hover != .outside,
             "pointer": model.pointer.name,
             "expanded": model.isExpanded,
+            "pinned": model.isPinned,
             "activities": model.activities.ranked.map { activity -> [String: Any] in
                 var entry: [String: Any] = ["id": activity.id.rawValue, "template": activity.content.template.rawValue, "priority": activity.priority.rawValue]
                 if case .shelf(let shelf) = activity.content { entry["items"] = shelf.items.map(\.name) }

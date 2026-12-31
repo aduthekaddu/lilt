@@ -30,6 +30,10 @@ private struct AgentSlideKey: EnvironmentKey {
     static let defaultValue: AgentSlide? = nil
 }
 
+private struct IslandPinnedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// The user's fixed accent, or nil to follow the artwork and each element's own colour.
     var islandAccent: Color? {
@@ -46,6 +50,11 @@ extension EnvironmentValues {
     var agentSlide: AgentSlide? {
         get { self[AgentSlideKey.self] }
         set { self[AgentSlideKey.self] = newValue }
+    }
+
+    var islandPinned: Bool {
+        get { self[IslandPinnedKey.self] }
+        set { self[IslandPinnedKey.self] = newValue }
     }
 }
 
@@ -69,7 +78,8 @@ struct IslandSurface: View {
     let open: Bool
     let dormant: Bool
     let highContrast: Bool
-    /// Subtle activity-tinted specular rim and inner bottom aura when open or peeking. Nil disables glow.
+    /// Subtle activity-tinted specular rim and inner bottom aura, seen when open or peeking. Nil disables glow. They
+    /// are there all the time, since one that comes as the island opens lacks the speed the outline already has.
     var ambientTint: Color? = nil
     var peeking: Bool = false
 
@@ -78,7 +88,7 @@ struct IslandSurface: View {
         let mounted = glass && glassMounted
         let glassShows = glass && open
         let shadow = mounted ? 0 : geometry.shadow
-        let showGlow = !dormant && !highContrast && (open || peeking)
+        let glow = highContrast ? nil : ambientTint
         ZStack(alignment: .top) {
             if glass {
                 ZStack {
@@ -104,20 +114,21 @@ struct IslandSurface: View {
                 }
             }
             .overlay {
-                if showGlow, open, let ambientTint {
-                    Glow(tint: ambientTint.opacity(0.08), seen: shape)
-                }
+                if let glow { Glow(tint: glow, seen: shape).opacity(open ? 0.11 : 0) }
             }
             .shadow(color: .black.opacity(0.45 * shadow), radius: 20 * shadow, x: 0, y: 9 * shadow)
             // With Increase Contrast, a faint outline keeps the island legible over dark content;
-            // on glass or with ambient glow enabled, a graded rim marks the lower edge.
+            // on glass, keep the subtle white specular rim even when activity glow is also active.
             .overlay {
-                if highContrast, !dormant {
-                    shape.stroke(Color.white.opacity(0.28), lineWidth: 1)
-                } else if showGlow, let ambientTint {
-                    Glow(tint: ambientTint.opacity(open ? 0.30 : 0.24), seen: shape.stroke(lineWidth: 1))
-                } else if glassShows {
-                    shape.stroke(Color.white.opacity(0.12), lineWidth: 1)
+                if highContrast {
+                    shape.stroke(Color.white.opacity(dormant ? 0 : 0.28), lineWidth: 1)
+                } else {
+                    ZStack {
+                        if glass {
+                            shape.stroke(Color.white.opacity(glassShows ? 0.13 : 0), lineWidth: 1)
+                        }
+                        if let glow { Glow(tint: glow, seen: shape.stroke(lineWidth: 1)).opacity(open ? 0.34 : peeking ? 0.24 : 0) }
+                    }
                 }
             }
         }

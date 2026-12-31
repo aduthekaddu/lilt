@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
+    private let clipboard = ClipboardSource()
+    private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
@@ -30,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
+    /// Tracks expanded transitions so clipboard captures freshly copied content on open.
+    private var wasExpanded = false
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
     private var upcomingEventsApplied = false
     private let dragWatcher = DragWatcher()
@@ -42,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
-                                                              hotKey: hotKey)
+                                                             hotKey: hotKey)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -74,9 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
-        sources = [timers, external, questions, nowPlaying, battery, shelf, calendar, welcome]
+        sources = [timers, keepAwake, external, questions, nowPlaying, battery, shelf, calendar, welcome]
         // A timer that ended while Lilt was closed finishes as the source starts.
         timers.playsSound = preferences.timerSound
+        keepAwake.playsSound = preferences.timerSound
         for source in sources { source.start(host) }
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
@@ -86,13 +91,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         power.onLowPowerModeChange = { [weak self] in
             self?.updateVisualizerMode()
             self?.updateCompanionContext()
+            self?.updateProgressLine()
+            if let self { self.clipboard.setLowPowerMode(self.power.isLowPowerMode) }
         }
         power.start()
+        clipboard.setLowPowerMode(power.isLowPowerMode)
+        updateProgressLine()
         updateVisualizerMode()
         updateCompanionContext()
         wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
+        commands?.openClipboard = { [weak self] in
+            guard let self else { return }
+            self.clipboard.refreshNow()
+            self.controller.send(.command(.expand))
+            if self.preferences.clipboardHistory {
+                self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+            }
+        }
+        commands?.keepAwake = { [weak self] arg in
+            guard let self else { return .accepted() }
+            switch arg {
+            case nil:
+                self.keepAwake.toggle()
+            case "off":
+                self.keepAwake.stopAwake()
+            case "indefinite":
+                self.keepAwake.startAwake(duration: nil)
+            case let value?:
+                guard let seconds = TimeInterval(value), seconds >= 1, seconds <= KeepAwakeLedger.maximumDuration else {
+                    return .refused(reason: "awake duration must be from 1 second to 24 hours, indefinite, or off")
+                }
+                self.keepAwake.startAwake(duration: seconds)
+            }
+            return .accepted()
+        }
         window.host.contextMenu = makeIslandMenu()
         fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
         if preferences.hideInFullscreen { fullscreen.start() }
@@ -139,18 +173,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// Keeps files dropped on the island or on the tray.
-    private func keep(_ urls: [URL]) -> Bool {
-        guard shelf.add(urls) else { return false }
+    /// Keeps files dropped on the island or on the tray, and says so when some did not fit. Returns the ones it kept.
+    @discardableResult
+    private func keep(_ urls: [URL]) -> [URL] {
+        let kept = shelf.add(urls)
+        // Of a drop larger than the shelf, the newest files stay.
+        if kept.count < min(urls.filter(\.isFileURL).count, ShelfContent.maximumItems) {
+            warn("The shelf is full", "What was pasted there stays until you take it off.")
+        }
+        guard !kept.isEmpty else { return [] }
         welcome.send(.fileLanded)
         companion.fileDropped()
-        return true
+        return kept
+    }
+
+    /// In the island, as a drive that did not eject says why.
+    private func warn(_ title: String, _ reason: String) {
+        let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
+                                     accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
+        host.upsert(Activity(id: "transform", source: "transform", priority: .active, content: .generic(content),
+                             startedAt: Date(), expiresAt: Date() + 6), alert: true)
     }
 
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
     private func pasteToShelf() -> Bool {
         let urls = ClipboardShelf.urlsFromPasteboard()
-        guard !urls.isEmpty, keep(urls) else { return false }
+        guard !keep(urls).isEmpty else { return false }
         controller.send(.selectPage(.activity(IslandModel.shelfID)))
         SoundEngine.shared.play(.drop)
         return true
@@ -161,8 +209,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
     /// decides when the drag has left; without its events the island behaves as before.
     private func wireDragWatcher() {
-        tray.keep = { [weak self] urls in self?.keep(urls) ?? false }
+        tray.keep = { [weak self] urls in self?.keep(urls) ?? [] }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
+        tray.look = { [weak self] in
+            guard let self else { return FloatingTray.Look() }
+            return FloatingTray.Look(
+                usesGlass: self.controller.state.usesGlass,
+                ambientGlow: self.preferences.ambientGlow,
+                accent: self.preferences.fixedAccent,
+                companionSkin: self.preferences.showCompanion ? self.companion.skin : nil
+            )
+        }
         dragWatcher.dropZone = { [weak self] in
             guard let self, self.placement != nil else { return nil }
             let frame = self.window.panel.frame
@@ -199,7 +256,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onModelChange = { [weak self] model in
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
-            self?.updateCompanionContext(model: model)
+            if let self {
+                if model.isExpanded && !self.wasExpanded {
+                    self.clipboard.refreshNow()
+                }
+                self.wasExpanded = model.isExpanded
+                self.updateCompanionContext(model: model)
+            }
         }
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
@@ -219,6 +282,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
+        clipboard.stop()
+        keepAwake.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -228,6 +293,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.startTimer = { [weak self] seconds, label in
             guard let self, let id = self.timers.startTimer(duration: seconds, label: label) else { return }
             self.controller.send(.selectPage(.activity(id)))
+        }
+        actions.startFocus = { [weak self] session in
+            guard let self, let id = self.timers.startFocus(session) else { return }
+            self.controller.send(.selectPage(.activity(id)))
+        }
+        actions.advanceFocus = { [weak self] id in
+            guard let self, let next = self.timers.advanceFocus(id) else { return }
+            self.controller.send(.selectPage(.activity(next)))
+        }
+        timers.onFocusCompleted = { [weak self] in
+            self?.companion.agentFinished()
+        }
+        actions.toggleKeepAwake = { [weak self] in self?.keepAwake.toggle() }
+        actions.startKeepAwake = { [weak self] duration in self?.keepAwake.startAwake(duration: duration) }
+        keepAwake.onActiveChange = { [weak self] active in
+            self?.controller.state.isKeepAwakeActive = active
+        }
+        actions.transformShelfItems = { [weak self] kind, urls in
+            Task { @MainActor [weak self] in
+                let result = await FileTransformer.run(kind, on: urls)
+                guard let self else { return }
+                switch result {
+                case .made(let outputs, _):
+                    if self.keep(outputs).count == outputs.count { SoundEngine.shared.play(.drop) }
+                case .nothing(let animatedSkipped):
+                    let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
+                    self.warn(words.title, words.reason)
+                }
+            }
         }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
@@ -240,7 +334,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.clearShelf = { [weak self] in self?.shelf.clear() }
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
-        window.host.onDrop = { [weak self] urls in self?.keep(urls) ?? false }
+        actions.copyClipboardItem = { [weak self] id in self?.clipboard.copy(id) ?? false }
+        actions.togglePinClipboardItem = { [weak self] id in self?.clipboard.togglePin(id) }
+        actions.removeClipboardItem = { [weak self] id in self?.clipboard.remove(id) }
+        actions.clearClipboard = { [weak self] in self?.clipboard.clearUnpinned() }
+        actions.undoClipboard = { [weak self] in self?.clipboard.undo() }
+        actions.toggleClipboardStack = { [weak self] id in self?.clipboard.toggleStack(id) }
+        actions.popClipboardStack = { [weak self] in self?.clipboard.popStack() }
+        actions.setClipboardMode = { [weak self] mode in self?.clipboard.setMode(mode) }
+        actions.updateScratchpad = { [weak self] text in self?.clipboard.updateScratchpad(text) }
+        actions.clearScratchpad = { [weak self] in self?.clipboard.clearScratchpad() }
+        actions.undoScratchpad = { [weak self] in self?.clipboard.undoScratchpad() }
+        actions.copyScratchpad = { [weak self] in self?.clipboard.copyScratchpad() }
+        window.host.onDrop = { [weak self] urls in self?.keep(urls).isEmpty == false }
         window.onPaste = { [weak self] in self?.pasteToShelf() ?? false }
         actions.showPageMenu = { [weak self] pages, current in self?.window.host.showPageMenu(pages, current: current) }
         actions.endActivity = { [weak self] id in
@@ -259,6 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
+        controller.onMediaSkip = { [weak self] next in self?.nowPlaying.send(next ? .next : .previous) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
@@ -277,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Sources whose activities offer actions, by the `source` their activities carry.
     private var actionHandlers: [String: ActionHandling] {
         [
+            KeepAwakeLedger.source: keepAwake,
             DriveSource.source: drives,
             CalendarSource.source: calendar,
             QuestionRequest.source: questions,
@@ -292,9 +400,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(drives, preferences.drives)
         setRunning(audioOutput, preferences.audioOutputChanges)
         setRunning(agents, preferences.agentHooksEnabled)
+        setRunning(clipboard, preferences.clipboardHistory)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
+        nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound
+        keepAwake.playsSound = preferences.timerSound
 
         let wantsEvents = preferences.upcomingEvents
         guard wantsEvents != upcomingEventsApplied else { return }
@@ -368,6 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !preferences.shakeForTray { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
+        updateProgressLine()
         hotKey.set(preferences.shortcut)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
@@ -394,9 +506,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
+        menu.addItem(withTitle: "", action: #selector(ignorePlayer(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Lilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
+    }
+
+    /// Another app may have begun to play while the menu was open, so it is the one the menu named.
+    @objc private func ignorePlayer(_ item: NSMenuItem) {
+        if let bundleID = item.representedObject as? String { preferences.ignorePlayer(bundleID) }
     }
 
     @objc func openSettings() {
@@ -439,6 +557,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             isLowPowerMode: power.isLowPowerMode
         ))
     }
+
+    /// It would only show the time passing, which is no reason to draw once a second on a low battery.
+    private func updateProgressLine() { controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode) }
 
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
@@ -489,6 +610,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// follows the island each time a menu opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        if item.action == #selector(ignorePlayer(_:)) {
+            item.isHidden = nowPlaying.player == nil
+            item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""
+            item.representedObject = nowPlaying.player?.bundleID
+        }
         return true
     }
 

@@ -121,10 +121,20 @@ public struct IslandGeometry: Equatable, Sendable {
 public struct IslandLayout: Equatable, Sendable {
     public var notch: NotchMetrics
     public var openSize: OpenSize
+    public var showsProgressLine: Bool
 
-    public init(notch: NotchMetrics, openSize: OpenSize = .standard) {
+    public init(notch: NotchMetrics, openSize: OpenSize = .standard, showsProgressLine: Bool = false) {
         self.notch = notch
         self.openSize = openSize
+        self.showsProgressLine = showsProgressLine
+    }
+
+    /// How much taller the closed island is with a progress line: under the notch, which would cover the line.
+    public static let progressLineRoom = 4.0
+
+    /// Whether the closed island draws a line for this activity.
+    public func progressLine(for activity: Activity) -> ProgressLine? {
+        showsProgressLine ? activity.content.progressLine : nil
     }
 
     /// Wing width beside the notch for each compact template. Wings are symmetric so the
@@ -137,6 +147,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: 54
         case .generic: 58
         case .agents: 64
+        case .clipboard: 50
         }
     }
 
@@ -235,8 +246,10 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: (390, 40)
         // Who works on what, the stage, and the score with the buttons.
         case .agents: (520, 188)
-        // Pip, and a word with the date below it.
-        case nil: (430, 57)
+        // Mode/search bar and rich clipboard cards or inline scratchpad.
+        case .clipboard: (460, 142)
+        // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
+        case nil: (450, 86)
         }
     }
 
@@ -248,7 +261,8 @@ public struct IslandLayout: Equatable, Sendable {
     /// `hover` is the part of the closed island under the pointer, which grows a little. The
     /// island pushes its bubbles along as it grows; a hovered bubble grows where it is, so it never
     /// moves away from the pointer that is on it.
-    public func geometry(for presentation: Presentation, hover: Pointer = .outside) -> IslandGeometry {
+    /// `pull` is how far two fingers have pulled the island down, or pushed it up (`IslandModel.pull`).
+    public func geometry(for presentation: Presentation, hover: Pointer = .outside, pull: Double = 0) -> IslandGeometry {
         let h = notch.height
         var geometry: IslandGeometry
         switch presentation {
@@ -260,7 +274,8 @@ public struct IslandLayout: Equatable, Sendable {
             geometry = dormant
         case .compact(let primary, _, _):
             let wing = Self.wing(for: primary.content.template)
-            geometry = IslandGeometry(width: notch.width + 2 * wing, height: h, topRadius: 6, bottomRadius: compactRadius)
+            let line = progressLine(for: primary) == nil ? 0 : Self.progressLineRoom
+            geometry = IslandGeometry(width: notch.width + 2 * wing, height: h + line, topRadius: 6, bottomRadius: compactRadius + line / 2)
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek(let activity, _, _):
@@ -268,12 +283,29 @@ public struct IslandLayout: Equatable, Sendable {
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing(for: activity), height: h + below, topRadius: 8, bottomRadius: 24, shadow: 0.6)
         case .expanded(let page, let activity, _):
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
-            return IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
+            geometry = IslandGeometry(width: size.width, height: size.height, topRadius: 10, bottomRadius: 32, shadow: 1)
+            if pull < 0 {
+                // Drawn up like a blind. The sides give less, so they do not cut into the page.
+                geometry.height += pull
+                geometry.width += pull / 2
+            }
+            return geometry
         }
         if hover == .inside {
             geometry.width += Self.breathingGrow.width
             geometry.height += Self.breathingGrow.height
             geometry.bottomRadius += 2
+            if geometry.topRadius == 0 { geometry.topRadius = 4 }
+        }
+        if pull > 0 {
+            // It hangs from the top edge like a drop: as far down as the fingers went, and rounder.
+            geometry.height += pull
+            geometry.width += pull * 0.7
+            geometry.topRadius = max(6, geometry.topRadius)
+            geometry.bottomRadius = min(32, geometry.bottomRadius + pull / 2)
+            geometry.shadow = max(geometry.shadow, min(1, pull / 50))
+        } else if pull < 0, case .peek = presentation {
+            geometry.height = max(h, geometry.height + pull)
         }
         if presentation.bubble != nil {
             geometry.bubble = BubbleGeometry(besideWidth: geometry.width, notch: notch)

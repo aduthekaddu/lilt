@@ -87,10 +87,19 @@ extension PointerTests {
             #expect(pointer.contextMenu(at: CGPoint(x: 2, y: 2)) == nil)
             let menu = try #require(pointer.contextMenu(at: CGPoint(x: Self.tile.midX, y: Self.tile.midY)))
             let items = menu.items.filter { !$0.isSeparatorItem }
-            #expect(items.map(\.title) == ["Open", "Show in Finder", "Remove from Shelf"])
-            #expect(items.map(\.isEnabled) == [isAvailable, isAvailable, true])
+            let expectedTitles = isAvailable ? ["Open", "Transform", "Show in Finder", "Remove from Shelf"]
+                : ["Open", "Show in Finder", "Remove from Shelf"]
+            let expectedEnabled = isAvailable ? [true, true, true, true] : [false, false, true]
+            #expect(items.map(\.title) == expectedTitles)
+            #expect(items.map(\.isEnabled) == expectedEnabled)
+            if isAvailable {
+                let transformSubmenu = try #require(items.first { $0.title == "Transform" }?.submenu)
+                #expect(transformSubmenu.items.map(\.title) == ["Compress to Zip"])
+            }
             if #available(macOS 14.4, *) { #expect(items.last?.subtitle == (isAvailable ? "The file stays where it is" : nil)) }
-            for item in items where item.isEnabled { NSApp.sendAction(try #require(item.action), to: item.target, from: item) }
+            for item in items where item.isEnabled && item.submenu == nil {
+                NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+            }
             await pointer.settle()
             #expect(done == (isAvailable ? ["open report.txt", "show report.txt"] : []) + ["remove /tmp/lilt-no-such-file.txt"])
         }

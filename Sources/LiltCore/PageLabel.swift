@@ -34,7 +34,7 @@ public struct PageLabel: Equatable, Sendable {
             symbol = "music.note"
         case .timer(let timer):
             title = timer.label.isEmpty ? "Timer" : timer.label
-            symbol = "timer"
+            symbol = timer.symbol
         case .battery(let battery):
             title = "Battery"
             symbol = battery.isCharging ? "bolt.fill" : "battery.75percent"
@@ -47,6 +47,9 @@ public struct PageLabel: Equatable, Sendable {
         case .shelf:
             title = "Shelf"
             symbol = "tray.full.fill"
+        case .clipboard(let clip):
+            title = clip.mode == .scratchpad ? "Notes" : "Clipboard"
+            symbol = clip.mode == .scratchpad ? "note.text" : "doc.on.clipboard.fill"
         }
     }
 

@@ -13,7 +13,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
         case .nowPlaying: [.artwork, .bars]
         case .timer: [.ring, .remaining]
         case .battery, .generic, .agents: [.symbol]
-        case .shelf: []
+        case .shelf, .clipboard: []
         }
     }
 
@@ -21,7 +21,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
     public static func titleTravels(for template: ActivityContent.Template) -> Bool {
         switch template {
         case .nowPlaying, .generic: true
-        case .timer, .battery, .shelf, .agents: false
+        case .timer, .battery, .shelf, .agents, .clipboard: false
         }
     }
 }

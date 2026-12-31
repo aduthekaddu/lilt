@@ -130,4 +130,13 @@ struct HeaderLabelWidthTests {
         let open = NotchMetrics(width: 400, height: 32, hasNotch: false)
         #expect(IslandLayout.headerLabelWidth(pageWidth: 300, pageCount: 3, notch: open, inset: 10_000) == 0)
     }
+
+    @Test func aFocusBlockItsBreakAndATimerAreToldApart() {
+        let symbols = [FocusSession.Kind?.none, .focus, .shortBreak, .longBreak].map { kind in
+            let timer = Activity(id: "timer.1", source: "timer", priority: .active, content: .timer(TimerContent(
+                label: "Focus", duration: 1500, endsAt: Date(timeIntervalSince1970: 1500), focus: kind.map { FocusSession(kind: $0) })), startedAt: .distantPast)
+            return PageLabel(page: .activity(timer.id), activity: timer).symbol
+        }
+        #expect(symbols == ["timer", "flame.fill", "leaf.fill", "leaf.fill"])
+    }
 }

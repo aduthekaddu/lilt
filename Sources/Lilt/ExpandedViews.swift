@@ -24,6 +24,8 @@ struct ExpandedView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandPinned) private var isPinned
+    @LocalState private var isLabelHovered = false
 
     var body: some View {
         let size = IslandLayout.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)
@@ -71,9 +73,10 @@ struct ExpandedView: View {
                 case .generic(let generic): GenericExpanded(activity: shownActivity, content: generic)
                 case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
+                case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 }
             } else {
-                HomeExpanded()
+                HomeExpanded(send: send)
             }
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
@@ -128,8 +131,7 @@ struct ExpandedView: View {
                     // A drive's page renames itself as it ejects; the label is replaced, not cross-faded.
                     InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
                         HStack(spacing: openSize.scale(5)) {
-                            Image(systemName: label.symbol).font(.system(size: openSize.scale(10), weight: .semibold))
-                                .accessibilityHidden(true)
+                            PageSymbolPin(symbol: label.symbol, canPin: page != .dropZone, isPinned: isPinned, isLabelHovered: isLabelHovered) { send(.togglePin) }
                             Text(label.title)
                                 .font(.system(size: openSize.scale(11), weight: .semibold))
                                 .lineLimit(1)
@@ -143,8 +145,8 @@ struct ExpandedView: View {
                     }
                     .foregroundStyle(LiltStyle.secondary)
                     .lineLimit(1)
-                    .frame(width: labelWidth, alignment: .leading)
-                    .clipped()
+                    .frame(width: labelWidth, height: notch.height, alignment: .leading)
+                    .onHover { isLabelHovered = $0 }
                     .transition(fade)
                 }
             }
@@ -152,7 +154,9 @@ struct ExpandedView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if page != .dropZone {
-                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize)) { send(.selectPage($0)) }
+                    PageButtons(pages: pages, current: page, slots: IslandLayout.pageButtonSlots(notch: notch, openSize: openSize), slide: slide) {
+                        send(.selectPage($0))
+                    }
                 }
             }
             .padding(.leading, row.lowerBound)
@@ -173,14 +177,57 @@ struct ExpandedView: View {
     }
 }
 
+/// The page's symbol in front of its name, which is also the pin. It turns into one while the pointer is
+/// on the name or the island is pinned, so nothing more stands in the header.
+private struct PageSymbolPin: View {
+    let symbol: String
+    let canPin: Bool
+    let isPinned: Bool
+    let isLabelHovered: Bool
+    let toggle: () -> Void
+    @LocalState private var isHovering = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+    @Environment(\.islandAccent) private var accent
+
+    var body: some View {
+        let showsPin = canPin && (isPinned || isLabelHovered || isHovering)
+        let reach = openSize.scale(6)
+        Button(action: toggle) {
+            ZStack {
+                Image(systemName: symbol).opacity(showsPin ? 0 : 1).scaleEffect(showsPin ? 0.6 : 1)
+                Image(systemName: isPinned ? "pin.fill" : "pin").opacity(showsPin ? 1 : 0).scaleEffect(showsPin ? 1 : 0.6)
+                    .foregroundStyle(isPinned ? accent ?? LiltStyle.defaultAccent : isHovering ? LiltStyle.primary : LiltStyle.secondary)
+            }
+            .font(.system(size: openSize.scale(10), weight: .semibold))
+            // Easier to hit than the symbol is large, and no wider in the row.
+            .padding(reach)
+            .background(Circle().fill(Color.white.opacity(isHovering && canPin ? 0.12 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(-reach)
+        .disabled(!canPin)
+        .jumpsWithReduceMotion()
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration * 1.5), value: showsPin)
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isHovering)
+        .onHover { isHovering = $0 }
+        .help(isPinned ? "Let the island close by itself (⌘P)" : "Keep the island open (⌘P)")
+        .accessibilityLabel(Text(isPinned ? "Unpin island" : "Keep island open"))
+        .accessibilityAddTraits(isPinned ? .isSelected : [])
+        .accessibilityHidden(!canPin)
+    }
+}
+
 /// One small button per page in the header's right wing. The current page sits in a capsule
-/// that slides between buttons, or jumps with Reduce Motion. Pages that do not fit (`IslandLayout.pageButtonSlots`) are
-/// listed in an overflow menu on the last button; the host pops it up so the island knows
-/// exactly how long it is open.
+/// that slides between buttons (and tracks two-finger `PageSwipe` live), or jumps with Reduce Motion.
+/// Pages that do not fit (`IslandLayout.pageButtonSlots`) are listed in an overflow menu on the last
+/// button; the host pops it up so the island knows exactly how long it is open.
 struct PageButtons: View {
     let pages: [PageLabel]
     let current: ExpandedPage
     let slots: Int
+    var slide: PageSlide? = nil
     let select: (ExpandedPage) -> Void
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
@@ -195,13 +242,21 @@ struct PageButtons: View {
             let direct = Array(pages.prefix(split.direct))
             let rest = Array(pages.dropFirst(split.direct))
             let restSelected = split.overflow && rest.contains { $0.page == current }
-            let selected = direct.firstIndex { $0.page == current } ?? (restSelected ? split.direct : nil)
+            let reduce = motion?.reduceMotion == true
+            let slot = PageIndicatorTrack.slotPosition(
+                pages: pages.map(\.page),
+                current: current,
+                direct: split.direct,
+                overflow: split.overflow,
+                slide: slide,
+                reduceMotion: reduce
+            )
             ZStack(alignment: .leading) {
-                if let selected {
+                if let slot {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: CGFloat(selected) * width)
+                        .offset(x: CGFloat(slot) * width)
                 }
                 HStack(spacing: 0) {
                     ForEach(direct, id: \.page) { label in
@@ -220,11 +275,11 @@ struct PageButtons: View {
                 }
             }
             .jumpsWithReduceMotion()
-            .animation(slide, value: selected)
+            .animation(slide == nil ? slideAnimation : nil, value: slot)
         }
     }
 
-    private var slide: Animation {
+    private var slideAnimation: Animation {
         let spring = (motion ?? MotionSystem()).spring(.shift)
         return .spring(response: spring.response, dampingFraction: spring.dampingRatio)
     }
@@ -333,7 +388,8 @@ struct IslandButtonStyle: ButtonStyle {
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(LiltStyle.primary)
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.white.opacity(prominent ? 0.2 : (hovering ? 0.16 : 0.09))))
+                .background(Circle().fill(Color.white.opacity(prominent ? (hovering ? 0.26 : 0.20) : (hovering ? 0.17 : 0.09))))
+                .overlay(Circle().strokeBorder(Color.white.opacity(hovering ? 0.16 : (prominent ? 0.10 : 0)), lineWidth: 0.75))
                 .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.88))
                 .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
                 .onHover { hovering = $0 }
@@ -343,73 +399,149 @@ struct IslandButtonStyle: ButtonStyle {
 }
 
 struct PillButtonStyle: ButtonStyle {
-    @Environment(\.islandOpenSize) private var openSize
+    var tint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
-            .foregroundStyle(LiltStyle.primary)
-            .padding(.horizontal, openSize.scale(11))
-            .frame(height: openSize.scale(26))
-            .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.11)))
-            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+        StyledPillButton(configuration: configuration, tint: tint)
+    }
+
+    private struct StyledPillButton: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: Color?
+        @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
+
+        var body: some View {
+            let base = tint ?? Color.white
+            let fillOpacity = configuration.isPressed ? 0.26 : (hovering ? 0.19 : (tint != nil ? 0.22 : 0.11))
+            configuration.label
+                .font(.system(size: openSize.scale(12), weight: .semibold, design: .rounded))
+                .foregroundStyle(tint ?? LiltStyle.primary)
+                .padding(.horizontal, openSize.scale(11))
+                .frame(height: openSize.scale(26))
+                .background(Capsule().fill(base.opacity(fillOpacity)))
+                .overlay(Capsule().strokeBorder(base.opacity(hovering || tint != nil ? 0.22 : 0), lineWidth: 0.75))
+                .contentShape(Capsule())
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
 struct HomeExpanded: View {
+    let send: (IslandEvent) -> Void
     @Environment(\.agenda) private var agenda
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.companion) private var companion
+    @Environment(\.islandKeepAwake) private var isKeepAwake
+    @LocalState private var isTypingCustomTimer = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            if let companion {
-                Button { companion.poke() } label: {
-                    PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, openSize.scale(12))
-            }
-            TimelineView(.everyMinute) { context in
-                VStack(alignment: .leading, spacing: openSize.scale(2)) {
-                    let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
-                    InPlaceSwap(key: words, alignment: .leading) {
-                        Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
+        VStack(alignment: .leading, spacing: openSize.scale(10)) {
+            HStack(alignment: .center, spacing: 0) {
+                if let companion {
+                    Button { companion.poke() } label: {
+                        PipView(mood: companion.mood, tint: companion.skin.primaryColor, gaze: companion.gaze, size: openSize.scale(50), blinks: true)
+                            .contentShape(Rectangle())
                     }
-                    Group {
-                        if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
-                            HStack(spacing: openSize.scale(5)) {
-                                Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
-                                    .accessibilityHidden(true)
-                                Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
-                                Text(event.title)
-                            }
-                            .accessibilityElement(children: .combine)
-                        } else {
-                            Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                    .buttonStyle(.plain)
+                    .padding(.trailing, openSize.scale(12))
+                }
+                TimelineView(.everyMinute) { context in
+                    VStack(alignment: .leading, spacing: openSize.scale(2)) {
+                        let words = HomeWords.line(mood: companion?.mood ?? .calm, at: context.date)
+                        InPlaceSwap(key: words, alignment: .leading) {
+                            Text(words).font(.system(size: openSize.scale(19), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.primary)
                         }
+                        Group {
+                            if let event = UpcomingEvents.next(in: agenda, after: context.date), let start = event.start {
+                                HStack(spacing: openSize.scale(5)) {
+                                    Capsule().fill(event.color.map { LiltStyle.accent($0) } ?? LiltStyle.secondary).frame(width: openSize.scale(3), height: openSize.scale(12))
+                                        .accessibilityHidden(true)
+                                    Text(start, format: .dateTime.hour().minute()).monospacedDigit().layoutPriority(1)
+                                    Text(event.title)
+                                }
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                            }
+                        }
+                        .font(.system(size: openSize.scale(12), weight: .medium))
+                        .foregroundStyle(LiltStyle.secondary)
                     }
-                    .font(.system(size: openSize.scale(12), weight: .medium))
-                    .foregroundStyle(LiltStyle.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: openSize.scale(10))
+            .frame(height: openSize.scale(50))
+
             HStack(spacing: openSize.scale(6)) {
-                Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                    .accessibilityHidden(true)
-                ForEach([5, 10, 25], id: \.self) { minutes in
-                    Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
-                        .buttonStyle(PillButtonStyle())
-                        .fixedSize()
-                        .help("Start a timer for \(minutes) minutes")
-                        .accessibilityLabel("\(minutes) minute timer")
+                Button { actions?.startFocus(FocusSession()) } label: {
+                    HStack(spacing: openSize.scale(4)) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text("Focus")
+                    }
+                }
+                .buttonStyle(PillButtonStyle())
+                .fixedSize()
+                .help("Focus for 25 minutes, then a break of 5. The fourth break is longer.")
+                .accessibilityLabel("Start focus session")
+
+                Button { actions?.toggleKeepAwake() } label: {
+                    HStack(spacing: openSize.scale(4)) {
+                        Image(systemName: isKeepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
+                            .font(.system(size: openSize.scale(10.5), weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text(isKeepAwake ? "Awake" : "Stay Awake")
+                    }
+                }
+                .buttonStyle(PillButtonStyle(tint: isKeepAwake ? LiltStyle.timer : nil))
+                .fixedSize()
+                .help(isKeepAwake ? "Turn off Stay Awake (right-click for durations)" : "Keep display awake for 1 hour (right-click for durations)")
+                .accessibilityLabel(isKeepAwake ? "Turn off stay awake" : "Stay awake")
+                .contextMenu {
+                    ForEach(KeepAwakePreset.allCases, id: \.self) { preset in
+                        Button(preset.title) { actions?.startKeepAwake(preset.duration) }
+                    }
+                    if isKeepAwake {
+                        Divider()
+                        Button("Turn Off") { actions?.toggleKeepAwake() }
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                if isTypingCustomTimer {
+                    CustomTimerInputField(start: { actions?.startTimer($0, $1) }) {
+                        isTypingCustomTimer = false
+                        send(.editing(false))
+                    }
+                } else {
+                    Image(systemName: "timer").font(.system(size: openSize.scale(12), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                        .accessibilityHidden(true)
+                    ForEach([5, 10, 25], id: \.self) { minutes in
+                        Button("\(minutes)m") { actions?.startTimer(TimeInterval(minutes * 60), "\(minutes) min") }
+                            .buttonStyle(PillButtonStyle())
+                            .fixedSize()
+                            .help("Start a timer for \(minutes) minutes")
+                            .accessibilityLabel("\(minutes) minute timer")
+                    }
+                    Button {
+                        isTypingCustomTimer = true
+                        send(.editing(true))
+                    } label: { Image(systemName: "plus") }
+                        .buttonStyle(IslandButtonStyle(size: 26))
+                        .help("Type a timer: 45m, 1h30m or 15m tea")
+                        .accessibilityLabel("Another timer")
                 }
             }
-            .layoutPriority(1)
+            .frame(height: openSize.scale(26))
         }
         .onContinuousHover { phase in
             guard let companion else { return }
@@ -419,6 +551,121 @@ struct HomeExpanded: View {
             case .ended:
                 companion.pointerLeft()
             }
+        }
+    }
+}
+
+/// The capsule a custom timer is typed into. What is no length stays there to be corrected, and says so.
+private struct CustomTimerInputField: View {
+    let start: (TimeInterval, String) -> Void
+    let close: () -> Void
+    @LocalState private var refusals = 0
+    @LocalState private var isRefused = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let tint = isRefused ? LiltStyle.warning : .white
+        CustomTimerField(submit: submit, typed: { isRefused = false }, close: close)
+            .frame(width: openSize.scale(150), height: openSize.scale(16))
+            .padding(.horizontal, openSize.scale(11))
+            .frame(height: openSize.scale(26))
+            .background(Capsule().fill(tint.opacity(isRefused ? 0.18 : 0.14)))
+            .overlay(Capsule().strokeBorder(tint.opacity(isRefused ? 0.8 : 0.22), lineWidth: 0.75))
+            .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isRefused)
+            .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : refusals) { field, shift in
+                field.offset(x: openSize.scale(shift))
+            } keyframes: { _ in
+                CubicKeyframe(-5, duration: 0.06)
+                CubicKeyframe(4, duration: 0.09)
+                CubicKeyframe(-2, duration: 0.09)
+                CubicKeyframe(0, duration: 0.09)
+            }
+    }
+
+    /// Whether the field is done with what was typed. Nothing typed is a way out, not a mistake.
+    private func submit(_ typed: String) -> Bool {
+        if typed.allSatisfy(\.isWhitespace) { return true }
+        guard let timer = CustomTimerInput.parse(typed) else {
+            isRefused = true
+            refusals += 1
+            return false
+        }
+        start(timer.duration, timer.label)
+        return true
+    }
+}
+
+/// Non-activating single-line input for custom timer shorthand ("15m tea", "45m", "1h30m").
+private struct CustomTimerField: NSViewRepresentable {
+    let submit: (String) -> Bool
+    let typed: () -> Void
+    let close: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> FocusField {
+        let field = FocusField()
+        field.placeholderString = "15m tea…"
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: context.environment.islandOpenSize.scale(12), weight: .medium)
+        field.textColor = NSColor(LiltStyle.primary)
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("Custom timer duration")
+        return field
+    }
+
+    func updateNSView(_ field: FocusField, context: Context) { context.coordinator.view = self }
+
+    static func dismantleNSView(_ field: FocusField, coordinator: Coordinator) {
+        coordinator.finish()
+    }
+
+    final class FocusField: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var view: CustomTimerField
+        private var isFinished = false
+
+        init(_ view: CustomTimerField) { self.view = view }
+
+        func finish() {
+            guard !isFinished else { return }
+            isFinished = true
+            view.close()
+        }
+
+        func controlTextDidChange(_ obj: Notification) { view.typed() }
+
+        func controlTextDidEndEditing(_ obj: Notification) { finish() }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                if !isFinished, view.submit(control.stringValue) { return finishAndHandle() }
+                textView.selectAll(nil)
+                NSAccessibility.post(element: control, notification: .announcementRequested,
+                                     userInfo: [.announcement: "Not a length. Try 45m, 1h30m or 15m tea.",
+                                                .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                return true
+            case #selector(NSResponder.cancelOperation(_:)): return finishAndHandle()
+            default: return false
+            }
+        }
+
+        private func finishAndHandle() -> Bool {
+            finish()
+            return true
         }
     }
 }
@@ -549,18 +796,34 @@ struct ActionPillStyle: ButtonStyle {
     let destructive: Bool
     /// In a peek, whose size does not change with the open size.
     var compact = false
-    @Environment(\.islandOpenSize) private var openSize
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: compact ? 11 : openSize.scale(12), weight: .semibold, design: .rounded))
-            .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
-            .padding(.horizontal, compact ? 8 : openSize.scale(11))
-            .frame(height: compact ? IslandLayout.peekActionSize.height : openSize.scale(26))
-            .frame(maxWidth: compact ? .infinity : nil)
-            .background(Capsule().fill((destructive ? LiltStyle.warning : Color.white).opacity(configuration.isPressed ? 0.26 : 0.14)))
-            .contentShape(Capsule())
-            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+        StyledActionPill(configuration: configuration, destructive: destructive, compact: compact)
+    }
+
+    private struct StyledActionPill: View {
+        let configuration: ButtonStyleConfiguration
+        let destructive: Bool
+        let compact: Bool
+        @LocalState private var hovering = false
+        @Environment(\.islandOpenSize) private var openSize
+        @Environment(\.islandMotion) private var motion
+
+        var body: some View {
+            let base = destructive ? LiltStyle.warning : Color.white
+            configuration.label
+                .font(.system(size: compact ? 11 : openSize.scale(12), weight: .semibold, design: .rounded))
+                .foregroundStyle(destructive ? LiltStyle.warning : LiltStyle.primary)
+                .padding(.horizontal, compact ? 8 : openSize.scale(11))
+                .frame(height: compact ? IslandLayout.peekActionSize.height : openSize.scale(26))
+                .frame(maxWidth: compact ? .infinity : nil)
+                .background(Capsule().fill(base.opacity(configuration.isPressed ? 0.26 : (hovering ? 0.20 : 0.14))))
+                .overlay(Capsule().strokeBorder(base.opacity(hovering ? 0.22 : 0), lineWidth: 0.75))
+                .contentShape(Capsule())
+                .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.94))
+                .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -603,33 +866,43 @@ struct TimerExpanded: View {
                         Text(name)
                     }
                     InPlaceSwap(key: state) { Text(state).fixedSize() }
+                    if let focus = timer.focus, showsRound {
+                        FocusRound(focus: focus, isDone: timer.isFinished).padding(.leading, openSize.scale(7))
+                    }
                 }
                 .font(.system(size: openSize.scale(12), weight: .medium))
                 .foregroundStyle(LiltStyle.secondary)
                 .lineLimit(1)
             }
-            Spacer(minLength: 0)
-            switch timer.phase {
-            case .running:
-                adjusting(name, isRunning: true)
-            case .paused:
-                adjusting(name, isRunning: false)
-            case .finished:
-                EmptyView()
-            case .stopped:
-                Button("Undo") { actions?.undoTimer() }
-                    .buttonStyle(PillButtonStyle())
-                    .fixedSize()
-                    .accessibilityLabel("Undo stopping \(name)")
+            // The buttons keep their width. A long name is cut.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: openSize.scale(10)) {
+                switch timer.phase {
+                case .running:
+                    adjusting(name, isRunning: true)
+                case .paused:
+                    adjusting(name, isRunning: false)
+                case .finished:
+                    if let focus = timer.focus {
+                        Button(focus.nextActionTitle) { actions?.advanceFocus(activity.id) }
+                            .buttonStyle(PillButtonStyle(tint: LiltStyle.tint(for: timer)))
+                            .fixedSize()
+                    }
+                case .stopped:
+                    Button("Undo") { actions?.undoTimer() }
+                        .buttonStyle(PillButtonStyle())
+                        .fixedSize()
+                        .accessibilityLabel("Undo stopping \(name)")
+                }
+                // It keeps its place on a stopped timer, dimmed, and takes a second press, which
+                // changes nothing: without it that press would reach the island and close it.
+                Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(IslandButtonStyle(size: 32))
+                    .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                    .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+                    .opacity(timer.isStopped ? 0.4 : 1)
+                    .accessibilityHidden(timer.isStopped)
             }
-            // It keeps its place on a stopped timer, dimmed, and takes a second press, which
-            // changes nothing: without it that press would reach the island and close it.
-            Button { actions?.endActivity(activity.id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(IslandButtonStyle(size: 32))
-                .help(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-                .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-                .opacity(timer.isStopped ? 0.4 : 1)
-                .accessibilityHidden(timer.isStopped)
         }
         // The half of the ring's line that is drawn outside its frame.
         .padding(.bottom, MorphMetrics.ringLineWidth(.expanded, openSize) / 2)
@@ -652,9 +925,40 @@ struct TimerExpanded: View {
         switch timer.phase {
         case .running: ""
         case .paused: " · Paused"
-        case .finished: " · Finished"
+        case .finished: showsRound ? "" : " · Finished"
         case .stopped: " · Stopped"
         }
+    }
+
+    /// There is room beside the name for the round or for a word about the timer. "Done" stands above both.
+    private var showsRound: Bool {
+        switch timer.phase {
+        case .running, .finished: timer.focus != nil
+        case .paused, .stopped: false
+        }
+    }
+}
+
+/// A dot for each focus block of the round: filled when done, an open ring while it runs.
+private struct FocusRound: View {
+    let focus: FocusSession
+    /// The block that runs has ended, and nothing has been started since.
+    let isDone: Bool
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        let round = focus.round
+        HStack(spacing: openSize.scale(4)) {
+            ForEach(0..<focus.blocksBeforeLongBreak, id: \.self) { block in
+                let isFilled = block < round.done || (isDone && block == round.running)
+                Circle()
+                    .fill(isFilled ? LiltStyle.timer : (block == round.running ? .clear : LiltStyle.track))
+                    .overlay { if block == round.running { Circle().strokeBorder(LiltStyle.timer, lineWidth: openSize.scale(1.5)) } }
+                    .frame(width: openSize.scale(7), height: openSize.scale(7))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(focus.cycleBadge)
     }
 }
 
@@ -813,6 +1117,7 @@ struct ShelfExpanded: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.shelfSelection) private var selection
+    @Environment(\.companion) private var companion
     private var tileHeight: CGFloat { openSize.scale(ShelfItemView.tileSize.height) }
 
     var body: some View {
@@ -820,6 +1125,10 @@ struct ShelfExpanded: View {
         let shown = ShelfPage(turned: selection.turned, files: shelf.items.count, dropping: dropping, row: row)
         VStack(alignment: .leading, spacing: openSize.scale(8)) {
             HStack(spacing: openSize.scale(6)) {
+                if dropping, let companion {
+                    PipView(mood: .swallowing, tint: companion.skin.primaryColor, size: openSize.scale(22), isTiny: true)
+                        .accessibilityHidden(true)
+                }
                 if !dropping, !selection.paths.isEmpty {
                     Text("\(selection.paths.count) selected")
                         .font(.system(size: openSize.scale(12), weight: .semibold))
@@ -918,17 +1227,40 @@ struct ShelfExpanded: View {
     }
 
     private func pager(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        ShelfPagerButton(symbol: symbol, help: help, height: tileHeight, action: action)
+    }
+}
+
+private struct ShelfPagerButton: View {
+    let symbol: String
+    let help: String
+    let height: CGFloat
+    let action: () -> Void
+    @LocalState private var hovering = false
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: openSize.scale(12), weight: .semibold))
-                .foregroundStyle(LiltStyle.secondary)
-                .frame(width: openSize.scale(26), height: tileHeight)
-                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(0.06)))
+                .foregroundStyle(hovering ? LiltStyle.primary : LiltStyle.secondary)
+                .frame(width: openSize.scale(26), height: height)
+                .background(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).fill(Color.white.opacity(hovering ? 0.14 : 0.06)))
+                .overlay(RoundedRectangle(cornerRadius: openSize.scale(10), style: .continuous).strokeBorder(Color.white.opacity(hovering ? 0.16 : 0), lineWidth: 0.75))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShelfPagerButtonStyle())
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
+        .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(Text(help))
+    }
+}
+
+private struct ShelfPagerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(PressDip(isPressed: configuration.isPressed, scale: 0.92))
     }
 }
 
@@ -1197,6 +1529,7 @@ struct ShelfItemView: View {
     @Environment(\.islandActions) private var actions
     @Environment(\.displayScale) private var displayScale
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
     @LocalState private var hovering = false
     @LocalState private var icon: NSImage?
     @LocalState private var thumbnail: NSImage?
@@ -1223,6 +1556,7 @@ struct ShelfItemView: View {
     var body: some View {
         // A thumbnail made before shows at once (turning shelf pages, reopening) while a current one is checked for.
         let picture = thumbnail ?? ShelfThumbnails.shared.peek(thumbnailKey)
+        let hoverDuration = (motion ?? MotionSystem()).hoverDuration
         VStack(spacing: openSize.scale(3)) {
             Group {
                 if item.link != nil {
@@ -1245,11 +1579,14 @@ struct ShelfItemView: View {
         .frame(width: openSize.scale(Self.tileSize.width), height: openSize.scale(Self.tileSize.height), alignment: .top)
         .background {
             let shape = RoundedRectangle(cornerRadius: openSize.scale(12), style: .continuous)
-            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.12 : 0.06))
+            shape.fill(selected ? LiltStyle.defaultAccent.opacity(0.26) : Color.white.opacity(hovering ? 0.13 : 0.06))
             if selected {
                 shape.strokeBorder(LiltStyle.defaultAccent, lineWidth: selection.focus == item.path ? 2.5 : 1)
+            } else if hovering {
+                shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
             }
         }
+        .magneticSurface(maxTilt: 5, maxShift: 1.5, cornerRadius: openSize.scale(12), spotlightOpacity: 0.12)
         .overlay {
             ShelfPickup(files: files) { event in
                 if event.modifierFlags.contains(.shift) { send(.shelfSelection(.extend(item.path))) }
@@ -1261,17 +1598,19 @@ struct ShelfItemView: View {
         }
         .overlay(alignment: .topTrailing) {
             // Inside the tile: the pointer has to stay on the tile to keep the button there.
-            if hovering {
-                Button { actions?.removeShelfItems([item.path]) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
-                        .frame(width: openSize.scale(24), height: openSize.scale(24))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove from Shelf")
-                .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
+            Button { actions?.removeShelfItems([item.path]) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: openSize.scale(15))).foregroundStyle(.white.opacity(0.85))
+                    .frame(width: openSize.scale(24), height: openSize.scale(24))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
+            .accessibilityHidden(!hovering)
+            .accessibilityLabel("Remove from Shelf")
+            .help("Remove from Shelf. \(ShelfFile.staysInPlace).")
         }
+        .animation(.easeOut(duration: hoverDuration), value: hovering)
         .onHover { hovering = $0 }
         // Asked for again when the file comes back.
         .task(id: item) {
@@ -1306,6 +1645,21 @@ struct ShelfItemView: View {
                 }
             } else {
                 Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
+                if item.isAvailable && !item.isDirectory {
+                    let targets = (selected && files.count > 1) ? files : [item]
+                    let transforms = FileTransformPlan.availableTransforms(for: targets.map(\.name))
+                    if !transforms.isEmpty {
+                        Menu("Transform") {
+                            ForEach(transforms) { kind in
+                                Button {
+                                    actions?.transformShelfItems(kind, targets.map(\.url))
+                                } label: {
+                                    Label(kind.title, systemImage: kind.symbol)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)
             Divider()

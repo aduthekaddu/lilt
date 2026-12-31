@@ -4,25 +4,29 @@ import SwiftUI
 
 /// What a tile on the floating tray does with the files dropped on it.
 enum TrayAction: String, CaseIterable, Identifiable {
-    case keep, airDrop, mail, compress
+    case keep, optimize, toPDF, compress, airDrop, mail
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .keep: "Keep"
+        case .optimize: "Optimize"
+        case .toPDF: "To PDF"
+        case .compress: "Zip / Unzip"
         case .airDrop: "AirDrop"
         case .mail: "Mail"
-        case .compress: "Compress"
         }
     }
 
     var symbol: String {
         switch self {
         case .keep: "tray.and.arrow.down.fill"
+        case .optimize: "wand.and.stars"
+        case .toPDF: "doc.richtext"
+        case .compress: "doc.zipper"
         case .airDrop: "antenna.radiowaves.left.and.right"
         case .mail: "envelope.fill"
-        case .compress: "doc.zipper"
         }
     }
 
@@ -30,7 +34,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
         switch self {
         case .airDrop: .sendViaAirDrop
         case .mail: .composeEmail
-        case .keep, .compress: nil
+        case .keep, .optimize, .toPDF, .compress: nil
         }
     }
 
@@ -40,7 +44,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
 
     var isAvailable: Bool {
         switch self {
-        case .keep: true
+        case .keep, .optimize, .toPDF: true
         case .airDrop, .mail: sharingService.flatMap(NSSharingService.init(named:)) != nil
         case .compress: FileManager.default.isExecutableFile(atPath: FileCompressor.ditto)
         }
@@ -51,7 +55,9 @@ enum TrayAction: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class TrayState {
     enum Status: Equatable {
-        case idle, working, done
+        case idle, working
+        /// With an optional short summary such as "Saved 58%".
+        case done(String? = nil)
         /// With a short reason shown in place of the tile's title.
         case failed(String?)
     }
@@ -63,19 +69,31 @@ final class TrayState {
     var kept: [ShelfItem] = []
     var keptOverflow = 0
     var motion = MotionSystem()
+    var usesGlass = false
+    var ambientGlow = true
+    var accent: ActivityColor? = nil
+    var companionSkin: CompanionSkin? = nil
 }
 
 /// The floating tray a shake summons: one parked, non-activating panel, shown centred on the
 /// pointer and reused for every summon.
 @MainActor
 final class FloatingTray {
-    static let cardSize = CGSize(width: 230, height: 210)
+    static let cardSize = CGSize(width: 296, height: 214)
     /// Room around the card for its shadow.
     static let margin: CGFloat = 30
 
-    /// Adds files to the shelf; returns whether any were kept.
-    var keep: ([URL]) -> Bool = { _ in false }
+    struct Look {
+        var usesGlass = false
+        var ambientGlow = true
+        var accent: ActivityColor? = nil
+        var companionSkin: CompanionSkin? = nil
+    }
+
+    /// Adds files to the shelf; returns the ones it kept.
+    var keep: ([URL]) -> [URL] = { _ in [] }
     var motion: () -> MotionSystem = { MotionSystem() }
+    var look: () -> Look = { Look() }
 
     private let state = TrayState()
     private var panel: TrayPanel?
@@ -103,10 +121,15 @@ final class FloatingTray {
         let frame = card.insetBy(dx: -Self.margin, dy: -Self.margin)
         pointerInside = card.contains(NSEvent.mouseLocation)
 
+        let currentLook = look()
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) {
             state.motion = motion()
+            state.usesGlass = currentLook.usesGlass
+            state.ambientGlow = currentLook.ambientGlow
+            state.accent = currentLook.accent
+            state.companionSkin = currentLook.companionSkin
             state.actions = TrayAction.allCases.filter(\.isAvailable)
             state.status = [:]
             state.kept = []
@@ -133,7 +156,12 @@ final class FloatingTray {
         // Even with the panel already gone, a show still queued must not bring it back.
         let generation = presence.hide()
         guard let panel, panel.isVisible else { return }
-        withAnimation(.easeOut(duration: 0.14)) { state.isShown = false }
+        let close = state.motion.spring(.close)
+        if state.motion.reduceMotion {
+            withAnimation(.easeOut(duration: 0.12)) { state.isShown = false }
+        } else {
+            withAnimation(.spring(response: close.response * 0.65, dampingFraction: close.dampingRatio)) { state.isShown = false }
+        }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.presence.isCurrent(generation) else { return }
@@ -200,19 +228,20 @@ final class FloatingTray {
         }
         switch action {
         case .keep:
-            guard keep(urls) else {
+            let kept = keep(urls)
+            guard !kept.isEmpty else {
                 finish(action, ticket, ok: false)
                 return
             }
             // The files are on the shelf; a tray summoned or hidden since then has nothing to show.
             guard drops.complete(ticket), presence.isShown else { return }
-            let items = urls.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
+            let items = kept.map { ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath) }
             let spring = state.motion.spring(.content)
             withAnimation(.spring(response: spring.response, dampingFraction: spring.dampingRatio)) {
-                state.status[action] = .done
+                state.status[action] = .done()
                 // The shelf keeps the newest files, which come last in a drop.
                 state.kept = Array(items.suffix(4))
-                state.keptOverflow = max(0, min(items.count, ShelfContent.maximumItems) - 4)
+                state.keptOverflow = max(0, items.count - 4)
             }
             // Kept files stay until the pointer has been away for a while or the user clicks elsewhere.
             watchOutsideClicks(true)
@@ -228,24 +257,39 @@ final class FloatingTray {
             if action == .airDrop { NSApp.activate(ignoringOtherApps: true) }
             service.perform(withItems: urls)
             finish(action, ticket, ok: true)
+        case .optimize:
+            transform(.optimizeImage, urls, for: action, ticket, refusal: "Images only")
+        case .toPDF:
+            transform(.mergePDF, urls, for: action, ticket, refusal: "PDFs or images")
         case .compress:
-            Task {
-                let ok = await FileCompressor.zip(urls)
-                self.finish(action, ticket, ok: ok)
+            let unzips = FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
+            transform(unzips ? .extractArchive : .compress, urls, for: action, ticket, refusal: nil)
+        }
+    }
+
+    private func transform(_ kind: FileTransformKind, _ urls: [URL], for action: TrayAction, _ ticket: TrayDrops.Ticket, refusal: String?) {
+        Task {
+            switch await FileTransformer.run(kind, on: urls) {
+            case .made(let outputs, let summary):
+                _ = self.keep(outputs)
+                SoundEngine.shared.play(.drop)
+                self.finish(action, ticket, ok: true, note: summary)
+            case .nothing(let animatedSkipped):
+                self.finish(action, ticket, ok: false, reason: animatedSkipped > 0 ? "Can't be animated" : refusal)
             }
         }
     }
 
     /// Completes an accepted drop, showing its result only if its tray is still on screen.
-    private func finish(_ action: TrayAction, _ ticket: TrayDrops.Ticket, ok: Bool, reason: String? = nil) {
+    private func finish(_ action: TrayAction, _ ticket: TrayDrops.Ticket, ok: Bool, note: String? = nil, reason: String? = nil) {
         guard drops.complete(ticket) else { return }
-        finish(action, ok: ok, reason: reason)
+        finish(action, ok: ok, note: note, reason: reason)
     }
 
     /// Shows the tile's result, then fades the tray out.
-    private func finish(_ action: TrayAction, ok: Bool, reason: String? = nil) {
-        withAnimation(.easeOut(duration: 0.15)) { state.status[action] = ok ? .done : .failed(reason) }
-        scheduleHide(after: ok ? 0.8 : (reason == nil ? 1.4 : 2))
+    private func finish(_ action: TrayAction, ok: Bool, note: String? = nil, reason: String? = nil) {
+        withAnimation(.easeOut(duration: 0.15)) { state.status[action] = ok ? .done(note) : .failed(reason) }
+        scheduleHide(after: ok ? (note == nil ? 0.8 : 1.5) : (reason == nil ? 1.4 : 2))
     }
 
     // MARK: - Leaving
@@ -409,19 +453,24 @@ enum FileCompressor {
     /// many run, since each is a drop the user made and one stuck volume must not hold up the next.
     static func zip(_ urls: [URL]) async -> Bool {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(urls)) }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(urls) != nil) }
         }
+    }
+
+    /// Synchronous zip helper used by `FileTransformer` off the main thread; returns the published archive URL.
+    static func zipReturningURL(_ urls: [URL]) -> URL? {
+        run(urls)
     }
 
     /// One file or folder becomes `Name.zip`. Several are cloned into an `Archive` folder first
     /// (`ditto` archives one source), each under a distinct name, which becomes `Archive.zip`.
     /// `--keepParent` keeps a folder's own name at the top of the archive; for a single file it
     /// would add the file's parent folder instead, so a file is archived without it.
-    private static func run(_ urls: [URL]) -> Bool {
-        guard let first = urls.first else { return false }
+    private static func run(_ urls: [URL]) -> URL? {
+        guard let first = urls.first else { return nil }
         let fileManager = FileManager.default
         let folder = first.deletingLastPathComponent()
-        guard let work = privateDirectory(near: folder) else { return false }
+        guard let work = privateDirectory(near: folder) else { return nil }
         // Staging, partial output and an archive that could not be placed all go with it.
         defer { try? fileManager.removeItem(at: work) }
 
@@ -441,7 +490,7 @@ enum FileCompressor {
                     try fileManager.copyItem(at: url, to: source.appendingPathComponent(name))
                 }
             } catch {
-                return false
+                return nil
             }
         }
 
@@ -454,16 +503,16 @@ enum FileCompressor {
         do {
             try process.run()
         } catch {
-            return false
+            return nil
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return false }
-        return place(archive, in: folder, as: "\(base).zip")
+        guard process.terminationStatus == 0 else { return nil }
+        return placeURL(archive, in: folder, as: "\(base).zip")
     }
 
     /// A folder only this user can read, on the destination's volume when possible so the
-    /// finished archive can be renamed into place.
-    private static func privateDirectory(near folder: URL) -> URL? {
+    /// finished file can be renamed into place.
+    static func privateDirectory(near folder: URL) -> URL? {
         let fileManager = FileManager.default
         if let url = try? fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) {
             do {
@@ -479,34 +528,35 @@ enum FileCompressor {
         return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
 
-    enum Published {
-        case placed, otherVolume, failed
-    }
-
-    private static func place(_ archive: URL, in folder: URL, as name: String) -> Bool {
-        switch publish(archive.path, in: folder, as: name) {
-        case .placed:
-            return true
-        case .failed:
-            return false
-        case .otherVolume:
-            guard let job = PartialArchiveLedger.shared.copy(archive, into: folder) else { return false }
-            defer { job.finish() }
-            return job.publish(as: name) == .placed
-        }
-    }
-
-    /// Renames `path` to the first name in `folder` that does not exist at the moment of the rename.
-    static func publish(_ path: String, in folder: URL, as name: String) -> Published {
+    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, returning its final URL.
+    static func placeURL(_ staged: URL, in folder: URL, as name: String) -> URL? {
         for n in 1...10_000 {
-            let destination = folder.appendingPathComponent(FileNaming.numbered(name, n)).path
-            if renamex_np(path, destination, UInt32(RENAME_EXCL)) == 0 { return .placed }
+            let destination = folder.appendingPathComponent(FileNaming.numbered(name, n))
+            if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                return destination
+            }
             switch errno {
-            case EEXIST: continue
-            case EXDEV: return .otherVolume
-            default: return .failed
+            case EEXIST:
+                continue
+            case ENOTSUP:
+                // A stick in exFAT, among others, cannot promise to replace nothing. `moveItem` looks first.
+                guard !FileManager.default.fileExists(atPath: destination.path) else { continue }
+                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : destination
+            case EXDEV:
+                guard (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                    guard let job = PartialArchiveLedger.shared.copy(staged, into: folder) else { return nil }
+                    defer { job.finish() }
+                    return job.publish(as: name)
+                }
+                // Copied beside its place first: under its own name it is never seen half there.
+                let copy = folder.appendingPathComponent(".lilt-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: copy) }
+                guard (try? FileManager.default.copyItem(at: staged, to: copy)) != nil else { return nil }
+                return placeURL(copy, in: folder, as: name)
+            default:
+                return nil
             }
         }
-        return .failed
+        return nil
     }
 }

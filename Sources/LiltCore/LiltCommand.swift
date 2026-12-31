@@ -273,8 +273,43 @@ public enum LiltCommand {
             return Delivery(name: notificationName, object: "collapse")
         case "toggle":
             return Delivery(name: notificationName, object: "toggle")
+        case "pin":
+            if positional.count == 1 {
+                return Delivery(name: notificationName, object: "pin")
+            }
+            guard positional.count == 2 else {
+                throw Refusal(message: "pin takes on, off, or no argument", status: usageStatus)
+            }
+            switch positional[1] {
+            case "on": return Delivery(name: notificationName, object: "pin:on")
+            case "off": return Delivery(name: notificationName, object: "pin:off")
+            default: throw Refusal(message: "pin takes on, off, or no argument", status: usageStatus)
+            }
         case "settings":
             return Delivery(name: notificationName, object: "settings")
+        case "clipboard":
+            guard positional.count == 1 else {
+                throw Refusal(message: "clipboard takes no arguments", status: usageStatus)
+            }
+            return Delivery(name: notificationName, object: "clipboard")
+        case "awake":
+            if positional.count == 1 {
+                return Delivery(name: notificationName, object: "awake")
+            }
+            guard positional.count == 2 else {
+                throw Refusal(message: "awake takes a duration, indefinite, off, or no argument", status: usageStatus)
+            }
+            let arg = positional[1].lowercased()
+            if arg == "off" {
+                return Delivery(name: notificationName, object: "awake:off")
+            }
+            if arg == "indefinite" || arg == "forever" {
+                return Delivery(name: notificationName, object: "awake:indefinite")
+            }
+            guard let seconds = CommandDuration.parse(arg), seconds >= 1, seconds <= KeepAwakeLedger.maximumDuration else {
+                throw Refusal(message: "awake duration must be from 1 second to 24 hours, indefinite, or off", status: usageStatus)
+            }
+            return Delivery(name: notificationName, object: "awake:\(Int(seconds.rounded()))")
         case "state":
             return Delivery(name: debugNotificationName, object: "state", answer: .state,
                             unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "

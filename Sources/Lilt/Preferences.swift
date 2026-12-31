@@ -12,9 +12,9 @@ final class Preferences {
         case dualBubbles, autoDuo
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, openSize, shortcut
-        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled
+        case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
+        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -50,6 +50,10 @@ final class Preferences {
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    /// Bundle identifiers of the apps whose tracks and videos never show, in the order they were added.
+    var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
+    /// One of `NowPlayingRules.pausedLingers`.
+    var pausedLinger: Double { didSet { save(.pausedLinger, pausedLinger) } }
     var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
     var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
     var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
@@ -68,6 +72,7 @@ final class Preferences {
     var accentHex: String { didSet { save(.accentColor, accentHex) } }
     /// Subtle activity-tinted specular rim on the open and peeking island.
     var ambientGlow: Bool { didSet { save(.ambientGlow, ambientGlow) } }
+    var progressLine: Bool { didSet { save(.progressLine, progressLine) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
     /// Opens and closes the island from any app; nil for none.
@@ -76,10 +81,15 @@ final class Preferences {
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
     var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
+    var clipboardHistory: Bool { didSet { save(.clipboardHistory, clipboardHistory) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
     let isFirstLaunch: Bool
+
+    func ignorePlayer(_ bundleID: String) {
+        if !ignoredPlayers.contains(bundleID) { ignoredPlayers.append(bundleID) }
+    }
 
     init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         self.defaults = defaults
@@ -110,6 +120,7 @@ final class Preferences {
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
+            Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.batteryMoments.rawValue: true,
             Key.volumeHUD.rawValue: true,
             Key.brightnessHUD.rawValue: true,
@@ -121,11 +132,13 @@ final class Preferences {
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Self.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
+            Key.progressLine.rawValue: false,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
             Key.agentHooksEnabled.rawValue: true,
+            Key.clipboardHistory.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -152,6 +165,9 @@ final class Preferences {
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
+        let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
+        pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
         batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
         volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
         brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)
@@ -163,12 +179,14 @@ final class Preferences {
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
+        progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
         shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
         agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
+        clipboardHistory = defaults.bool(forKey: Key.clipboardHistory.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
