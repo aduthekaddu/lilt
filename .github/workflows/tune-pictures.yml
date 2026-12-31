@@ -1,0 +1,23 @@
+name: Tune pictures
+on:
+  push:
+    branches: [ci/tune-pictures]
+permissions:
+  contents: read
+concurrency:
+  group: tune-pictures
+  cancel-in-progress: true
+jobs:
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests 2>&1 | grep -E "error|warning: |Compiling|Build" | grep -v "^\[" | tail -60 && swift build --build-tests 2>&1 | tail -3
+      - run: scripts/gallery.sh out 2>&1 | tail -15
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: out
