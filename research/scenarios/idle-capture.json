@@ -1,0 +1,2 @@
+{"name":"idle-capture","capture":{"rect":[435,0,600,300],"fps":60,"scale":1,"saveEvery":1,"threshold":10},
+ "steps":[{"at":0.0,"action":"mark","note":"start"},{"at":1.5,"action":"end"}]}
