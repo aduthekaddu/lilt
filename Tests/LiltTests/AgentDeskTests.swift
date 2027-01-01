@@ -118,6 +118,29 @@ struct AgentDeskTests {
         #expect(rig.desk.writingTo == nil && rig.desk.draft(for: agent.key) == AgentDesk.Draft())
     }
 
+    /// An input method, as for Japanese, or an accent key makes one letter of several keys. So the field gets those keys themselves.
+    @Test func keysThatAreOnlyPartOfALetterGoThroughTheField() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.open()
+        let agent = try #require(rig.controller.model.agentToTypeTo)
+        func key(_ letter: String, _ code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: rig.window.windowNumber, context: nil,
+                                          characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+        }
+        rig.desk.type("k", key: try key("k", 40), isPart: true, to: agent)
+        #expect(rig.desk.draft(for: agent.key).words.isEmpty)
+        // It waits behind the first one, so the two stay in order.
+        rig.desk.type("a", key: try key("a", 0), to: agent)
+        #expect(await until(looks: 200) { rig.field?.string == "ka" && rig.desk.draft(for: agent.key).words == "ka" })
+        #expect(rig.desk.takeKeys().isEmpty)
+        rig.desk.stopWriting()
+        rig.desk.type("k", key: try key("k", 40), isPart: true, to: agent)
+        rig.desk.stopWriting()
+        #expect(rig.desk.takeKeys().isEmpty, "a field that closes again leaves no keys for the next one")
+    }
+
     @Test func escapeKeepsTheWordsForTheNextTime() async throws {
         let rig = Rig()
         defer { rig.close() }
@@ -278,6 +301,17 @@ struct AgentDeskTests {
         controller.state.agentDesk.stopWriting()
         try press("2", code: 19)
         #expect(pressed.count == 1, "a digit still presses its button")
+
+        // With an input method every key is a part of something, and an accent key is so on any keyboard.
+        window.panel.composes = { true }
+        try press("k", code: 40)
+        #expect(controller.state.agentDesk.takeKeys().count == 1)
+        window.panel.composes = { false }
+        controller.state.agentDesk.stopWriting()
+        try press("", code: 33)
+        try press("e", code: 14)
+        #expect(controller.state.agentDesk.takeKeys().count == 2 && pressed.count == 1)
+        #expect(controller.state.agentDesk.draft(for: key).words == "éü")
     }
 
     @Test func aListGivesWayToWhatTheAgentAsks() async throws {

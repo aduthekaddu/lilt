@@ -69,12 +69,12 @@ final class IslandWindow {
             return false
         }
         // On the agents' page the user can just start to type.
-        panel.onType = { [weak controller] letters in
+        panel.onType = { [weak controller] letters, key, isPart in
             guard let controller else { return false }
             if controller.model.isExpanded, controller.state.agentDesk.isMidWord(besides: controller.model.agentToTypeTo?.key) { return true }
             guard let agent = controller.model.agentToTypeTo else { return false }
-            guard controller.state.agentDesk.writingTo == agent.key || !letters.allSatisfy(\.isWhitespace) else { return false }
-            controller.state.agentDesk.type(letters, to: agent)
+            guard controller.state.agentDesk.writingTo == agent.key || letters.isEmpty || !letters.allSatisfy(\.isWhitespace) else { return false }
+            controller.state.agentDesk.type(letters, key: key, isPart: isPart, to: agent)
             return true
         }
         panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }

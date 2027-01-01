@@ -96,7 +96,7 @@ struct AgentReplyBar: View {
             if let line = draft.line { AgentLineChip(line: line) { desk?.forgetLine(for: session.key) } }
             HStack(alignment: .bottom, spacing: openSize.scale(7)) {
                 AgentReplyField(words: draft.words, fontSize: fontSize, fills: fills, calls: desk?.calls ?? 0, label: AgentReplyWords.title(session),
-                                changed: { desk?.change($0, for: session) }, send: send, close: { desk?.stopWriting() }, editing: editing)
+                                keys: { desk?.takeKeys() ?? [] }, changed: { desk?.change($0, for: session) }, send: send, close: { desk?.stopWriting() }, editing: editing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .topLeading) {
                         if draft.words.isEmpty {
@@ -167,6 +167,8 @@ struct AgentReplyField: NSViewRepresentable {
     /// The keyboard comes back whenever this goes up.
     let calls: Int
     let label: String
+    /// The keys that were pressed before the field was there, and that it has to make letters of.
+    let keys: () -> [NSEvent]
     let changed: (String) -> Void
     let send: () -> Void
     let close: () -> Void
@@ -219,6 +221,7 @@ struct AgentReplyField: NSViewRepresentable {
         style(text)
         text.delegate = context.coordinator
         text.onFocus = { [coordinator = context.coordinator] in coordinator.setEditing($0) }
+        text.keys = { [coordinator = context.coordinator] in coordinator.field.keys() }
         scroll.documentView = text
         context.coordinator.calls = calls
         return scroll
@@ -241,6 +244,7 @@ struct AgentReplyField: NSViewRepresentable {
         if context.coordinator.calls != calls {
             context.coordinator.calls = calls
             text.window?.makeFirstResponder(text)
+            text.pressKeys()
         }
     }
 
@@ -265,13 +269,17 @@ struct AgentReplyField: NSViewRepresentable {
 
     final class Field: NSTextView {
         var onFocus: ((Bool) -> Void)?
+        var keys: () -> [NSEvent] = { [] }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
             window.makeFirstResponder(self)
             setSelectedRange(NSRange(location: string.utf16.count, length: 0))
+            pressKeys()
         }
+
+        func pressKeys() { for key in keys() { keyDown(with: key) } }
 
         override func becomeFirstResponder() -> Bool {
             let isDone = super.becomeFirstResponder()

@@ -1,3 +1,4 @@
+import AppKit
 import LiltCore
 import Observation
 import SwiftUI
@@ -48,6 +49,7 @@ final class AgentDesk {
     func write(to session: AgentSession, about line: AgentRemark.Line? = nil) {
         guard session.reach != nil else { return }
         if AgentRemark(draft(for: session.key).words).words.isEmpty { change("", for: session) }
+        if writingTo != session.key { keys = [] }
         writingTo = session.key
         if let line { drafts[session.key, default: Draft()].line = line }
         closeList()
@@ -67,11 +69,22 @@ final class AgentDesk {
         return true
     }
 
+    /// Keys that wait for the field, because only it can make a letter of them.
+    @ObservationIgnored private var keys: [NSEvent] = []
+
     /// The first letters, typed before the field has the keyboard.
-    func type(_ letters: String, to session: AgentSession) {
+    /// - Parameter isPart: The key is only a part of a letter: an accent, or one for an input method.
+    func type(_ letters: String, key: NSEvent? = nil, isPart: Bool = false, to session: AgentSession) {
         last = (session.key, uptime())
         if writingTo != session.key { write(to: session) } else { calls += 1 }
-        if writingTo == session.key { drafts[session.key, default: Draft()].words += letters }
+        guard writingTo == session.key else { return }
+        // Behind a key that waits every other one waits too, or they would change places.
+        if let key, isPart || !keys.isEmpty { keys.append(key) } else { drafts[session.key, default: Draft()].words += letters }
+    }
+
+    func takeKeys() -> [NSEvent] {
+        defer { keys = [] }
+        return keys
     }
 
     func change(_ words: String, for session: AgentSession) {
@@ -88,7 +101,7 @@ final class AgentDesk {
     /// Closes the field. The words stay for the next time.
     func stopWriting() {
         if let writingTo, drafts[writingTo]?.words.isEmpty == true { drafts[writingTo] = nil }
-        writingTo = nil
+        (writingTo, keys) = (nil, [])
     }
 
     /// What to send, or nil when there is nothing. The field closes.
