@@ -44,13 +44,13 @@ actor DevToolsProbe {
         let fileManager = FileManager.default
         let sshDir = sshDirectory ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".ssh", isDirectory: true)
         let configURL = sshDir.appendingPathComponent("config")
-        guard let rootText = readSmallUTF8File(at: configURL) else { return [] }
+        guard let rootText = Self.readSmallUTF8File(at: configURL) else { return [] }
         return SSHConfigParser.parse(rootText) { pattern in
-            resolveSSHInclude(pattern: pattern, relativeTo: sshDir)
+            Self.resolveSSHInclude(pattern: pattern, relativeTo: sshDir)
         }
     }
 
-    private func resolveSSHInclude(pattern: String, relativeTo sshDir: URL) -> [(key: String, contents: String)] {
+    private static func resolveSSHInclude(pattern: String, relativeTo sshDir: URL) -> [(key: String, contents: String)] {
         let expanded: String
         if pattern == "~" {
             expanded = FileManager.default.homeDirectoryForCurrentUser.path
@@ -73,7 +73,7 @@ actor DevToolsProbe {
         return results
     }
 
-    private func expandGlob(pathPattern: String) -> [URL] {
+    private static func expandGlob(pathPattern: String) -> [URL] {
         let fileManager = FileManager.default
         if !pathPattern.contains("*") && !pathPattern.contains("?") {
             let url = URL(fileURLWithPath: pathPattern)
@@ -112,10 +112,10 @@ actor DevToolsProbe {
         }
     }
 
-    private func readSmallUTF8File(at url: URL) -> String? {
+    private static func readSmallUTF8File(at url: URL) -> String? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? NSNumber,
-              size.intValue <= Self.maxSSHConfigBytes,
+              size.intValue <= maxSSHConfigBytes,
               let data = try? Data(contentsOf: url) else {
             return nil
         }
