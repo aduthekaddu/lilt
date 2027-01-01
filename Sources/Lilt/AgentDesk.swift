@@ -72,6 +72,9 @@ final class AgentDesk {
         return true
     }
 
+    /// The user goes to another page, so the next keys are for what is there.
+    func leaveWord() { last = nil }
+
     /// Keys that wait for the field, because only it can make a letter of them.
     @ObservationIgnored private var keys: [NSEvent] = []
 

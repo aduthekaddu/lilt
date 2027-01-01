@@ -124,6 +124,12 @@ public struct AgentDiff: Equatable, Sendable {
 
     /// The line of the file where the change starts, when the agent said where it is.
     public var firstLine: Int? { lines.first { $0.kind != .context && $0.number != nil }?.number }
+    /// The first file there is to open, and where its change starts. Only the first file's lines are here, so another one has no line.
+    /// While the change is only asked for, a file that will move or go is still where it was.
+    public func toOpen(isAsked: Bool) -> (path: String, line: Int?)? {
+        guard let index = files.firstIndex(where: { isAsked || !$0.isDeleted }) else { return nil }
+        return (isAsked ? files[index].oldPath ?? files[index].path : files[index].path, index == 0 ? firstLine : nil)
+    }
     /// Whether a request has the path in a line of its own. A short name in the project's own folder is in the title already.
     public var showsPath: Bool { path != file || path.count > 30 }
 
