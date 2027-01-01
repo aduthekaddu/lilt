@@ -60,15 +60,64 @@ struct SyncedLyricsTests {
         #expect([0, 4.9, 5, 9.9, 10, 500].map { lyrics.index(at: $0) } == [nil, nil, 0, 0, 2, 2])
     }
 
-    @Test func theLightRunsThroughALineAheadOfTheVoice() throws {
-        let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]Seventeen letters\n[00:10.00]So quick\n[00:10.40]b"))
-        #expect(lyrics.light(of: 0) == (5 - SyncedLyrics.lead)...(6 - SyncedLyrics.lead))
+    /// A line is lit while it is sung: from its time until the next line's, less a breath. Half of it has the light when
+    /// half of that time is gone.
+    @Test func theLightTakesAsLongAsTheLineIsSung() throws {
+        let lyrics = try #require(SyncedLyrics(lrc: """
+        [00:05.00]The kettle hums and hums
+        [00:09.00]the window glows and glows
+        [00:13.00]and nobody comes and goes
+        [00:17.00]End
+        """))
+        let light = lyrics.light(of: 0)
+        #expect(light.lowerBound == 5 - SyncedLyrics.lead)
+        #expect(abs(light.upperBound - (5 - SyncedLyrics.lead + 4 * SyncedLyrics.sung)) < 1e-9)
         #expect(lyrics.lit(0, at: 4) == 0)
-        #expect(abs(lyrics.lit(0, at: 5.5 - SyncedLyrics.lead) - 0.5) < 1e-9)
-        #expect(lyrics.lit(0, at: 6) == 1)
-        // It has arrived before the next line begins.
-        #expect(lyrics.light(of: 1).upperBound < 10.4 - SyncedLyrics.lead)
-        #expect(lyrics.lit(1, at: 10.4 - SyncedLyrics.lead) == 1)
+        #expect(abs(lyrics.lit(0, at: light.lowerBound + 2 * SyncedLyrics.sung) - 0.5) < 1e-9)
+        // At 17 characters a second the light had gone through these 24 at 6.2 s, with the singer a third of the way in.
+        #expect(lyrics.lit(0, at: 6.4) < 0.5)
+        #expect(lyrics.lit(0, at: 8.5) == 1)
+        // It has arrived before the next line begins, also where that one comes quickly.
+        #expect(lyrics.light(of: 1).upperBound < 13 - SyncedLyrics.lead)
+        let quick = try #require(SyncedLyrics(lrc: "[00:05.00]Seventeen letters\n[00:10.00]So quick\n[00:10.40]b"))
+        #expect(quick.light(of: 1).upperBound < 10.4 - SyncedLyrics.lead)
+        #expect(quick.lit(1, at: 10.4 - SyncedLyrics.lead) == 1)
+    }
+
+    /// An empty line says where the singer stops, and the light takes all the time until it, also for a word or two.
+    @Test func anEmptyLineSaysWhereTheLineEnds() throws {
+        for words in ["The kettle hums", "Hi"] {
+            let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]\(words)\n[00:07.00]\n[00:20.00]Next"))
+            #expect(abs(lyrics.light(of: 0).upperBound - (7 - SyncedLyrics.lead)) < 1e-9, "\(words)")
+        }
+    }
+
+    /// Before a solo a line is not drawn out over all of it. It goes about as fast as the rest of the song.
+    @Test func aLineLongBeforeTheNextGoesAtTheSongsPace() throws {
+        let lyrics = try #require(SyncedLyrics(lrc: """
+        [00:01.00]The kettle hums and hums
+        [00:04.00]the window glows and glows
+        [00:07.00]and nobody comes
+        [00:37.00]Back again
+        """))
+        #expect(abs(lyrics.pace - 25.0 / 3) < 1e-9)
+        let light = lyrics.light(of: 2)
+        #expect(abs(light.upperBound - light.lowerBound - 16 / lyrics.pace * SyncedLyrics.slack) < 1e-9)
+        #expect(light.upperBound < 10)
+    }
+
+    /// The characters of each line over the time until the next, for the middle one of the lines. A solo, or a line
+    /// in a hurry, changes little.
+    @Test func theSongSetsThePace() throws {
+        func pace(_ lines: [(second: Int, characters: Int)]) throws -> Double {
+            try #require(SyncedLyrics(lrc: lines.map { "[00:\(String(format: "%02d", $0.second))]" + String(repeating: "a", count: $0.characters) }.joined(separator: "\n"))).pace
+        }
+        #expect(try pace([(0, 10), (1, 12), (2, 30), (3, 4), (40, 1)]) == 12)
+        #expect(try pace([(0, 10), (1, 12), (2, 4), (40, 1)]) == 11)
+        // Within what people sing, and without any line close to the next one the usual pace.
+        #expect(try pace([(0, 60), (2, 60), (4, 1)]) == SyncedLyrics.likelyPaces.upperBound)
+        #expect(try pace([(0, 4), (5, 4), (10, 1)]) == SyncedLyrics.likelyPaces.lowerBound)
+        #expect(try pace([(0, 30), (30, 1)]) == SyncedLyrics.usualPace)
     }
 
     @Test func theLightFollowsTheWordsThatHaveMoments() throws {
