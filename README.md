@@ -18,7 +18,9 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **It gives way.** Pull the closed island down with two fingers and it stretches with them, then opens. Let go too soon and it springs back. Push the open island up to close it.
 - **Pages under your fingers.** Swipe sideways with two fingers over the open island to go to the next page, press `[` and `]` from the keyboard, or use the page buttons beside the notch. Swipe sideways on the closed music wings to skip tracks. On the agents' page, swipe up or down to go from agent to agent. You can turn both swipes off in Settings.
 - **VoiceOver.** While VoiceOver is on, the island takes the keyboard however you open it, so the VoiceOver cursor can go into it. Closing it gives the keyboard back. Record a keyboard shortcut in Settings > General to open and close the island from any app without the pointer.
+- **Out of your way.** Choose a key in Settings > Island, and the closed notch hides while you hold it, so you can click what is under it. A second setting makes the island wait longer when the pointer was thrown to the top of the screen, on its way to a browser tab. Dragging a tab or a link past the notch opens nothing; dragging a file opens the shelf.
 - **Now Playing.** Artwork and 24 fps bars in the wings; a full player with hover-expanding scrubber and live timestamp preview, play, pause, skip, and click-artwork-to-open-app when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on. Right-click the island to never show the app that is playing, such as a browser. In Settings > Now Playing you can take it back, and choose how long a paused track stays.
+- **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. The line that is sung is lit, the list follows the song, and a click on a line goes there. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
 - **Coding agents.** See what Claude Code, Codex, OpenCode, Copilot CLI, Gemini CLI, Antigravity and Cursor do, and answer Claude Code, Codex and OpenCode from the notch.
   - Every tool call draws one bar beside the notch. The colour is the kind of work, the height is how much it did, and red is a call that failed.
   - The open page shows the last thing that happened: a change with its line numbers, a command with the end of its output, or the agent's words. Below it are the agent's to-do list, the lines it added and removed, how full its memory is and what is left of your plan.
@@ -33,6 +35,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Clipboard history and notes.** What you copied stands in the open island as cards (`lilt clipboard`): a colour fills its card, a picture too, a link leads with its site. A click copies it again. Point at a card to pin it, delete it or add it to the queue, which "Copy next" then goes through in order. Search with Return to copy the first match. Notes, beside the history, is one page of text that is saved as you type, up to 50,000 characters. A clip longer than 200,000 characters is not kept. Concealed, transient and password-manager pasteboard items are skipped automatically, and local files use `0600` permissions.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
+- **Vitals.** A page that shows how busy the processor, the graphics, memory and the network are, each with its last minute, and the three apps that use the most. Click the CPU or Memory meter to rank the apps by it, and an app to go to it. Below are the watts the Mac draws, the battery's health and cycles, and the heat. Lilt measures once a second while you look at the page, and not at all otherwise. When the Mac gets so hot that macOS slows it down, the island says so.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
@@ -101,6 +104,7 @@ lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10
 lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
+lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
 ```
@@ -117,7 +121,20 @@ Lilt answers each request, so the exit status can be trusted. `lilt ask` and `li
 | 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
 | 2 | The command is wrong. Nothing was sent. |
 
-If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel`, `lilt doctor` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+
+#### `lilt doctor`: what works and what does not
+
+`lilt doctor` asks Lilt about each of its parts and prints one line for each. It exits with 1 when something that is turned on does not work, and `--json` prints the same for scripts.
+
+```
+Lilt 1.2.0 (3), process 4711
+ok       island         Shown at the notch of Built-in Retina Display.
+ok       now playing    The media helper answers.
+failed   accessibility  Not granted, so macOS shows its own volume and brightness display. Allow Lilt in System Settings > Privacy & Security > Accessibility.
+off      calendar       Upcoming events are turned off.
+ok       agents         Listening. Connected: Claude Code.
+```
 
 #### `lilt ask`: a question with buttons
 
@@ -220,6 +237,8 @@ Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, an
 Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove and Droppy, with evidence labels: [docs/research/](docs/research/README.md).
 
 ## Permissions
+
+Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again.
 
 Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 

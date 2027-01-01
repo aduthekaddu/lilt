@@ -28,13 +28,13 @@ public struct PieceShape: Equatable, Sendable {
 
 extension Activity {
     /// Whether it can leave the island. What passes by itself stays there, and so does what waits for an answer
-    /// below the notch. The shelf and the clipboard are places and not activities.
+    /// below the notch. The shelf, the clipboard and the vitals are places and not activities.
     public var canFloat: Bool {
         switch content {
         case .nowPlaying, .agents: true
         case .timer(let timer): !timer.isStopped
         case .generic: expiresAt == nil && !holdsPeek
-        case .battery, .shelf, .clipboard: false
+        case .battery, .shelf, .clipboard, .vitals: false
         }
     }
 

@@ -369,4 +369,11 @@ public struct ArtworkRetention: Equatable, Sendable {
         }
         return evicted
     }
+
+    /// Returns the ids of every image that `protecting` does not name.
+    public mutating func clear(protecting: Set<String>) -> [String] {
+        let evicted = order.filter { !protecting.contains($0) }
+        order.removeAll { !protecting.contains($0) }
+        return evicted
+    }
 }
