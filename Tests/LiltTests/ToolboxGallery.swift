@@ -69,7 +69,7 @@ extension GalleryScene {
                 let found = SettingsState()
                 found.query = query
                 let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
-                                          hotKeys: HotKeys(), state: found, loginItems: .live(debugInterface: false))
+                                          mediaBridge: MediaBridgeStatus(health: .working), hotKeys: HotKeys(), state: found, loginItems: .live(debugInterface: false))
                 group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-search-\(query).png")) }
             }
             let state = SettingsState()
