@@ -54,6 +54,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .uiSoundsEnabled, .island, "Interface clicks and opens", "audio sound mute"),
         SettingsItem(key: .playsTurns, .island, "End an agent's turn with its own tune", "audio sound music claude codex cursor finish chime"),
         SettingsItem(key: .soundVolume, .island, "Volume", "sound loud quiet"),
+        SettingsItem(key: .soundPalette, .island, "Sound palette", "theme tone chime style woodblock synth crisp"),
         SettingsItem(id: "customSounds", .island, "Open Sounds Folder", "reload custom wav mp3 replace"),
         SettingsItem(key: .hideInFullscreen, .island, "Hide activities in fullscreen apps", "full screen video game movie"),
         SettingsItem(key: .hudsInFullscreen, .island, "Keep volume and brightness HUDs", "full screen"),

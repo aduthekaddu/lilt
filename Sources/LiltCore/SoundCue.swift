@@ -42,11 +42,31 @@ public enum SoundSynthesizer {
         var harmonic3: Double = 0.06
         var vibratoRate: Double = 0
         var vibratoDepth: Double = 0
+
+        /// The note as `voice` plays it. The Lilt voice changes nothing.
+        func voiced(_ voice: SoundPalette.Voice) -> Note {
+            var note = self
+            note.start *= voice.time
+            note.duration *= voice.time
+            note.startFreq *= voice.pitch
+            note.endFreq = voice.glide == 1 ? endFreq * voice.pitch : note.startFreq * pow(endFreq / startFreq, voice.glide)
+            note.gain *= voice.gain
+            return note
+        }
+
+        /// What rings in this note: the voice's partials, or the note's own harmonics. A partial that would
+        /// go past what the sample rate can hold is left out, so nothing folds back as a false tone.
+        func partials(in voice: SoundPalette.Voice) -> [SoundPalette.Voice.Partial] {
+            let own: [SoundPalette.Voice.Partial] = [.init(ratio: 1, gain: 1), .init(ratio: 2, gain: harmonic2), .init(ratio: 3, gain: harmonic3)]
+            let highest = max(startFreq, endFreq) * (1 + vibratoDepth)
+            return (voice.partials ?? own).filter { $0.ratio * highest < 0.45 * Double(SoundSynthesizer.sampleRate) }
+        }
     }
 
-    /// Synthesizes a valid 16-bit mono PCM RIFF WAVE file in memory for `cue`.
-    public static func wavData(for cue: SoundCue) -> Data {
-        let notes = recipe(for: cue)
+    /// Synthesizes a valid 16-bit mono PCM RIFF WAVE file in memory for `cue`, in the tone of `palette`.
+    public static func wavData(for cue: SoundCue, palette: SoundPalette = .lilt) -> Data {
+        let voice = palette.voice
+        let notes = recipe(for: cue).map { $0.voiced(voice) }
         let totalDuration = notes.map { $0.start + $0.duration }.max() ?? 0.05
         let frameCount = max(1, Int((totalDuration * Double(sampleRate)).rounded(.up)))
         var mix = [Double](repeating: 0, count: frameCount)
@@ -56,7 +76,8 @@ public enum SoundSynthesizer {
             let length = max(1, Int((note.duration * Double(sampleRate)).rounded()))
             let endIdx = min(frameCount, startIdx + length)
             var phase = 0.0
-            let attack = min(0.006, note.duration * 0.25)
+            let attack = min(voice.attack, note.duration * 0.25)
+            let partials = note.partials(in: voice)
 
             for i in startIdx..<endIdx {
                 let t = Double(i - startIdx) / Double(sampleRate)
@@ -66,13 +87,12 @@ public enum SoundSynthesizer {
                 let vib = note.vibratoRate > 0 ? (1 + note.vibratoDepth * sin(2 * .pi * note.vibratoRate * t)) : 1
                 phase += 2 * .pi * baseFreq * vib / Double(sampleRate)
 
-                let raw = sin(phase)
-                    + note.harmonic2 * sin(2 * phase)
-                    + note.harmonic3 * sin(3 * phase)
+                var raw = 0.0
+                for partial in partials { raw += partial.gain * sin(partial.ratio * phase) }
 
                 // Raised-cosine attack + exponential decay with forced zero fade-out tail.
                 let envIn = t < attack ? 0.5 * (1 - cos(.pi * t / attack)) : 1.0
-                let decay = exp(-4.8 * progress)
+                let decay = exp(-voice.decay * progress)
                 let tailFade = progress > 0.85 ? max(0, (1 - progress) / 0.15) : 1.0
                 mix[i] += raw * note.gain * envIn * decay * tailFade
             }

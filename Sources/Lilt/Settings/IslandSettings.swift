@@ -74,6 +74,13 @@ struct IslandSettings: View {
                     .disabled(!preferences.soundsEnabled)
                 }
                 .item(.soundVolume)
+                Picker("Sound palette", selection: palette) {
+                    ForEach(SoundPalette.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice.rawValue)
+                    }
+                }
+                .disabled(!preferences.soundsEnabled)
+                .item(.soundPalette)
                 HStack {
                     Button("Open Sounds Folder") { SoundEngine.shared.revealCustomFolder() }
                     Spacer()
@@ -84,7 +91,7 @@ struct IslandSettings: View {
             } header: {
                 Text("Sound")
             } footer: {
-                Text("Drop custom .wav or .mp3 files named after any cue (open, close, approval, agentDone, timerDone) in the folder to replace the built-in tones.")
+                Text("Drop custom .wav or .mp3 files named after any cue (open, close, approval, agentDone, timerDone) in the folder to replace the built-in tones. A file there plays whatever the palette.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -93,6 +100,19 @@ struct IslandSettings: View {
                 Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen).item(.hudsInFullscreen)
                     .disabled(!preferences.hideInFullscreen)
             }
+        }
+    }
+
+    /// Choosing a palette plays a cue in it, as choosing an alert sound does in System Settings.
+    private var palette: Binding<String> {
+        Binding {
+            preferences.soundPaletteName
+        } set: { name in
+            guard name != preferences.soundPaletteName else { return }
+            preferences.soundPaletteName = name
+            SoundEngine.shared.volume = Float(preferences.soundVolume)
+            SoundEngine.shared.palette = preferences.soundPalette
+            SoundEngine.shared.play(.approve)
         }
     }
 }

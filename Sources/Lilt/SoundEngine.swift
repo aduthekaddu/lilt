@@ -11,6 +11,10 @@ final class SoundEngine {
     var enabled = true
     var uiSoundsEnabled = true
     var volume: Float = 0.25
+    /// How the built-in cues sound. A file in the custom sounds folder plays whatever the palette.
+    var palette: SoundPalette = .lilt {
+        didSet { if palette != oldValue { players.use(palette) } }
+    }
     private let players = Players()
 
     private nonisolated static let customExtensions = ["wav", "caf", "aiff", "aif", "m4a", "mp3"]
@@ -50,6 +54,7 @@ final class SoundEngine {
     private final class Players: @unchecked Sendable {
         private let queue = DispatchQueue(label: "dev.lilt.sounds", qos: .userInteractive)
         private var pools: [SoundCue: [AVAudioPlayer]] = [:]
+        private var palette = SoundPalette.lilt
 
         func play(_ cue: SoundCue, volume: Float) {
             queue.async { [self] in
@@ -63,11 +68,19 @@ final class SoundEngine {
 
         func reload() { queue.async { [self] in pools = [:] } }
 
+        /// The next sound of each cue is made in the new tone.
+        func use(_ palette: SoundPalette) {
+            queue.async { [self] in
+                self.palette = palette
+                pools = [:]
+            }
+        }
+
         /// Two of each, so that a sound can start again before its last one has faded.
         private func pool(for cue: SoundCue) -> [AVAudioPlayer] {
             if let cached = pools[cue] { return cached }
             let custom = SoundEngine.customURL(for: cue).map { url in (0..<2).compactMap { _ in try? AVAudioPlayer(contentsOf: url) } } ?? []
-            let data = custom.isEmpty ? SoundSynthesizer.wavData(for: cue) : Data()
+            let data = custom.isEmpty ? SoundSynthesizer.wavData(for: cue, palette: palette) : Data()
             let pool = custom.isEmpty ? (0..<2).compactMap { _ in try? AVAudioPlayer(data: data) } : custom
             for player in pool { player.prepareToPlay() }
             pools[cue] = pool

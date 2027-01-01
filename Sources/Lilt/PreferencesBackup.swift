@@ -33,6 +33,7 @@ extension Preferences {
         flag(.uiSoundsEnabled, \.uiSoundsEnabled),
         flag(.playsTurns, \.playsTurns),
         number(.soundVolume, \.soundVolume) { (0.05...0.8).contains($0) },
+        text(.soundPalette, \.soundPaletteName) { SoundPalette(rawValue: $0) != nil },
         text(.motionPreset, \.motionPresetName) { MotionPreset.all.map(\.name).contains($0) },
         flag(.reduceMotion, \.reduceMotion),
         flag(.swipeGestures, \.swipeGestures),
