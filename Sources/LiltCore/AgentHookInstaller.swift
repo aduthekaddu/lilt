@@ -189,7 +189,7 @@ public enum AgentHookInstaller {
     static func hooks(_ target: AgentHookTarget, in data: Data) -> [String] {
         guard let root = JSONText.value(of: data) else { return [] }
         let lists = (target == .antigravity ? root["lilt"] : root["hooks"]) as? [String: Any] ?? [:]
-        return lists.filter { callsLilt($0.value) }.keys.sorted()
+        return lists.filter { callsLilt($0.value, for: target) }.keys.sorted()
     }
 
     /// The `lilt` a hook should run: the one inside this app, or else an installed one.
@@ -250,7 +250,7 @@ public enum AgentHookInstaller {
         var hooks = root[key] as? [String: Any] ?? [:]
         for event in events(target) {
             // A command that also does something else belongs to the user. It already reports this event, unless it is for some tools only.
-            if reportsAll(hooks[event]) || (target == .antigravity && reportsAll(root[event])) { continue }
+            if reportsAll(hooks[event], for: target) || (target == .antigravity && reportsAll(root[event], for: target)) { continue }
             let entry: [String: Any]
             switch target {
             case .claude, .codex, .gemini:
@@ -318,19 +318,25 @@ public enum AgentHookInstaller {
     }
 
     /// A hook can run Lilt on its own or as one part of a longer command.
-    private static func callsLilt(_ value: Any?) -> Bool {
+    private static func callsLilt(_ value: Any?, for target: AgentHookTarget) -> Bool {
         guard let entries = value as? [[String: Any]] else { return false }
-        return entries.contains { isLilt($0) || callsLilt($0["hooks"]) }
+        return entries.contains { isLilt($0, for: target) || callsLilt($0["hooks"], for: target) }
     }
 
-    private static func reportsAll(_ value: Any?) -> Bool {
+    private static func reportsAll(_ value: Any?, for target: AgentHookTarget) -> Bool {
         guard let entries = value as? [[String: Any]] else { return false }
-        return entries.contains { ["", "*", ".*"].contains($0["matcher"] as? String ?? "") && (isLilt($0) || callsLilt($0["hooks"])) }
+        return entries.contains { ["", "*", ".*"].contains($0["matcher"] as? String ?? "") && (isLilt($0, for: target) || callsLilt($0["hooks"], for: target)) }
     }
 
-    static func isLilt(_ entry: [String: Any]) -> Bool {
+    /// What it reports counts for the agent it names, and for Claude when it names none, as `lilt hook` takes it.
+    static func isLilt(_ entry: [String: Any], for target: AgentHookTarget) -> Bool {
         guard let command = entry["command"] as? String ?? entry["bash"] as? String else { return false }
-        return command.range(of: #"(?:^|[;&|\n])\s*('.*/lilt'|"[^"]*/lilt"|([^\s'"]*/)?lilt)\s+hook(\s|[;&|<>]|$)"#, options: .regularExpression) != nil
+        // The rest of each call, up to the next command. A single quote in a path is written as '\''.
+        let calls = command.matches(of: /(?:^|[;&|\n])\s*(?:'(?:[^']|'\\'')*\/lilt'|"[^"]*\/lilt"|(?:[^\s'"]*\/)?lilt)\s+hook(?=[\s;&|<>]|$)((?:>&|&>|[^;&|\n])*)/)
+        return calls.contains { call in
+            let name = call.1.firstMatch(of: /\s--agent\s+['"]?([^\s'"<>]+)/)?.1 ?? "claude"
+            return AgentHookTarget(argument: String(name)) == target
+        }
     }
 
     private static func hookTarget(_ entry: [String: Any]) -> AgentHookTarget? {
