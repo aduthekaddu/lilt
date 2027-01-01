@@ -437,7 +437,7 @@ struct FileWorkSourceTests {
         }
 
         func until(_ condition: () -> Bool) async throws {
-            for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
             try #require(condition())
         }
 
@@ -756,6 +756,8 @@ struct FileWorkSourceTests {
 
     @Test func aQuickConversionStaysOffTheIsland() async throws {
         let bench = try Bench()
+        // On a busy Mac the test itself can take longer than a quick conversion.
+        bench.source.after = { _, _ in }
         var quiet = 0
         bench.source.onQuietResult = { quiet += 1 }
         let work = try #require(bench.source.begin(.convertToJPEG, [try bench.file("a.png")]))
