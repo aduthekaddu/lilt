@@ -98,6 +98,13 @@ struct TextTurnTests {
         #expect(TextTurn.decodeJWT.turned(unsigned) == "{\n  \"header\": {\n    \"alg\": \"none\"\n  },\n  \"payload\": {\n    \"sub\": \"lilt\"\n  }\n}")
     }
 
+    /// JSON may have space around it, in a token too.
+    @Test func aTokenWithSpaceAroundItsJSONIsRead() {
+        // {"alg":"HS256"} and, with a space and a line break around it, {"sub":"x"}
+        let spaced = "eyJhbGciOiJIUzI1NiJ9.IHsic3ViIjoieCJ9Cg.c2ln"
+        #expect(TextTurn.decodeJWT.turned(spaced) == "{\n  \"header\": {\n    \"alg\": \"HS256\"\n  },\n  \"payload\": {\n    \"sub\": \"x\"\n  }\n}")
+    }
+
     @Test func threeWordsWithDotsAreNoToken() {
         let parts = token.split(separator: ".").map(String.init)
         for text in ["www.example.com", "v1.2.3", parts[0] + "." + parts[1],

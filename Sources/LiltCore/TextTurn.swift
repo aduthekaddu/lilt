@@ -173,7 +173,8 @@ public enum TextTurn: String, CaseIterable, Sendable {
         guard !text.contains(where: \.isWhitespace) else { return nil }
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, parts.allSatisfy({ $0.unicodeScalars.allSatisfy(isBase64URL) }),
-              let header = base64URLText(parts[0]), let payload = base64URLText(parts[1]),
+              let header = base64URLText(parts[0])?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let payload = base64URLText(parts[1])?.trimmingCharacters(in: .whitespacesAndNewlines),
               jsonShape(header) != nil, jsonShape(payload) != nil, header.hasPrefix("{"), payload.hasPrefix("{"),
               let fields = (try? JSONSerialization.jsonObject(with: Data(header.utf8))) as? [String: Any], fields["alg"] is String
         else { return nil }
