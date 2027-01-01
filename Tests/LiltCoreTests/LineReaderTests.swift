@@ -275,9 +275,17 @@ import Testing
         #expect(first("shelf", full)?.act == .show(.activity("shelf")))
         #expect(first("settings", full)?.act == .settings)
         #expect(first("open invoice", full)?.act == .open(path: "/tmp/invoice-march.pdf"))
-        #expect(LineReader.read("travels", in: full).first?.kind == .clip)
-        #expect(LineReader.read("saf", in: full).contains { $0.kind == .clip })
-        #expect(LineReader.read("clip monday", in: full).first?.kind == .clip)
+    }
+
+    /// A key that was copied must not come up because its first letters were typed.
+    @Test func noClipIsShownBeforeItIsAskedFor() {
+        #expect(first("clip monday", full)?.answer == "safe travels, see you on Monday")
+        for line in ["travels", "saf", "see you", "safe travels, see you on Monday"] {
+            #expect(!LineReader.read(line, in: full).contains { $0.answer.contains("travels") }, "\(line)")
+        }
+        #expect(LineReader.read("travels", in: full).last?.act == .complete("clip travels"))
+        #expect(!LineReader.read("safari", in: full).contains { $0.kind == .clip })
+        #expect(!LineReader.read("travels", in: Self.context()).contains { $0.kind == .clip })
     }
 
     @Test("Tab finishes the word that has begun")

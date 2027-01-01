@@ -17,7 +17,7 @@ public enum LineReader {
         // A line with a sure answer is no note, and neither is one word that names something.
         let isOneWord = reader.words.count == 1
         if found.contains(where: { ($0.weight >= 800 || isOneWord) && $0.reading.state == .ready && !$0.reading.isGuess }) {
-            found.removeAll { $0.reading.isGuess && $0.reading.kind == .note }
+            found.removeAll { $0.reading.isGuess && [.note, .clip].contains($0.reading.kind) }
         }
         // A stable sort: of two that fit as well, the one found first stays first.
         let sorted = found.enumerated().sorted { ($0.element.weight, $1.offset) > ($1.element.weight, $0.offset) }.map(\.element.reading)
@@ -82,11 +82,10 @@ private struct LineWords {
         if words.count > 1 || !moments.contains(where: { $0.kind == .date }) { result += sums }
         result.append((800, colour))
         result += places
-        // Looking through long clips takes the most time, and a line with a sure answer asks for none of them.
-        let isSure = result.contains { weight, readings in weight >= 800 && readings.contains { $0.state == .ready } }
-        result += clips(onlyIfAsked: isSure)
+        result.append((900, clips))
         result.append((300, hints))
         result.append((100, plainNote))
+        result.append((90, clipSearch))
         return result
     }
 
@@ -684,20 +683,24 @@ private struct LineWords {
 
     // MARK: Clipboard
 
-    /// Clips that hold the typed words. "clip" before them asks for nothing else.
-    private func clips(onlyIfAsked: Bool) -> [(Int, [LineReading])] {
-        let isAsked = rest(after: ["clip", "clipboard", "paste"]).flatMap { $0.isEmpty ? nil : $0 }
-        guard isAsked != nil || !onlyIfAsked else { return [] }
-        let name = (isAsked ?? typed).joined(separator: " ")
-        guard name.count > (isAsked == nil ? 2 : 0) else { return [] }
+    private var clipWords: [String]? { rest(after: ["clip", "clipboard", "paste"]) }
+
+    /// "clip invoice": the clips that hold these words. A key can be among them and others can look on, so no clip is shown before it is asked for.
+    private var clips: [LineReading] {
+        guard let name = clipWords?.joined(separator: " "), !name.isEmpty else { return [] }
         let found = context.clips.lazy.filter { clip in
             if case .image = clip.kind { return false }
-            guard clip.text != line else { return false }
             return clip.preview.localizedCaseInsensitiveContains(name) || clip.text.prefix(2000).localizedCaseInsensitiveContains(name)
         }
-        return [(isAsked == nil ? 250 : 900, Array(found.prefix(isAsked == nil ? 2 : 5)).map {
+        return Array(found.prefix(5)).map {
             LineReading(.clip, LineReader.oneLine($0.preview), reading: $0.sourceApp.map { "Copied from \($0)" } ?? "Clipboard", verb: "Copy", act: .copyClip($0.id))
-        })]
+        }
+    }
+
+    /// Any words can be looked for, when nothing better comes to mind.
+    private var clipSearch: [LineReading] {
+        guard !context.clips.isEmpty, clipWords == nil, line.count > 2, words.count < 5, line.contains(where: \.isLetter) else { return [] }
+        return [LineReading(.clip, "Look in your clips", reading: "Clipboard", verb: "Look", act: .complete("clip \(line)"), isGuess: true)]
     }
 
     // MARK: Hints
