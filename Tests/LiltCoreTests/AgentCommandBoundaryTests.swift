@@ -61,6 +61,27 @@ struct AgentCommandBoundaryTests {
         }
     }
 
+    @Test func restoreNeedsForceWhenALinkLeadsToAnotherFileWithTheSameContents() throws {
+        try withHome { home, file, lilt in
+            let files = FileManager.default
+            let first = home.appendingPathComponent("first.json"), second = home.appendingPathComponent("second.json")
+            try files.moveItem(at: file, to: first)
+            try files.createSymbolicLink(at: file, withDestinationURL: first)
+            #expect(try lilt(["install", "claude"]).status == 0)
+            let connected = try Data(contentsOf: first)
+            try files.copyItem(at: first, to: second)
+            try files.removeItem(at: file)
+            try files.createSymbolicLink(at: file, withDestinationURL: second)
+            let refused = try lilt(["restore", "claude"])
+            #expect(refused.status == 1)
+            #expect(refused.errorText.contains("second.json") && refused.errorText.contains("--force"))
+            #expect(try Data(contentsOf: second) == connected)
+            #expect(try lilt(["restore", "claude", "--force"]).status == 0)
+            #expect(try Data(contentsOf: second) == Data(Self.own.utf8))
+            #expect(try Data(contentsOf: first) == connected)
+        }
+    }
+
     @Test func oneFileInTheWayDoesNotKeepTheOthersWaiting() throws {
         try withHome { home, file, lilt in
             try Data("{ // mine\n}".utf8).write(to: file)

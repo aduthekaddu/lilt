@@ -16,8 +16,14 @@ final class AgentConnections {
         var isNew = false
     }
 
+    /// Undo belongs to the change named in the notice, even if a terminal changes the same file later.
+    struct Undo: Equatable {
+        let target: AgentHookTarget
+        let copy: AgentSettingsCopy
+    }
+
     enum Notice: Equatable {
-        case done(String, undo: AgentHookTarget?)
+        case done(String, undo: Undo?)
         case problem(String)
     }
 
@@ -52,8 +58,8 @@ final class AgentConnections {
     /// nothing is lost, and what Lilt wrote is kept as a copy too.
     func putBack(_ copy: AgentSettingsCopy, of target: AgentHookTarget) {
         attempt {
-            let change = try AgentHookInstaller.change(target, .restore(copy), home: home), isUntouched = AgentHookInstaller.isUntouched(change, home: home)
-            guard isUntouched, copy == AgentHookInstaller.copies(target, home: home).first else { return show(change, undoesMore: !isUntouched) }
+            let change = try AgentHookInstaller.change(target, .restore(copy), home: home)
+            guard AgentHookInstaller.isUntouched(change, home: home) else { return show(change, undoesMore: true) }
             do { try carryOut(change) } catch AgentHookInstaller.InstallError.changedMeanwhile {
                 // Someone saved the file in this very moment.
                 look(at: target, .restore(copy), undoesMore: true)
@@ -62,8 +68,8 @@ final class AgentConnections {
     }
 
     func undo(_ target: AgentHookTarget) {
-        guard let copy = AgentHookInstaller.copies(target, home: home).first else { return }
-        putBack(copy, of: target)
+        guard case .done(_, let undo?) = notice, undo.target == target else { return }
+        putBack(undo.copy, of: target)
     }
 
     /// Does exactly what the user saw. If the file has changed since, it shows the change again and does nothing.
@@ -87,7 +93,7 @@ final class AgentConnections {
     }
 
     private func show(_ change: AgentSettingsChange, undoesMore: Bool, isNew: Bool = false) {
-        if change.changesSomething {
+        if change.changesSomething || undoesMore {
             review = Review(change: change, undoesMore: undoesMore, isNew: isNew)
             notice = nil
         } else {
@@ -96,12 +102,12 @@ final class AgentConnections {
     }
 
     private func carryOut(_ change: AgentSettingsChange) throws {
-        try AgentHookInstaller.apply(change, home: home)
+        let undo = try AgentHookInstaller.apply(change, home: home).map { Undo(target: change.target, copy: $0) }
         let name = change.target.title
         notice = switch change.edit {
-        case .connect: .done("\(name) is connected.", undo: change.target)
-        case .disconnect: .done("\(name) is disconnected.", undo: change.target)
-        case .readLimits(let reads, _): .done(reads ? "Claude's status line tells Lilt the limits." : "Lilt is out of Claude's status line.", undo: change.target)
+        case .connect: .done("\(name) is connected.", undo: undo)
+        case .disconnect: .done("\(name) is disconnected.", undo: undo)
+        case .readLimits(let reads, _): .done(reads ? "Claude's status line tells Lilt the limits." : "Lilt is out of Claude's status line.", undo: undo)
         case .restore: .done("\(name)'s settings are as they were.", undo: nil)
         }
         refresh()
@@ -137,14 +143,18 @@ struct AgentChangeSheet: View {
             if let warning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            AgentChangeLines(change: change)
-            Label("Lilt keeps a copy of the file first. You can put it back on this page.", systemImage: "clock.arrow.circlepath")
-                .font(.callout).foregroundStyle(.secondary)
+            if change.changesSomething {
+                AgentChangeLines(change: change)
+                Label("Lilt keeps a copy of the file first. You can put it back on this page.", systemImage: "clock.arrow.circlepath")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+                Button(change.changesSomething ? "Cancel" : "Close", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
                 // Return does not undo what someone else wrote.
-                if review.undoesMore { Button(change.verb, role: .destructive, action: confirm) } else { Button(change.verb, action: confirm).keyboardShortcut(.defaultAction) }
+                if change.changesSomething {
+                    if review.undoesMore { Button(change.verb, role: .destructive, action: confirm) } else { Button(change.verb, action: confirm).keyboardShortcut(.defaultAction) }
+                }
             }
         }
         .padding(20)
@@ -152,7 +162,8 @@ struct AgentChangeSheet: View {
     }
 
     private var warning: String? {
-        if review.undoesMore { return "The file has changed since Lilt wrote it. This undoes that too. To take out only Lilt, disconnect it." }
+        if !change.changesSomething { return "The settings changed again and already match this copy. Nothing needs to change." }
+        if review.undoesMore { return "The file or its location has changed since this copy. Putting it back can undo later changes too." }
         return review.isNew ? "The file changed while you were looking. This is how it would change now." : nil
     }
 }
