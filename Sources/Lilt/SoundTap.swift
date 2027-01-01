@@ -17,7 +17,8 @@ final class SoundTap {
     }
 
     private let id: AudioObjectID
-    fileprivate let uuid: UUID
+    private let description: CATapDescription
+    fileprivate var uuid: UUID { description.uuid }
 
     /// `silences` keeps the programs off the speakers from the moment a `SoundTapDevice` holds the tap until the tap is
     /// gone, whether or not anybody reads it. That works without the user's leave too.
@@ -29,13 +30,24 @@ final class SoundTap {
         description.name = "Lilt"
         description.isPrivate = true
         description.muteBehavior = silences ? .muted : .unmuted
-        uuid = description.uuid
+        self.description = description
         var made = AudioObjectID(kAudioObjectUnknown)
         guard AudioHardwareCreateProcessTap(description, &made) == noErr, made != kAudioObjectUnknown else { return nil }
         id = made
     }
 
     deinit { AudioHardwareDestroyProcessTap(id) }
+
+    /// Whether the programs are kept off the speakers. It can change while the tap is read.
+    var silences: Bool { description.muteBehavior == .muted }
+
+    func setSilences(_ silences: Bool) -> Bool {
+        guard silences != self.silences else { return true }
+        description.muteBehavior = silences ? .muted : .unmuted
+        var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyDescription, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var description = description
+        return AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), &description) == noErr
+    }
 
     /// How many samples a second it gives.
     var rate: Double? {
@@ -111,6 +123,8 @@ final class SoundTail: @unchecked Sendable {
     private let samples = UnsafeMutablePointer<Float>.allocate(capacity: room)
     private var count = 0
     private var heard = false
+    /// Where in the sound the last part was that somebody could hear.
+    private var loud = 0
     /// Called once, when it is no longer silent. On Core Audio's thread.
     private var wake: DispatchSourceUserDataAdd?
 
@@ -133,6 +147,7 @@ final class SoundTail: @unchecked Sendable {
         }
         count += frames
         if peak > 0 { heard = true }
+        if peak > Self.audible { loud = count }
         let waker = peak > Self.audible ? wake : nil
         if waker != nil { wake = nil }
         lock.unlock()
@@ -141,6 +156,9 @@ final class SoundTail: @unchecked Sendable {
 
     /// Whether there ever was anything but silence.
     var hasHeard: Bool { lock.withLock { heard } }
+
+    /// Whether the last `length` samples were too quiet to be heard.
+    func isSilent(for length: Int) -> Bool { lock.withLock { count - loud >= length } }
 
     /// Copies `length` samples that end `delay` samples ago. False until there are so many.
     func copy(_ length: Int, before delay: Int, to target: UnsafeMutablePointer<Float>) -> Bool {
