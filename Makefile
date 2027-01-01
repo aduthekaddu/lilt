@@ -13,7 +13,7 @@ check: test
 app:
 	scripts/build-app.sh release
 
-# The app as it goes into a release. Stops when it is not signed with a certificate (see scripts/sign-app.sh).
+# The app as it goes into a release. Stops when it is not signed with the release certificate (see scripts/check-release.sh).
 release: app
 	scripts/check-release.sh build/Lilt.app
 
