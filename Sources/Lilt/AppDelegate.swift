@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let questions = QuestionSource()
     private let external = ExternalActivityReceiver()
     private let agents = AgentSource()
+    private lazy var liltlets = LiltletSource(choices: preferences.liltlets)
     private let welcome = WelcomeSource()
     /// Tracks expanded transitions so clipboard captures freshly copied content on open.
     private var wasExpanded = false
@@ -110,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wireHUDReplacement()
         commands = CommandReceiver(controller: controller, timers: timers)
         commands?.openSettings = { [weak self] in self?.settings.show() }
+        commands?.showLiltlets = { [weak self] in self?.liltlets.refresh { self?.settings.show(.liltlets) } }
         commands?.openClipboard = { [weak self] in
             guard let self else { return }
             self.clipboard.refreshNow()
@@ -176,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wireDragWatcher()
         hotKeys.onPress = { [weak self] in self?.pressed($0) }
         hotKeys.set(preferences.shortcuts)
-        settings.quickLine = line
+        (settings.quickLine, settings.liltlets) = (line, liltlets)
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
@@ -337,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let isSeen = window.isSeen
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
+        liltlets.lookAt { isSeen && model.showsPage(of: $0) }
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -348,6 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         line?.shutdown()
+        liltlets.shutdown()
         agents.stop()
         agents.music.goOn()
         clipboard.stop()
@@ -481,6 +485,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let app = use.isApp ? NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == use.id && $0.activationPolicy == .regular } : nil
             AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
         }
+        liltlets.store = { [preferences] in preferences.liltlets = $0 }
+        liltlets.copy = { [weak self] in self?.actions.copyText($0) }
+        liltlets.showSettings = { [weak self] in self?.settings.show(.liltlets) }
+        actions.liltlet = { [weak self] ask, id in self?.liltlets.ask(ask, of: id) }
         agents.onSound = { SoundEngine.shared.play($0) }
         agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
         nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
@@ -505,6 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             WelcomeStep.source: welcome,
             QuickLineSource.source: line,
             FileWork.source: fileWork,
+            LiltletPage.source: liltlets,
         ]
     }
 
@@ -517,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // It needs the user's permission first (`applySourcePreferences`).
         case .calendar: []
         case .scripts: [external, questions]
+        case .liltlets: [liltlets]
         case .stayAwake: [keepAwake]
         case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]

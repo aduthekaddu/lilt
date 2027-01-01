@@ -1,0 +1,123 @@
+import Foundation
+import LiltletKit
+
+/// How a Liltlet's program is started, and what macOS keeps it from.
+///
+/// The fence is macOS's own sandbox. Everything is refused that is not named here, so a Liltlet, and every program it
+/// starts, can read macOS and installed tools, its own folder, the folders that the user agreed to, and write only in the
+/// one folder it is given. It cannot reach other apps, the clipboard, the keychain, the screen or a service on this Mac.
+public struct LiltletFence: Equatable, Sendable {
+    /// Its folder, which it can read and not change.
+    public var code: URL
+    /// Where it may keep files. It is its home folder, as far as it knows.
+    public var data: URL
+    public var home: URL
+    public var manifest: LiltletManifest
+    /// The folders of `manifest.access`, with their links followed.
+    public var folders: [URL]
+
+    /// Nil words why it cannot be fenced in as its manifest says.
+    public init(_ manifest: LiltletManifest, code: URL, data: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws(LiltletProblem) {
+        func real(_ url: URL) -> URL { URL(fileURLWithPath: url.resolvingSymlinksInPath().path.withCString { realpath($0, nil).map { pointer in defer { free(pointer) }; return String(cString: pointer) } } ?? url.path) }
+        (self.manifest, self.home, self.code, self.data) = (manifest, real(home), real(code), real(data))
+        let inHome = self.home.path + "/"
+        folders = []
+        for (index, folder) in manifest.access.folders.enumerated() {
+            let place = real(self.home.appendingPathComponent(String(folder.dropFirst(2))))
+            // A link can lead to what the manifest may not name.
+            let steps = place.path.hasPrefix(inHome) ? place.path.dropFirst(inHome.count).split(separator: "/") : []
+            guard let first = steps.first, first.lowercased() != "library", !steps.contains(where: { $0.hasPrefix(".") }) else {
+                throw LiltletProblem("access.folders[\(index)]", "\(folder) leads to a place that Liltlets may not read")
+            }
+            folders.append(place)
+        }
+    }
+
+    public static let sandbox = "/usr/bin/sandbox-exec"
+
+    /// A minute of work for the processor is a lot for a card. One that stays may run for days.
+    var processorSeconds: Int { manifest.access.stays ? 600 : 60 }
+    /// The largest file it may write, in blocks of 512 bytes: 50 MB.
+    static let fileBlocks = 102_400
+
+    /// The program to start, with what it is given. `sh` sets the limits that the kernel keeps and then becomes the program.
+    public var command: [String] {
+        var command = [Self.sandbox, "-p", profile]
+        for (name, url) in places { command += ["-D", "\(name)=\(url.path)"] }
+        return command + ["/bin/sh", "-c", "ulimit -c 0; ulimit -f \(Self.fileBlocks); ulimit -t \(processorSeconds); exec \"$@\"", manifest.id,
+                          code.appendingPathComponent(manifest.run[0]).path] + manifest.run.dropFirst()
+    }
+
+    /// Nothing of Lilt's own environment, which can hold keys.
+    public func environment(locale: String, timeZone: String, uses24Hours: Bool) -> [String: String] {
+        ["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": data.path, "TMPDIR": data.appendingPathComponent("tmp").path + "/",
+         "LANG": "en_US.UTF-8", "TZ": timeZone, "LILT": "\(LiltletManifest.version)", "LILT_DATA": data.path, "LILT_LOCALE": locale, "LILT_HOURS": uses24Hours ? "24" : "12",
+         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"]
+    }
+
+    private var places: [(String, URL)] {
+        [("HOME", home), ("CODE", code), ("DATA", data)] + folders.enumerated().map { ("FOLDER\($0.offset)", $0.element) }
+    }
+
+    /// Paths go in as parameters and never as part of the text, so no folder's name can change a rule. The last rule that fits counts.
+    public var profile: String {
+        let own = ["CODE", "DATA"] + folders.indices.map { "FOLDER\($0)" }
+        func all(_ format: (String) -> String) -> String { own.map(format).joined(separator: " ") }
+        var rules = """
+            (version 1)
+            (deny default)
+            (allow process-exec process-fork)
+            (allow signal process-info* (target same-sandbox))
+            (allow sysctl-read)
+            (allow ipc-posix-sem)
+            (allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+            (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))
+            (allow file-read* file-map-executable)
+            (deny file-read* file-map-executable
+              (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")
+              (subpath "/private/var/root") (subpath "/private/var/db") (subpath "/private/var/log") (subpath "/private/var/run") (subpath "/Library/Keychains")
+              (subpath "/Library/Logs") (subpath "/Library/Application Support") (subpath (param "HOME")))
+            (allow file-read* (subpath "/private/var/db/timezone"))
+            (allow file-read-metadata (literal "/private/var/db") \(all { "(path-ancestors (param \"\($0)\"))" }))
+            (allow file-read* file-map-executable \(all { "(subpath (param \"\($0)\"))" }))
+            (allow file-write* (subpath (param "DATA")))
+            (allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
+            (allow file-ioctl (literal "/dev/dtracehelper"))
+
+            """
+        if manifest.access.internet {
+            rules += """
+                (allow system-socket)
+                (allow network-outbound (remote ip "*:*") (literal "/private/var/run/mDNSResponder"))
+                (deny network-outbound (remote ip "localhost:*"))
+                (allow file-read-metadata (literal "/private/var/run") (literal "/private/var/run/mDNSResponder"))
+                (allow mach-lookup
+                  (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd")
+                  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.networkd") (global-name "com.apple.dnssd.service"))
+
+                """
+        }
+        return rules
+    }
+}
+
+extension LiltletAccess {
+    /// What the user agrees to, in Lilt's words and not in the Liltlet's.
+    public var words: [(symbol: String, text: String)] {
+        var words: [(String, String)] = []
+        if internet { words.append(("network", "Use the internet. Lilt does not see whom it asks or what it sends.")) }
+        if !folders.isEmpty { words.append(("folder", "Read everything in \(folders.formatted(.list(type: .and))). It can change nothing there.")) }
+        if internet, !folders.isEmpty { words.append(("exclamationmark.triangle", "With both, it could send what it reads to someone.")) }
+        if stays { words.append(("infinity", "Go on working after you close its page, and then show on the closed island.")) }
+        return words
+    }
+
+    /// The same for what it cannot do.
+    public var limits: [(symbol: String, text: String)] {
+        var limits: [(String, String)] = []
+        if !internet { limits.append(("network.slash", "It cannot use the internet.")) }
+        limits.append(("lock", folders.isEmpty ? "It cannot read your files, your clipboard, your passwords or other apps." : "It cannot read anything else of yours, such as your clipboard, your passwords or other apps."))
+        if !stays { limits.append(("moon.zzz", "It runs only while its page is open.")) }
+        return limits
+    }
+}

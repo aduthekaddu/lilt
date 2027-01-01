@@ -1,4 +1,5 @@
 import LiltCore
+import LiltletKit
 import SwiftUI
 
 /// The pages in a sidebar, and the chosen page's form beside it. While something is typed into the search, the sidebar
@@ -9,6 +10,7 @@ struct SettingsView: View {
     let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     var quickLine: QuickLineSource?
+    var liltlets: LiltletSource?
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
 
@@ -23,7 +25,7 @@ struct SettingsView: View {
         } detail: {
             ScrollViewReader { scroll in
                 SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge, hotKeys: hotKeys,
-                                    quickLine: quickLine, state: state, loginItems: loginItems)
+                                    quickLine: quickLine, liltlets: liltlets, state: state, loginItems: loginItems)
                     .environment(\.foundItem, state.lit)
                     .task(id: state.lit) { await lead(to: state.lit, in: scroll) }
             }
@@ -48,6 +50,7 @@ struct SettingsPageContent: View {
     let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     var quickLine: QuickLineSource?
+    var liltlets: LiltletSource?
     let state: SettingsState
     let loginItems: LoginItemActions
 
@@ -66,6 +69,7 @@ struct SettingsPageContent: View {
         case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .quickLine: if let quickLine { QuickLineSettings(preferences: preferences, hotKeys: hotKeys, source: quickLine) }
+        case .liltlets: if let liltlets { LiltletSettings(preferences: preferences, source: liltlets) }
         case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
         case .general: GeneralSettings(preferences: preferences, state: state, loginItems: loginItems)
         case .backup: BackupSettings(preferences: preferences, state: state)
@@ -173,7 +177,7 @@ private struct SettingsSidebar: View {
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, quickLine, shortcuts, general, backup, automation
+    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, quickLine, liltlets, shortcuts, general, backup, automation
 
     var title: String {
         switch self {
@@ -186,6 +190,7 @@ enum SettingsPage: CaseIterable {
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
         case .quickLine: "Quick Line"
+        case .liltlets: "Liltlets"
         case .shortcuts: "Shortcuts"
         case .general: "General"
         case .backup: "Backup"
@@ -204,6 +209,7 @@ enum SettingsPage: CaseIterable {
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
         case .quickLine: "character.cursor.ibeam"
+        case .liltlets: LiltletManifest.defaultSymbol
         case .shortcuts: "command"
         case .general: "gearshape.fill"
         case .backup: "arrow.up.arrow.down"
@@ -222,6 +228,7 @@ enum SettingsPage: CaseIterable {
         case .nowPlaying: .pink
         case .activities: .yellow
         case .quickLine: .mint
+        case .liltlets: .teal
         case .shortcuts: .brown
         case .general: .gray
         case .backup: .cyan

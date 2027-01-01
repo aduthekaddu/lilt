@@ -1,4 +1,5 @@
 import Foundation
+import LiltletKit
 
 /// The hardware notch (or a simulated one on displays without it), in points.
 public struct NotchMetrics: Equatable, Sendable {
@@ -145,7 +146,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .shelf: 50
         case .timer: 62
         case .battery: 54
-        case .generic: 58
+        case .generic, .liltlet: 58
         case .agents: 64
         case .clipboard, .vitals: 50
         case .files: 50
@@ -166,6 +167,7 @@ public struct IslandLayout: Equatable, Sendable {
             + [
                 Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight),
                 Self.expandedSize(for: .nowPlaying, notch: notch, openSize: .large, rows: Self.lyricsRowHeight),
+                Self.expandedSize(for: .liltlet, notch: notch, openSize: .large, rows: LiltletLayout.tallest - LiltletLayout.heading),
                 Self.expandedSize(for: .duo("a", "b"), activity: nil, notch: notch, openSize: .large),
             ]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
@@ -200,11 +202,12 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     /// What an activity shows below what every page of its kind has: a generic one's progress and buttons, a
-    /// song's words.
+    /// song's words, a Liltlet's blocks.
     private static func rows(of activity: Activity?) -> Double {
         switch activity?.content {
         case .generic(let content): (content.progress == nil ? 0 : progressRowHeight) + (content.actions.isEmpty ? 0 : actionRowHeight)
         case .nowPlaying(let content): content.lyrics.isOpen ? lyricsRowHeight : 0
+        case .liltlet(let page): page.height - LiltletLayout.heading
         default: 0
         }
     }
@@ -265,6 +268,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .files: (480, 110)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
+        // The symbol, the title and the figure.
+        case .liltlet: (LiltletLayout.width, LiltletLayout.heading)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
         case nil: (450, 86)
         }

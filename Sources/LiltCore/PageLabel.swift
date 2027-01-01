@@ -68,6 +68,10 @@ public struct PageLabel: Equatable, Sendable {
         case .vitals:
             title = "Vitals"
             symbol = "waveform.path.ecg"
+        case .liltlet(let liltlet):
+            // What the user switched on, whatever its card says.
+            title = liltlet.manifest.name
+            symbol = liltlet.manifest.symbol
         }
     }
 

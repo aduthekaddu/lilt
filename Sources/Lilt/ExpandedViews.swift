@@ -1,5 +1,6 @@
 import Foundation
 import LiltCore
+import LiltletKit
 import QuickLookThumbnailing
 import SwiftUI
 
@@ -79,6 +80,7 @@ struct ExpandedView: View {
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 case .files(let work): FileWorkExpanded(activity: shownActivity, work: work, send: send)
                 case .vitals: VitalsExpanded()
+                case .liltlet(let page): LiltletExpanded(activity: shownActivity, page: page, send: send)
                 }
             } else if shownPage == .line, let line = actions?.line {
                 QuickLineExpanded(line: line, width: width, send: send)
@@ -101,7 +103,7 @@ struct ExpandedView: View {
     private func header(width: Double, inset: Double) -> some View {
         let wing = (width - notch.width) / 2
         // The page is named as its page button names it (`PageLabel`), on every page.
-        let label = PageLabel(page: page, activity: activity)
+        let label = PageLabel(page: page, activity: activity), isLiltlet = label.kind == .part(.liltlets)
         // Pages stay put during a drag, so the drop zone shows no page buttons.
         let buttonCount = page == .dropZone ? 0 : pages.count
         let row = IslandLayout.pageButtonRow(pageWidth: width, pageCount: buttonCount, notch: notch, openSize: openSize)
@@ -145,9 +147,16 @@ struct ExpandedView: View {
                                 .truncationMode(.tail)
                                 .allowsTightening(true)
                                 .minimumScaleFactor(Self.headerMinimumScale)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: isLiltlet ? nil : .infinity, alignment: .leading)
                                 // The full page name, including the part an ellipsis hides.
-                                .accessibilityLabel(Text(label.title))
+                                .accessibilityLabel(Text(isLiltlet ? "\(label.title), a Liltlet" : label.title))
+                            if isLiltlet {
+                                // Whatever a page asks for, this says that it is not Lilt that asks.
+                                Image(systemName: LiltletManifest.defaultSymbol).font(.system(size: openSize.scale(8), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                                    .help("A Liltlet")
+                                    .accessibilityHidden(true)
+                                Spacer(minLength: 0)
+                            }
                         }
                     }
                     .foregroundStyle(LiltStyle.secondary)

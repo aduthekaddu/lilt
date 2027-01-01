@@ -8,12 +8,15 @@ let package = Package(
         .executable(name: "Lilt", targets: ["Lilt"]),
         .executable(name: "LiltCLI", targets: ["LiltCLI"]),
         .executable(name: "LiltMediaBridge", targets: ["LiltMediaBridge"]),
+        // For a Liltlet written in Swift, see docs/liltlets.md.
+        .library(name: "LiltletKit", targets: ["LiltletKit"]),
     ],
     targets: [
-        .target(name: "LiltCore", path: "Sources/LiltCore"),
+        .target(name: "LiltletKit", path: "Sources/LiltletKit"),
+        .target(name: "LiltCore", dependencies: ["LiltletKit"], path: "Sources/LiltCore"),
         .executableTarget(
             name: "Lilt",
-            dependencies: ["LiltCore"],
+            dependencies: ["LiltCore", "LiltletKit"],
             path: "Sources/Lilt",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -32,7 +35,7 @@ let package = Package(
         .testTarget(
             name: "LiltCoreTests",
             // LiltCLI is built with the tests: the command-boundary tests run the executable.
-            dependencies: ["LiltCore", "LiltCLI"],
+            dependencies: ["LiltCore", "LiltCLI", "LiltletKit"],
             path: "Tests/LiltCoreTests",
             // With only the Command Line Tools installed, the new build backend sometimes
             // compiles tests without the Testing macro plugin. Naming its folder makes the
@@ -43,7 +46,7 @@ let package = Package(
         // source feeding the island. Same plugin path as above.
         .testTarget(
             name: "LiltTests",
-            dependencies: ["Lilt", "LiltCore"],
+            dependencies: ["Lilt", "LiltCore", "LiltletKit"],
             path: "Tests/LiltTests",
             swiftSettings: [
                 .swiftLanguageMode(.v5),

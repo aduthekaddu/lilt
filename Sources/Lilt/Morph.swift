@@ -150,6 +150,8 @@ struct SharedSlot: View {
             BatteryGlyph(battery: battery)
         case (.symbol, .generic(let generic)) where stage == .compact:
             Image(systemName: generic.symbol).font(.system(size: MorphMetrics.symbolPointSize(stage, openSize), weight: .semibold))
+        case (.symbol, .liltlet(let page)) where stage == .compact:
+            Image(systemName: page.live?.symbol ?? page.symbol).font(.system(size: MorphMetrics.symbolPointSize(stage, openSize), weight: .semibold))
         default:
             let size = MorphMetrics.frame(role, activity, stage, openSize)
             Color.clear.frame(width: size.width, height: size.height)
@@ -256,6 +258,14 @@ struct SharedElement: View {
                 .font(.system(size: MorphMetrics.symbolPointSize(.expanded, openSize), weight: .semibold))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(LiltStyle.accent(generic.accent))
+                .fixedSize()
+                .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
+        case (.symbol, .liltlet(let page)):
+            let hasFailed = if case .failed = page.status { true } else { false }
+            Image(systemName: hasFailed ? "exclamationmark.triangle.fill" : stage == .compact ? page.live?.symbol ?? page.symbol : page.symbol)
+                .font(.system(size: MorphMetrics.symbolPointSize(.expanded, openSize), weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(hasFailed ? LiltStyle.timer : LiltletInk.accent(page.accent))
                 .fixedSize()
                 .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))
         case (.symbol, .agents(let board)):
