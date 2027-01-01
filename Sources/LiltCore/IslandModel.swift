@@ -284,6 +284,16 @@ public enum IslandEvent: Equatable, Sendable {
     case dragEnded
 }
 
+extension IslandEvent {
+    /// The user chose the page or the agent to go to.
+    public var isTurn: Bool {
+        switch self {
+        case .selectPage, .stepPage, .showAgent: true
+        default: false
+        }
+    }
+}
+
 public enum IslandEffect: Equatable, Sendable {
     case schedule(TimerToken, after: TimeInterval)
     case cancel(TimerSlot)
