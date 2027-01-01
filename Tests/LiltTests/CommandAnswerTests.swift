@@ -239,8 +239,10 @@ struct CommandAnswerTests {
             Issue.record("An address started a live activity.")
         }
         commands.isOn = { $0 != .timers }
-        defer { commands.isOn = { _ in true } }
-        if case .refused(let reason) = commands.open(try #require(URL(string: "lilt://timer/3m"))) {
+        let refused = commands.open(try #require(URL(string: "lilt://timer/3m")))
+        // With the timers off, the list of timers is refused too, so they are counted once they are on again.
+        commands.isOn = { _ in true }
+        if case .refused(let reason) = refused {
             #expect(reason.contains("off"))
         } else {
             Issue.record("A timer started with the timers off.")
