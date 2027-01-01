@@ -1,6 +1,14 @@
 import AppKit
 import LiltCore
 
+extension NSPasteboard {
+    /// Whether what is dragged is files, and not a tab, a link or a part of a web page (`DragPayload`).
+    var carriesFiles: Bool {
+        DragPayload.isFiles(types: (types ?? []).map(\.rawValue), webAddress: string(forType: .URL))
+            && canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+}
+
 /// Follows file drags that start in other apps. It listens only to the left button (down,
 /// dragged, up) through global monitors, so moving the pointer without a button held never
 /// wakes Lilt. A drag counts as a file drag once the drag pasteboard has changed since the
@@ -87,7 +95,7 @@ final class DragWatcher {
         let pasteboard = NSPasteboard(name: .drag)
         guard pasteboard.changeCount != start else { return false }
         pressChangeCount = nil
-        guard pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return false }
+        guard pasteboard.carriesFiles else { return false }
         session = Session(shake: ShakeDetector(sensitivity: options.sensitivity))
         watchButton()
         return true

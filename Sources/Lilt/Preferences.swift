@@ -9,12 +9,13 @@ import Observation
 final class Preferences {
     enum Key: String {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
-        case dualBubbles, autoDuo
+        case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
+        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut
         case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
+        case vitals, heatWarning
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
     }
@@ -34,6 +35,9 @@ final class Preferences {
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
     var autoDuo: Bool { didSet { save(.autoDuo, autoDuo) } }
+    /// A `StepAsideKey` raw value.
+    var stepAside: String { didSet { save(.stepAside, stepAside) } }
+    var guardsTopEdge: Bool { didSet { save(.guardsTopEdge, guardsTopEdge) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
@@ -50,6 +54,10 @@ final class Preferences {
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    /// Whether Lilt may ask the lyrics server about songs. Off until the user allows it.
+    var looksUpLyrics: Bool { didSet { save(.looksUpLyrics, looksUpLyrics) } }
+    /// Where the words come from. Any server with the API of lrclib.net will do.
+    let lyricsServer: URL
     /// Bundle identifiers of the apps whose tracks and videos never show, in the order they were added.
     var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
     /// One of `NowPlayingRules.pausedLingers`.
@@ -82,6 +90,8 @@ final class Preferences {
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
     var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
     var clipboardHistory: Bool { didSet { save(.clipboardHistory, clipboardHistory) } }
+    var vitals: Bool { didSet { save(.vitals, vitals) } }
+    var heatWarning: Bool { didSet { save(.heatWarning, heatWarning) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -109,6 +119,8 @@ final class Preferences {
             Key.swipeBetweenPages.rawValue: true,
             Key.dualBubbles.rawValue: true,
             Key.autoDuo.rawValue: false,
+            Key.stepAside.rawValue: StepAsideKey.none.rawValue,
+            Key.guardsTopEdge.rawValue: false,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -120,6 +132,8 @@ final class Preferences {
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
+            Key.looksUpLyrics.rawValue: false,
+            Key.lyricsServer.rawValue: LyricsLibrary.defaultServer,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.batteryMoments.rawValue: true,
             Key.volumeHUD.rawValue: true,
@@ -139,6 +153,8 @@ final class Preferences {
             Key.companionTracksPointer.rawValue: true,
             Key.agentHooksEnabled.rawValue: true,
             Key.clipboardHistory.rawValue: true,
+            Key.vitals.rawValue: true,
+            Key.heatWarning.rawValue: true,
             Key.debugInterface.rawValue: false,
         ])
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
@@ -154,6 +170,8 @@ final class Preferences {
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
         autoDuo = defaults.bool(forKey: Key.autoDuo.rawValue)
+        stepAside = defaults.string(forKey: Key.stepAside.rawValue) ?? StepAsideKey.none.rawValue
+        guardsTopEdge = defaults.bool(forKey: Key.guardsTopEdge.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -165,6 +183,8 @@ final class Preferences {
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        looksUpLyrics = defaults.bool(forKey: Key.looksUpLyrics.rawValue)
+        lyricsServer = defaults.string(forKey: Key.lyricsServer.rawValue).flatMap(URL.init(string:)) ?? URL(string: LyricsLibrary.defaultServer)!
         ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
@@ -187,6 +207,8 @@ final class Preferences {
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
         agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
         clipboardHistory = defaults.bool(forKey: Key.clipboardHistory.rawValue)
+        vitals = defaults.bool(forKey: Key.vitals.rawValue)
+        heatWarning = defaults.bool(forKey: Key.heatWarning.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -213,7 +235,8 @@ final class Preferences {
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
                               swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
-                              dualBubbles: dualBubbles, autoDuo: autoDuo)
+                              dualBubbles: dualBubbles, autoDuo: autoDuo,
+                              stepAside: StepAsideKey(rawValue: stepAside) ?? .none, guardsTopEdge: guardsTopEdge)
     }
 
     var dragOptions: DragWatcher.Options {
