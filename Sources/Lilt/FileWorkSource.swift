@@ -6,13 +6,19 @@ import LiltCore
 /// they read on the clipboard, and does what their buttons say. With nothing to do it holds nothing and runs nothing.
 @MainActor
 final class FileWorkSource: ActivitySource, ActionHandling {
-    typealias Run = (FileTransformKind, [URL], FileWorkControl) async -> FileTransformResult
+    typealias Run = (FileWork, [URL], FileWorkControl) async -> FileTransformResult
 
     private struct Job {
-        let control: FileWorkControl
+        /// Of what runs now. Nil before that and once it is over.
+        var control: FileWorkControl?
         let urls: [URL]
         var whenDone: [(FileTransformResult) -> Void]
         var made: [MadeFile] = []
+        /// What was put on the clipboard. A clipboard history may still hold it after something else was copied.
+        var copied: Set<String> = []
+        var clipboardAtStart: Int?
+        /// The video the slider describes, as it was before the first encode.
+        var original: MadeFile?
     }
 
     private var host: ActivityHost?
@@ -22,6 +28,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private var assertion: NSObjectProtocol?
     private let run: Run
     private let pasteboard: NSPasteboard
+    private var latestRead: Int?
 
     /// Puts files on the shelf; returns the ones it took.
     var keep: ([URL]) -> [URL] = { $0 }
@@ -37,8 +44,12 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var show: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     var trash = ClipboardShelf.putInTrash
+    /// Waits for a length of time on screen, so it pauses while the Mac sleeps. Tests replace it.
+    var after: (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+    }
 
-    init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0, on: $1, control: $2) }) {
+    init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0.kind, on: $1, limit: $0.limit, control: $2) }) {
         self.pasteboard = pasteboard
         self.run = run
     }
@@ -47,7 +58,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     /// Lilt quits. What is not finished leaves nothing behind.
     func stop() {
-        jobs.values.forEach { $0.control.stop() }
+        jobs.values.forEach { $0.control?.stop() }
         jobs = [:]
         updateAssertion()
         StagingFolders.shared.removeAll()
@@ -60,16 +71,21 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         let files = urls.map(\.path), whenDone = whenDone.map { [$0] } ?? []
         if let running = ledger.running(kind, files) {
             jobs[running.number]?.whenDone += whenDone
+            if kind == .copyText { expectText(running.number) }
             return running
         }
         guard !files.isEmpty else { return nil }
         let number = ledger.nextNumber
-        let control = FileWorkControl { [weak self] share in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
-        }
-        jobs[number] = Job(control: control, urls: urls, whenDone: whenDone)
+        jobs[number] = Job(urls: urls, whenDone: whenDone)
+        if kind == .copyText { expectText(number) }
         send(.start(kind, files: files))
         return ledger.work(number)
+    }
+
+    /// Its words go on the clipboard when they are there, unless something else is asked for or copied meanwhile.
+    private func expectText(_ number: Int) {
+        latestRead = number
+        jobs[number]?.clipboardAtStart = pasteboard.changeCount
     }
 
     /// Its page came on screen, or left it.
@@ -77,13 +93,25 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         if let number = FileWork.number(of: id) { send(.viewed(number, isViewed)) }
     }
 
+    /// Makes a finished video once more, in so many bytes.
+    func resize(_ id: ActivityID, to bytes: Int64) {
+        // Not while Undo is taking the copy away.
+        if let number = FileWork.number(of: id), jobs[number]?.made.isEmpty == false { send(.resize(number, bytes)) }
+    }
+
     // MARK: - ActionHandling
 
     func perform(_ action: String, on id: ActivityID) {
         guard let number = FileWork.number(of: id), let work = ledger.work(number), let action = FileWork.Action(rawValue: action) else { return }
+        // The work ended just as Stop was to be pressed, and Open stands there now. Stop itself is never late.
+        guard action == .stop || host?.buttonsAreNew != true else { return }
         switch action {
         case .stop: send(.dismiss(number))
         case .copy: copy(work)
+        case .copyText:
+            guard let reading = work.reading, let text = reading.clipboardText else { return }
+            put(text, isSecret: reading.concealsText)
+            send(.copiedText(number))
         case .show: show(work.made.map { URL(fileURLWithPath: $0) })
         case .undo: undo(number)
         case .openLink:
@@ -107,22 +135,28 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             }
             send(.copied(work.number))
         } else if let path = work.made.first {
-            // A cutout itself too, for apps that take no files.
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            guard work.kind == .removeBackground else {
+                put(url, picture: nil, for: work)
+                return
+            }
             Task {
-                let url = URL(fileURLWithPath: path), isPicture = work.kind == .removeBackground
-                let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-                    guard isPicture else { return nil }
-                    return try? Data(contentsOf: url, options: .mappedIfSafe)
-                }.value
-                let item = NSPasteboardItem()
-                item.setString(url.absoluteString, forType: .fileURL)
-                if let data { item.setData(data, forType: .png) }
-                pasteboard.clearContents()
-                pasteboard.writeObjects([item])
-                onCopy()
-                send(.copied(work.number))
+                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url, options: .mappedIfSafe) }.value
+                put(url, picture: data, for: work)
             }
         }
+    }
+
+    /// A cutout includes the picture itself for apps that take no files.
+    private func put(_ url: URL, picture: Data?, for work: FileWork) {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        if let picture { item.setData(picture, forType: .png) }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+        jobs[work.number]?.copied.insert(url.path)
+        onCopy()
+        send(.copied(work.number))
     }
 
     /// A secret is marked as password managers mark theirs, so that no clipboard history keeps it, Lilt's own included.
@@ -140,21 +174,22 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     private func undo(_ number: Int) {
         guard let files = jobs[number]?.made, !files.isEmpty else { return }
         jobs[number]?.made = []
-        Task { [trash] in
-            let changed = await Task.detached(priority: .userInitiated) { () -> [URL] in
-                files.compactMap { file -> URL? in
-                    // One that is gone needs no undoing.
-                    guard let now = MadeFile(file.url) else { return nil }
-                    guard now.isUntouched(in: file) else { return file.url }
-                    if trash(file.url) { return nil }
-                    // No Trash here. A file is what Lilt itself made a moment ago. A whole folder is too much to
-                    // take away for good.
-                    guard now.isFile, (try? FileManager.default.removeItem(at: file.url)) != nil else { return file.url }
-                    return nil
-                }
-            }.value
-            takeOffShelf(files.map(\.url.path).filter { path in !changed.contains { $0.path == path } })
-            send(changed.isEmpty ? .dismiss(number) : .keptChanged(number))
+        Task { send(await takeAway(files) ? .dismiss(number) : .keptChanged(number)) }
+    }
+
+    /// Whether all of them went.
+    private func takeAway(_ files: [MadeFile]) async -> Bool {
+        let changed = await discard(files)
+        takeOffShelf(files.map(\.url.path).filter { path in !changed.contains { $0.path == path } })
+        return changed.isEmpty
+    }
+
+    /// A slow disk cannot hold up the island while it returns files to the Trash.
+    private func discard(_ files: [MadeFile]) async -> [URL] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [trash] in
+                continuation.resume(returning: files.filter { !$0.takeAway(using: trash) }.map(\.url))
+            }
         }
     }
 
@@ -168,8 +203,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
         switch effect {
         case .run(let work): start(work)
         case .stop(let number):
-            let job = jobs.removeValue(forKey: number)
-            job?.control.stop()
+            let job = jobs[number]
+            jobs[number]?.control = nil
+            // One that was only made in another size goes back to the result it had.
+            if ledger.work(number) == nil { jobs[number] = nil }
+            job?.control?.stop()
             job?.whenDone.forEach { $0(.nothing([])) }
             updateAssertion()
         case .publish(let activity, let alert):
@@ -180,71 +218,120 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             host?.end(id)
             FilePictures.shared.forget(id)
             if let number = FileWork.number(of: id) { jobs[number] = nil }
-        case .tellIfLong(let number, let delay): after(delay, .tookLong(number))
-        case .tellIfStill(let number, let share, let delay): after(delay, .stoodStill(number, at: share))
-        case .expire(let number, let deadline, let delay): after(delay, .expired(number, deadline: deadline))
+        case .tellIfLong(let number, let delay): send(.tookLong(number), after: delay)
+        case .tellIfStill(let number, let share, let delay): send(.stoodStill(number, at: share), after: delay)
+        case .expire(let number, let deadline, let delay): send(.expired(number, deadline: deadline), after: delay)
         }
     }
 
-    /// A length of time on screen, so it pauses while the Mac sleeps.
-    private func after(_ delay: TimeInterval, _ event: FileWorkEvent) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.send(event) }
-        }
-    }
+    private func send(_ event: FileWorkEvent, after delay: TimeInterval) { after(delay) { [weak self] in self?.send(event) } }
 
     private func start(_ work: FileWork) {
-        guard let job = jobs[work.number] else { return }
+        let number = work.number
+        guard let job = jobs[number] else { return }
+        let control = FileWorkControl { [weak self] share in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.progressed(number, share)) } }
+        }
+        jobs[number]?.control = control
         updateAssertion()
         Task { [weak self, run] in
-            let result = await run(work.kind, job.urls, job.control)
-            await self?.finish(work, result)
+            var original: MadeFile?
+            if work.kind.shrinks, job.urls.count == 1 {
+                let url = job.urls[0]
+                original = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: MadeFile(url)) }
+                }
+                guard !control.isStopped else { return }
+                if work.limit != nil, original == nil || original != job.original {
+                    self?.originalChanged(number, control)
+                    return
+                }
+            }
+            let result = await run(work, job.urls, control)
+            await self?.finish(work, job.urls, original, control, result)
         }
     }
 
-    private func finish(_ work: FileWork, _ result: FileTransformResult) async {
-        let number = work.number, isWanted = jobs[number] != nil, originals = jobs[number]?.urls ?? []
-        // Off the main thread, as the disk may take its time.
-        let (made, saving) = await Task.detached(priority: .userInitiated) { () -> ([MadeFile], FileSaving?) in
-            guard case .made(let urls, _) = result else { return ([], nil) }
-            guard isWanted else {
-                urls.forEach { try? FileManager.default.removeItem(at: $0) }
-                return ([], nil)
+    private func originalChanged(_ number: Int, _ control: FileWorkControl) {
+        guard jobs[number]?.control === control else { return }
+        jobs[number]?.control = nil
+        send(.finished(number, .originalChanged))
+        updateAssertion()
+    }
+
+    private func finish(_ work: FileWork, _ originals: [URL], _ original: MadeFile?, _ control: FileWorkControl, _ result: FileTransformResult) async {
+        let number = work.number
+        let made: [MadeFile]
+        if case .made(let files, _, _) = result { made = files } else { made = [] }
+        var picture: NSImage?
+        if !control.isStopped, work.kind.hasPage, let first = made.first { picture = await FilePictures.shared.read(first.url, for: work) }
+        var saving: FileSaving?, sizes: SizeChoice?
+        if !control.isStopped, work.kind.shrinks, made.count == originals.count {
+            let details = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: Self.look(at: made, of: work, originals, original))
+                }
             }
-            let made = urls.compactMap(MadeFile.init)
-            guard work.kind.shrinks, made.count == originals.count else { return (made, nil) }
-            func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
-            return (made, FileSaving(before: total(originals.compactMap(MadeFile.init)), after: total(made)))
-        }.value
-        if work.kind.hasPage, let first = made.first { await FilePictures.shared.load(first.url, for: work) }
-        guard let job = jobs[number] else {
-            // Stopped in just this moment.
-            if isWanted { made.forEach { try? FileManager.default.removeItem(at: $0.url) } }
+            (saving, sizes) = (details.saving, details.sizes)
+            if work.limit != nil, !details.unchanged {
+                _ = await discard(made)
+                originalChanged(number, control)
+                return
+            }
+        }
+        guard let job = jobs[number], job.control === control else {
+            if !made.isEmpty { _ = await discard(made) }
             return
         }
-        jobs[number]?.made = made
+        if sizes != nil { jobs[number]?.original = original }
         jobs[number]?.whenDone = []
+        jobs[number]?.control = nil
 
         var outcome = result
         switch result {
-        case .made(let urls, let summary):
+        case .made(_, let summary, let refusals):
+            let urls = made.map(\.url)
             let kept = keep(urls), missed = urls.filter { !kept.contains($0) }
             // What found no place beside its original is only on the shelf. Without one there, nothing would ever take it away.
             let lost = missed.filter { $0.deletingLastPathComponent().path == shelfFolder.path }
-            lost.forEach { try? FileManager.default.removeItem(at: $0) }
-            let left = urls.filter { !lost.contains($0) }
+            let left = made.filter { !lost.contains($0.url) }
             let words = lost.isEmpty ? summary : FileTransformPlan.summary(summary, leaving: lost.map { _ in .failed })
-            outcome = left.isEmpty ? .nothing([.failed]) : .made(left, summary: words)
-            send(.finished(number, left.isEmpty ? .nothing([.failed]) : .made(left.map(\.path), summary: words), saving: lost.isEmpty ? saving : nil))
+            let skipped = refusals + lost.map { _ in FileTransformRefusal.failed }
+            outcome = left.isEmpty ? .nothing(skipped) : .made(left, summary: words, leaving: skipped)
+            if let picture, !left.isEmpty { FilePictures.shared.store(after: picture, for: work.activityID) }
+            if !left.isEmpty { jobs[number]?.made = left }
+            send(.finished(number, left.isEmpty ? .nothing(skipped) : .made(left.map(\.url.path), summary: words, leaving: skipped),
+                           saving: lost.isEmpty ? saving : nil, sizes: sizes))
+            if !left.isEmpty, !job.made.isEmpty {
+                let onClipboard = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+                let copied = job.copied.union(onClipboard.map(\.path))
+                let old = job.made.filter { file in
+                    !copied.contains(file.url.path) && !ledger.running.contains { $0.files.contains(file.url.path) }
+                }
+                if !old.isEmpty { Task { _ = await takeAway(old) } }
+            }
+            if !lost.isEmpty { _ = await discard(made.filter { lost.contains($0.url) }) }
             if ledger.work(number) == nil, missed.isEmpty { onQuietResult() }
-        case .read(let reading):
-            if let copied = reading.copied { put(copied) }
+        case .read(var reading):
+            if latestRead != number || job.clipboardAtStart != pasteboard.changeCount { reading.waitForCopy() }
+            if let copied = reading.copied { put(copied, isSecret: reading.concealsText) }
+            outcome = .read(reading)
             send(.finished(number, .read(reading)))
         case .nothing(let refusals): send(.finished(number, .nothing(refusals)))
         }
         if ledger.work(number) == nil { jobs[number] = nil }
         updateAssertion()
         job.whenDone.forEach { $0(outcome) }
+    }
+
+    /// The slider belongs to the video that was encoded, even if another has taken its place.
+    private nonisolated static func look(at made: [MadeFile], of work: FileWork, _ originals: [URL], _ original: MadeFile?)
+        -> (saving: FileSaving?, sizes: SizeChoice?, unchanged: Bool) {
+        let sizes = work.sizes == nil && original?.isFile == true ? MediaShrinker.facts(originals[0]).flatMap { SizeChoice($0.facts) } : nil
+        let before = originals.compactMap(MadeFile.init)
+        if originals.count == 1, original == nil || before.first != original { return (nil, nil, false) }
+        func total(_ files: [MadeFile]) -> Int64 { files.reduce(0) { $0 + $1.size } }
+        return (FileSaving(before: total(before), after: total(made)), sizes, true)
     }
 
     private func updateAssertion() {

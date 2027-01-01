@@ -77,13 +77,15 @@ struct MediaPlanTests {
     }
 
     @Test func oneThatCameOutTooLargeIsMadeTighter() throws {
-        let plan = try #require(MediaPlan.fitting(phone, in: 8_000_000)), next = plan.tighter(8_800_000, for: 8_000_000)
+        let plan = try #require(MediaPlan.fitting(phone, in: 8_000_000)), next = plan.tighter(8_800_000, for: 8_000_000, duration: phone.duration)
         #expect(next.videoRate < plan.videoRate * 0.88 && next.videoRate > plan.videoRate * 0.8)
         #expect(next.audioRate == plan.audioRate && next.width == plan.width)
         // Twice as large is more than a lower rate can help.
-        let least = plan.tighter(16_000_000, for: 8_000_000)
+        let least = plan.tighter(16_000_000, for: 8_000_000, duration: phone.duration)
         #expect(least.width * least.height < plan.width * plan.height / 2 && least.width % 2 == 0 && least.height % 2 == 0)
         #expect(abs(Double(least.width) / Double(least.height) - Double(plan.width) / Double(plan.height)) < 0.02)
+        // It came close, but not because the encoder did as it was told. Asked for even less it would write the same again.
+        #expect(next.tighter(8_200_000, for: 8_000_000, duration: phone.duration).width < next.width)
     }
 
     @Test func aGIFIsShortSmallAndInTime() throws {

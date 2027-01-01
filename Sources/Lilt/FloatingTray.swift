@@ -312,7 +312,7 @@ final class FloatingTray {
     private func start(_ kind: FileTransformKind, _ urls: [URL], for action: TrayAction, _ ticket: TrayDrops.Ticket) {
         transform(kind, urls) { [weak self] result in
             switch result {
-            case .made(_, let summary): self?.finish(action, ticket, ok: true, note: summary)
+            case .made(_, let summary, _): self?.finish(action, ticket, ok: true, note: summary)
             case .read(let reading): self?.finish(action, ticket, ok: true, note: reading.title)
             case .nothing(let refusals): self?.finish(action, ticket, ok: false, reason: FileTransformPlan.shortRefusal(kind, because: refusals))
             }
@@ -500,16 +500,11 @@ enum FileCompressor {
         }
     }
 
-    /// Synchronous zip helper used by `FileTransformer` off the main thread; returns the published archive URL.
-    static func zipReturningURL(_ urls: [URL], control: FileWorkControl, or fallback: URL) -> URL? {
-        run(urls, control: control, or: fallback)
-    }
-
     /// One file or folder becomes `Name.zip`. Several are cloned into an `Archive` folder first
     /// (`ditto` archives one source), each under a distinct name, which becomes `Archive.zip`.
     /// `--keepParent` keeps a folder's own name at the top of the archive; for a single file it
     /// would add the file's parent folder instead, so a file is archived without it.
-    private static func run(_ urls: [URL], control: FileWorkControl = FileWorkControl(), or fallback: URL? = nil) -> URL? {
+    static func run(_ urls: [URL], control: FileWorkControl = FileWorkControl(), or fallback: URL? = nil) -> MadeFile? {
         guard let first = urls.first else { return nil }
         let fileManager = FileManager.default
         let folder = first.deletingLastPathComponent()
@@ -541,7 +536,7 @@ enum FileCompressor {
         let archive = work.appendingPathComponent("archive.zip")
         guard runDitto(["-c", "-k", "--sequesterRsrc"] + (keepParent ? ["--keepParent"] : []) + [source.path, archive.path], control: control)
         else { return nil }
-        return placeURL(archive, in: folder, as: "\(base).zip", or: fallback)
+        return place(archive, in: folder, as: "\(base).zip", or: fallback)
     }
 
     /// Whether `ditto` finished its work. It does not when the work is stopped.
@@ -590,19 +585,20 @@ enum FileCompressor {
     }
 
     /// Moves a finished file or folder into `folder`, or into `fallback` when it finds no place there.
-    static func placeURL(_ staged: URL, in folder: URL, as name: String, or fallback: URL?) -> URL? {
-        if let url = placeURL(staged, in: folder, as: name) { return url }
+    static func place(_ staged: URL, in folder: URL, as name: String, or fallback: URL?) -> MadeFile? {
+        if let url = place(staged, in: folder, as: name) { return url }
         guard let fallback, FileManager.default.fileExists(atPath: staged.path),
               (try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)) != nil else { return nil }
-        return placeURL(staged, in: fallback, as: name)
+        return place(staged, in: fallback, as: name)
     }
 
-    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, returning its final URL.
-    static func placeURL(_ staged: URL, in folder: URL, as name: String) -> URL? {
+    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, keeping the identity it had before anyone could replace it.
+    static func place(_ staged: URL, in folder: URL, as name: String) -> MadeFile? {
+        guard let made = MadeFile(staged) else { return nil }
         for n in 1...10_000 {
             let destination = folder.appendingPathComponent(FileNaming.numbered(name, n))
             if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
-                return destination
+                return made.moved(to: destination)
             }
             switch errno {
             case EEXIST:
@@ -610,7 +606,7 @@ enum FileCompressor {
             case ENOTSUP:
                 // A stick in exFAT, among others, cannot promise to replace nothing. `moveItem` looks first.
                 guard !FileManager.default.fileExists(atPath: destination.path) else { continue }
-                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : destination
+                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : made.moved(to: destination)
             case EXDEV:
                 guard (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                     guard let job = PartialArchiveLedger.shared.copy(staged, into: folder) else { return nil }
@@ -622,7 +618,7 @@ enum FileCompressor {
                 StagingFolders.shared.opened(copy)
                 defer { StagingFolders.shared.remove(copy) }
                 guard (try? FileManager.default.copyItem(at: staged, to: copy)) != nil else { return nil }
-                return placeURL(copy, in: folder, as: name)
+                return place(copy, in: folder, as: name)
             default:
                 return nil
             }

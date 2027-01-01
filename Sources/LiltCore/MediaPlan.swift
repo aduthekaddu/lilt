@@ -115,22 +115,31 @@ public struct MediaPlan: Equatable, Sendable {
         return nil
     }
 
+    /// What a video of so many seconds comes to.
+    public func bytes(for duration: TimeInterval) -> Double { (videoRate + audioRate) * duration / 8 / (1 - Self.wrapping) }
+
+    /// The least that this video can be brought to with its longer side at `side`.
+    static func leastBytes(_ facts: MediaFacts, side: Int) -> Double {
+        facts.duration / longest(facts, in: 1_000_000, side: side) * 1_000_000
+    }
+
     /// The longest video of this shape that fits in `bytes`, in seconds.
-    public static func longest(_ facts: MediaFacts, in bytes: Int64) -> TimeInterval {
-        let size = size(of: facts, side: sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
+    public static func longest(_ facts: MediaFacts, in bytes: Int64, side: Int? = nil) -> TimeInterval {
+        let size = size(of: facts, side: side ?? sides.last ?? 0), frames = min(15, max(1, facts.frameRate))
         let bits = least(facts, size, frames) + (facts.hasSound ? 40_000 : 0)
         return Double(bytes) * 8 * (1 - wrapping) / bits
     }
 
-    /// The same once more after it came out as `bytes` where only `limit` fit.
-    public func tighter(_ bytes: Int64, for limit: Int64) -> MediaPlan {
+    /// The same once more after `duration` seconds of it came out as `bytes` where only `limit` fit.
+    public func tighter(_ bytes: Int64, for limit: Int64, duration: TimeInterval) -> MediaPlan {
         var plan = self
-        let share = Double(limit) / Double(max(1, bytes))
-        guard share < 0.9 else {
+        let share = Double(limit) / Double(max(1, bytes)), asked = self.bytes(for: duration) / Double(max(1, bytes))
+        guard min(share, asked) < 0.9 else {
             plan.videoRate = max(20_000, (videoRate + audioRate) * share * 0.95 - audioRate)
             return plan
         }
-        // So far off, the encoder has done what it can for a picture where everything moves. Only a smaller one takes less.
+        // So far off what fits, or what it was asked for, the encoder has done what it can for a picture where everything moves.
+        // Only a smaller one takes less.
         plan.width = Self.even(Double(width) * (share * 0.8).squareRoot())
         plan.height = Self.even(Double(height) * (share * 0.8).squareRoot())
         plan.videoRate = max(20_000, (videoRate + audioRate) * 0.9 - audioRate)

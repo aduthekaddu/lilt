@@ -212,11 +212,11 @@ struct FileTransformerAndAwakeTests {
         try writeSampleImage(to: picture, type: .png)
         try Data("someone else's".utf8).write(to: taken)
         let made = stick.appendingPathComponent("Photo 2.jpg")
-        guard case .made(let outputs, _) = await FileTransformer.run(.convertToJPEG, on: [picture]) else {
+        guard case .made(let outputs, _, _) = await FileTransformer.run(.convertToJPEG, on: [picture]) else {
             Issue.record("nothing was made")
             return
         }
-        #expect(outputs.map(\.path) == [made.path])
+        #expect(outputs.map(\.url.path) == [made.path])
         #expect(FileManager.default.fileExists(atPath: made.path))
         #expect(try Data(contentsOf: taken) == Data("someone else's".utf8))
 
@@ -225,7 +225,7 @@ struct FileTransformerAndAwakeTests {
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: false)
         try Data("a".utf8).write(to: unpacked.appendingPathComponent("a.txt"))
         for name in ["Notes", "Notes 2"] {
-            let placed = try #require(FileCompressor.placeURL(unpacked, in: stick, as: "Notes"))
+            let placed = try #require(FileCompressor.place(unpacked, in: stick, as: "Notes")).url
             #expect(placed.lastPathComponent == name)
             #expect(try Data(contentsOf: placed.appendingPathComponent("a.txt")) == Data("a".utf8))
             guard name == "Notes" else { break }
@@ -299,8 +299,8 @@ struct FileTransformerAndAwakeTests {
     }
 
     private func made(_ result: FileTransformResult) throws -> (outputs: [URL], summary: String) {
-        guard case .made(let outputs, let summary) = result else { throw NothingMade() }
-        return (outputs, summary)
+        guard case .made(let outputs, let summary, _) = result else { throw NothingMade() }
+        return (outputs.map(\.url), summary)
     }
 
     private struct NothingMade: Error {}

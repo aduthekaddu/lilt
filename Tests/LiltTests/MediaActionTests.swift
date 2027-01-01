@@ -24,8 +24,8 @@ struct MediaActionTests {
 
     private func made(_ kind: FileTransformKind, _ url: URL) async throws -> URL {
         let result = await FileTransformer.run(kind, on: [url])
-        guard case .made(let urls, _) = result else { throw Unexpected(result: result) }
-        return urls[0]
+        guard case .made(let urls, _, _) = result else { throw Unexpected(result: result) }
+        return urls[0].url
     }
 
     private struct Unexpected: Error { let result: FileTransformResult }
@@ -66,6 +66,22 @@ struct MediaActionTests {
         #expect(await FileTransformer.run(.fit8MB, on: [folder.url.appendingPathComponent("clip-8MB.mp4")]) == .nothing([.small]))
     }
 
+    @Test func aSizeChosenByHandIsKeptTo() async throws {
+        let folder = try Folder()
+        let clip = try Film(width: 1920, height: 1080, seconds: 3, rate: 60_000_000).write(to: folder.url.appendingPathComponent("clip.mov"))
+        let facts = try #require(MediaShrinker.facts(clip)).facts, sizes = try #require(SizeChoice(facts))
+        for bytes in [sizes.smallest, sizes.bytes(at: 0.5), sizes.largest] {
+            let result = await FileTransformer.run(.makeSmaller, on: [clip], limit: bytes)
+            // Where everything moves there may be no copy that small. Then it says so.
+            if bytes == sizes.smallest, result == .nothing([.tooLong]) { continue }
+            guard case .made(let made, _, _) = result else {
+                Issue.record("nothing at \(bytes)")
+                continue
+            }
+            #expect(try size(made[0].url) <= bytes)
+        }
+    }
+
     /// So much moves in it that the encoder needs more than it is told to take.
     @Test func whatComesOutTooLargeIsWrittenAgain() async throws {
         let folder = try Folder(), limit: Int64 = 150_000
@@ -75,7 +91,7 @@ struct MediaActionTests {
         for _ in 0..<3 where sizes.last.map({ $0 > limit }) ?? true {
             #expect(MediaShrinker.write(asset, plan, to: file, control: FileWorkControl()) { _ in })
             sizes.append(Int64(try size(file)))
-            plan = plan.tighter(sizes[sizes.count - 1], for: limit)
+            plan = plan.tighter(sizes[sizes.count - 1], for: limit, duration: facts.duration)
         }
         #expect(sizes[sizes.count - 1] <= limit, "\(sizes)")
     }

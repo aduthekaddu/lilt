@@ -227,7 +227,7 @@ struct PartialArchiveRecoveryTests {
             try second.write(to: dest.appendingPathComponent("Notes 2.zip"))
             let ledger = fixture.ledger()
             let job = try #require(ledger.copy(source, into: dest))
-            #expect(job.publish(as: "Notes.zip")?.path == dest.appendingPathComponent("Notes 3.zip").path)
+            #expect(job.publish(as: "Notes.zip")?.url.path == dest.appendingPathComponent("Notes 3.zip").path)
             job.finish()
             #expect(job.publish(as: "Notes.zip") == nil)
 

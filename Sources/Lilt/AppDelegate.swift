@@ -344,6 +344,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.controller.send(.selectPage(.activity(work.activityID)))
         }
         actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
+        actions.resizeFile = { [weak self] id, bytes in self?.fileWork.resize(id, to: bytes) }
+        actions.tick = { [weak self] in
+            if self?.preferences.haptics == true { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        }
         fileWork.keep = { [weak self] urls in self?.keep(urls) ?? [] }
         fileWork.takeOffShelf = { [weak self] paths in self?.shelf.remove(paths) }
         fileWork.onCopy = { [weak self] in self?.clipboard.refreshNow() }

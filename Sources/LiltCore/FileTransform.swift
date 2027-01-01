@@ -304,6 +304,11 @@ public enum FileTransformPlan {
         }
     }
 
+    /// "clip-3.4MB.mp4"
+    public static func fittedName(of name: String, in bytes: Int64) -> String {
+        "\(shortStem(of: name))-\(bytes.formatted(.byteCount(style: .file).locale(Locale(identifier: "en_US"))).filter { !$0.isWhitespace }).mp4"
+    }
+
     /// Whether the transform writes the picture again in its own place, where one frame cannot stand for all.
     public static func keepsEveryFrame(_ kind: FileTransformKind) -> Bool {
         switch kind {

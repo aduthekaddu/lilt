@@ -42,6 +42,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
   - **Remove Background.** Right-click a picture and its people, animals and things come off their background, as a new PNG beside the original. Drag it out of the island, copy it, or undo it.
   - **Copy Text or Code.** Right-click a picture or a PDF to copy the words in it, scans and tall screenshots included. A QR code with a web address shows the address and a button to open it, a Wi-Fi code has one that copies its password. For a part of the screen, press `Control-Shift-Command-4`, then right-click the picture in the clipboard history.
   - **Make Smaller.** Right-click a video or a sound to get a copy that is quick to send. Transform also has **Fit in 25 MB** and **Fit in 8 MB**, for mail and Discord, and **Save the Sound**. The notch shows how far it is.
+  - **Any size by hand.** When a video is done, its progress bar turns into a slider. Drag it, read the size and the picture that is left, and let go: the copy is made again in that size. The sizes that mail and chats take, such as 10 or 25 MB, are easy to hit.
   - **Make a GIF** of a video, up to its first 15 seconds. It plays in the notch when it is done.
   - **Transform** has the rest: optimize images, convert PNG/JPEG, strip EXIF metadata, combine images or PDFs into one PDF, split a PDF into pages, zip or extract archives.
   - Everything is done on the Mac and offline. Originals are never changed. What takes long shows in the notch and can be stopped, which leaves nothing behind.

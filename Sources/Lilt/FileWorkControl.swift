@@ -64,14 +64,17 @@ final class StagingFolders: @unchecked Sendable {
         lock.withLock { _ = live.remove(folder) }
     }
 
-    func removeAll() {
-        for folder in lock.withLock({ live }) { remove(folder) }
+    /// A disk that does not answer any more cannot hold up the quit: what is on it stays there then.
+    func removeAll(within time: TimeInterval = 1) {
+        let folders = lock.withLock { live }, done = DispatchGroup()
+        for folder in folders { DispatchQueue.global(qos: .userInitiated).async(group: done) { self.remove(folder) } }
+        _ = done.wait(timeout: .now() + time)
     }
 }
 
 /// A file or folder as it was when a transform had made it. Undo takes away nothing that was worked on since.
 struct MadeFile: Equatable, Sendable {
-    let url: URL
+    private(set) var url: URL
     private let device: Int32
     private let inode: UInt64
     let size: Int64
@@ -84,6 +87,10 @@ struct MadeFile: Equatable, Sendable {
     init?(_ url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
+        self.init(url, info: info)
+    }
+
+    init(_ url: URL, info: stat) {
         self.url = url
         device = info.st_dev
         inode = UInt64(info.st_ino)
@@ -93,6 +100,21 @@ struct MadeFile: Equatable, Sendable {
         size = isFolder ? 0 : Int64(info.st_size)
         modified = isFolder ? [] : [info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
         contents = isFolder ? Self.contents(of: url) : 0
+    }
+
+    /// A rename changes the path but leaves the file and its contents alone.
+    func moved(to destination: URL) -> MadeFile {
+        var moved = self
+        moved.url = URL(fileURLWithPath: destination.path, isDirectory: !isFile && url.hasDirectoryPath)
+        return moved
+    }
+
+    /// A file that someone replaced or edited stays where it is. One that is just as it was made can be made again, so it also
+    /// goes where there is no Trash, as on most network disks.
+    func takeAway(using trash: ClipboardShelf.Trash = ClipboardShelf.putInTrash) -> Bool {
+        guard let now = MadeFile(url) else { return errno == ENOENT }
+        guard now.isUntouched(in: self) else { return false }
+        return trash(url) || isFile && unlink(url.path) == 0
     }
 
     /// Whether this is still what was made. When that cannot be told, it is not.
@@ -105,7 +127,8 @@ struct MadeFile: Equatable, Sendable {
         for case let file as URL in files where file.lastPathComponent != ".DS_Store" {
             guard parts.count < 50_000, let values = try? file.resourceValues(forKeys: keys) else { return nil }
             var part = Hasher()
-            part.combine(file.path)
+            // By its place in the folder. The folder's own path can come back in another form, as `/private/tmp` for `/tmp`.
+            part.combine(file.pathComponents.suffix(files.level))
             if values.isDirectory != true {
                 part.combine(values.fileSize)
                 part.combine(values.contentModificationDate)

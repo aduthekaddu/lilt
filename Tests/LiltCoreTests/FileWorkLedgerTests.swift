@@ -39,6 +39,15 @@ struct FileWorkLedgerTests {
         #expect(ledger.reduce(.tookLong(1), now: now).isEmpty)
     }
 
+    @Test func aQuickMergeShowsWhatItLeftOut() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.mergePDF, files: ["/one.pdf", "/locked.pdf"]), now: now)
+        let result = FileWorkOutcome.made(["/both.pdf"], summary: "1 page PDF, 1 left out", leaving: [.needsPassword])
+        let done = try #require(shown(ledger.reduce(.finished(1, result), now: now)))
+        #expect(done.alert && done.work.detail.contains("1 left out"))
+        #expect(done.work.made == ["/both.pdf"])
+    }
+
     @Test func aLongOneShowsItselfAndItsResult() throws {
         var ledger = FileWorkLedger()
         _ = ledger.reduce(.start(.compress, files: ["/p/film.mov"]), now: now)
@@ -174,7 +183,50 @@ struct FileWorkLedgerTests {
         #expect(runs(ledger.reduce(.dismiss(2), now: now)) == [5])
     }
 
+    /// The page stays where it is, and the copy that is there is not given up for one that may never be finished.
+    @Test func aVideoIsMadeInAnotherSizeOnTheSamePage() throws {
+        let sizes = try #require(SizeChoice(MediaFacts(bytes: 72_000_000, duration: 60, width: 1920, height: 1080, frameRate: 30, videoRate: 9_000_000, audioRate: 128_000, channels: 2)))
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.makeSmaller, files: ["/a.mov"]), now: now)
+        // Nothing to choose from before it is done.
+        #expect(ledger.reduce(.resize(1, 10_000_000), now: now).isEmpty)
+        _ = ledger.reduce(.finished(1, .made(["/a-small.mp4"], summary: ""), saving: FileSaving(before: 72_000_000, after: 30_000_000), sizes: sizes), now: now)
+        let again = ledger.reduce(.resize(1, 10_000_000), now: now)
+        #expect(shown(again)?.work.title == "Fitting it in 10 MB")
+        guard case .run(let work) = again.last else { return #expect(Bool(false), "it does not run") }
+        #expect(work.limit == 10_000_000 && work.activityID == FileWork.activityID(1))
+        // Whoever asks for Make Smaller now does not mean this one.
+        #expect(ledger.running(.makeSmaller, ["/a.mov"]) == nil)
+        // It takes its turn like any other.
+        #expect(ledger.reduce(.start(.makeGIF, files: ["/b.mov"]), now: now).count == 1)
+
+        let back = ledger.reduce(.dismiss(1), now: now)
+        let next = try #require(ledger.work(2))
+        #expect(back.first == .stop(1) && back.contains(.run(next)))
+        #expect(ledger.work(1)?.made == ["/a-small.mp4"] && ledger.work(1)?.saving?.after == 30_000_000)
+
+        _ = ledger.reduce(.dismiss(2), now: now)
+        _ = ledger.reduce(.resize(1, 1), now: now)
+        #expect(ledger.work(1)?.limit == sizes.smallest)
+        _ = ledger.reduce(.finished(1, .made(["/a-1.7MB.mp4"], summary: "")), now: now)
+        #expect(ledger.work(1)?.sizes == sizes && ledger.work(1)?.made == ["/a-1.7MB.mp4"])
+        // One that cannot be made says so, beside the copy that is still there.
+        _ = ledger.reduce(.resize(1, 10_000_000), now: now)
+        let failed = try #require(shown(ledger.reduce(.finished(1, .nothing([.noSpace])), now: now))).work
+        #expect(failed.made == ["/a-1.7MB.mp4"] && failed.detail == "Not enough space on the disk for another size.")
+        _ = ledger.reduce(.resize(1, 10_000_000), now: now)
+        #expect(ledger.work(1)?.detail == "a.mov")
+        _ = ledger.reduce(.dismiss(1), now: now)
+        // Without its copy there is nothing to make in another size.
+        #expect(try #require(shown(ledger.reduce(.keptChanged(1), now: now))).work.sizes == nil)
+        // Closing the page now ends it.
+        #expect(ledger.reduce(.dismiss(1), now: now) == [.end(FileWork.activityID(1))])
+    }
+
     @Test func pagesStayInOrderByName() {
+        #expect(FileTransformPlan.fittedName(of: "Clip.MOV", in: 3_400_000) == "Clip-3.4MB.mp4")
+        #expect(FileTransformPlan.fittedName(of: "Clip.MOV", in: 850_000) == "Clip-850kB.mp4")
+        #expect(FileTransformPlan.fittedName(of: String(repeating: "é", count: 125) + ".mov", in: 3_400_000).utf8.count <= 255)
         #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 7, of: 124) == "Report 007.pdf")
         #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 2, of: 3) == "Report 2.pdf")
         #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")

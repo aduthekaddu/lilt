@@ -122,6 +122,13 @@ struct FileReadingTests {
         #expect(both.detail == "Wi-Fi: Harbor Guest, https://example.com" && both.copied == "https://example.com")
     }
 
+    @Test func aPrintedPasswordWaitsForAPress() {
+        let wifi = code("WIFI:S:Guest;P:sample-pass;;")
+        let reading = FileReading(text: "Password: sample-pass", areas: [], codes: [wifi, code("https://example.com")])
+        #expect(reading.copied == nil && reading.note?.contains("Copied") != true)
+        #expect(reading.clipboardText == reading.text && reading.concealsText)
+    }
+
     @Test func whatCouldNotBeReadIsSaid() {
         #expect(FileReading(text: "Hello there", areas: [], codes: [], leftOut: 1).title == "Copied 2 words, 1 file left out")
         let link = code("https://example.com"), wifi = code("WIFI:S:Harbor Guest;T:WPA;P:seagull-42;;")

@@ -70,6 +70,7 @@ extension GalleryScene {
                              saving: FileSaving? = nil, isWaiting: Bool = false, isPreparing: Bool = false) {
         var work = FileWork(number: number, kind: kind, files: ["/tmp/gallery/\(file)"], phase: phase)
         (work.saving, work.isWaiting, work.isPreparing) = (saving, isWaiting, isPreparing)
+        if let saving { work.sizes = SizeChoice(MediaFacts(bytes: saving.before, duration: 60, width: 3024, height: 1964, frameRate: 60, videoRate: 9_500_000, audioRate: 128_000, channels: 2)) }
         if let picture { FilePictures.shared.store(before: picture, for: work.activityID) }
         if case .made = phase { FilePictures.shared.store(after: FilePicture.plantAlone, for: work.activityID) }
         rig.host.upsert(Activity(id: work.activityID, source: FileWork.source, priority: .active, content: .files(work), startedAt: rig.clock), alert: !work.isWorking)
