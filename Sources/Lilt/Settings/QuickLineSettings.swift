@@ -25,7 +25,8 @@ struct QuickLineSettings: View {
                 Text("Works in every app. On the open island, Command-K opens the line too.").foregroundStyle(.secondary)
             }
             Section {
-                ForEach(Array(book.snippets.enumerated()), id: \.offset) { index, snippet in
+                ForEach(LineBookEntry.all(book.snippets, in: "snippets")) { entry in
+                    let index = entry.index, snippet = entry.content
                     LineBookRow(name: snippet.name, text: snippet.text, isTaken: book.snippets[..<index].contains { $0.id == snippet.id }, isCode: false,
                                 prompt: "Text to copy") { name, text in
                         source.change { if $0.snippets.indices.contains(index) { $0.snippets[index] = LineSnippet(name: name, text: text) } }
@@ -42,7 +43,8 @@ struct QuickLineSettings: View {
                 Text("Type a snippet's name and press Return to copy its text. On the line, “snippet sig: Best, Ada” saves one.").foregroundStyle(.secondary)
             }
             Section {
-                ForEach(Array(book.commands.enumerated()), id: \.offset) { index, command in
+                ForEach(LineBookEntry.all(book.commands, in: "commands")) { entry in
+                    let index = entry.index, command = entry.content
                     LineBookRow(name: command.name, text: command.script, isTaken: book.commands[..<index].contains { $0.id == command.id }, isCode: true,
                                 prompt: "Shell command", shows: command.showsOutput) { name, script in
                         source.change {
@@ -85,6 +87,18 @@ struct QuickLineSettings: View {
                 book.commands.removeAll { $0.name.isEmpty && $0.script.isEmpty }
             }
         }
+    }
+}
+
+/// A snippet or a command by its place, as its name changes while it is typed. The id names the list too: the form
+/// mixes up the rows of two lists that have the same ids, and draws one list's button and footer where the other's belong.
+private struct LineBookEntry<Content>: Identifiable {
+    let id: String
+    let index: Int
+    let content: Content
+
+    static func all(_ contents: [Content], in list: String) -> [LineBookEntry] {
+        contents.enumerated().map { LineBookEntry(id: "\(list) \($0)", index: $0, content: $1) }
     }
 }
 
