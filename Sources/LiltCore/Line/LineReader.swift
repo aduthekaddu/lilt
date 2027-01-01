@@ -231,7 +231,7 @@ private struct LineWords {
             // The day stands right beside the time, as in "on friday at 5pm" and "at 9 tomorrow", or first of all.
             var day = LineMoment.Day()
             func take(_ found: LineMoment.Day) {
-                day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure)
+                day = LineMoment.Day(date: day.date ?? found.date, half: day.half ?? found.half, isUnsure: day.isUnsure || found.isUnsure, isTonight: day.isTonight || found.isTonight)
             }
             /// The day that `words` begin with. "sat prep" and "sun cream" begin with none.
             func start(_ words: [String]) -> Int? {
@@ -271,7 +271,7 @@ private struct LineWords {
             guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { return nil }
             let isSure = isAsked || before.isEmpty
             if day.isUnsure { return refused("Timers go up to 24 hours", "") }
-            guard let date = there.next(clock, on: day.date, half: day.half) else {
+            guard let date = there.next(clock, on: day.date, half: day.half, isTonight: day.isTonight) else {
                 return ([LineReading(.timer, "That time has passed", state: .refused)], isSure)
             }
             var reading = timer(date.timeIntervalSince(context.now), label(beforeNames + afterNames, before + after), at: date)

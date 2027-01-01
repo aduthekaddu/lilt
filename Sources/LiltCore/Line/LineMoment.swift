@@ -312,7 +312,7 @@ struct LineMoment {
 
     /// The next moment that a clock here shows this time. "at 5" is the next of 5 in the morning and 5 in the afternoon.
     /// On a day that is named, a time that can be both is the one people are awake at. Nil if the time has passed on that day.
-    func next(_ clock: Clock, on day: Date? = nil, half: Half? = nil) -> Date? {
+    func next(_ clock: Clock, on day: Date? = nil, half: Half? = nil, isTonight: Bool = false) -> Date? {
         guard let minutes = clock.minutes else { return day == nil ? now : nil }
         let both = isTwice(clock) ? [minutes % 720, minutes % 720 + 720] : [minutes]
         // A night goes on into the next day.
@@ -322,8 +322,8 @@ struct LineMoment {
             return times.compactMap { calendar.nextDate(after: now, matching: DateComponents(hour: $0 / 60, minute: $0 % 60), matchingPolicy: .nextTime) }.min()
         }
         let isToday = calendar.isDate(day, inSameDayAs: now)
-        // After midnight the night that began yesterday is still tonight.
-        let days = isLate ? (isToday ? [day] : []) + [calendar.date(byAdding: .day, value: 1, to: day)].compactMap(\.self) : [day]
+        // After midnight the night that began yesterday is still tonight, but not "friday night".
+        let days = isLate ? (isTonight ? [day] : []) + [calendar.date(byAdding: .day, value: 1, to: day)].compactMap(\.self) : [day]
         let dates = days.flatMap { day in
             (times.count == 1 || isToday ? times : [Self.daytime(minutes)]).compactMap { calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: day) }
         }
@@ -339,6 +339,7 @@ struct LineMoment {
         var half: Half?
         /// A day that Lilt could only guess, such as next Friday, or one that comes again and again.
         var isUnsure = false
+        var isTonight = false
     }
 
     /// The day in all of `words`: "tomorrow", "on friday", "tonight", "tomorrow morning", "in the evening", "25 dec".
@@ -347,7 +348,7 @@ struct LineMoment {
         guard let last = words.last else { return nil }
         if words.count == 1 {
             switch last {
-            case "tonight": return Day(date: calendar.startOfDay(for: now), half: .night)
+            case "tonight": return Day(date: calendar.startOfDay(for: now), half: .night, isTonight: true)
             case "yesterday": return Day(isUnsure: true)
             case "now": return nil
             default: break
