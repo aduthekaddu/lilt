@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// Outcome of a local file transform run from the Floating Tray or Shelf.
 enum FileTransformResult: Equatable, Sendable {
-    case made([URL], summary: String)
+    case made([MadeFile], summary: String, leaving: [FileTransformRefusal] = [])
     /// The words and codes in the files. Nothing was written.
     case read(FileReading)
     /// Nothing was written, for one reason per file that was left out. None when the work was stopped.
@@ -51,14 +51,14 @@ private struct Job {
         case .compress: compress(urls)
         case .extractArchive: extractArchive(urls)
         }
-        guard case .made(let outputs, let summary) = result,
-              outputs.contains(where: { $0.deletingLastPathComponent().path == fallback.path }),
+        guard case .made(let outputs, let summary, let refusals) = result,
+              outputs.contains(where: { $0.url.deletingLastPathComponent().path == fallback.path }),
               !urls.contains(where: { $0.deletingLastPathComponent().path == fallback.path }) else { return result }
-        return .made(outputs, summary: "\(summary), only on the shelf")
+        return .made(outputs, summary: "\(summary), only on the shelf", leaving: refusals)
     }
 
-    private func place(_ staged: URL, beside folder: URL, as name: String) -> URL? {
-        FileCompressor.placeURL(staged, in: folder, as: name, or: fallback)
+    private func place(_ staged: URL, beside folder: URL, as name: String) -> MadeFile? {
+        FileCompressor.place(staged, in: folder, as: name, or: fallback)
     }
 
     /// Why a file could not be written.
@@ -77,7 +77,7 @@ private struct Job {
     /// Makes one file of each, and every one of them is finished before the first gets its place, so stopping halfway
     /// leaves none. `make` writes the file it is given a place for, with no extension yet.
     private func transform(_ urls: [URL], _ make: (_ index: Int, _ url: URL, _ file: URL) -> Result<Staged, FileTransformRefusal>,
-                           summary: (_ outputs: [URL], _ originalBytes: Int64) -> String) -> FileTransformResult {
+                           summary: (_ outputs: [MadeFile], _ originalBytes: Int64) -> String) -> FileTransformResult {
         var staged: [Staged] = [], refusals: [FileTransformRefusal] = []
         var staging: [URL: URL] = [:]
         defer { staging.values.forEach(StagingFolders.shared.remove) }
@@ -99,11 +99,11 @@ private struct Job {
         }
         guard !control.isStopped else { return .nothing([]) }
 
-        var outputs: [URL] = [], originalBytes: Int64 = 0
+        var outputs: [MadeFile] = [], originalBytes: Int64 = 0
         for file in staged {
             // Between two disks each of them is copied, which can take its time.
             guard !control.isStopped else {
-                outputs.forEach { try? FileManager.default.removeItem(at: $0) }
+                outputs.forEach { _ = $0.takeAway() }
                 return .nothing([])
             }
             guard let url = place(file.file, beside: file.folder, as: file.name) else {
@@ -114,7 +114,7 @@ private struct Job {
             originalBytes += file.originalBytes
         }
         guard !outputs.isEmpty else { return .nothing(refusals) }
-        return .made(outputs, summary: FileTransformPlan.summary(summary(outputs, originalBytes), leaving: refusals))
+        return .made(outputs, summary: FileTransformPlan.summary(summary(outputs, originalBytes), leaving: refusals), leaving: refusals)
     }
 
     private func transformImages(_ kind: FileTransformKind, urls: [URL]) -> FileTransformResult {
@@ -123,7 +123,7 @@ private struct Job {
             defer { if urls.count > 1 { control.report(Double(index + 1) / Double(urls.count)) } }
             return FileTransformPlan.isImage(url.lastPathComponent) ? stage(kind, url, as: file) : .failure(.failed)
         } summary: { outputs, originalBytes in
-            let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
+            let bytes = outputs.reduce(Int64(0)) { $0 + $1.size }
             return switch kind {
             case .removeBackground: outputs.count == 1 ? size(bytes) : "\(outputs.count) cutouts"
             case .optimizeImage: FileTransformPlan.savingsSummary(originalBytes: originalBytes, outputBytes: bytes)
@@ -144,7 +144,7 @@ private struct Job {
         return transform(urls) { index, url, file in
             stageMedia(kind, url, as: file) { control.report((Double(index) + $0) / Double(urls.count)) } onCut: { isBeginning = true }
         } summary: { outputs, originalBytes in
-            let bytes = outputs.reduce(Int64(0)) { $0 + fileSize($1) }
+            let bytes = outputs.reduce(Int64(0)) { $0 + $1.size }
             guard kind.shrinks else {
                 return (outputs.count == 1 ? size(bytes) : "\(outputs.count) files, \(size(bytes))") + (isBeginning ? ", first \(Int(GIFPlan.longest)) seconds" : "")
             }
@@ -180,7 +180,7 @@ private struct Job {
                     guard write(plan, { progress(begin + (end - begin) * $0) }) else { break }
                     let bytes = fileSize(file)
                     isMade = bytes <= limit
-                    if !isMade { plan = plan.tighter(bytes, for: limit) }
+                    if !isMade { plan = plan.tighter(bytes, for: limit, duration: facts.duration) }
                     if !isMade, attempt == 2 { return .failure(.tooLong) }
                 }
             } else {
@@ -280,7 +280,7 @@ private struct Job {
         guard !control.isStopped else { return .nothing([]) }
         let outputName = FileTransformPlan.outputFilename(for: .mergePDF, inputs: urls.map(\.lastPathComponent))
         guard let published = place(staged, beside: folder, as: outputName) else { return .nothing([reason(in: folder, bytes: 0)]) }
-        return .made([published], summary: FileTransformPlan.summary(pages == 1 ? "1 page PDF" : "\(pages) pages", leaving: refusals))
+        return .made([published], summary: FileTransformPlan.summary(pages == 1 ? "1 page PDF" : "\(pages) pages", leaving: refusals), leaving: refusals)
     }
 
     /// A folder with one PDF for each page, as many files at once would bury the shelf.
@@ -311,7 +311,7 @@ private struct Job {
         guard let placed = place(pages, beside: folder, as: FileTransformPlan.outputFilename(for: .splitPDF, inputs: [name])) else {
             return .nothing([reason(in: folder, bytes: 0)])
         }
-        return .made([URL(fileURLWithPath: placed.path, isDirectory: true)], summary: "\(document.pageCount) pages")
+        return .made([placed], summary: "\(document.pageCount) pages")
     }
 
     /// PDFKit does not say so when the disk filled up while it wrote. The end of a PDF is written last.
@@ -323,12 +323,12 @@ private struct Job {
     // MARK: - Archives
 
     private func compress(_ urls: [URL]) -> FileTransformResult {
-        guard let archive = FileCompressor.zipReturningURL(urls, control: control, or: fallback) else {
+        guard let archive = FileCompressor.run(urls, control: control, or: fallback) else {
             let folder = urls[0].deletingLastPathComponent()
             return .nothing(control.isStopped ? [] : [reason(in: folder, bytes: urls.reduce(0) { $0 + fileSize($1) } / 2)])
         }
         let original = urls.reduce(Int64(0)) { $0 + fileSize($1) }
-        let summary = FileTransformPlan.savingsSummary(originalBytes: original, outputBytes: fileSize(archive))
+        let summary = FileTransformPlan.savingsSummary(originalBytes: original, outputBytes: archive.size)
         return .made([archive], summary: summary == "Optimized" ? "Zipped" : summary)
     }
 

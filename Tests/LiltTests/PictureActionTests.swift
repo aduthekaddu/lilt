@@ -63,21 +63,21 @@ struct PictureActionTests {
             kCGImagePropertyOrientation: 6, kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 37.7, kCGImagePropertyGPSLongitude: 122.4],
         ])
         let before = try Data(contentsOf: photo)
-        guard case .made(let made, _) = await FileTransformer.run(.removeBackground, on: [photo]) else {
+        guard case .made(let made, _, _) = await FileTransformer.run(.removeBackground, on: [photo]) else {
             Issue.record("no cutout")
             return
         }
 
         #expect(folder.names == ["plant-cutout.png", "plant.jpg"])
         #expect(try Data(contentsOf: photo) == before)
-        let cutout = try read(made[0])
+        let cutout = try read(made[0].url)
         #expect(cutout.width == upright.width && cutout.height == upright.height)
         for (x, y) in [(0.02, 0.02), (0.98, 0.02), (0.02, 0.97), (0.98, 0.97), (0.1, 0.5)] { #expect(try pixel(cutout, x, y)[3] == 0, "\(x) \(y)") }
         // The middle of the pot is as it was.
         let pot = try pixel(cutout, 0.5, 0.75), was = try pixel(upright, 0.5, 0.75)
         #expect(pot[3] == 1)
         for (now, then) in zip(pot, was) { #expect(abs(now - then) < 0.06) }
-        let properties = CGImageSourceCopyPropertiesAtIndex(try #require(CGImageSourceCreateWithURL(made[0] as CFURL, nil)), 0, nil) as? [CFString: Any]
+        let properties = CGImageSourceCopyPropertiesAtIndex(try #require(CGImageSourceCreateWithURL(made[0].url as CFURL, nil)), 0, nil) as? [CFString: Any]
         #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
     }
 
@@ -108,11 +108,11 @@ struct PictureActionTests {
         let photo = try folder.write(try picture(FilePicture.plant), "plant.png")
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.url.path) }
-        guard case .made(let made, let summary) = await FileTransformer.run(.removeBackground, on: [photo], fallback: shelf.url) else {
+        guard case .made(let made, let summary, _) = await FileTransformer.run(.removeBackground, on: [photo], fallback: shelf.url) else {
             Issue.record("no cutout")
             return
         }
-        #expect(made.map(\.path) == [shelf.url.appendingPathComponent("plant-cutout.png").path])
+        #expect(made.map(\.url.path) == [shelf.url.appendingPathComponent("plant-cutout.png").path])
         #expect(summary.hasSuffix("only on the shelf"))
         #expect(folder.names == ["plant.png"])
     }
@@ -123,12 +123,20 @@ struct PictureActionTests {
         private let folder: Folder
         private var device: String?
 
-        init(megabytes: Int) throws {
+        /// It takes seconds, and the other tests need the threads meanwhile.
+        init(megabytes: Int) async throws {
             folder = try Folder()
             url = folder.url.appendingPathComponent("disk", isDirectory: true)
-            let image = folder.url.appendingPathComponent("disk.dmg").path
-            _ = try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
-            device = try Self.hdiutil("attach", "-nobrowse", "-mountpoint", url.path, image).split(whereSeparator: \.isWhitespace).first.map(String.init)
+            let image = folder.url.appendingPathComponent("disk.dmg").path, place = url.path
+            let words = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global().async {
+                    continuation.resume(with: Result {
+                        try Self.hdiutil("create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "LiltTest", image)
+                        return try Self.hdiutil("attach", "-nobrowse", "-mountpoint", place, image)
+                    })
+                }
+            }
+            device = words.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("/dev/") }.map(String.init)
         }
 
         deinit { pull() }
@@ -163,7 +171,7 @@ struct PictureActionTests {
 
     @Test(arguments: [FileTransformKind.removeBackground, .convertToPNG, .mergePDF, .compress])
     func aFullDiskSaysSoAndLosesNothing(kind: FileTransformKind) async throws {
-        let disk = try Disk(megabytes: 12), folder = try Folder()
+        let disk = try await Disk(megabytes: 12), folder = try Folder()
         let drawn = try folder.write(try picture(FilePicture.plant), "plant.png")
         let photo = disk.url.appendingPathComponent("plant.png")
         try FileManager.default.copyItem(at: drawn, to: photo)
@@ -189,24 +197,24 @@ struct PictureActionTests {
     @Test func aFolderFromALockedPlaceIsOnTheShelf() async throws {
         let folder = try Folder(), shelf = try Folder()
         let files = try (1...2).map { try folder.write(try picture(FilePicture.poster), "\($0).png") }
-        let archive = try #require(FileCompressor.zipReturningURL(files, control: FileWorkControl(), or: shelf.url))
+        let archive = try #require(FileCompressor.run(files, or: shelf.url)).url
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.url.path) }
-        guard case .made(let made, let summary) = await FileTransformer.run(.extractArchive, on: [archive], fallback: shelf.url) else {
+        guard case .made(let made, let summary, _) = await FileTransformer.run(.extractArchive, on: [archive], fallback: shelf.url) else {
             Issue.record("nothing came out")
             return
         }
-        #expect(made[0].deletingLastPathComponent().path == shelf.url.path && summary.hasSuffix("only on the shelf"))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: made[0].path).sorted() == ["1.png", "2.png"])
+        #expect(made[0].url.deletingLastPathComponent().path == shelf.url.path && summary.hasSuffix("only on the shelf"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: made[0].url.path).sorted() == ["1.png", "2.png"])
         #expect(folder.names == ["1.png", "2.png", "Archive.zip"])
         // It goes with its place there.
-        ClipboardShelf.discard([made[0].path], in: shelf.url, keeping: []) { (try? FileManager.default.removeItem(at: $0)) != nil }
+        ClipboardShelf.discard([made[0].url.path], in: shelf.url, keeping: []) { (try? FileManager.default.removeItem(at: $0)) != nil }
         #expect(shelf.names.isEmpty)
     }
 
     /// A stick that is pulled out halfway takes its pictures with it, and nothing else.
     @Test func aPulledDiskEndsTheWork() async throws {
-        let disk = try Disk(megabytes: 60), shelf = try Folder()
+        let disk = try await Disk(megabytes: 60), shelf = try Folder()
         let source = try picture(FilePicture.plant)
         let photos = try (1...6).map { index in
             let file = disk.url.appendingPathComponent("\(index).png")
@@ -348,11 +356,11 @@ struct PictureActionTests {
 
         // Put together with others it is counted, not dropped without a word.
         let photo = try folder.write(try picture(FilePicture.plant), "plant.png")
-        guard case .made(_, let summary) = await FileTransformer.run(.mergePDF, on: [locked, photo]) else {
+        guard case .made(_, let summary, let skipped) = await FileTransformer.run(.mergePDF, on: [locked, photo]) else {
             Issue.record("no PDF")
             return
         }
-        #expect(summary == "1 page PDF, 1 left out")
+        #expect(summary == "1 page PDF, 1 left out" && skipped == [.needsPassword])
     }
 
     @Test func aPictureWithoutWordsSaysSo() async throws {
@@ -397,6 +405,9 @@ struct FileWorkSourceTests {
                 }
             }
             bench = self
+            // Every press comes long after the buttons. The test about one that does not has its own clock.
+            var seconds = 0.0
+            controller.uptime = { seconds += 1; return seconds }
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             source.start(ActivityHost(controller: controller))
             source.keep = { [weak self] urls in
@@ -447,7 +458,7 @@ struct FileWorkSourceTests {
         #expect(again?.number == work.number)
 
         let made = try bench.file("cat-cutout.png")
-        try await bench.end(.made([made], summary: "1 KB"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "1 KB"))
         try await bench.until { bench.shown(work.activityID)?.isDone == true }
         #expect(bench.runs == 1 && told == 1)
         #expect(bench.shelf == [made.path])
@@ -461,13 +472,41 @@ struct FileWorkSourceTests {
         let bench = try Bench()
         let work = try #require(bench.source.begin(.removeBackground, [try bench.file("cat.jpg")]))
         let made = try bench.file("cat-cutout.png")
-        try await bench.end(.made([made], summary: "1 KB"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "1 KB"))
         try await bench.until { bench.shown(work.activityID)?.isDone == true }
         try Data("signed".utf8).write(to: made)
         bench.source.perform("undo", on: work.activityID)
         try await bench.until { bench.shown(work.activityID)?.title == "cat-cutout.png stays" }
         #expect(try Data(contentsOf: made) == Data("signed".utf8))
         #expect(bench.shelf == [made.path])
+    }
+
+    /// `/tmp` is a link, and what is in a folder there is listed under `/private/tmp`. The folder is still the same one after its move.
+    @Test func aFolderIsKnownAgainAfterItsMoveBehindALink() throws {
+        let files = FileManager.default, place = URL(fileURLWithPath: "/tmp/lilt-made-\(UUID().uuidString)", isDirectory: true)
+        let staged = place.appendingPathComponent(".staged/pages", isDirectory: true), pages = place.appendingPathComponent("pages", isDirectory: true)
+        defer { try? files.removeItem(at: place) }
+        try files.createDirectory(at: staged, withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: staged.appendingPathComponent("1.pdf"))
+        let made = try #require(MadeFile(staged))
+        try files.moveItem(at: staged, to: pages)
+        #expect(MadeFile(pages)?.isUntouched(in: made.moved(to: pages)) == true)
+        try files.moveItem(at: pages.appendingPathComponent("1.pdf"), to: pages.appendingPathComponent("first.pdf"))
+        #expect(MadeFile(pages)?.isUntouched(in: made.moved(to: pages)) == false)
+    }
+
+    @Test func whereThereIsNoTrashOnlyAnUntouchedFileGoes() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for isEdited in [false, true] {
+            let file = folder.appendingPathComponent("a.jpg")
+            try Data("made".utf8).write(to: file)
+            let made = try #require(MadeFile(file))
+            if isEdited { try Data("edited".utf8).write(to: file) }
+            #expect(made.takeAway { _ in false } == !isEdited)
+            #expect(FileManager.default.fileExists(atPath: file.path) == isEdited)
+        }
     }
 
     /// A folder's own date says nothing of what was done further inside.
@@ -479,7 +518,7 @@ struct FileWorkSourceTests {
             try Data("one".utf8).write(to: page)
             // Long enough to be on the island.
             try await bench.until { bench.shown(work.activityID) != nil }
-            try await bench.end(.made([made], summary: "Extracted"))
+            try await bench.end(.made([try #require(MadeFile(made))], summary: "Extracted"))
             try await bench.until { bench.shown(work.activityID)?.isDone == true }
             // The Finder leaves this behind where it has been.
             try Data("view".utf8).write(to: made.appendingPathComponent(".DS_Store"))
@@ -488,6 +527,21 @@ struct FileWorkSourceTests {
             try await bench.until { isEdited ? bench.shown(work.activityID)?.title == "site stays" : !bench.exists(made) }
             #expect(bench.exists(page) == isEdited)
         }
+    }
+
+    @Test func stoppingLeavesAReplacementAndAnEditAlone() async throws {
+        let bench = try Bench(), photo = try bench.file("cat.jpg")
+        let work = try #require(bench.source.begin(.removeBackground, [photo]))
+        try await bench.until { bench.answer != nil }
+        let first = try bench.file("one.png"), second = try bench.file("two.png"), last = try bench.file("three.png")
+        let outputs = try [first, second, last].map { try #require(MadeFile($0)) }
+        try Data("new.png".utf8).write(to: first, options: .atomic)
+        try Data("edited".utf8).write(to: second)
+        bench.source.perform("stop", on: work.activityID)
+        try await bench.end(.made(outputs, summary: "3 cutouts"))
+        try await bench.until { !bench.exists(last) }
+        #expect(try Data(contentsOf: first) == Data("new.png".utf8))
+        #expect(try Data(contentsOf: second) == Data("edited".utf8))
     }
 
     /// Stop can come just as the last file gets its place.
@@ -500,7 +554,7 @@ struct FileWorkSourceTests {
         #expect(bench.control?.isStopped == true && result == .nothing([]))
         #expect(bench.shown(work.activityID) == nil)
         let made = try bench.file("cat-cutout.png")
-        try await bench.end(.made([made], summary: "1 KB"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "1 KB"))
         try await bench.until { !bench.exists(made) }
         #expect(bench.exists(photo) && bench.shelf.isEmpty)
     }
@@ -513,7 +567,7 @@ struct FileWorkSourceTests {
         #expect(bench.shown(one.activityID)?.isWaiting == false && bench.shown(two.activityID)?.title == "Next in line")
         let made = try bench.file("a-small.mp4")
         try Data(repeating: 1, count: 250).write(to: made)
-        try await bench.end(.made([made], summary: "1 KB to 250 bytes"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "1 KB to 250 bytes"))
         try await bench.until { bench.shown(one.activityID)?.isDone == true }
         #expect(bench.shown(one.activityID)?.saving == FileSaving(before: 1000, after: 250))
         // Ready to paste into a chat.
@@ -531,7 +585,7 @@ struct FileWorkSourceTests {
         let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
         let work = try #require(bench.source.begin(.makeSmaller, [clip])), id = work.activityID
         let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
-        try await bench.end(.made([first], summary: ""))
+        try await bench.end(.made([try #require(MadeFile(first))], summary: ""))
         try await bench.until { bench.shown(id)?.isDone == true }
         let sizes = try #require(bench.shown(id)?.sizes)
         #expect(sizes.facts.width == 1920)
@@ -545,29 +599,89 @@ struct FileWorkSourceTests {
         try await bench.end(.nothing([]))
 
         bench.source.resize(id, to: 600_000)
-        try await bench.end(.made([second], summary: ""))
-        try await bench.until { !bench.exists(first) }
+        try await bench.end(.made([try #require(MadeFile(second))], summary: ""))
+        // The file goes first, and then its place on the shelf.
+        try await bench.until { !bench.exists(first) && bench.shelf == [second.path] }
         #expect(bench.limits == [nil, 600_000, 600_000])
-        #expect(bench.shown(id)?.made == [second.path] && bench.shelf == [second.path] && bench.exists(clip))
+        #expect(bench.shown(id)?.made == [second.path] && bench.exists(clip))
+        bench.source.perform("undo", on: id)
+        try await bench.until { !bench.exists(second) && bench.shelf.isEmpty }
+        #expect(bench.exists(clip))
+    }
+
+    @Test func anotherSizeNeedsTheSameOriginal() async throws {
+        for replace in [true, false] {
+            let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
+            let id = try #require(bench.source.begin(.makeSmaller, [clip])).activityID
+            let first = try bench.file("clip-small.mp4")
+            try await bench.end(.made([try #require(MadeFile(first))], summary: ""))
+            try await bench.until { bench.shown(id)?.sizes != nil }
+            try Data("another film".utf8).write(to: clip, options: replace ? .atomic : [])
+            bench.source.resize(id, to: 600_000)
+            try await bench.until { bench.shown(id)?.remark != nil || bench.answer != nil }
+            #expect(bench.runs == 1 && bench.shown(id)?.made == [first.path])
+            #expect(bench.exists(first) && bench.shown(id)?.sizes == nil)
+            bench.answer?.resume(returning: .nothing([]))
+        }
+    }
+
+    /// Also from a clipboard history, after something else was copied.
+    @Test(arguments: [false, true]) func aCopiedVideoStillPastesAfterResizing(isReplaced: Bool) async throws {
+        let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
+        let id = try #require(bench.source.begin(.makeSmaller, [clip])).activityID
+        let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
+        try await bench.end(.made([try #require(MadeFile(first))], summary: ""))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        bench.source.perform("copy", on: id)
+        try await bench.until { bench.shown(id)?.isCopied == true }
+        if isReplaced {
+            bench.pasteboard.clearContents()
+            bench.pasteboard.setString("Something else", forType: .string)
+        }
+        bench.source.resize(id, to: 600_000)
+        try await bench.end(.made([try #require(MadeFile(second))], summary: ""))
+        try await bench.until { bench.shown(id)?.made == [second.path] }
+        #expect(bench.pasteboard.string(forType: .fileURL) == (isReplaced ? nil : first.absoluteString))
+        #expect(bench.exists(first) && bench.shelf == [first.path, second.path])
         bench.source.perform("undo", on: id)
         try await bench.until { !bench.exists(second) }
-        #expect(bench.exists(clip) && bench.shelf.isEmpty)
+        #expect(bench.exists(first))
     }
 
     @Test func aCopyStaysWhileSomethingIsMadeOfIt() async throws {
         let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
         let id = try #require(bench.source.begin(.makeSmaller, [clip])).activityID
         let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
-        try await bench.end(.made([first], summary: ""))
+        try await bench.end(.made([try #require(MadeFile(first))], summary: ""))
         try await bench.until { bench.shown(id)?.isDone == true }
         bench.source.resize(id, to: 600_000)
         let gif = try #require(bench.source.begin(.makeGIF, [first]))
-        try await bench.end(.made([second], summary: ""))
+        try await bench.end(.made([try #require(MadeFile(second))], summary: ""))
         try await bench.until { bench.runs == 3 }
         #expect(bench.shown(id)?.made == [second.path] && bench.shown(gif.activityID)?.isWaiting == false)
         try await bench.end(.nothing([.failed]))
         try await bench.until { bench.shown(gif.activityID)?.isWorking == false }
         #expect(bench.exists(first) && bench.exists(clip))
+    }
+
+    @Test func aStopKeyCannotOpenTheLinkThatTookItsPlace() async throws {
+        let bench = try Bench()
+        var clock: TimeInterval = 100
+        bench.controller.uptime = { clock }
+        bench.controller.onAction = { [weak bench] id, action in bench?.source.perform(action, on: id) }
+        let id = try #require(bench.source.begin(.copyText, [try bench.file("poster.png")])).activityID
+        bench.controller.send(.shortcut)
+        bench.controller.send(.selectPage(.activity(id)))
+        clock += 1
+        let code = ReadCode(payload: "https://example.com/menu", isQR: true, area: nil)
+        try await bench.end(.read(FileReading(text: "", areas: [], codes: [code])))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        bench.controller.send(.pressAction(index: 0))
+        bench.source.perform("openLink", on: id)
+        #expect(bench.opened.isEmpty)
+        clock += 0.5
+        bench.controller.send(.pressAction(index: 0))
+        #expect(bench.opened.map(\.absoluteString) == [code.payload])
     }
 
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {
@@ -597,6 +711,49 @@ struct FileWorkSourceTests {
         #expect(bench.pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
     }
 
+    @Test func aPrintedPasswordIsConcealedWithThePage() async throws {
+        let bench = try Bench()
+        let id = try #require(bench.source.begin(.copyText, [try bench.file("guest.pdf")])).activityID
+        let code = ReadCode(payload: "WIFI:S:Guest;P:sample-pass;;", isQR: true, area: nil)
+        try await bench.end(.read(FileReading(text: "Password: sample-pass", areas: [], codes: [code])))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        #expect(bench.pasteboard.string(forType: .string) == nil)
+        #expect(bench.shown(id)?.actions.map(\.title) == ["Copy Password", "Copy Text"])
+        bench.source.perform("copyText", on: id)
+        #expect(bench.pasteboard.string(forType: .string) == "Password: sample-pass")
+        #expect(bench.pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
+    }
+
+    @Test func aSlowReadLeavesANewerCopyAlone() async throws {
+        let bench = try Bench()
+        let id = try #require(bench.source.begin(.copyText, [try bench.file("scan.pdf")])).activityID
+        bench.pasteboard.clearContents()
+        bench.pasteboard.setString("Newer", forType: .string)
+        try await bench.end(.read(FileReading(text: "Earlier", areas: [], codes: [])))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        #expect(bench.pasteboard.string(forType: .string) == "Newer")
+        #expect(bench.shown(id)?.title.contains("Copied") == false)
+        let action = try #require(bench.shown(id)?.actions.first)
+        bench.source.perform(action.id, on: id)
+        #expect(bench.pasteboard.string(forType: .string) == "Earlier")
+        #expect(bench.shown(id)?.title == "Copied 1 word")
+    }
+
+    @Test func onlyTheLastReadCanCopyByItself() async throws {
+        let bench = try Bench()
+        let first = try #require(bench.source.begin(.copyText, [try bench.file("one.pdf")])).activityID
+        try await bench.until { bench.answer != nil }
+        let reply = try #require(bench.answer)
+        bench.answer = nil
+        let second = try #require(bench.source.begin(.copyText, [try bench.file("two.pdf")])).activityID
+        reply.resume(returning: .read(FileReading(text: "First", areas: [], codes: [])))
+        try await bench.until { bench.shown(first)?.isDone == true }
+        #expect(bench.pasteboard.string(forType: .string) == nil)
+        try await bench.end(.read(FileReading(text: "Second", areas: [], codes: [])))
+        try await bench.until { bench.shown(second)?.isDone == true }
+        #expect(bench.pasteboard.string(forType: .string) == "Second")
+    }
+
     @Test func aQuickConversionStaysOffTheIsland() async throws {
         let bench = try Bench()
         var quiet = 0
@@ -604,7 +761,7 @@ struct FileWorkSourceTests {
         let work = try #require(bench.source.begin(.convertToJPEG, [try bench.file("a.png")]))
         #expect(bench.shown(work.activityID) == nil)
         let made = try bench.file("a.jpg")
-        try await bench.end(.made([made], summary: "Saved JPEG"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "Saved JPEG"))
         try await bench.until { quiet == 1 }
         #expect(bench.shown(work.activityID) == nil && bench.shelf == [made.path])
     }
@@ -617,7 +774,7 @@ struct FileWorkSourceTests {
         var told: [FileTransformResult] = []
         bench.source.begin(.convertToJPEG, [photo]) { told.append($0) }
         let made = try bench.file("a.jpg")
-        try await bench.end(.made([made], summary: "Saved JPEG"))
+        try await bench.end(.made([try #require(MadeFile(made))], summary: "Saved JPEG"))
         try await bench.until { !told.isEmpty }
         #expect(told == [.nothing([.failed])] && !bench.exists(made) && bench.exists(photo))
     }

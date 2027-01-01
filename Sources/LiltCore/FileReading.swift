@@ -209,13 +209,35 @@ public struct FileReading: Equatable, Sendable {
         preview = String(AgentText.visible(text.split(whereSeparator: \.isWhitespace).prefix(80).joined(separator: " ")).prefix(Self.previewLength))
         self.areas = Array(areas.prefix(Self.mostAreas))
         self.codes = codes
+        if !text.isEmpty, codes.contains(where: { code in
+            switch code.content {
+            case .wifi(_, let password): text.contains(code.payload) || (password.map { text.contains($0) } ?? false)
+            case .signIn: true
+            case .link, .words: false
+            }
+        }) { copyState = .waiting }
     }
 
     public var isEmpty: Bool { text.isEmpty && codes.isEmpty }
 
-    /// What goes to the clipboard at once: the words, or what the codes hold in a picture without any. Not a secret,
-    /// which waits for a press.
-    public var copied: String? {
+    private enum CopyState: Sendable { case automatic, waiting, pressed }
+    private var copyState = CopyState.automatic
+
+    /// A newer copy or a newer request leaves these words for a button.
+    public mutating func waitForCopy() {
+        if clipboardText != nil { copyState = .waiting }
+    }
+
+    mutating func copiedByHand() { copyState = .pressed }
+
+    /// A page with a secret code stays out of clipboard history even if the reader misspelled the password.
+    public var concealsText: Bool { !text.isEmpty && codes.contains(where: \.isSecret) }
+
+    /// The words or codes that went to the clipboard.
+    public var copied: String? { copyState == .waiting ? nil : clipboardText }
+
+    /// A press can copy the words, or all the public codes when there are no words.
+    public var clipboardText: String? {
         guard text.isEmpty else { return text }
         let open = codes.filter { !$0.isSecret }
         return open.isEmpty ? nil : open.map(\.payload).joined(separator: "\n")
@@ -261,5 +283,7 @@ public struct FileReading: Equatable, Sendable {
         [(leftOut, "file"), (pagesLeftOut, "page")].filter { $0.0 > 0 }.map { $0.0 == 1 ? "1 \($0.1)" : "\($0.0) \($0.1)s" }.joined(separator: " and ")
     }
     private var missing: String { left.isEmpty ? "" : ", \(left) left out" }
-    private var copiedWords: String { words == 1 ? "Copied 1 word" : "Copied \(words.formatted()) words" }
+    private var copiedWords: String {
+        (copyState == .waiting ? "Found " : "Copied ") + (words == 1 ? "1 word" : "\(words.formatted()) words")
+    }
 }

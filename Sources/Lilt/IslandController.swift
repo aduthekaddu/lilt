@@ -136,16 +136,22 @@ final class IslandController {
     private var isSending = false
     /// The activity whose buttons can be pressed, and what they answer: drawn in its peek or on its
     /// page, or only offered to VoiceOver by the wings.
-    private enum Offer: Equatable { case none, drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
+    private enum Offer: Equatable { case none, files(ActivityID, [String]), drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _, _), .expanded(_, let activity?, _): .drawn(activity.id, asks: activity.content.asks)
-        case .compact(let activity, _, _): .spoken(activity.id, asks: activity.content.asks)
-        case .hidden, .dormant, .hud, .expanded: .none
+        case .peek(let activity, _, _), .expanded(_, let activity?, _):
+            if case .files(let work) = activity.content { return .files(activity.id, work.actions.map(\.id)) }
+            return .drawn(activity.id, asks: activity.content.asks)
+        case .compact(let activity, _, _):
+            if case .files(let work) = activity.content { return .files(activity.id, work.actions.map(\.id)) }
+            return .spoken(activity.id, asks: activity.content.asks)
+        case .hidden, .dormant, .hud, .expanded: return .none
         }
     }
     /// Since when it has been that offer, in system uptime.
     private(set) var offeredSince = -TimeInterval.infinity
+    /// A press meant for the old buttons must not reach one that just took its place.
+    var buttonsAreNew: Bool { uptime() - offeredSince < 0.5 }
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.

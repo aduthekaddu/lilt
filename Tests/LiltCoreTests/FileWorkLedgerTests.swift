@@ -39,6 +39,15 @@ struct FileWorkLedgerTests {
         #expect(ledger.reduce(.tookLong(1), now: now).isEmpty)
     }
 
+    @Test func aQuickMergeShowsWhatItLeftOut() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.mergePDF, files: ["/one.pdf", "/locked.pdf"]), now: now)
+        let result = FileWorkOutcome.made(["/both.pdf"], summary: "1 page PDF, 1 left out", leaving: [.needsPassword])
+        let done = try #require(shown(ledger.reduce(.finished(1, result), now: now)))
+        #expect(done.alert && done.work.detail.contains("1 left out"))
+        #expect(done.work.made == ["/both.pdf"])
+    }
+
     @Test func aLongOneShowsItselfAndItsResult() throws {
         var ledger = FileWorkLedger()
         _ = ledger.reduce(.start(.compress, files: ["/p/film.mov"]), now: now)

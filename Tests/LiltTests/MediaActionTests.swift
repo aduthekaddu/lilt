@@ -24,8 +24,8 @@ struct MediaActionTests {
 
     private func made(_ kind: FileTransformKind, _ url: URL) async throws -> URL {
         let result = await FileTransformer.run(kind, on: [url])
-        guard case .made(let urls, _) = result else { throw Unexpected(result: result) }
-        return urls[0]
+        guard case .made(let urls, _, _) = result else { throw Unexpected(result: result) }
+        return urls[0].url
     }
 
     private struct Unexpected: Error { let result: FileTransformResult }
@@ -74,11 +74,11 @@ struct MediaActionTests {
             let result = await FileTransformer.run(.makeSmaller, on: [clip], limit: bytes)
             // Where everything moves there may be no copy that small. Then it says so.
             if bytes == sizes.smallest, result == .nothing([.tooLong]) { continue }
-            guard case .made(let made, _) = result else {
+            guard case .made(let made, _, _) = result else {
                 Issue.record("nothing at \(bytes)")
                 continue
             }
-            #expect(try size(made[0]) <= bytes)
+            #expect(try size(made[0].url) <= bytes)
         }
     }
 
@@ -91,7 +91,7 @@ struct MediaActionTests {
         for _ in 0..<3 where sizes.last.map({ $0 > limit }) ?? true {
             #expect(MediaShrinker.write(asset, plan, to: file, control: FileWorkControl()) { _ in })
             sizes.append(Int64(try size(file)))
-            plan = plan.tighter(sizes[sizes.count - 1], for: limit)
+            plan = plan.tighter(sizes[sizes.count - 1], for: limit, duration: facts.duration)
         }
         #expect(sizes[sizes.count - 1] <= limit, "\(sizes)")
     }

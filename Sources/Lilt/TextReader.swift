@@ -40,6 +40,9 @@ enum TextReader {
         /// Pages that could not be read.
         var missed = 0
 
+        /// Nothing was found, and not every page was read, so nobody can say that there is nothing.
+        var isLost: Bool { text.isEmpty && codes.isEmpty && missed > 0 }
+
         /// The island shows the first page of the first file, so only there it matters where something is.
         mutating func add(_ next: Sheet, isFirst: Bool) {
             if !next.text.isEmpty { text += (text.isEmpty ? "" : "\n\n") + next.text }
@@ -76,16 +79,17 @@ enum TextReader {
                 whole.add(sheet, isFirst: index == 0)
             }
         }
-        return isRead ? .success(whole) : .failure(.failed)
+        return isRead && !whole.isLost ? .success(whole) : .failure(.failed)
     }
 
     private static func read(_ picture: CGImage, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Sheet {
         // Vision takes what is transparent for black. The words on it can be black themselves, or white.
+        var sheet = Sheet()
         for paper in picture.hasTransparency ? [CGFloat(1), 0] : [1] {
-            let sheet = look(at: raster(of: picture, on: paper), for: [.words, .codes], control, progress)
-            if !sheet.text.isEmpty || !sheet.codes.isEmpty || control.isStopped { return sheet }
+            sheet = look(at: raster(of: picture, on: paper), for: [.words, .codes], control, progress)
+            if !sheet.text.isEmpty || !sheet.codes.isEmpty || control.isStopped { break }
         }
-        return Sheet()
+        return sheet
     }
 
     private static func raster(of picture: CGImage, on paper: CGFloat) -> Raster {
@@ -143,11 +147,13 @@ enum TextReader {
                     sheet.text = written
                     sheet.areas = areas(of: page)
                 }
+                // Its words are there, whatever became of the look for codes.
+                if isWritten { sheet.missed = 0 }
                 whole.add(sheet, isFirst: index == 0)
             }
             progress(Double(index + 1) / Double(document.pageCount))
         }
-        return .success(whole)
+        return whole.isLost ? .failure(.failed) : .success(whole)
     }
 
     private static func raster(of page: PDFPage) -> Raster {
@@ -189,10 +195,11 @@ enum TextReader {
 
     private static func look(at raster: Raster, for wanted: Wanted, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Sheet {
         let cuts = PictureSlices(width: raster.width, height: raster.height)
-        var lines: [ReadLine] = [], codes: [ReadCode] = []
+        var lines: [ReadLine] = [], codes: [ReadCode] = [], isWhole = true
         for index in cuts.slices.indices {
             autoreleasepool {
-                guard !control.isStopped, let slice = raster.rows(cuts.slices[index]) else { return }
+                guard !control.isStopped else { return }
+                guard let slice = raster.rows(cuts.slices[index]) else { return isWhole = false }
                 let words = VNRecognizeTextRequest(), barcodes = VNDetectBarcodesRequest()
                 words.recognitionLevel = .accurate
                 words.usesLanguageCorrection = true
@@ -201,7 +208,9 @@ enum TextReader {
                 var requests: [VNRequest] = []
                 if wanted.contains(.codes) { requests.append(barcodes) }
                 if wanted.contains(.words) { requests.append(words) }
-                control.step(cancel: { [requests] in requests.forEach { $0.cancel() } }) { try? VNImageRequestHandler(cgImage: slice).perform(requests) }
+                control.step(cancel: { [requests] in requests.forEach { $0.cancel() } }) {
+                    do { try VNImageRequestHandler(cgImage: slice).perform(requests) } catch { if !control.isStopped { isWhole = false } }
+                }
 
                 for line in words.results ?? [] {
                     guard let best = line.topCandidates(1).first, best.confidence >= leastConfidence,
@@ -214,7 +223,7 @@ enum TextReader {
                 }
             }
         }
-        return Sheet(text: ReadLine.text(of: lines), areas: lines.map(\.area), codes: codes)
+        return Sheet(text: ReadLine.text(of: lines), areas: lines.map(\.area), codes: codes, missed: isWhole ? 0 : 1)
     }
 }
 
