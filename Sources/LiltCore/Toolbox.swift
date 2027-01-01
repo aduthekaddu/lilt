@@ -8,7 +8,7 @@ import Foundation
 /// come with it (docs/architecture.md, "The toolbox").
 public enum LiltPart: String, CaseIterable, Sendable {
     // Those with a page of their own come first, in the order Settings lists them until the user moves one.
-    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals
+    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, devices, vitals
     case battery, heat, drives, audioOutput, volume, brightness
 
     private struct Facts {
@@ -51,6 +51,9 @@ public enum LiltPart: String, CaseIterable, Sendable {
         case .clipboard:
             Facts(title: "Clipboard and notes", detail: "What you copied, and a page to write on", symbol: "doc.on.clipboard.fill",
                   sources: ["clipboard"], key: "clipboardHistory")
+        case .devices:
+            Facts(title: "Device batteries", detail: "AirPods, mice and keyboards, as they connect and run low", symbol: "airpodspro",
+                  sources: ["devices"], key: "deviceBatteries")
         case .vitals:
             Facts(title: "Vitals", detail: "How busy the Mac is, measured while you look", symbol: "waveform.path.ecg",
                   sources: ["vitals"], key: "vitals")

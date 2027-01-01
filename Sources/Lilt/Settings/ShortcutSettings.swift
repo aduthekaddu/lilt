@@ -84,7 +84,7 @@ extension ShortcutAction {
         case .island: .indigo
         case .line: .mint
         case .notes: .yellow
-        case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .stayAwake: part?.color ?? .gray
+        case .nowPlaying, .agents, .shelf, .clipboard, .devices, .vitals, .stayAwake: part?.color ?? .gray
         }
     }
 }

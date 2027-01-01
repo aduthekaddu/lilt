@@ -148,6 +148,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: 58
         case .agents: 64
         case .clipboard, .vitals: 50
+        case .devices: 54
         case .files: 50
         }
     }
@@ -166,6 +167,7 @@ public struct IslandLayout: Equatable, Sendable {
             + [
                 Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight),
                 Self.expandedSize(for: .nowPlaying, notch: notch, openSize: .large, rows: Self.lyricsRowHeight),
+                Self.expandedSize(for: .devices, notch: notch, openSize: .large, rows: Self.deviceRowHeight + Self.deviceRowGap + Self.listeningRowHeight),
                 Self.expandedSize(for: .duo("a", "b"), activity: nil, notch: notch, openSize: .large),
             ]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
@@ -205,6 +207,8 @@ public struct IslandLayout: Equatable, Sendable {
         switch activity?.content {
         case .generic(let content): (content.progress == nil ? 0 : progressRowHeight) + (content.actions.isEmpty ? 0 : actionRowHeight)
         case .nowPlaying(let content): content.lyrics.isOpen ? lyricsRowHeight : 0
+        case .devices(let board):
+            Double(board.rows.devices.count - 1) * (deviceRowHeight + deviceRowGap) + (board.listening == nil ? 0 : listeningRowHeight)
         default: 0
         }
     }
@@ -242,6 +246,18 @@ public struct IslandLayout: Equatable, Sendable {
     /// The words of a song, five or six lines of them, with the gap above.
     public static let lyricsRowHeight = 178.0
 
+    /// The rings of the devices, with what is left and whose they are below.
+    public static let deviceRowHeight = 92.0, deviceRowGap = 12.0
+    /// How much the headphones let in, with the gap above.
+    public static let listeningRowHeight = 38.0
+    /// What a pop-up with battery rings drops below the notch.
+    public static let devicePeekHeight = 62.0
+
+    /// What a pop-up drops below the notch, without buttons.
+    static func peekRoom(for activity: Activity) -> Double {
+        if case .devices = activity.content { devicePeekHeight } else { 48 }
+    }
+
     /// The agents' page, which an agent's piece shows whole.
     static var agentPage: (width: Double, body: Double) { openPage(for: .agents) }
 
@@ -263,6 +279,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .clipboard: (460, 142)
         // The picture, and beside it what is done with it and three buttons.
         case .files: (480, 110)
+        // Up to six rings beside each other.
+        case .devices: (440, deviceRowHeight)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
@@ -296,7 +314,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .hud:
             geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek(let activity, _, _):
-            let below = agentPeek(activity)?.height ?? 48 + (activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight)
+            let below = agentPeek(activity)?.height ?? Self.peekRoom(for: activity) + (activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight)
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing(for: activity), height: h + below, topRadius: 8, bottomRadius: 24, shadow: 0.6)
         case .expanded(let page, let activity, _):
             let size = Self.expandedSize(for: page, activity: activity, notch: notch, openSize: openSize)

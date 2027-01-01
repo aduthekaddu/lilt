@@ -35,6 +35,9 @@ struct ActivityWings: View {
                 if case .agents(let board) = activity.content, let peek = IslandLayout(notch: notch).agentPeek(activity) {
                     AgentPeekDetail(activity: activity, board: board, peek: peek, width: notch.width + 2 * AgentPeek.wing, hovered: hovered, dismiss: dismissPeek)
                         .transition(.islandFade(motion ?? MotionSystem()))
+                } else if case .devices(let board) = activity.content {
+                    DevicePeekDetail(board: board, notch: notch, hovered: hovered, dismiss: dismissPeek)
+                        .transition(.islandFade(motion ?? MotionSystem()))
                 } else {
                     PeekDetail(activity: activity, notch: notch, hovered: hovered, dismiss: dismissPeek)
                         .transition(.islandFade(motion ?? MotionSystem()))
@@ -147,6 +150,8 @@ private struct BubbleContent: View {
             SharedElement(activity: activity, role: .symbol, stage: .compact)
         case .shelf:
             ShelfSymbol()
+        case .devices(let board):
+            DeviceSymbol(board: board).scaleEffect(0.85)
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         case .files(let work):
@@ -169,6 +174,17 @@ private struct ShelfSymbol: View {
         Image(systemName: "tray.full.fill")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(LiltStyle.secondary)
+    }
+}
+
+/// The device whose pop-up is up.
+private struct DeviceSymbol: View {
+    let board: DeviceBoard
+
+    var body: some View {
+        if let device = board.fronts.first {
+            Image(systemName: device.kind.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(LiltStyle.primary)
+        }
     }
 }
 
@@ -210,6 +226,8 @@ struct CompactLeading: View {
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         case .files:
             SharedSlot(activity: activity, role: .picture, stage: stage)
+        case .devices(let board):
+            DeviceSymbol(board: board)
         case .vitals:
             // Never in the closed island (`Activity.showsWhenClosed`).
             EmptyView()
@@ -240,6 +258,8 @@ struct CompactTrailing: View {
             Text("\(clip.items.count)")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(LiltStyle.secondary)
+        case .devices(let board):
+            if let battery = board.frontBattery { Text("\(battery.percent)%").font(LiltStyle.monoDigits).foregroundStyle(battery.color) }
         case .vitals:
             EmptyView()
         case .generic(let generic):
@@ -372,6 +392,7 @@ enum ActivityText {
         case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
         case .clipboard(let c): "Clipboard, \(c.items.count) \(c.items.count == 1 ? "clip" : "clips")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
+        case .devices(let board): board.spoken
         case .vitals: "Vitals"
         case .agents(let board): AgentWords.spoken(board)
         case .files(let work): "\(work.title), \(work.detail)"

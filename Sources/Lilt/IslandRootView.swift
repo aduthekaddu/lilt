@@ -37,6 +37,8 @@ struct IslandRootView: View {
             return LiltStyle.accent(generic.accent)
         case .agents(let board):
             return LiltStyle.accent(board.focus.agent.tint)
+        case .devices(let board):
+            return board.frontBattery?.color ?? LiltStyle.defaultAccent
         case .shelf, .clipboard, .vitals:
             return LiltStyle.defaultAccent
         case .files(let work):

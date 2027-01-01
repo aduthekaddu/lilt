@@ -256,6 +256,7 @@ struct PeekDetail: View {
         case .shelf(let s): ("\(s.items.count) on the shelf", s.items.last?.name)
         case .clipboard(let c): (c.summary, c.items.first?.preview)
         case .files(let work): (work.title, work.detail)
+        case .devices(let board): (board.headline, nil)
         case .vitals: ("Vitals", nil)
         }
     }

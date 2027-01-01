@@ -948,6 +948,8 @@ final class AudioOutputSource: ActivitySource {
     private let peekDuration: TimeInterval
     /// False once stopped, so a change already queued on the main thread does not peek.
     private var isRunning = false
+    /// Whether another pop-up tells of this device now (`DeviceSource`).
+    var isAnnounced: (AudioObjectID) -> Bool = { _ in false }
 
     init(peekDuration: TimeInterval) {
         self.peekDuration = peekDuration
@@ -985,7 +987,7 @@ final class AudioOutputSource: ActivitySource {
         // Core Audio may report one change more than once.
         guard isRunning, let id = AudioDevices.defaultOutput(), id != current else { return }
         current = id
-        guard let device = AudioDevices.device(id) else { return }
+        guard !isAnnounced(id), let device = AudioDevices.device(id) else { return }
         let now = Date()
         // Like battery moments, it leaves just before its peek would end.
         host?.upsert(Activity(id: AudioOutputChange.activityID, source: "audio", priority: .ambient,
