@@ -1,13 +1,19 @@
 import Foundation
 
-/// What a volume or brightness key changes. Volume and mute are one control: they belong to
-/// the same output device, and a key for one can change the other (a step unmutes).
+/// What a volume, display brightness, or keyboard brightness key changes. Volume and mute are one
+/// control: they belong to the same output device, and a key for one can change the other (a step unmutes).
 public enum KeyControl: String, Sendable, CaseIterable {
-    case output, brightness
+    case output, brightness, keyboardBrightness
 }
 
 extension MediaKey {
-    public var control: KeyControl { isVolume ? .output : .brightness }
+    public var control: KeyControl {
+        switch self {
+        case .soundUp, .soundDown, .mute: .output
+        case .brightnessUp, .brightnessDown: .brightness
+        case .keyboardBrightnessUp, .keyboardBrightnessDown: .keyboardBrightness
+        }
+    }
 }
 
 /// Who answers a control's next press.

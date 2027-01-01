@@ -154,14 +154,43 @@ public struct HUDState: Equatable, Sendable {
 }
 
 extension HUDState {
-    /// What VoiceOver reads, matching the bar: "Volume, 56 percent", or "Volume, muted".
+    /// Device or display name to render in HUD views when the target is not the built-in default.
+    public var targetBadge: String? {
+        guard let raw = target?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let folded = raw.lowercased()
+        switch kind {
+        case .volume:
+            if Self.isBuiltInSpeaker(folded) { return nil }
+        case .brightness:
+            if folded.hasPrefix("built-in") || folded == "color lcd" { return nil }
+        case .keyboardBrightness:
+            if folded.hasPrefix("built-in") || folded == "internal keyboard" { return nil }
+        }
+        return raw
+    }
+
+    /// Tabular numeric readout for the HUD bar, or "Muted" when audio is muted.
+    public var percentageText: String {
+        isMuted ? "Muted" : "\(Int((level * 100).rounded()))%"
+    }
+
+    /// What VoiceOver reads, matching the bar and any non-default target:
+    /// "Volume, 56 percent", "Volume, AirPods Pro, 56 percent", or "Volume, muted".
     public var spokenDescription: String {
         let name = switch kind {
         case .volume: "Volume"
         case .brightness: "Brightness"
         case .keyboardBrightness: "Keyboard brightness"
         }
-        return isMuted ? "\(name), muted" : "\(name), \(Int((level * 100).rounded())) percent"
+        let subject = targetBadge.map { "\(name), \($0)" } ?? name
+        return isMuted ? "\(subject), muted" : "\(subject), \(Int((level * 100).rounded())) percent"
+    }
+
+    private static func isBuiltInSpeaker(_ folded: String) -> Bool {
+        if ["built-in output", "internal speakers", "built-in speakers"].contains(folded) { return true }
+        guard folded.hasSuffix(" speakers") else { return false }
+        let prefix = String(folded.dropLast(" speakers".count))
+        return ["macbook", "macbook air", "macbook pro", "imac", "mac mini", "mac studio", "mac pro"].contains(prefix)
     }
 }
 

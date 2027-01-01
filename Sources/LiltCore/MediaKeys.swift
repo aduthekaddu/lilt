@@ -1,21 +1,23 @@
 import Foundation
 
-/// The volume and brightness keys Lilt can take over. Raw values are the key codes macOS
-/// puts in a media key event (`NX_KEYTYPE_*`).
+/// The volume, display brightness, and keyboard brightness keys Lilt can take over. Raw values are
+/// the key codes macOS puts in a media key event (`NX_KEYTYPE_*`).
 public enum MediaKey: Int, Sendable, CaseIterable {
     case soundUp = 0
     case soundDown = 1
     case brightnessUp = 2
     case brightnessDown = 3
     case mute = 7
+    case keyboardBrightnessUp = 21
+    case keyboardBrightnessDown = 22
 
     public var isVolume: Bool { self == .soundUp || self == .soundDown || self == .mute }
 
     /// Nil for mute, which has no direction.
     public var direction: LevelDirection? {
         switch self {
-        case .soundUp, .brightnessUp: .up
-        case .soundDown, .brightnessDown: .down
+        case .soundUp, .brightnessUp, .keyboardBrightnessUp: .up
+        case .soundDown, .brightnessDown, .keyboardBrightnessDown: .down
         case .mute: nil
         }
     }
@@ -37,7 +39,7 @@ public struct MediaKeyPress: Equatable, Sendable {
         self.isRepeat = isRepeat
     }
 
-    /// Nil for anything that is not one of Lilt's keys (other subtypes, keyboard illumination,
+    /// Nil for anything that is not one of Lilt's keys (other subtypes, keyboard illumination toggle,
     /// play and pause), which must pass through untouched. `data1` holds the key code in bits
     /// 16–31, the key state in bits 8–15 (0xA down, 0xB up) and the repeat flag in bit 0.
     public init?(subtype: Int, data1: Int) {
@@ -227,14 +229,21 @@ public struct MediaKeySnapshot: Equatable, Sendable {
     public private(set) var output: Output?
     /// The built-in display, while the Brightness HUD is on and its brightness can be read and set.
     public var brightnessDisplay: UInt32?
+    /// The localized display name for `brightnessDisplay`, shown when non-default.
+    public var brightnessDisplayName: String?
+    /// The built-in keyboard backlight identifier, while the Brightness HUD is on and keyboard backlight can be read and set.
+    public var keyboardBrightnessID: UInt64?
     /// Bumped whenever the default output device changes, at `outputSince` (the tap's clock).
     public private(set) var outputGeneration = 0
     public private(set) var outputSince: TimeInterval = 0
 
-    public init(hudVisible: Bool = false, output: Output? = nil, brightnessDisplay: UInt32? = nil) {
+    public init(hudVisible: Bool = false, output: Output? = nil, brightnessDisplay: UInt32? = nil,
+                brightnessDisplayName: String? = nil, keyboardBrightnessID: UInt64? = nil) {
         self.hudVisible = hudVisible
         self.output = output
         self.brightnessDisplay = brightnessDisplay
+        self.brightnessDisplayName = brightnessDisplayName
+        self.keyboardBrightnessID = keyboardBrightnessID
     }
 
     /// A different device (or none) starts a new generation of the output; new capabilities
@@ -253,6 +262,7 @@ public struct MediaKeySnapshot: Equatable, Sendable {
         case .mute: output.map { $0.hasMute && $0.muteSettable } ?? false
         case .soundUp, .soundDown: !(output?.elements.isEmpty ?? true)
         case .brightnessUp, .brightnessDown: brightnessDisplay != nil
+        case .keyboardBrightnessUp, .keyboardBrightnessDown: keyboardBrightnessID != nil
         }
     }
 

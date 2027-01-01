@@ -8,6 +8,7 @@ public struct LevelWrite: Equatable, Sendable {
         /// 1 for muted, 0 for not.
         case mute
         case brightness
+        case keyboardBrightness
     }
 
     public var control: Control
@@ -108,9 +109,17 @@ public struct KeyPlan: Equatable, Sendable {
 
     /// `level` is nil when the brightness cannot be read.
     public static func brightness(_ key: MediaKey, level: Double?, steps: Int) -> KeyPlan? {
-        guard !key.isVolume, let level else { return nil }
+        guard key.control == .brightness, let level else { return nil }
         let change = LevelChange.press(key, level: level, isMuted: false, steps: steps)
         let writes = change.stretch == nil ? [LevelWrite(.brightness, to: change.level)] : []
+        return KeyPlan(writes: writes, levels: [change.level], stretch: change.stretch)
+    }
+
+    /// `level` is nil when the keyboard backlight level cannot be read.
+    public static func keyboardBrightness(_ key: MediaKey, level: Double?, steps: Int) -> KeyPlan? {
+        guard key.control == .keyboardBrightness, let level else { return nil }
+        let change = LevelChange.press(key, level: level, isMuted: false, steps: steps)
+        let writes = change.stretch == nil ? [LevelWrite(.keyboardBrightness, to: change.level)] : []
         return KeyPlan(writes: writes, levels: [change.level], stretch: change.stretch)
     }
 }
@@ -380,7 +389,7 @@ public struct PendingIntent: Equatable, Sendable {
             case .volume(let element):
                 guard let index = elements.firstIndex(of: element), let level = basis[index] else { continue }
                 record(write.to, at: index, from: level, now: now)
-            case .brightness:
+            case .brightness, .keyboardBrightness:
                 guard let level = basis.first ?? nil else { continue }
                 record(write.to, at: 0, from: level, now: now)
             case .mute:
@@ -429,9 +438,9 @@ public struct PendingIntent: Equatable, Sendable {
     }
 }
 
-/// The pure half of applying a volume or brightness key: reconcile what was read with what Lilt
-/// asked for (`PendingIntent`), plan (`KeyPlan`), and record what was submitted. `LevelKeys`
-/// adds the device calls around it; the model tests drive it with a simulated device.
+/// The pure half of applying a volume, display brightness, or keyboard brightness key: reconcile what
+/// was read with what Lilt asked for (`PendingIntent`), plan (`KeyPlan`), and record what was
+/// submitted. `LevelKeys` adds the device calls around it; the model tests drive it with a simulated device.
 public struct LevelKeyPlanner: Equatable, Sendable {
     /// A planned press, with what `applied` needs to record it.
     public struct Press: Equatable, Sendable {
@@ -488,6 +497,19 @@ public struct LevelKeyPlanner: Equatable, Sendable {
                                  muteReadTime: readTime).levels[0]
         guard let plan = KeyPlan.brightness(key, level: basis, steps: steps), let basis else { return nil }
         return Press(plan: plan, device: display, elements: [0], basis: [basis], mutedBasis: nil, readTimes: [readTime])
+    }
+
+    /// `level` is nil when the keyboard backlight could not be read; it was read at `readTime`.
+    public mutating func keyboardBrightness(_ key: MediaKey, keyboard: UInt64, level: Double?, readTime: TimeInterval, steps: Int) -> Press? {
+        guard let level else {
+            intent.clear()
+            return nil
+        }
+        let device = UInt32(truncatingIfNeeded: keyboard)
+        let basis = intent.basis(device: device, elements: [0], levels: [level], readTimes: [readTime], mute: .unsupported,
+                                 muteReadTime: readTime).levels[0]
+        guard let plan = KeyPlan.keyboardBrightness(key, level: basis, steps: steps), let basis else { return nil }
+        return Press(plan: plan, device: device, elements: [0], basis: [basis], mutedBasis: nil, readTimes: [readTime])
     }
 
     /// Every setter of `press` succeeded; `setterTimes` holds, for each of `press.plan.writes`,

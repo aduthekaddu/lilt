@@ -122,11 +122,13 @@ public struct IslandLayout: Equatable, Sendable {
     public var notch: NotchMetrics
     public var openSize: OpenSize
     public var showsProgressLine: Bool
+    public var showsHUDPercentage: Bool
 
-    public init(notch: NotchMetrics, openSize: OpenSize = .standard, showsProgressLine: Bool = false) {
+    public init(notch: NotchMetrics, openSize: OpenSize = .standard, showsProgressLine: Bool = false, showsHUDPercentage: Bool = false) {
         self.notch = notch
         self.openSize = openSize
         self.showsProgressLine = showsProgressLine
+        self.showsHUDPercentage = showsHUDPercentage
     }
 
     /// How much taller the closed island is with a progress line: under the notch, which would cover the line.
@@ -153,7 +155,13 @@ public struct IslandLayout: Equatable, Sendable {
     }
 
     public static let hudWing: Double = 104
+    /// Slightly wider HUD wings when a non-default target badge or percentage readout is shown.
+    public static let hudExpandedWing: Double = 122
     public static let peekWing: Double = 112
+
+    public func hudWing(for hud: HUDState) -> Double {
+        hud.targetBadge != nil || showsHUDPercentage ? Self.hudExpandedWing : Self.hudWing
+    }
     public static let breathingGrow = (width: 12.0, height: 3.0)
     /// Duo split view dimensions at the Standard open size.
     public static let duoPage = (width: 540.0, body: 114.0)
@@ -293,8 +301,8 @@ public struct IslandLayout: Equatable, Sendable {
             let wing = Self.wing(for: primary.content.template)
             let line = progressLine(for: primary) == nil ? 0 : Self.progressLineRoom
             geometry = IslandGeometry(width: notch.width + 2 * wing, height: h + line, topRadius: 6, bottomRadius: compactRadius + line / 2)
-        case .hud:
-            geometry = IslandGeometry(width: notch.width + 2 * Self.hudWing, height: h, topRadius: 6, bottomRadius: compactRadius)
+        case .hud(let hud):
+            geometry = IslandGeometry(width: notch.width + 2 * hudWing(for: hud), height: h, topRadius: 6, bottomRadius: compactRadius)
         case .peek(let activity, _, _):
             let below = agentPeek(activity)?.height ?? 48 + (activity.peekAnswers.isEmpty ? 0 : Self.peekAnswerRowHeight)
             geometry = IslandGeometry(width: notch.width + 2 * Self.peekWing(for: activity), height: h + below, topRadius: 8, bottomRadius: 24, shadow: 0.6)
