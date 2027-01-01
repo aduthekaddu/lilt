@@ -2,6 +2,8 @@ import Foundation
 
 /// Built-in local file transforms available from the Floating Tray and Shelf context menu.
 public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendable, Identifiable {
+    case removeBackground
+    case copyText
     case optimizeImage
     case convertToJPEG
     case convertToPNG
@@ -14,6 +16,8 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
 
     public var title: String {
         switch self {
+        case .removeBackground: "Remove Background"
+        case .copyText: "Copy Text or Code"
         case .optimizeImage: "Optimize Image"
         case .convertToJPEG: "Convert to JPEG"
         case .convertToPNG: "Convert to PNG"
@@ -26,6 +30,8 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
 
     public var symbol: String {
         switch self {
+        case .removeBackground: "scissors"
+        case .copyText: "text.viewfinder"
         case .optimizeImage: "wand.and.stars"
         case .convertToJPEG: "photo"
         case .convertToPNG: "photo.on.rectangle"
@@ -35,6 +41,81 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
         case .extractArchive: "archivebox"
         }
     }
+
+    /// Its name where there is room for one or two short words: a tile of the tray, the open island's header.
+    public var shortTitle: String {
+        switch self {
+        case .removeBackground: "Cut Out"
+        case .copyText: "Copy Text"
+        case .optimizeImage: "Optimize"
+        case .convertToJPEG: "To JPEG"
+        case .convertToPNG: "To PNG"
+        case .stripMetadata: "Clean"
+        case .mergePDF: "To PDF"
+        case .compress: "Zip"
+        case .extractArchive: "Unzip"
+        }
+    }
+
+    /// What the island says while it runs.
+    public var doing: String {
+        switch self {
+        case .removeBackground: "Removing the background"
+        case .copyText: "Reading the text"
+        case .optimizeImage: "Optimizing"
+        case .convertToJPEG: "Converting to JPEG"
+        case .convertToPNG: "Converting to PNG"
+        case .stripMetadata: "Removing the metadata"
+        case .mergePDF: "Making a PDF"
+        case .compress: "Zipping"
+        case .extractArchive: "Unzipping"
+        }
+    }
+
+    /// What the island says once it is done.
+    public var done: String {
+        switch self {
+        case .removeBackground: "Background removed"
+        case .copyText: "Text copied"
+        case .optimizeImage: "Optimized"
+        case .convertToJPEG, .convertToPNG: "Converted"
+        case .stripMetadata: "Metadata removed"
+        case .mergePDF: "PDF made"
+        case .compress: "Zipped"
+        case .extractArchive: "Unzipped"
+        }
+    }
+
+    /// What to say when it stands still because macOS gets something ready that it needs. macOS does that once for
+    /// each app, and for the text reader it took 25 seconds.
+    var preparation: String? { self == .copyText ? "macOS prepares its text reader the first time." : nil }
+
+    /// Whether the files in another order give another result.
+    var isOrdered: Bool { self == .mergePDF || self == .copyText }
+
+    /// Whether its result is something to look at, so the island shows it from the start. The others put a file on the
+    /// shelf, and the island shows them only when they take long or go wrong.
+    public var hasPage: Bool {
+        switch self {
+        case .removeBackground, .copyText: true
+        case .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress, .extractArchive: false
+        }
+    }
+}
+
+/// Why a transform made nothing of a file.
+public enum FileTransformRefusal: Equatable, Hashable, Sendable {
+    /// It moves, and only its first frame would be left.
+    case animated
+    /// Nothing in the picture stands out from the rest.
+    case noSubject
+    case noText
+    case needsPassword
+    /// It opens, but its owner does not let this be done with it.
+    case notAllowed
+    case noSpace
+    /// It cannot be read, or the result has no place.
+    case failed
 }
 
 /// Pure file-extension classification, available action selection, output naming, and savings math.
@@ -53,6 +134,13 @@ public enum FileTransformPlan {
     public static func stem(of name: String) -> String {
         let base = (name as NSString).deletingPathExtension
         return base.isEmpty ? name : base
+    }
+
+    /// The start of a name for something new, with room for what comes after it. A disk takes 255 bytes for the whole.
+    private static func shortStem(of name: String) -> String {
+        var base = stem(of: name)
+        while base.utf8.count > 220 { base.removeLast() }
+        return base
     }
 
     public static func isImage(_ name: String) -> Bool {
@@ -76,13 +164,26 @@ public enum FileTransformPlan {
         let allImages = names.allSatisfy(isImage)
         if allImages {
             // A name does not tell whether a GIF moves. One that does is left as it is, and the island says why (`refusal`).
-            return [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
+            return [.removeBackground, .copyText, .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress]
         }
         let allPDFOrImage = names.allSatisfy { isPDF($0) || isImage($0) }
-        if allPDFOrImage && names.count >= 2 {
-            return [.mergePDF, .compress]
+        if allPDFOrImage {
+            return names.count >= 2 ? [.copyText, .mergePDF, .compress] : [.copyText, .compress]
         }
         return [.compress]
+    }
+
+    /// Those of them that stand in the right-click menu itself. The rest are one step further, in Transform.
+    public static func leadingTransforms(for names: [String]) -> [FileTransformKind] {
+        availableTransforms(for: names).filter(\.hasPage)
+    }
+
+    /// What the tray offers for the files being dragged, between Keep and AirDrop. `names` is empty when they are not
+    /// known yet, and the tray then offers what fits most files.
+    public static func trayTransforms(for names: [String]) -> [FileTransformKind] {
+        guard !names.isEmpty else { return [.optimizeImage, .mergePDF, .compress] }
+        // Two formats and the metadata are left to the menu, so that a tray of pictures has two rows as well.
+        return availableTransforms(for: names).filter { ![.convertToJPEG, .convertToPNG, .stripMetadata].contains($0) }
     }
 
     /// Whether a single `.zip` dropped on the Zip / Unzip tile should extract instead of re-zipping.
@@ -93,8 +194,10 @@ public enum FileTransformPlan {
     /// Output file or folder name before non-clobbering numbering (`FileNaming.numbered`).
     public static func outputFilename(for kind: FileTransformKind, inputs: [String], prefersPNGForOptimize: Bool = false) -> String {
         let first = inputs.first ?? "File"
-        let base = stem(of: first)
+        let base = shortStem(of: first)
         switch kind {
+        case .removeBackground:
+            return "\(base)-cutout.png"
         case .optimizeImage:
             let ext = prefersPNGForOptimize ? "png" : "jpg"
             return "\(base)-optimized.\(ext)"
@@ -110,28 +213,74 @@ public enum FileTransformPlan {
             return inputs.count == 1 ? "\(base).pdf" : "Merged.pdf"
         case .compress:
             return inputs.count == 1 ? "\(base).zip" : "Archive.zip"
-        case .extractArchive:
+        // The words that were read go to the clipboard, not into a file.
+        case .extractArchive, .copyText:
             return base
         }
     }
 
     /// Whether the transform writes the picture again in its own place, where one frame cannot stand for all.
-    public static func keepsEveryFrame(_ kind: FileTransformKind) -> Bool { kind == .optimizeImage || kind == .stripMetadata }
+    public static func keepsEveryFrame(_ kind: FileTransformKind) -> Bool {
+        switch kind {
+        case .optimizeImage, .stripMetadata, .removeBackground: true
+        case .copyText, .convertToJPEG, .convertToPNG, .mergePDF, .compress, .extractArchive: false
+        }
+    }
 
     /// The result with the files that were left as they are: "Saved 40%, 1 animated skipped".
-    public static func summary(_ made: String, animatedSkipped: Int) -> String {
-        animatedSkipped == 0 ? made : "\(made), \(animatedSkipped) animated skipped"
+    public static func summary(_ made: String, leaving refusals: [FileTransformRefusal]) -> String {
+        let animated = refusals.count { $0 == .animated }, others = refusals.count - animated
+        return ([made] + (animated == 0 ? [] : ["\(animated) animated skipped"]) + (others == 0 ? [] : ["\(others) left out"]))
+            .joined(separator: ", ")
+    }
+
+    /// The one that is told where there are several. That one has no text is no reason why the others could not be read.
+    private static func gravest(_ refusals: [FileTransformRefusal]) -> FileTransformRefusal? {
+        [.noSpace, .failed, .needsPassword, .notAllowed].first(where: refusals.contains) ?? refusals.first
+    }
+
+    /// The same in the two or three words that a tile of the tray has room for.
+    public static func shortRefusal(_ kind: FileTransformKind, because refusals: [FileTransformRefusal]) -> String? {
+        if refusals.contains(.animated) { return "Can't be animated" }
+        if refusals.contains(.noSpace) { return "Disk is full" }
+        if refusals.contains(.failed) || refusals.isEmpty {
+            return switch kind {
+            case .removeBackground, .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata: "Images only"
+            case .copyText, .mergePDF: "PDFs or images"
+            case .compress, .extractArchive: nil
+            }
+        }
+        return switch gravest(refusals) {
+        case .needsPassword: "Needs a password"
+        case .notAllowed: "Not allowed"
+        case .noSubject: "No subject"
+        case .noText, .animated, .noSpace, .failed, nil: "No text"
+        }
     }
 
     /// What the island says when a transform made nothing.
-    public static func refusal(_ kind: FileTransformKind, of names: [String], animatedSkipped: Int) -> (title: String, reason: String) {
-        let what = names.count == 1 ? names[0] : "\(names.count) files"
+    public static func refusal(_ kind: FileTransformKind, of names: [String], because refusals: [FileTransformRefusal]) -> (title: String, reason: String) {
+        let what = names.count == 1 ? AgentText.visible(names[0]) : "\(names.count) files"
         // The reason comes first: beside an open page there is only room for the title.
-        if animatedSkipped > 0 {
-            let title = names.count == 1 ? "\(what) is animated" : animatedSkipped == 1 ? "1 file is animated" : "\(animatedSkipped) files are animated"
-            return (title, "Only the first frame would be left, so nothing was changed.")
+        /// Those that it holds for, with what is said of one and of several.
+        func said(_ refusal: FileTransformRefusal, _ one: String, _ several: String) -> String {
+            let count = refusals.count { $0 == refusal }
+            return names.count == 1 ? "\(what) \(one)" : count == 1 ? "1 file \(one)" : "\(count) files \(several)"
+        }
+        if refusals.contains(.animated) {
+            return (said(.animated, "is animated", "are animated"), "Only the first frame would be left, so nothing was changed.")
+        }
+        switch gravest(refusals) {
+        case .noSubject: return ("No subject in \(what)", "No person, animal or thing stands out from the background.")
+        case .noText: return ("No text in \(what)", "There are no words and no codes that can be read.")
+        case .needsPassword: return (said(.needsPassword, "needs a password", "need a password"), "Open it in Preview first, and save it without one.")
+        case .notAllowed: return (said(.notAllowed, "is protected", "are protected"), "Its owner allows this only to those who have the password for it.")
+        case .noSpace: return ("Not enough space on the disk", "Nothing was made of \(what), and nothing was changed.")
+        case .failed, .animated, nil: break
         }
         let title = switch kind {
+        case .removeBackground: "Couldn't cut out \(what)"
+        case .copyText: "Couldn't read \(what)"
         case .optimizeImage: "Couldn't optimize \(what)"
         case .convertToJPEG, .convertToPNG: "Couldn't convert \(what)"
         case .stripMetadata: "Couldn't clean \(what)"
@@ -139,7 +288,12 @@ public enum FileTransformPlan {
         case .compress: "Couldn't zip \(what)"
         case .extractArchive: "Couldn't unzip \(what)"
         }
-        return (title, kind == .extractArchive ? "The archive is damaged or needs a password." : "The file can't be read, or its folder can't be written to.")
+        let why = switch kind {
+        case .extractArchive: "The archive is damaged or needs a password."
+        case .copyText: "The file can't be read."
+        default: "The file can't be read, or its folder can't be written to."
+        }
+        return (title, why)
     }
 
     /// Short tile badge describing size savings after an image optimize or compression pass.

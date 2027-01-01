@@ -269,6 +269,8 @@ struct SharedElement: View {
                 .scaleEffect(size / full * (isAway ? 0.3 : 1))
                 .opacity(isAway ? 0 : 1)
                 .animation(motion?.reduceMotion == true ? nil : .snappy(duration: 0.28), value: isAway)
+        case (.picture, .files(let work)):
+            FileWorkPicture(work: work, isOpen: stage == .expanded)
         default:
             EmptyView()
         }

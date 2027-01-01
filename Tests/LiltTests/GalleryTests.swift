@@ -25,6 +25,18 @@ struct GalleryTests {
             group.addTask { try await GalleryScene.draw(GalleryScene.tuneStrip, canvas: CGSize(width: 990, height: 1430), to: Self.folder.appendingPathComponent("tune-strip.png")) }
             try await group.waitForAll()
         }
+        // Not among the others, which keep the main thread busy: what these do once they are on screen, such as taking a
+        // subject off its background, has to be over in time.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for scene in GalleryScene.files { group.addTask { try await scene.draw(to: Self.folder) } }
+            for tray in GalleryScene.trays {
+                group.addTask { @MainActor in
+                    let card = GalleryScene.tray(for: tray.names)
+                    try await GalleryScene.draw(card.view, canvas: card.size, to: Self.folder.appendingPathComponent(tray.name + ".png"))
+                }
+            }
+            try await group.waitForAll()
+        }
     }
 
     /// The page that connects agents, and what it shows before it changes a file.

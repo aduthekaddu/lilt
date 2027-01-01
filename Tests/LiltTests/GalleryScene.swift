@@ -338,7 +338,7 @@ extension GalleryScene {
             duration: 214, elapsed: 83, elapsedAnchor: rig.clock, artworkID: title)), startedAt: rig.clock), alert: false)
     }
 
-    private static func timer(_ rig: Rig, _ timer: TimerContent) {
+    static func timer(_ rig: Rig, _ timer: TimerContent) {
         rig.host.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(timer), startedAt: rig.clock), alert: false)
     }
 
@@ -452,9 +452,9 @@ extension GalleryScene {
             ])), startedAt: rig.clock), alert: false)
             rig.controller.send(.command(.expand))
             rig.controller.send(.selectPage(.activity(IslandModel.shelfID)))
-            let words = FileTransformPlan.refusal(.optimizeImage, of: ["ball.gif"], animatedSkipped: 1)
-            rig.host.upsert(Activity(id: "transform", source: "transform", priority: .active,
-                                     content: .generic(GenericContent(title: words.title, subtitle: words.reason, symbol: "exclamationmark.triangle.fill")),
+            let words = FileTransformPlan.refusal(.optimizeImage, of: ["ball.gif"], because: [.animated])
+            rig.host.upsert(Activity(id: "transform.1", source: FileWork.source, priority: .active,
+                                     content: .files(FileWork(number: 1, kind: .optimizeImage, files: ["/tmp/ball.gif"], phase: .failed(title: words.title, reason: words.reason))),
                                      startedAt: rig.clock), alert: true)
         },
     ]

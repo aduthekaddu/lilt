@@ -255,7 +255,7 @@ struct FileTransformerAndAwakeTests {
         #expect(CGImageDestinationFinalize(dest))
 
         for kind in [FileTransformKind.optimizeImage, .stripMetadata] {
-            #expect(await FileTransformer.run(kind, on: [gifURL]) == .nothing(animatedSkipped: 1))
+            #expect(await FileTransformer.run(kind, on: [gifURL]) == .nothing([.animated]))
         }
 
         // Among others it is left out, and the count of those is said.
@@ -272,7 +272,7 @@ struct FileTransformerAndAwakeTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let note = dir.appendingPathComponent("hello.txt")
         try Data("hello".utf8).write(to: note)
-        #expect(await FileTransformer.run(.optimizeImage, on: [note]) == .nothing(animatedSkipped: 0))
+        #expect(await FileTransformer.run(.optimizeImage, on: [note]) == .nothing([.failed]))
     }
 
     @Test func extractArchivePreservesHiddenFilesAlongsideVisibleEntries() async throws {

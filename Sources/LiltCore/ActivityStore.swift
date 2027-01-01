@@ -59,7 +59,7 @@ public struct ActivityStore: Equatable, Sendable {
             case .timer(let timer): return !timer.isStopped
             // They are there for as long as their setting is on, so they would make a pair with anything.
             case .clipboard, .vitals: return false
-            case .nowPlaying, .battery, .generic, .agents: return true
+            case .nowPlaying, .battery, .generic, .agents, .files: return true
             }
         }
         guard eligible.count >= 2 else { return nil }

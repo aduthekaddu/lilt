@@ -76,6 +76,7 @@ struct ExpandedView: View {
                 case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
+                case .files(let work): FileWorkExpanded(activity: shownActivity, work: work)
                 case .vitals: VitalsExpanded()
                 }
             } else {
@@ -1656,17 +1657,11 @@ struct ShelfItemView: View {
                 Button("Open") { actions?.openShelfItem(item) }.disabled(!item.isAvailable)
                 if item.isAvailable && !item.isDirectory {
                     let targets = (selected && files.count > 1) ? files : [item]
-                    let transforms = FileTransformPlan.availableTransforms(for: targets.map(\.name))
+                    let names = targets.map(\.name), leading = FileTransformPlan.leadingTransforms(for: names)
+                    let transforms = FileTransformPlan.availableTransforms(for: names).filter { !leading.contains($0) }
+                    transformButtons(leading, targets)
                     if !transforms.isEmpty {
-                        Menu("Transform") {
-                            ForEach(transforms) { kind in
-                                Button {
-                                    actions?.transformShelfItems(kind, targets.map(\.url))
-                                } label: {
-                                    Label(kind.title, systemImage: kind.symbol)
-                                }
-                            }
-                        }
+                        Menu("Transform") { transformButtons(transforms, targets) }
                     }
                 }
             }
@@ -1676,6 +1671,12 @@ struct ShelfItemView: View {
                 Text("Remove from Shelf")
                 if item.isAvailable { Text(ShelfFile.staysInPlace) }
             }
+        }
+    }
+
+    private func transformButtons(_ kinds: [FileTransformKind], _ targets: [ShelfItem]) -> some View {
+        ForEach(kinds) { kind in
+            Button { actions?.transformShelfItems(kind, targets.map(\.url)) } label: { Label(kind.title, systemImage: kind.symbol) }
         }
     }
 }
