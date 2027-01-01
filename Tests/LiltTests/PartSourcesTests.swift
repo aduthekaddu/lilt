@@ -189,7 +189,11 @@ struct StoredToolboxTests {
     @Test func withoutTheShelfNoDragIsFollowed() {
         let preferences = Preferences(defaults: defaults)
         #expect(preferences.dragOptions.shake)
+        #expect(preferences.dragOptions.trayKey == TrayKey.none)
+        preferences.trayKey = TrayKey.shift.rawValue
+        #expect(preferences.dragOptions.trayKey == TrayKey.shift)
         preferences[.shelf] = false
-        #expect(!preferences.dragOptions.shake && !preferences.dragOptions.approach)
+        #expect(!preferences.dragOptions.shake && !preferences.dragOptions.approach && preferences.dragOptions.trayKey == TrayKey.none)
+        #expect(!preferences.dragOptions.isEnabled)
     }
 }
