@@ -51,13 +51,15 @@ private struct DuoPane: View {
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(hoveringHeader ? LiltStyle.primary : LiltStyle.secondary)
-                .padding(.horizontal, openSize.scale(6))
                 .padding(.vertical, openSize.scale(3))
+                .padding(.horizontal, openSize.scale(6))
+                .contentShape(Rectangle())
                 .background(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
                     .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0)))
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // The button reaches past the words, so they start on the same edge as what is below them.
+            .padding(.horizontal, openSize.scale(-6))
             .onHover { hoveringHeader = $0 }
             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hoveringHeader)
             .help("Focus \(label.title)")
