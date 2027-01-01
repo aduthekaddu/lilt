@@ -59,9 +59,7 @@ final class TunePlayer {
         func play(_ playback: AgentPlayback, volume: Float, began: @escaping @Sendable (Date?) -> Void) {
             want(playback.id)
             queue.async { [self] in
-                guard isWanted(playback.id) else { return }
-                let data = TuneSynthesizer.wavData(for: playback.tune)
-                guard isWanted(playback.id) else { return }
+                guard let data = TuneSynthesizer.wavData(for: playback.tune, while: { isWanted(playback.id) }) else { return }
                 guard let player = try? AVAudioPlayer(data: data), player.prepareToPlay() else { return began(nil) }
                 player.volume = volume
                 let delay = AudioDevices.outputDelay(), start = Date() + TunePlayer.run + delay

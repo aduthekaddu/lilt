@@ -3,9 +3,9 @@ import Foundation
 /// Plays a tune into a sound file in memory. Every sound is a sum of tones that ring and fade, as in a struck
 /// string or bar, in one small room. Nothing is sampled and nothing is stored with the app.
 public enum TuneSynthesizer {
-    /// A 16-bit stereo WAV.
-    public static func wavData(for tune: AgentTune) -> Data {
-        let (left, right) = render(tune)
+    /// A 16-bit stereo WAV, or nil as soon as nobody wants it any more.
+    public static func wavData(for tune: AgentTune, while isWanted: () -> Bool = { true }) -> Data? {
+        guard let (left, right) = render(tune, while: isWanted) else { return nil }
         var pcm = Data(count: left.count * 4)
         pcm.withUnsafeMutableBytes { raw in
             let samples = raw.bindMemory(to: Int16.self)
@@ -18,12 +18,16 @@ public enum TuneSynthesizer {
     }
 
     /// Both channels, -1...1.
-    static func render(_ tune: AgentTune) -> (left: [Float], right: [Float]) {
+    static func render(_ tune: AgentTune, while isWanted: () -> Bool = { true }) -> (left: [Float], right: [Float])? {
         let count = Int(tune.length * rate)
         var dry = Stereo(count), wet = [Float](repeating: 0, count: count)
-        for note in tune.notes where note.voice != .second { play(note, into: &dry, room: &wet) }
+        for note in tune.notes where note.voice != .second {
+            guard isWanted() else { return nil }
+            play(note, into: &dry, room: &wet)
+        }
         bow(tune.notes.filter { $0.voice == .second }, into: &dry, room: &wet)
-        addRoom(wet, to: &dry)
+        addRoom(wet, to: &dry, while: isWanted)
+        guard isWanted() else { return nil }
         finish(&dry)
         return (dry.left, dry.right)
     }
@@ -233,7 +237,7 @@ public enum TuneSynthesizer {
     // MARK: - The room
 
     /// Eight echoes that feed each other, each a little darker every time it comes back.
-    private static func addRoom(_ input: [Float], to dry: inout Stereo) {
+    private static func addRoom(_ input: [Float], to dry: inout Stereo, while isWanted: () -> Bool) {
         let lengths = [1557, 1789, 2053, 2311, 2617, 2903, 3203, 3541], smears = [142, 107, 379, 277], seconds = 2.1
         // All lines lie one after the other in one piece of memory.
         let starts = lengths.indices.map { lengths[..<$0].reduce(0, +) }, smearStarts = smears.indices.map { smears[..<$0].reduce(0, +) }
@@ -251,6 +255,7 @@ public enum TuneSynthesizer {
         dry.left.withUnsafeMutableBufferPointer { left in
         dry.right.withUnsafeMutableBufferPointer { right in
             for index in before..<input.count {
+                if index % 8192 == 0, !isWanted() { return }
                 var source = input[index - before]
                 // Low notes would fill the room with mud.
                 low += (source - low) * 0.022
