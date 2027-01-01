@@ -23,6 +23,12 @@ final class QuickLine {
     private(set) var refusals = 0
     /// The user's snippets and commands, and the tape.
     private(set) var book = LineBook()
+    /// An edit that did not fit leaves the book alone. A failed write leaves it open for another try.
+    enum BookError: String {
+        case tooLarge = "That change would make the book too large."
+        case unsaved = "Could not save changes. They will be lost when Lilt quits."
+    }
+    var bookError: BookError?
     /// What Undo would take back.
     private(set) var undoName: String?
     /// The user's commands that still run, for as long as there is one to stop.

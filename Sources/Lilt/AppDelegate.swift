@@ -317,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        line?.shutdown()
         agents.stop()
         clipboard.stop()
         keepAwake.stop()

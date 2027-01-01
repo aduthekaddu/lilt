@@ -10,6 +10,15 @@ struct QuickLineSettings: View {
     var body: some View {
         let book = source.line.book
         Form {
+            if let error = source.line.bookError {
+                Section {
+                    Label(error.rawValue, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    switch error {
+                    case .unsaved: Button("Try Again") { source.change { _ in } }
+                    case .tooLarge: Button("OK") { source.line.bookError = nil }
+                    }
+                }
+            }
             Section {
                 LabeledContent("Open the quick line") {
                     ShortcutRecorder(shortcut: $preferences.lineShortcut, hotKey: hotKey, purpose: "open the quick line")

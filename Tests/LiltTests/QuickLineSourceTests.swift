@@ -21,11 +21,12 @@ struct QuickLineSourceTests {
         private(set) var opened: [String] = []
         var file: URL { folder.appendingPathComponent("quick-line.json") }
 
-        init(book: String? = nil, isFolder: Bool = false) {
+        init(book: String? = nil, isFolder: Bool = false, prepare: (URL) -> Void = { _ in }) {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent("quick-line.json")
             if let book { try? Data(book.utf8).write(to: file) }
             if isFolder { try? FileManager.default.createDirectory(at: file, withIntermediateDirectories: true) }
+            prepare(file)
             controller.watchClicks = { _ in nil }
             host = ActivityHost(controller: controller)
             clipboard = ClipboardSource(pasteboard: pasteboard, storageDirectory: folder, imageDirectory: folder, frontApp: { nil })
@@ -43,6 +44,7 @@ struct QuickLineSourceTests {
         }
 
         func close() {
+            source.shutdown()
             timers.stop()
             keepAwake.stop()
             clipboard.stop()
@@ -226,6 +228,23 @@ struct QuickLineSourceTests {
         #expect(desk.source.book.snippets == [LineSnippet(name: "sig", text: "Yours")])
     }
 
+    @Test func theSameSnippetRetriesAFailedWrite() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        try FileManager.default.createDirectory(at: desk.file, withIntermediateDirectories: false)
+        for _ in 0..<2 {
+            desk.enter("snippet sig: Hello")
+            #expect(desk.line.chosen?.answer == "Could not save it")
+            #expect(desk.line.bookError != nil)
+            #expect(desk.receipt == nil)
+        }
+        try FileManager.default.removeItem(at: desk.file)
+        desk.enter("snippet sig: Hello")
+        #expect(desk.line.bookError == nil)
+        #expect(desk.receipt != nil)
+        #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).snippets == [LineSnippet(name: "sig", text: "Hello")])
+    }
+
     @Test func aSnippetIsNeitherShownOnTheClosedIslandNorKeptInTheHistory() {
         let desk = Desk()
         defer { desk.close() }
@@ -276,6 +295,32 @@ struct QuickLineSourceTests {
         desk.enter("6*7")
         #expect(try String(contentsOf: desk.folder.appendingPathComponent("quick-line.unreadable.json"), encoding: .utf8) == "not a book")
         #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).tape.count == 1)
+    }
+
+    @Test func aSecondUnreadableBookKeepsBothCopies() throws {
+        let desk = Desk(book: "second")
+        defer { desk.close() }
+        let first = desk.folder.appendingPathComponent("quick-line.unreadable.json")
+        try Data("first".utf8).write(to: first)
+        desk.enter("6*7")
+        #expect(try String(contentsOf: first, encoding: .utf8) == "first")
+        #expect(try String(contentsOf: desk.folder.appendingPathComponent("quick-line.unreadable 2.json"), encoding: .utf8) == "second")
+        #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).tape.count == 1)
+    }
+
+    @Test func aBookBehindALinkIsReadAndStaysAsOpenAsItIs() throws {
+        let desk = Desk { file in
+            let target = file.deletingLastPathComponent().appendingPathComponent("target")
+            let data = Data(#"{"snippets":[{"name":"sig","text":"Hello"}]}"#.utf8)
+            try? data.write(to: target)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+            try? FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        }
+        defer { desk.close() }
+        let target = desk.folder.appendingPathComponent("target")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: desk.file.path) == target.path)
+        #expect(desk.source.book.snippets.map(\.name) == ["sig"])
+        #expect(try FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int == 0o700)
     }
 
     /// It would be put aside at the next launch, and every snippet would seem lost.
@@ -368,14 +413,58 @@ struct QuickLineSourceTests {
         #expect(desk.host.activity("line.run.1") == nil)
         #expect(desk.line.runs.map(\.name) == ["serve"])
         desk.enter("stop serve")
-        #expect(desk.receipt?.title == "serve" && desk.receipt?.subtitle == "Stopped")
+        #expect(words(of: desk.host.activity("line.run.1"))?.subtitle == "Stopping")
         #expect(await until { desk.line.runs.isEmpty })
-        #expect(desk.host.activity("line.run.1") == nil)
+        #expect(words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Stopped") == true)
+    }
+
+    @Test func aCommandThatIgnoresStopOffersForceStopAfterTheGracePeriod() async throws {
+        let desk = Desk()
+        defer { desk.close() }
+        let ready = desk.folder.appendingPathComponent("ready")
+        let script = "trap '' TERM; touch '\(ready.path)'; sleep 60"
+        desk.source.change { $0.commands = [LineCommand(name: "serve", script: script)] }
+        desk.enter("serve")
+        try #require(await until { FileManager.default.fileExists(atPath: ready.path) })
+        desk.source.dismiss("line.run.1")
+        desk.enter("stop serve")
+        desk.enter("stop serve")
+        #expect(desk.line.chosen?.answer == "Stopping serve")
+        #expect(words(of: desk.host.activity("line.run.1"))?.actions.isEmpty == true)
+        #expect(await until { self.words(of: desk.host.activity("line.run.1"))?.actions.first?.title == "Force Stop" })
+        #expect(desk.line.chosen?.answer == "Force Stop serve")
+        desk.line.accept()
+        #expect(await until { desk.line.runs.isEmpty })
+        #expect(words(of: desk.host.activity("line.run.1"))?.subtitle?.hasPrefix("Stopped") == true)
+    }
+
+    @Test func quittingStopsWhatRunsAndNotWhatACommandLeftRunningOnPurpose() async throws {
+        let desk = Desk()
+        defer { desk.close() }
+        func script(_ name: String, _ rest: String) -> LineCommand {
+            LineCommand(name: name, script: "trap '' TERM; sleep 60 & echo $! > '\(desk.folder.appendingPathComponent(name).path)'\(rest)")
+        }
+        func pid(_ name: String) -> pid_t? {
+            (try? String(contentsOf: desk.folder.appendingPathComponent(name), encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        desk.source.change { $0.commands = [script("left", ""), script("serve", "; sleep 60")] }
+        desk.enter("left")
+        try #require(await until { desk.line.runs.isEmpty && pid("left") != nil })
+        desk.enter("serve")
+        // Without its place on the island it still runs.
+        desk.source.dismiss("line.run.2")
+        try #require(await until { pid("serve") != nil })
+        let left = try #require(pid("left")), serve = try #require(pid("serve"))
+        defer { kill(left, SIGKILL) }
+        desk.source.shutdown()
+        #expect(await until { desk.line.runs.isEmpty && kill(serve, 0) != 0 })
+        #expect(kill(left, 0) == 0)
     }
 
     @Test func aCommandThatWritesWithoutEndIsStopped() async {
         let ended = Ended()
-        let run = LineRun(LineCommand(name: "flood", script: "while :; do echo lilt; done"), words: [], mostWritten: 200_000, watchEvery: 0.1) { _, _, _ in ended.isTrue = true }
+        let run = LineRun(LineCommand(name: "flood", script: "while :; do echo lilt; done"), words: [], mostWritten: 200_000) { _, _, _ in ended.isTrue = true }
+        defer { run?.signal(SIGKILL) }
         #expect(run != nil)
         #expect(await until { ended.isTrue })
         #expect(run?.wroteTooMuch == true && run?.isRunning == false)
@@ -386,13 +475,11 @@ struct QuickLineSourceTests {
 
     @Test func aCommandThatDoesNotListenIsKeptSmallAndEndsTheSecondTime() async throws {
         let ended = Ended()
-        let run = try #require(LineRun(LineCommand(name: "flood", script: "trap '' TERM; while :; do echo lilt; done"), words: [], mostWritten: 200_000, watchEvery: 0.05) { _, _, _ in ended.isTrue = true })
+        let run = try #require(LineRun(LineCommand(name: "flood", script: "trap '' TERM; while :; do echo lilt; done"), words: [], mostWritten: 200_000) { _, _, _ in ended.isTrue = true })
+        defer { run.signal(SIGKILL) }
         #expect(await until { run.wroteTooMuch })
-        var last: Int64 = 0
-        #expect(await until {
-            defer { last = run.size }
-            return run.size < last
-        }, "the file only grows")
+        let output = try #require(run.output)
+        #expect(output.utf8.count <= 200_000)
         #expect(run.isRunning && !ended.isTrue)
         #expect(await until {
             run.stop()
@@ -400,21 +487,18 @@ struct QuickLineSourceTests {
         })
     }
 
-    /// The program a command leaves in the background keeps the file that nobody sees.
+    /// A program in the background can keep writing after the command ends.
     @Test func whatACommandLeavesBehindDoesNotFillTheDisk() async throws {
         let ended = Ended()
         let script = "(for i in $(seq 300); do printf '%010000d' 0; sleep 0.002; done) & echo started"
-        let run = try #require(LineRun(LineCommand(name: "serve", script: script), words: [], mostWritten: 200_000, watchEvery: 0.05) { _, _, _ in ended.isTrue = true })
+        let run = try #require(LineRun(LineCommand(name: "serve", script: script), words: [], mostWritten: 200_000) { _, _, _ in ended.isTrue = true })
+        defer { run.signal(SIGKILL) }
         #expect(await until { ended.isTrue })
         #expect(run.output?.hasPrefix("started") == true || run.output?.hasSuffix("started") == true)
         #expect(run.hasLeft && !run.wroteTooMuch)
-        var most: Int64 = 0
-        #expect(await until(looks: 1500) {
-            most = max(most, run.size)
-            return !run.hasLeft
-        })
-        // It wrote three million.
-        #expect(most > 0 && most < 1_500_000, "\(most)")
+        let output = run.output
+        #expect(await until(looks: 1500) { !run.hasLeft })
+        #expect(run.output == output)
     }
 
     @Test func whatACommandWroteIsCopiedAndNotShown() async {

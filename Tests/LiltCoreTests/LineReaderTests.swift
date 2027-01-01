@@ -75,6 +75,39 @@ import Testing
         #expect(first(line)?.act == .startTimer(seconds, label: label))
     }
 
+    @Test func aLongPasteNeverStartsATimerFromItsBeginning() {
+        let paste = "5pm" + String(repeating: " morning", count: 2_000)
+        #expect(first(paste)?.state == .refused)
+        #expect(first("15m " + paste)?.state == .refused)
+        #expect(Self.context().moment.day(["on", "the", "5th", "of", "january", "2027", "morning"]) == nil)
+    }
+
+    @Test func aDayAfterTheLabelSetsTheReminderDay() {
+        var monday = Self.context()
+        monday.now = Self.now.addingTimeInterval(-78 * 3600)
+        let line = "remind me at 9am to call mum on Friday"
+        #expect(first(line, monday)?.state == .refused)
+        #expect(first(line)?.act == .startTimer(68_400, label: "Call mum"))
+        #expect(first("remind me at 5pm today to call mum on Friday")?.state == .refused)
+        #expect(first("remind me at 5pm to get some sun")?.act == .startTimer(10_800, label: "Get some sun"))
+        // It can be the day of the call or of the trip, also where it is tomorrow.
+        for line in ["remind me at 9am to call mum on Friday about the trip", "remind me to call mum on Friday about the trip at 9am", "remind me at 9am to call mum on 1 Jan about the trip"] {
+            for context in [monday, Self.context()] { #expect(first(line, context)?.state == .refused, "\(line)") }
+        }
+        #expect(first("remind me at 5pm to get on with friday report")?.act == .startTimer(10_800, label: "Get on with friday report"))
+    }
+
+    @Test func aDayAtTheBeginningCountsAlsoWhereNothingAsksForATimer() {
+        var monday = Self.context()
+        monday.now = Self.now.addingTimeInterval(-78 * 3600)
+        for line in ["on Friday call mum at 9am", "Friday call mum at 9am"] {
+            #expect(first(line)?.act == .startTimer(68_400, label: "Call mum"), "\(line)")
+            #expect(!LineReader.read(line, in: monday).contains { if case .startTimer = $0.act { true } else { false } }, "\(line)")
+        }
+        #expect(first("tomorrow call mum at 9am")?.act == .startTimer(68_400, label: "Call mum"))
+        #expect(first("sun cream at 5pm")?.act == .startTimer(10_800, label: "Sun cream"))
+    }
+
     @Test("Where a zone can be the name of the thing to do, both are there", arguments: [
         ("remind me at 9am ET standup", [.startTimer(19_800, label: "Standup"), .startTimer(68_400, label: "ET standup")]),
         ("remind me at 6pm PT session", [.startTimer(14_400, label: "PT session"), .startTimer(63_000, label: "Session")]),
@@ -155,6 +188,8 @@ import Testing
         #expect(first("resume", full)?.act == .toggleTimer("timer.1"))
         #expect(first("stop bread", full)?.act == .stopTimer("timer.1"))
         #expect(first("cancel the tea timer", full)?.act == .stopTimer("timer.2"))
+        #expect(first("stop the timer", full)?.act == first("stop timer", full)?.act)
+        #expect(first("stop the timer", full)?.kind == .timer)
         #expect(first("add 5 min to tea", full)?.act == .addTime("timer.2", by: 300))
         #expect(first("+5m", full)?.act == .addTime("timer.2", by: 300))
         #expect(first("pause coffee", full)?.act != .toggleTimer("timer.2"))
@@ -251,6 +286,31 @@ import Testing
         // The app's own name is the app, whatever a command that begins like it does.
         context.commands.remove(at: 2)
         #expect(first("safari", context)?.act == .open(path: "/Applications/Safari.app"))
+    }
+
+    @Test func theLongestCompleteCommandNameWins() {
+        var context = full
+        let preview = LineCommand(name: "build preview", script: "echo second")
+        context.commands = [LineCommand(name: "build", script: "echo first"), preview]
+        #expect(first("build preview", context)?.act == .run(preview, words: []))
+        #expect(first("build preview debug", context)?.act == .run(preview, words: ["debug"]))
+    }
+
+    @Test func onlyTheWholeNameStopsATimerOrCommand() {
+        var context = full
+        context.runs = [.init(id: "serve", name: "serve")]
+        for name in ["Team", "Teach", "Teapot"] {
+            context.timers.insert(.init(id: ActivityID(name), label: name, isRunning: true), at: 0)
+            context.runs.insert(.init(id: ActivityID(name), name: "serve " + name), at: 0)
+        }
+        #expect(first("stop tea", context)?.act == .stopTimer("timer.2"))
+        #expect(first("stop serve", context)?.act == .stopRun("serve"))
+        #expect(first("stop te", context)?.act == .complete("stop Teapot"))
+        #expect(first("kill serv", context)?.act == .complete("kill serve Teapot"))
+        #expect(first("pause tea", context)?.act == .toggleTimer("timer.2"))
+        #expect(first("add 5 min to tea", context)?.act == .addTime("timer.2", by: 300))
+        context.runs.insert(.init(id: "team", name: "Team"), at: 0)
+        #expect(first("stop tea", context)?.act == .stopTimer("timer.2"))
     }
 
     @Test("A command that runs can be stopped by name")

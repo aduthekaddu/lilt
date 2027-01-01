@@ -188,7 +188,27 @@ public struct LineContext: Sendable {
             self.name = name
         }
 
-        public var stopping: LineReading { LineReading(.command, "Stop \(name)", reading: "It is running", verb: "Stop", act: .stopRun(id)) }
+        /// A command gets time to finish before Force Stop appears.
+        public enum Phase: Sendable, Equatable {
+            /// The command still accepts Stop.
+            case running
+            /// Lilt is waiting for the command to exit.
+            case stopping
+            /// The command kept running after Stop.
+            case canForceStop
+        }
+
+        /// What the island can offer while the command runs.
+        public var phase: Phase = .running
+
+        /// The line offers the same action as the command on the island.
+        public var stopping: LineReading {
+            switch phase {
+            case .running: LineReading(.command, "Stop \(name)", reading: "It is running", verb: "Stop", act: .stopRun(id))
+            case .stopping: LineReading(.command, "Stopping \(name)", reading: "Waiting for it to finish", state: .partial)
+            case .canForceStop: LineReading(.command, "Force Stop \(name)", reading: "It is still running", verb: "Force Stop", act: .stopRun(id))
+            }
+        }
     }
 
     public var now: Date

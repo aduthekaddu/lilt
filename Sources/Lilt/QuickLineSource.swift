@@ -75,11 +75,23 @@ final class QuickLineSource: ActionHandling {
 
     /// Nil for anything but a file of a size that snippets have. A pipe or a disk image in its place would hold up the launch.
     private static func read(_ file: URL) -> Data? {
-        let file = file.resolvingSymlinksInPath()
+        // What a link leads to is somebody's own, and stays as open as it is.
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil, file = file.resolvingSymlinksInPath()
         guard let found = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), found.isRegularFile == true, found.fileSize ?? 0 <= maximumBookSize else { return nil }
         // A copy that came back from somewhere else can be open to others.
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        if !isLink { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
         return try? Data(contentsOf: file)
+    }
+
+    /// Each unreadable book keeps its own name, even if another copy appears during the move.
+    private func putAside() -> Bool {
+        let name = file.deletingPathExtension().appendingPathExtension("unreadable.json").lastPathComponent
+        for number in 1...10_000 {
+            let aside = file.deletingLastPathComponent().appendingPathComponent(FileNaming.numbered(name, number))
+            if renamex_np(file.path, aside.path, UInt32(RENAME_EXCL)) == 0 || errno == ENOENT { return true }
+            if errno != EEXIST { return false }
+        }
+        return false
     }
 
     /// Changes what is kept, and saves it. False when it could not be saved; it is then kept until Lilt quits.
@@ -88,15 +100,22 @@ final class QuickLineSource: ActionHandling {
     func change(_ edit: (inout LineBook) -> Void) -> Bool {
         var book = book
         edit(&book)
-        guard book != self.book else { return true }
-        guard let data = try? JSONEncoder().encode(book), data.count <= Self.maximumBookSize else { return false }
+        guard book != self.book || line.bookError == .unsaved else { return true }
+        guard let data = try? JSONEncoder().encode(book), data.count <= Self.maximumBookSize else {
+            if line.bookError != .unsaved { line.bookError = .tooLarge }
+            return false
+        }
         line.show(book)
         if isUnreadable {
-            let aside = file.deletingPathExtension().appendingPathExtension("unreadable.json")
-            guard rename(file.path, aside.path) == 0 || errno == ENOENT else { return false }
+            guard putAside() else {
+                line.bookError = .unsaved
+                return false
+            }
             isUnreadable = false
         }
-        return ClipboardSource.write(data, to: file)
+        let saved = ClipboardSource.write(data, to: file)
+        line.bookError = saved ? nil : .unsaved
+        return saved
     }
 
     // MARK: Context
@@ -251,10 +270,8 @@ final class QuickLineSource: ActionHandling {
 
         case .stopRun(let id):
             guard let run = runs[id], run.isRunning else { return "It is not running any more" }
-            let isHidden = host.activity(id) == nil, name = line.runs.first { $0.id == id }?.name ?? ""
             finish()
             run.stop()
-            if isHidden { receipt(name, "Stopped", symbol: "stop.fill") }
 
         case .open(let path):
             guard FileManager.default.fileExists(atPath: path) else { return "It is not there any more" }
@@ -354,25 +371,46 @@ final class QuickLineSource: ActionHandling {
 
     func dismiss(_ id: ActivityID) {
         // A command that still runs goes on without its place on the island. The line can stop it.
-        if runs[id]?.isRunning != true { runs[id] = nil }
+        if runs[id]?.hasProcesses != true { runs[id] = nil }
         host.end(id)
     }
 
     // MARK: Commands
 
+    /// Nobody could stop or read them once Lilt is gone. They share one short wait. What a command left running on purpose
+    /// when it ended goes on.
+    func shutdown() {
+        let active = runs.values.filter(\.isRunning)
+        for run in active { run.signal(SIGTERM) }
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while ContinuousClock.now < deadline && active.contains(where: { $0.hasProcesses }) { usleep(5_000) }
+        for run in active { run.signal(SIGKILL) }
+    }
+
     /// Runs one of the user's commands in their own shell, and shows on the island that it runs and how it ended.
     private func run(_ command: LineCommand, _ words: [String]) {
-        runs = runs.filter { $0.value.isRunning || host.activity($0.key) != nil }
+        runs = runs.filter { $0.value.hasProcesses || host.activity($0.key) != nil }
         runCount += 1
         let id = ActivityID("line.run.\(runCount)")
         let running = Activity(id: id, source: Self.source, priority: .active, content: .generic(GenericContent(
             title: command.name, subtitle: "Running", symbol: "terminal.fill",
             actions: [ActivityAction(id: Self.stopAction, title: "Stop", symbol: "stop.fill")])), startedAt: Date())
-        guard let run = LineRun(command, words: words, onEnd: { [weak self] run, end, duration in
+        guard let run = LineRun(command, words: words, onStop: { [weak self] phase in
+            guard let self, let index = self.line.runs.firstIndex(where: { $0.id == id }) else { return }
+            var commands = self.line.runs
+            commands[index].phase = phase
+            self.line.show(commands)
+            if !self.line.text.isEmpty { self.line.readAgain() }
+            // A command dismissed earlier comes back with its own Stop action and eventual result.
+            var activity = running
+            let actions = phase == .canForceStop ? [ActivityAction(id: Self.stopAction, title: "Force Stop", symbol: "stop.fill", role: .destructive)] : []
+            activity.content = .generic(GenericContent(title: command.name, subtitle: "Stopping", symbol: "terminal.fill", actions: actions))
+            self.host.upsert(activity, alert: true)
+        }, onEnd: { [weak self] run, end, duration in
             guard let self, self.runs[id] === run else { return }
             self.line.show(self.line.runs.filter { $0.id != id })
             guard self.host.activity(id) != nil else {
-                self.runs[id] = nil
+                if !run.hasLeft { self.runs[id] = nil }
                 return
             }
             self.host.upsert(Self.result(of: running, end: end, after: duration, output: run.output, isShown: command.showsOutput, wroteTooMuch: run.wroteTooMuch), alert: true)
@@ -399,48 +437,38 @@ final class QuickLineSource: ActionHandling {
     }
 }
 
-/// A command while it runs. What it writes goes to a file without a name, so it is never held up and nothing is left behind.
+/// A pipe keeps even a program that outlives Lilt from filling the disk with its output.
 @MainActor
 final class LineRun {
     private let process = Process()
-    private let written: FileHandle
-    private(set) var isRunning = true
-    /// What it wrote, up to a size worth copying. Nil if it wrote nothing.
-    private(set) var output: String?
-    private(set) var wroteTooMuch = false
-    /// When it was asked to stop.
-    private var askedAt: ContinuousClock.Instant?
+    private let pipe = Pipe()
+    private var watch: DispatchSourceRead?
+    private var tail = Data()
+    private var written: Int64 = 0
     private static let mostOutput = 200_000
     private let mostWritten: Int64
-    private let watchEvery: TimeInterval
-    /// Until the next look at the file: short while it grows fast.
-    private var pause = 0.05
-    private var lastSize: Int64 = 0
-    /// Tells of writing. A command that writes nothing wakes nobody.
-    private var watch: DispatchSourceFileSystemObject?
-    /// The command and what it started, as the system knows them.
     private var group: pid_t = 0
-    /// The commands that are done and left a program behind, which can still write.
-    private static var left: [LineRun] = []
+    private var phase: LineContext.Run.Phase = .running
+    private let onStop: @MainActor (LineContext.Run.Phase) -> Void
+    private(set) var isRunning = true
+    private(set) var output: String?
+    private(set) var wroteTooMuch = false
 
-    init?(_ command: LineCommand, words: [String], shell: String = LineRun.userShell, mostWritten: Int64 = 100_000_000, watchEvery: TimeInterval = 2,
+    init?(_ command: LineCommand, words: [String], shell: String = LineRun.userShell, mostWritten: Int64 = 100_000_000,
+          onStop: @escaping @MainActor (LineContext.Run.Phase) -> Void = { _ in },
           onEnd: @escaping @MainActor (LineRun, ProcessEnd, TimeInterval) -> Void) {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-run-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: path.path, contents: nil, attributes: [.posixPermissions: 0o600]),
-              let written = FileHandle(forUpdatingAtPath: path.path) else { return nil }
-        // Only the two open handles keep it from here on.
-        try? FileManager.default.removeItem(at: path)
-        self.written = written
+        guard words.isEmpty || command.takesWords else { return nil }
         self.mostWritten = mostWritten
-        self.watchEvery = watchEvery
-        Self.left.removeAll { !$0.hasLeft }
+        self.onStop = onStop
+        let reader = pipe.fileHandleForReading
+        guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { return nil }
         process.executableURL = URL(fileURLWithPath: shell)
         // The words are the script's arguments. Nothing in them is read as a command.
         process.arguments = ["-l", "-c", command.script(takes: !words.isEmpty), command.name] + words
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = written
-        process.standardError = written
+        process.standardOutput = pipe
+        process.standardError = pipe
         let started = ContinuousClock.now
         process.terminationHandler = { [weak self] process in
             let end: ProcessEnd = process.terminationReason == .exit ? .exited(process.terminationStatus) : .signaled(process.terminationStatus)
@@ -448,90 +476,90 @@ final class LineRun {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    // Read the bytes still in the pipe without waiting for any background programs to close it.
+                    self.drain()
                     self.isRunning = false
-                    // One that wrote too much was read when it did.
-                    if !self.wroteTooMuch { self.readOutput() }
-                    if self.hasLeft { Self.left.append(self) }
+                    if !self.wroteTooMuch { self.keepOutput() }
+                    if !self.hasLeft { self.group = 0 }
                     onEnd(self, end, duration)
                 }
             }
         }
         guard (try? process.run()) != nil else { return nil }
         let id = process.processIdentifier
-        if getpgid(id) == id { group = id }
-        watchTheFile()
-    }
-
-    deinit { watch?.cancel() }
-
-    /// Nobody sees the file, so nobody would see it fill the disk.
-    private func watchTheFile() {
-        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: written.fileDescriptor, eventMask: [.write, .extend], queue: .main)
+        if id > 1, getpgid(id) == id || kill(-id, 0) == 0 { group = id }
+        let watch = DispatchSource.makeReadSource(fileDescriptor: reader.fileDescriptor, queue: .main)
         watch.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let watch = self.watch else { return }
-                self.checkSize()
-                // One that writes a little all the time is looked at now and then, and one that pours it out at once again.
-                let size = self.size
-                self.pause = size - self.lastSize > self.mostWritten / 20 ? 0.05 : min(self.pause * 2, self.watchEvery)
-                self.lastSize = size
-                watch.suspend()
-                DispatchQueue.main.asyncAfter(deadline: .now() + self.pause) { watch.resume() }
-            }
+            MainActor.assumeIsolated { self?.drain() }
         }
-        // The file has to be open for as long as it is watched.
-        watch.setCancelHandler { [written] in withExtendedLifetime(written) {} }
+        watch.setCancelHandler { [reader] in try? reader.close() }
         self.watch = watch
         watch.resume()
     }
 
-    private func checkSize() {
-        if !isRunning, !hasLeft { return Self.left.removeAll { $0 === self } }
-        guard size > mostWritten else { return }
-        if isRunning, !wroteTooMuch {
-            wroteTooMuch = true
-            readOutput()
-            stop()
-        } else {
-            // A program that was left behind, or a command that does not listen. It goes on, and the disk is free again.
-            try? written.truncate(atOffset: 0)
+    deinit { watch?.cancel() }
+
+    /// Yield to the island even when a command writes without pause. Keep only the end of a long log.
+    private func drain() {
+        guard let watch, !watch.isCancelled else { return }
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        for _ in 0..<16 {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(pipe.fileHandleForReading.fileDescriptor, $0.baseAddress, $0.count) }
+            if count == 0 { watch.cancel() }
+            guard count > 0 else { return }
+            guard isRunning, !wroteTooMuch else { continue }
+            written += Int64(count)
+            tail.append(contentsOf: buffer.prefix(count))
+            if tail.count > Self.mostOutput { tail.removeFirst(tail.count - Self.mostOutput) }
+            if written > mostWritten {
+                wroteTooMuch = true
+                keepOutput()
+                stop()
+            }
         }
     }
 
-    /// What the file takes on the disk.
-    var size: Int64 {
-        var found = stat()
-        return fstat(written.fileDescriptor, &found) == 0 ? Int64(found.st_blocks) * 512 : 0
+    private func keepOutput() {
+        let text = LineOutput.plain(String(decoding: tail, as: UTF8.self))
+        output = text.isEmpty ? nil : text
+        tail = Data()
     }
 
-    /// The command is done and something it started is not.
-    var hasLeft: Bool { !isRunning && group != 0 && kill(-group, 0) == 0 }
+    /// A command that has finished can leave programs in its group.
+    var hasLeft: Bool { !isRunning && hasProcesses }
 
-    /// Asks the command to stop, with everything it started if they are a group of their own. One that has not listened is
-    /// ended the next time. A double click is no next time: the command may be putting things in order.
+    var hasProcesses: Bool {
+        group != 0 ? kill(-group, 0) == 0 : process.isRunning
+    }
+
+    /// Only signal a group of our own. Otherwise stop just the process Lilt started.
+    func signal(_ signal: Int32) {
+        if group != 0 {
+            if kill(-group, signal) != 0, errno == ESRCH { group = 0 }
+        } else if process.isRunning, process.processIdentifier > 1 {
+            kill(process.processIdentifier, signal)
+        }
+    }
+
+    /// A second press can force the command to end only after two seconds.
     func stop() {
         guard isRunning, process.isRunning else { return }
-        let id = group != 0 ? -group : process.processIdentifier
-        if let askedAt {
-            if ContinuousClock.now - askedAt > .seconds(2) { kill(id, SIGKILL) }
-        } else {
-            askedAt = .now
-            kill(id, SIGTERM)
+        switch phase {
+        case .running:
+            signal(SIGTERM)
+            phase = .stopping
+            onStop(phase)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.isRunning, self.process.isRunning else { return }
+                self.phase = .canForceStop
+                self.onStop(self.phase)
+            }
+        case .stopping: break
+        case .canForceStop:
+            signal(SIGKILL)
+            phase = .stopping
+            onStop(phase)
         }
-    }
-
-    /// Keeps the end of what was written, and empties the file.
-    private func readOutput() {
-        defer { try? written.truncate(atOffset: 0) }
-        var found = stat()
-        guard fstat(written.fileDescriptor, &found) == 0, found.st_size > 0 else { return }
-        // The end of a long log is the part worth having. The command may still write, and its place in the file is not moved.
-        let count = min(Int(found.st_size), Self.mostOutput), start = found.st_size - off_t(count)
-        var data = Data(count: count)
-        let read = data.withUnsafeMutableBytes { pread(written.fileDescriptor, $0.baseAddress, count, start) }
-        guard read > 0 else { return }
-        let text = LineOutput.plain(String(decoding: data.prefix(read), as: UTF8.self))
-        output = text.isEmpty ? nil : text
     }
 
     /// The user's login shell where it reads scripts the way sh does. fish and others do not.

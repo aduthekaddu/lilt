@@ -9,6 +9,8 @@ public enum LineReader {
 
     /// Every way to understand `line`, the likeliest first.
     public static func read(_ line: String, in context: LineContext) -> [LineReading] {
+        // A long paste gets no action, even if its first few words would start a timer.
+        guard line.utf8.count <= 4096 else { return [LineReading(.hint, "The line is too long", state: .refused)] }
         let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return [] }
         let reader = LineWords(line: line, context: context)
@@ -73,7 +75,7 @@ private struct LineWords {
         var result: [(Int, [LineReading])] = []
         result.append((1000, undo))
         result += own
-        result.append((900, notes + snippetToSave + focus + awake + runActs + timerActs + media))
+        result.append((900, notes + snippetToSave + focus + awake + stops + timerActs + media))
         let timers = self.timers
         result.append((timers.isSure ? 850 : 650, timers.readings))
         let moments = self.moments
@@ -119,8 +121,9 @@ private struct LineWords {
                             act: .copySnippet(snippet), completes: snippet.name),
             ]))
         }
+        var matches: [(length: Int, reading: LineReading)] = []
         for command in context.commands {
-            let name = command.name.lowercased().split(separator: " ").map(String.init)
+            let name = command.name.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
             guard !name.isEmpty, words.starts(with: name) else {
                 // A part of the name finishes it. Only the whole of it runs something.
                 if context.mayRunCommands, let fit = LineNames.fit(plain, LineNames.plain(command.name)) {
@@ -140,8 +143,10 @@ private struct LineWords {
             } else {
                 LineReading(.command, "Run \(command.name)", reading: command.shown(with: after), verb: "Run", act: .run(command, words: after), completes: command.name)
             }
-            result.append((945, [reading]))
+            matches.append((name.count, reading))
         }
+        // "build preview" names that command before it means "build" with an argument.
+        result.append((945, matches.sorted { $0.length > $1.length }.map(\.reading)))
         return result
     }
 
@@ -215,10 +220,10 @@ private struct LineWords {
         /// They stand between the time and what it is for.
         let links = ["to", "for", "about", "that", "and"]
         func label(_ names: some Collection<String>, _ words: some Collection<String>) -> [String] {
-            var names = Array(names), words = Array(words)
+            var names = Array(names)[...], words = Array(words)[...]
             while let first = words.first, links.contains(first) { names.removeFirst(); words.removeFirst() }
             while let last = words.last, ["in", "for", "at", "until", "till", "by", "on"].contains(last) { names.removeLast(); words.removeLast() }
-            return names
+            return Array(names)
         }
         /// What was asked for and cannot be done is said. Words that nobody asked a timer for are something else.
         func refused(_ why: String, _ more: String) -> ([LineReading], Bool) {
@@ -236,18 +241,18 @@ private struct LineWords {
             /// The day that `words` begin with. "sat prep" and "sun cream" begin with none.
             func start(_ words: [String]) -> Int? {
                 let isWord = words.count > 1 && ["sat", "sun"].contains(words[0]) && !links.contains(words[1])
-                return isWord ? nil : (1...6).reversed().first { $0 <= words.count && there.day(words.prefix($0)) != nil }
+                return isWord ? nil : LineMoment.dayLengths.reversed().first { $0 <= words.count && there.day(words.prefix($0)) != nil }
             }
             /// Words that are written like a day and are none.
             func isUnclear(_ words: [String]) -> Bool {
-                (1...6).contains { $0 <= words.count && LineMoment.isLikeDay(words.prefix($0), before: $0 < words.count ? words[$0] : nil) }
+                LineMoment.dayLengths.contains { $0 <= words.count && LineMoment.isLikeDay(words.prefix($0), before: $0 < words.count ? words[$0] : nil) }
             }
             /// "in the sun at 5pm" and "get some sun" are about no Sunday.
             func isSunshine(_ words: [String]) -> Bool {
                 words.last == "sun" && words.count > 1 && ["the", "some", "more", "any", "enough", "much", "of", "no", "morning", "evening", "afternoon"].contains(words[words.count - 2])
             }
             for _ in 0..<2 {
-                if let count = (1...6).reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }), !isSunshine(before) {
+                if let count = LineMoment.dayLengths.reversed().first(where: { $0 <= before.count && there.day(before.suffix($0)) != nil }), !isSunshine(before) {
                     take(there.day(before.suffix(count))!)
                     before.removeLast(count)
                     beforeNames.removeLast(count)
@@ -258,14 +263,33 @@ private struct LineWords {
                     afterNames.removeFirst(count)
                 }
             }
-            if isAsked, day.date == nil, let count = start(before) {
+            if day.date == nil, let count = start(before) {
                 take(there.day(before.prefix(count))!)
                 before.removeFirst(count)
                 beforeNames.removeFirst(count)
             }
+            // In "at 9am to call mum on Friday" the day follows the label.
+            if isAsked, !isSunshine(after),
+               let count = LineMoment.dayLengths.reversed().first(where: { $0 <= after.count && there.day(after.suffix($0)) != nil }),
+               let end = there.day(after.suffix(count)) {
+                after.removeLast(count)
+                afterNames.removeLast(count)
+                guard day.date == nil || end.date == nil || day.date == end.date,
+                      !["after", "from", "before"].contains(after.last) else {
+                    return refused("Which day is that?", "For example tomorrow, or 5 Jan")
+                }
+                take(end)
+            }
+            // In "to call mum on Friday about the trip" it can be the day of the call or of the trip.
+            func holdsDay(_ words: [String]) -> Bool {
+                words.indices.contains { index in
+                    words[index] == "on" && LineMoment.dayLengths.contains { index + 1 + $0 <= words.count && there.day(words[(index + 1)...].prefix($0)) != nil }
+                }
+            }
+            if isAsked, holdsDay(before) || holdsDay(after) { return refused("Which day is that?", "Put the day beside the time") }
             // A day that is there and cannot be placed is asked about. It would ring today instead.
             if day.date != nil && ["after", "from", "before"].contains(before.last) || isUnclear(after) || isUnclear(before)
-                || (1...6).contains(where: { LineMoment.isLikeDay(before.suffix($0)) }) {
+                || LineMoment.dayLengths.contains(where: { LineMoment.isLikeDay(before.suffix($0)) || LineMoment.isLikeDay(after.suffix($0)) }) {
                 return refused("Which day is that?", "For example tomorrow, or 5 Jan")
             }
             guard isAsked || (after.isEmpty && Self.isName(before)) || before.isEmpty && after.isEmpty else { return nil }
@@ -314,9 +338,11 @@ private struct LineWords {
                 guard link != "in", let clock = LineMoment.clock(words[index...], allowsBare: isLinked || isLoose, allowsDigits: isLoose || (isAsked && link == "at")),
                       clock.minutes != nil, isLinked || isAsked || clock.words == words.count || moment.day(words[(index + clock.words)...]) != nil else { continue }
                 let start = isLinked ? index - 1 : index, end = index + clock.words
+                // Without a request, only the two day expressions beside the clock can follow it.
+                guard isAsked || words.count - end <= 2 * LineMoment.dayLengths.upperBound else { continue }
                 let before = Array(words[..<start]), beforeNames = Array(names[..<start]), after = Array(words[end...]), afterNames = Array(names[end...])
                 // "at 9am UTC" and "at 9am tomorrow in London" are on another clock, and so is their day. Where a line can be meant either way, both are there.
-                for start in 0...min(6, after.count) where isAsked && (start == 0 || moment.day(after.prefix(start)) != nil) {
+                for start in 0...min(LineMoment.dayLengths.upperBound, after.count) where isAsked && (start == 0 || moment.day(after.prefix(start)) != nil) {
                     guard let found = moment.zone(in: after.dropFirst(start), afterNames.dropFirst(start)) else { continue }
                     let end = start + found.count
                     let away = ring(clock, (before, beforeNames), (Array(after[..<start] + after[end...]), Array(afterNames[..<start] + afterNames[end...])), in: found.zone)
@@ -363,24 +389,44 @@ private struct LineWords {
         name == name.lowercased() ? name.prefix(1).uppercased() + name.dropFirst() : name
     }
 
-    /// "stop deploy", for a command that still runs.
-    private var runActs: [LineReading] {
-        guard let rest = rest(after: ["stop", "cancel", "kill"]) else { return [] }
-        let name = LineNames.plain(rest.joined(separator: " "))
-        return context.runs.filter { name.isEmpty || LineNames.fit(name, LineNames.plain($0.name)) != nil }.prefix(3).map(\.stopping)
+    /// A partial name shows what is running. Return finishes the name before it can stop anything.
+    private var stops: [LineReading] {
+        guard let verb = words.first, ["stop", "cancel", "kill"].contains(verb) else { return [] }
+        let name = LineNames.plain(words.dropFirst().joined(separator: " "))
+        var matches: [(score: Int, reading: LineReading)] = []
+        func add(_ query: String, _ title: String, _ reading: LineReading) {
+            guard let score = query.isEmpty ? 100 : LineNames.fit(query, LineNames.plain(title)) else { return }
+            let choice = score == 100 ? reading : LineReading(reading.kind, title, reading: reading.reading, verb: "Go On",
+                                                            act: .complete("\(verb) \(title)"))
+            matches.append((score, choice))
+        }
+        for run in context.runs { add(name, run.name, run.stopping) }
+        if verb != "kill" {
+            var label = words.dropFirst()
+            if label.count > 1, label.first == "the" { label = label.dropFirst() }
+            if label.last == "timer" { label = label.dropLast() }
+            let query = LineNames.plain(label.joined(separator: " "))
+            for timer in context.timers {
+                let exact = LineNames.plain(timer.label) == name
+                add(exact ? name : query, timer.label, LineReading(.timer, "Stop \(timer.label)", reading: timer.isRunning ? "Running timer" : "Paused timer",
+                                                                 verb: "Stop", act: .stopTimer(timer.id)))
+            }
+        }
+        let ranked = matches.sorted { $0.score > $1.score }
+        if ranked.first?.score == 100 { return ranked.prefix { $0.score == 100 }.prefix(3).map(\.reading) }
+        return ranked.prefix(3).map(\.reading)
     }
 
-    /// "pause", "resume tea", "stop tea", "add 5 min to tea" and "+5m".
+    /// "pause", "resume tea", "add 5 min to tea" and "+5m".
     private var timerActs: [LineReading] {
         guard !context.timers.isEmpty, let first = words.first else { return [] }
-        let verbs = ["pause", "resume", "continue", "stop", "cancel"]
-        if verbs.contains(first) {
+        if ["pause", "resume", "continue"].contains(first) {
             var name = Array(words.dropFirst())
             if name.first == "the" { name.removeFirst() }
             if name.last == "timer" { name.removeLast() }
-            return named(name).filter { first == "pause" ? $0.isRunning : ["resume", "continue"].contains(first) ? !$0.isRunning : true }.prefix(3).map { timer in
-                let isStop = ["stop", "cancel"].contains(first), verb = isStop ? "Stop" : timer.isRunning ? "Pause" : "Resume"
-                return LineReading(.timer, "\(verb) \(timer.label)", reading: "Timer", verb: verb, act: isStop ? .stopTimer(timer.id) : .toggleTimer(timer.id))
+            return named(name).filter { $0.isRunning == (first == "pause") }.prefix(3).map { timer in
+                let verb = timer.isRunning ? "Pause" : "Resume"
+                return LineReading(.timer, "\(verb) \(timer.label)", reading: "Timer", verb: verb, act: .toggleTimer(timer.id))
             }
         }
         var rest = words
@@ -397,9 +443,12 @@ private struct LineWords {
         }
     }
 
+    /// The timers that `words` can mean, those that fit best first.
     private func named(_ words: [String]) -> [LineContext.Timer] {
         let name = LineNames.plain(words.joined(separator: " "))
-        return context.timers.filter { name.isEmpty || LineNames.fit(name, LineNames.plain($0.label)) != nil }
+        guard !name.isEmpty else { return context.timers }
+        let fits = context.timers.compactMap { timer in LineNames.fit(name, LineNames.plain(timer.label)).map { (score: $0, timer: timer) } }
+        return fits.sorted { $0.score > $1.score }.map(\.timer)
     }
 
     // MARK: Focus, awake, music

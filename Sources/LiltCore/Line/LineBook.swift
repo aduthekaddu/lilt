@@ -115,17 +115,48 @@ extension LineCommand {
         var isClosed = false
     }
 
+    /// The command that the shell is reading. "LANG=C" and "> log" name no program, so the next word would become one.
+    private struct Simple {
+        private(set) var namesProgram = false
+        private var word = ""
+        private var isTarget = false
+
+        mutating func add(_ mark: Character) { word.append(mark) }
+
+        mutating func endWord() {
+            defer { word = "" }
+            guard !word.isEmpty else { return }
+            if isTarget { return isTarget = false }
+            if ["{", "then", "do", "else", "!", "time", "coproc", "noglob", "nocorrect"].contains(word) { return }
+            if let target = word.wholeMatch(of: /[0-9]*(?:&>>?|>>?[&|]?|<[>&]?)(.*)/)?.1 { return isTarget = target.isEmpty }
+            if word.prefixMatch(of: /[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/) == nil { namesProgram = true }
+        }
+    }
+
     private var shape: Shape {
         let script = Array(script.trimmingCharacters(in: .whitespacesAndNewlines))
-        var shape = Shape(), quote: Character?, isEscaped = false, before: Character = " "
+        var shape = Shape(), simple = Simple(), quote: Character?, isEscaped = false, before: Character = " "
         for (index, mark) in script.enumerated() {
             defer { before = mark }
-            guard !isEscaped else { isEscaped = false; continue }
+            guard !isEscaped else { simple.add(mark); isEscaped = false; continue }
+            // ">&", "&>" and ">|" are one mark, and name a file.
+            let isArrow = mark == "&" && script[(index + 1)...].first == ">" || "&|".contains(mark) && "<>".contains(before)
+            if quote == nil, mark.isNewline || ";&|()".contains(mark), !isArrow {
+                simple = Simple()
+            } else if quote == nil, mark.isWhitespace {
+                simple.endWord()
+            } else {
+                simple.add(mark)
+            }
             switch mark {
             case "\\" where quote != "'": isEscaped = true
             case "'" where quote != "\"", "\"" where quote != "'": quote = quote == nil ? mark : nil
+            // A command or a choice inside the script has words and quotes of its own, and they are not read here.
+            case "`" where quote != "'": shape.isClosed = true
             case "$" where quote != "'":
                 let rest = script[(index + 1)...].prefix(3), name = rest.first == "{" ? rest.dropFirst() : rest
+                if rest.first == "(" { shape.isClosed = true }
+                if rest.first == "{", script[(index + 2)...].first(where: { !$0.isLetter && !$0.isNumber && $0 != "_" }) != "}" { shape.isClosed = true }
                 guard let word = name.first, "@*123456789".contains(word) else { continue }
                 shape.placesWords = true
                 if word.isNumber, rest.first != "{" || name.dropFirst().first == "}" { shape.needsWords = true }
@@ -134,8 +165,10 @@ extension LineCommand {
             default: break
             }
         }
+        simple.endWord()
+        if !simple.namesProgram { shape.isClosed = true }
         let last = script.split(whereSeparator: \.isWhitespace).last.map { String($0) } ?? ""
-        let openEnds = [";", "&", "|", "(", ")", "{", "}", "\\"]
+        let openEnds = [";", "&", "|", "(", ")", "{", "}", "\\", ">", "<"]
         if script.contains(where: \.isNewline) || openEnds.contains(where: { last.hasSuffix($0) }) || ["fi", "done", "esac", "then", "do", "else"].contains(last) {
             shape.isClosed = true
         }

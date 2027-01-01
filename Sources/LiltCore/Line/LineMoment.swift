@@ -342,8 +342,12 @@ struct LineMoment {
         var isTonight = false
     }
 
+    /// Even "on the 5th of January 2027" fits in six words.
+    static let dayLengths = 1...6
+
     /// The day in all of `words`: "tomorrow", "on friday", "tonight", "tomorrow morning", "in the evening", "25 dec".
     func day(_ words: some Collection<String>) -> Day? {
+        guard Self.dayLengths.contains(words.count) else { return nil }
         var words = Array(words)
         guard let last = words.last else { return nil }
         if words.count == 1 {

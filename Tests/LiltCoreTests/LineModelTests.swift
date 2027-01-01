@@ -176,6 +176,8 @@ import Testing
 
     @Test("Words that would be lost, or run by themselves, are not taken", arguments: [
         "make clean;", "serve &", "cat log |", "make a\nmake b", "make # all of it", "bash -s <<EOF", "if true; then x; fi", "(cd x && make)", "echo a \\",
+        "LANG=C", "A=1 B='two words'", "cd /x && LANG=C", "make; A[1]+=2", "LANG=C >log", "A=$(date) B=2", "echo a >", "2>&1", "> log",
+        "PATH=$(brew --prefix)/bin", "X=`date -u`", "X=${FOO:-a b}/c", "X=\"$(echo \"a b\")\"", "X=\"`echo \"a b\"`\"", "time", "make && time",
     ])
     func closedScripts(script: String) {
         #expect(!LineCommand(name: "x", script: script).takesWords)
@@ -185,6 +187,7 @@ import Testing
         for script in ["rm $1", "rm \"${1}\"", "cp $2 x"] { #expect(LineCommand(name: "x", script: script).needsWords, "\(script)") }
         for script in ["ls \"$@\"", "open ${1:-.}", "awk '{print $1}'", "echo \\$1", "echo $HOME", "echo $"] { #expect(!LineCommand(name: "x", script: script).needsWords, "\(script)") }
         #expect(LineCommand(name: "x", script: "echo 'a # b' \"# c\"").takesWords)
+        for script in ["LANG=C sort", "time make", "ls ${HOME}/x", "ls '$(x)' '`'", "echo $(date) \"$@\"", "echo A=1", "make >log 2>&1", "cd /x && make", "'A=1'"] { #expect(LineCommand(name: "x", script: script).takesWords, "\(script)") }
     }
 
     @Test func whatACommandWroteIsWords() {
