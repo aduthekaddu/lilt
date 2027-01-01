@@ -67,12 +67,35 @@ enum PluginCommands {
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-plugin-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: data) }
 
-        var card: LiltletCard?, failure: LiltletFailure?, hasEnded = false
+        let seen = Seen()
         let fence = try LiltletFence(manifest, code: folder, data: data)
         let hours = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
         let environment = fence.environment(locale: Locale.current.identifier, timeZone: TimeZone.current.identifier, uses24Hours: !hours.contains("a"))
         let started = Date()
-        let process = try LiltletProcess(fence, environment: environment, first: .open, namesUnknown: true) { report in
+        let process = try LiltletProcess(fence, environment: environment, first: .open, namesUnknown: true) { seen.hear($0) }
+        _ = wait(atMost: LiltletLedger.startsWithin) { seen.card != nil || seen.failure != nil ? true : nil }
+        let taken = Date().timeIntervalSince(started)
+        if !seen.hasEnded {
+            process.tell(.close)
+            process.stop()
+            _ = wait(atMost: 4) { seen.hasEnded ? true : nil }
+        }
+        guard let card = seen.card else {
+            let problem = seen.failure ?? .silent
+            throw LiltletProblem("", "\(manifest.name): \(problem.title). \(problem.detail)")
+        }
+        print(PluginCommand.text(card))
+        print("\n\(manifest.name) works. Its first card took \(taken.formatted(.number.precision(.fractionLength(2)))) s, and is \(Int(LiltletLayout.height(of: card))) of \(Int(LiltletLayout.tallest)) points tall.")
+        for word in manifest.access.words { print("It may: \(word.text)") }
+    }
+
+    /// What the program did up to its first card. Told on the main queue alone.
+    private final class Seen: @unchecked Sendable {
+        private(set) var card: LiltletCard?
+        private(set) var failure: LiltletFailure?
+        private(set) var hasEnded = false
+
+        func hear(_ report: LiltletProcess.Report) {
             switch report {
             case .said(.card(let new)): card = card ?? new
             case .said(.refuse): break
@@ -83,20 +106,6 @@ enum PluginCommands {
                 if card == nil, failure == nil { failure = end == .exited(0) ? .showedNothing : .crashed(end, lastWords: words) }
             }
         }
-        _ = wait(atMost: LiltletLedger.startsWithin) { card != nil || failure != nil ? true : nil }
-        let taken = Date().timeIntervalSince(started)
-        if !hasEnded {
-            process.tell(.close)
-            process.stop()
-            _ = wait(atMost: 4) { hasEnded ? true : nil }
-        }
-        guard let card else {
-            let problem = failure ?? .silent
-            throw LiltletProblem("", "\(manifest.name): \(problem.title). \(problem.detail)")
-        }
-        print(PluginCommand.text(card))
-        print("\n\(manifest.name) works. Its first card took \(taken.formatted(.number.precision(.fractionLength(2)))) s, and is \(Int(LiltletLayout.height(of: card))) of \(Int(LiltletLayout.tallest)) points tall.")
-        for word in manifest.access.words { print("It may: \(word.text)") }
     }
 
     private static func add(_ folder: URL, _ options: [String: String], _ target: Int32?) throws {

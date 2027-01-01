@@ -2,7 +2,7 @@ import Foundation
 import LiltletKit
 
 /// Why a Liltlet's card cannot go on. Only its own card shows it.
-public enum LiltletFailure: Equatable, Sendable {
+public enum LiltletFailure: Error, Equatable, Sendable {
     case notStarted(String)
     /// Its files are no longer those that the user agreed to.
     case changed
