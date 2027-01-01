@@ -49,6 +49,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .guardsTopEdge, .island, "Rest longer after the pointer hits the top of the screen", "hover browser tabs by accident edge"),
         SettingsItem(key: .shakeForTray, .island, "Shake while dragging to open a tray", "files drop airdrop"),
         SettingsItem(key: .shakeSensitivity, .island, "Shake sensitivity", "tray drag"),
+        SettingsItem(key: .trayKey, .island, "Hold while dragging to open a tray", "key modifier option shift control command files drop accessibility"),
         SettingsItem(key: .openShelfOnApproach, .island, "Open the shelf when a drag comes near the notch", "files drop"),
         SettingsItem(key: .soundsEnabled, .island, "Tactile sounds", "audio mute quiet"),
         SettingsItem(key: .uiSoundsEnabled, .island, "Interface clicks and opens", "audio sound mute"),
