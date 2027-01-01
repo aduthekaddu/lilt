@@ -88,6 +88,22 @@ struct IslandSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Section {
+                CapturePreview(mode: preferences.captureHiding, motion: preferences.motion)
+                    .frame(maxWidth: .infinity)
+                Picker("In pictures and calls, others see", selection: $preferences.captureHiding) {
+                    Text("Lilt as it is").tag(CaptureHiding.nothing)
+                    Text("Lilt without private things").tag(CaptureHiding.privateParts)
+                    Text("No Lilt").tag(CaptureHiding.everything)
+                }
+                .item(.captureHiding)
+            } header: {
+                Text("Screenshots and screen sharing")
+            } footer: {
+                Text("Checked with macOS screenshots and screen recording. An app that reads the screen in another way may still see Lilt.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("Fullscreen apps") {
                 Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen).item(.hideInFullscreen)
                 Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen).item(.hudsInFullscreen)
@@ -111,5 +127,76 @@ private struct DelaySlider: View {
             Text(String(format: "%.2f s", seconds)).monospacedDigit().frame(width: 52, alignment: .trailing)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+private struct CapturePreview: View {
+    let mode: CaptureHiding
+    let motion: MotionSystem
+
+    private var description: String {
+        switch mode {
+        case .nothing: "Others see the music and the request."
+        case .privateParts: "Others can see the music, but only you see the request."
+        case .everything: "Others see only the notch."
+        }
+    }
+
+    var body: some View {
+        let spring = motion.spring(.content)
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [LiltStyle.defaultAccent, LiltStyle.rest], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(.black.opacity(0.42))
+            Rectangle().fill(LiltStyle.track).frame(height: 18)
+            VStack(spacing: 4) {
+                ZStack {
+                    let wings = UnevenRoundedRectangle(bottomLeadingRadius: 7, bottomTrailingRadius: 7)
+                    if mode == .everything {
+                        wings.strokeBorder(LiltStyle.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    } else {
+                        wings.fill(.black)
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(LinearGradient(colors: [LiltStyle.timer, LiltStyle.warning], startPoint: .top, endPoint: .bottomTrailing))
+                                .frame(width: 12, height: 12)
+                            Spacer()
+                            HStack(spacing: 1) {
+                                ForEach([5, 10, 7, 12, 4], id: \.self) { height in
+                                    Capsule().fill(LiltStyle.timer).frame(width: 2, height: CGFloat(height))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 7)
+                    }
+                    UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)
+                        .fill(.black).frame(width: 76)
+                }
+                .frame(width: 136, height: 18)
+
+                let card = RoundedRectangle(cornerRadius: 10)
+                switch mode {
+                case .nothing:
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal.fill").foregroundStyle(LiltStyle.rest)
+                        Text("Allow this command?")
+                    }
+                    .frame(width: 162, height: 32)
+                    .background(.black, in: card)
+                case .privateParts:
+                    Text("Only you see this")
+                        .frame(width: 162, height: 32)
+                        .background(card.strokeBorder(LiltStyle.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                case .everything:
+                    EmptyView()
+                }
+            }
+            .foregroundStyle(LiltStyle.primary)
+            .font(.system(size: 11, weight: .medium))
+            .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: mode)
+        }
+        .frame(width: 300, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(description))
     }
 }

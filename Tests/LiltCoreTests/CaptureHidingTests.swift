@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import LiltCore
+
+@Suite("What a capture can see")
+struct CaptureHidingTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func activity(_ source: String, _ content: ActivityContent = .generic(GenericContent(title: "News", symbol: "bell")),
+                          priority: ActivityPriority = .active) -> Activity {
+        Activity(id: ActivityID(source), source: source, priority: priority, content: content, startedAt: now)
+    }
+
+    @Test func privateActivities() throws {
+        let key = AgentSessionKey(agent: .codex, id: "1")
+        let session = AgentSession(key: key, project: "App", startedAt: now)
+        let board = AgentBoard(sessions: [session], focus: key)
+        let question = try QuestionRequest(title: "Ship?", buttons: ["Yes"], process: 1).activity(for: "request", now: now)
+        let event = CalendarEventFacts(id: "1", title: "Call", start: now + 60)
+        let calendar = try #require(UpcomingEvents.activity(for: event, phase: .upcoming, now: now))
+        var command = activity("line")
+        command.id = "line.run.1"
+        for item in [activity("agents", .agents(board)), activity("clipboard", .clipboard(ClipboardContent())),
+                     activity("shelf", .shelf(ShelfContent(items: []))), question, calendar, command,
+                     activity("external:cli"), activity("external:build")] {
+            #expect(item.isPrivate, "\(item.source)")
+        }
+    }
+
+    @Test func publicActivities() {
+        for source in ["heat", "drives", "audio", "keepawake", "welcome", "notice", "shelf.full", "line"] {
+            #expect(!activity(source).isPrivate, "\(source)")
+        }
+        #expect(!activity("nowplaying", .nowPlaying(.init(title: "Song", artist: "Band", isPlaying: true, elapsedAnchor: now))).isPrivate)
+        #expect(!activity("timer", .timer(.init(label: "Tea", duration: 60, endsAt: now + 60))).isPrivate)
+        #expect(!activity("battery", .battery(.init(level: 1, isCharging: false, isPluggedIn: true, event: .full))).isPrivate)
+        #expect(!activity("transform", .files(FileWork(number: 1, kind: .copyText, files: ["a"]))).isPrivate)
+        #expect(!activity("vitals", .vitals).isPrivate)
+    }
+
+    @Test func wingsBothBubblesAndAPeek() {
+        var model = IslandModel()
+        let script = activity("external:cli", priority: .ambient)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.upsert(script, alert: false), now: now)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.upsert(activity("notice"), alert: false), now: now)
+        #expect(model.presentation.bubble == script)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.upsert(activity("welcome", priority: .urgent), alert: true), now: now)
+        #expect(model.presentation.kind == .peek)
+        #expect(model.presentation.leftBubble == script)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.setBehavior(IslandBehavior(dualBubbles: false)), now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.suppress(.userHidden, true), now: now)
+        #expect(!model.showsPrivateContent)
+    }
+
+    @Test func homeHeaderAndLine() {
+        var model = IslandModel()
+        _ = model.reduce(.command(.expand), now: now)
+        _ = model.reduce(.upsert(activity("clipboard", .clipboard(.init())), alert: false), now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.agenda([CalendarEventFacts(id: "a", title: "Call", start: now + 600)]), now: now)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.agenda([]), now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.upsert(activity("external:ci"), alert: true), now: now)
+        #expect(model.expansion.page == .home)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.hud(.init(kind: .volume, level: 0.5)), now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.openLine, now: now)
+        #expect(model.showsPrivateContent)
+    }
+
+    @Test(arguments: [true, false])
+    func eitherHalfOfDuo(_ first: Bool) {
+        var model = IslandModel()
+        let script = activity("external:cli", priority: first ? .urgent : .ambient)
+        _ = model.reduce(.upsert(activity("notice"), alert: false), now: now)
+        _ = model.reduce(.upsert(script, alert: false), now: now)
+        _ = model.reduce(.command(.expand), now: now)
+        _ = model.reduce(.toggleDuo, now: now)
+        #expect(model.expansion.page == (first ? .duo(script.id, "notice") : .duo("notice", script.id)))
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.selectPage(.activity("notice")), now: now)
+        #expect(!model.showsPrivateContent)
+    }
+
+    @Test func theShelfIsPrivateEvenWhileSlidingIntoView() {
+        var model = IslandModel()
+        _ = model.reduce(.dragEntered, now: now)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.upsert(activity("shelf", .shelf(.init(items: [.init(path: "/a", name: "a", isDirectory: false)]))), alert: false), now: now)
+        _ = model.reduce(.dropped, now: now)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.selectPage(.home), now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.pageSwipe(.began(drawn: 0, distance: 430, at: 0)), now: now)
+        _ = model.reduce(.pageSwipe(.moved(x: -80, y: 0, at: 0.1)), now: now)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.command(.collapse), now: now)
+        #expect(model.showsPrivateContent)
+    }
+
+    @Test func onlyTheLastUninterruptedFadeLetsTheIslandBack() throws {
+        var curtain = CaptureCurtain()
+        #expect(!curtain.isHidden)
+        _ = curtain.update(.privateParts, isPrivate: true)
+        #expect(curtain.isHidden)
+        let oldWait = curtain.update(.privateParts, isPrivate: false)
+        let old = try #require(oldWait)
+        #expect(curtain.isHidden)
+        _ = curtain.update(.privateParts, isPrivate: true)
+        curtain.settled(old)
+        #expect(curtain.isHidden)
+        let currentWait = curtain.update(.privateParts, isPrivate: false)
+        let current = try #require(currentWait)
+        _ = curtain.update(.privateParts, isPrivate: false)
+        curtain.settled(old)
+        #expect(curtain.isHidden)
+        curtain.settled(current)
+        #expect(!curtain.isHidden)
+    }
+
+    @Test func changingTheSettingWithARequestOpen() {
+        var curtain = CaptureCurtain()
+        _ = curtain.update(.nothing, isPrivate: true)
+        #expect(!curtain.isHidden)
+        _ = curtain.update(.privateParts, isPrivate: true)
+        #expect(curtain.isHidden)
+        _ = curtain.update(.nothing, isPrivate: true)
+        #expect(!curtain.isHidden)
+        for showing in [true, false] {
+            _ = curtain.update(.everything, isPrivate: showing)
+            #expect(curtain.isHidden)
+        }
+    }
+}

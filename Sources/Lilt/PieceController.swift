@@ -27,6 +27,7 @@ final class PieceController {
     private static let key = "pieces"
 
     private(set) var pieces: [Piece] = []
+    private var fading: [Piece] = []
     private var book: PieceBook {
         didSet { if book != oldValue { defaults.set(book.data, forKey: Self.key) } }
     }
@@ -186,6 +187,9 @@ final class PieceController {
 
     /// Follows the island after each of its events.
     func sync(_ model: IslandModel) {
+        for piece in fading {
+            piece.capture.update(model.behavior.captureHiding, isPrivate: piece.state.activity.isPrivate, motion: motion, after: after)
+        }
         guard !pieces.isEmpty || !book.entries.isEmpty || !model.activities.loose.isEmpty else { return }
         let live = model.activities.ranked
         // What floated before Lilt was started again, or before it ended, does so again.
@@ -198,7 +202,9 @@ final class PieceController {
                 end(piece)
                 continue
             }
-            update(piece, with: activity)
+            piece.capture.update(model.behavior.captureHiding, isPrivate: activity.isPrivate, motion: motion, after: after) {
+                update(piece, with: activity)
+            }
         }
         for activity in live where model.activities.loose.contains(activity.id) && activity.id != released && !pieces.contains(where: { $0.id == activity.id }) {
             restore(activity)
@@ -281,7 +287,13 @@ final class PieceController {
         piece.neckPanel?.orderOut(nil)
         guard fades else { return piece.panel.orderOut(nil) }
         withAnimation(.easeOut(duration: 0.16)) { piece.state.isShown = false }
-        after(0.2, DispatchWorkItem { MainActor.assumeIsolated { piece.panel.orderOut(nil) } })
+        fading.append(piece)
+        after(0.2, DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                piece.panel.orderOut(nil)
+                self?.fading.removeAll { $0 === piece }
+            }
+        })
     }
 
     /// Hide Island and a sleeping Mac hide them too, and a full-screen app those on its display.
@@ -499,6 +511,7 @@ final class PieceController {
         panel.draw(outline, top: desk.top)
         if piece.neckPanel == nil {
             piece.neckPanel = panel
+            panel.hideFromCapture(piece.capture.isHidden)
             panel.orderFrontRegardless()
         }
     }
@@ -705,6 +718,11 @@ final class PieceController {
         let view = PieceView(piece: state, island: controller.state, actions: actions, artwork: artwork, commands: commands)
         piece.host = PieceHostView(view: AnyView(view), piece: piece, controller: self)
         piece.panel = PiecePanel(size: size, content: piece.host)
+        piece.capture.apply = { [weak piece] hidden in
+            piece?.panel.hideFromCapture(hidden)
+            piece?.neckPanel?.hideFromCapture(hidden)
+        }
+        piece.capture.update(controller.model.behavior.captureHiding, isPrivate: activity.isPrivate, motion: self.motion, after: after)
         pieces.append(piece)
         reform(piece, animated: false)
         let drop = PieceShape.drop
@@ -777,6 +795,7 @@ private extension NSScreen {
 final class Piece {
     let id: ActivityID
     let state: PieceState
+    let capture = PanelCapture()
     fileprivate(set) var motion: PieceMotion
     fileprivate(set) var panel: PiecePanel!
     fileprivate(set) var host: PieceHostView!

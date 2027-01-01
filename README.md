@@ -14,6 +14,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
   - Double-click or pinch for its three sizes: a small disc, a card, and a large one with the whole cover, a dial or all that an agent does. Resting the pointer on a disc opens its card for a moment.
   - An agent that asks opens its piece to the full size, and only there can you answer. To write to an agent, put it back in the notch.
   - Without dragging: `Command-T` in the open island lets its activity float, `Shift-Command-T` puts everything back. Both are in the menus of a right click too.
+- **Screenshots and screen sharing.** In **Settings > Island**, choose what others see in pictures and calls. By default they see Lilt as it is. Choose **No Lilt** to hide the island, the tray and all floating pieces. **Lilt without private things** hides the whole island while it shows an agent, a clip or note, a calendar event, a script or question, the quick line or the shelf. It also hides the file tray and each private floating piece. Other pieces stay visible. Settings and menus stay visible too. Each Mac keeps its own choice. Apps that read the screen in another way may still see Lilt.
 - **Hover, click, or pin open.** Rest the pointer on the notch to open it, or click. The island acknowledges the pointer at once and ignores brief exits. Pin the open island with the header pin button, `Command-P`, or `lilt pin` to keep it open while you work in other apps; press Escape or unpin to close it. Resting on the notch, or running `lilt open` or `lilt toggle`, leaves typing in the app in front.
 - **It gives way.** Pull the closed island down with two fingers and it stretches with them, then opens. Let go too soon and it springs back. Push the open island up to close it.
 - **Pages under your fingers.** Swipe sideways with two fingers over the open island to go to the next page, press `[` and `]` from the keyboard, or use the page buttons beside the notch. Swipe sideways on the closed music wings to skip tracks. On the agents' page, swipe up or down to go from agent to agent. You can turn both swipes off in Settings.
@@ -130,6 +131,9 @@ lilt timer list              # id, time left, state and label; --json for script
 lilt timer cancel timer.1
 lilt open | close | toggle | pin [on|off] | clipboard | settings
 lilt awake [duration|indefinite|off]
+lilt capture-hide on         # hide all of Lilt's panels in pictures and calls
+lilt capture-hide private    # hide panels that show private things
+lilt capture-hide off        # show Lilt as it is
 lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10m && ./deploy
 lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac

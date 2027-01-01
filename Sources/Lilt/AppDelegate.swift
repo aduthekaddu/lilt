@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.onSeenChange = { [weak self] in if let self { self.lookAtPages(of: self.controller.model) } }
+        tray.captureHiding = preferences.captureHiding
         window.show()
         pieces = PieceController(controller: controller, actions: actions, artwork: artwork)
         wirePieces()
@@ -121,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // The media helper is the one part that can hang without anybody noticing, so it is asked first.
             self?.nowPlaying.check { if let self { answer(self.health) } }
         }
+        commands?.setCaptureHiding = { [preferences] in preferences.captureHiding = $0 }
         commands?.keepAwake = { [weak self] arg in
             guard let self else { return .accepted() }
             switch arg {
@@ -484,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         agents.onSound = { SoundEngine.shared.play($0) }
         agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
         nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
-        calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
+        calendar.onEvents = { [weak self] in self?.controller.send(.agenda($0)) }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
             case .agentFinished: self?.companion.agentFinished()
@@ -586,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func applyPreferences() {
         // Before the sources: a part that is turned on finds the island ready for it.
+        tray.captureHiding = preferences.captureHiding
         controller.send(.setBehavior(preferences.behavior))
         applySourcePreferences()
         window.host.behaviorChanged()

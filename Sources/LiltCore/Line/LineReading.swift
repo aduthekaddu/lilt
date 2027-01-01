@@ -2,6 +2,9 @@ import Foundation
 
 /// What Return does with a line.
 public enum LineAct: Equatable, Sendable {
+    public static let source = "line"
+    public static let receiptID: ActivityID = "line"
+
     /// Copies an answer: the digits alone, or `shown` with its groups and its unit.
     case copy(String, shown: String)
     case startTimer(TimeInterval, label: String)

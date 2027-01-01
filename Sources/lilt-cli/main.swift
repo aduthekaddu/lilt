@@ -32,6 +32,7 @@ usage:
   lilt hook --agent <name>                what a connected agent runs: takes its report from the
                                          standard input and prints the person's answer, if any
   lilt open | close | toggle | pin [on|off] | clipboard | settings
+  lilt capture-hide on|private|off        hides all, private, or no Lilt windows in captures
   lilt awake [duration|indefinite|off]    keeps the display awake (default 1h toggle)
   lilt doctor [--json]                    checks the parts of Lilt and says what is wrong, if anything;
                                          exits with 1 when something that is turned on does not work
