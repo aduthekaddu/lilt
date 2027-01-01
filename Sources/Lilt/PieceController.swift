@@ -44,6 +44,7 @@ final class PieceController {
         var last = 0.0
         let frames = FrameClock { draw($0 - last); last = $0 }
         let link = view.displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        link.preferredFrameRateRange = FramePace.glide.range()
         link.add(to: .main, forMode: .common)
         return { link.invalidate() }
     }
@@ -280,13 +281,13 @@ final class PieceController {
         after(0.2, DispatchWorkItem { MainActor.assumeIsolated { piece.panel.orderOut(nil) } })
     }
 
-    /// Hide Island hides them too, and a full-screen app those on its display.
+    /// Hide Island and a sleeping Mac hide them too, and a full-screen app those on its display.
     private func setHidden(_ model: IslandModel) {
-        let byUser = model.suppressions.contains(.userHidden), byApp = model.suppressions.contains(.fullscreen)
-        guard byUser || byApp || pieces.contains(where: \.isHidden) else { return }
+        let all = !model.suppressions.isDisjoint(with: [.userHidden, .asleep]), byApp = model.suppressions.contains(.fullscreen)
+        guard all || byApp || pieces.contains(where: \.isHidden) else { return }
         let desk = desk()
         for piece in pieces {
-            let isHidden = byUser || byApp && desk.room(at: piece.motion.center)?.display == desk.home
+            let isHidden = all || byApp && desk.room(at: piece.motion.center)?.display == desk.home
             guard isHidden != piece.isHidden else { continue }
             piece.isHidden = isHidden
             if isHidden {

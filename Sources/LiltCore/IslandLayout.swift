@@ -160,10 +160,11 @@ public struct IslandLayout: Equatable, Sendable {
     /// Size of the panel that hosts the island: the largest shape plus room for shadow and overshoot.
     /// It is measured at the largest open size whatever the setting, so changing it never resizes the panel.
     public var canvasSize: (width: Double, height: Double) {
-        // Only generic pages have rows of their own below what every page of their kind shows.
+        // These have rows of their own below what every page of their kind shows.
         let largest = Self.templates.map { Self.expandedSize(for: $0, notch: notch, openSize: .large) }
             + [
                 Self.expandedSize(for: .generic, notch: notch, openSize: .large, rows: Self.progressRowHeight + Self.actionRowHeight),
+                Self.expandedSize(for: .nowPlaying, notch: notch, openSize: .large, rows: Self.lyricsRowHeight),
                 Self.expandedSize(for: .duo("a", "b"), activity: nil, notch: notch, openSize: .large),
             ]
         let widest = max(largest.map(\.width).max() ?? 0, notch.width + 2 * AgentPeek.wing)
@@ -197,10 +198,14 @@ public struct IslandLayout: Equatable, Sendable {
         page == .dropZone ? .shelf : activity?.content.template
     }
 
-    /// What a generic activity shows below its words, when it has any of it.
+    /// What an activity shows below what every page of its kind has: a generic one's progress and buttons, a
+    /// song's words.
     private static func rows(of activity: Activity?) -> Double {
-        guard case .generic(let content)? = activity?.content else { return 0 }
-        return (content.progress == nil ? 0 : progressRowHeight) + (content.actions.isEmpty ? 0 : actionRowHeight)
+        switch activity?.content {
+        case .generic(let content): (content.progress == nil ? 0 : progressRowHeight) + (content.actions.isEmpty ? 0 : actionRowHeight)
+        case .nowPlaying(let content): content.lyrics.isOpen ? lyricsRowHeight : 0
+        default: 0
+        }
     }
 
     public static func expandedSize(for template: ActivityContent.Template?, notch: NotchMetrics,
@@ -231,6 +236,10 @@ public struct IslandLayout: Equatable, Sendable {
     public static let progressRowHeight = 17.0
     /// A generic activity's row of action buttons with the gap above it.
     public static let actionRowHeight = 38.0
+    /// The cover, the position and the buttons of the Now Playing page.
+    public static let playerHeight = 130.0
+    /// The words of a song, four or five lines of them, with the gap above.
+    public static let lyricsRowHeight = 138.0
 
     /// The agents' page, which an agent's piece shows whole.
     static var agentPage: (width: Double, body: Double) { openPage(for: .agents) }
@@ -239,7 +248,7 @@ public struct IslandLayout: Equatable, Sendable {
     private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
         switch template {
         // The cover, the position and the buttons.
-        case .nowPlaying: (430, 130)
+        case .nowPlaying: (430, playerHeight)
         // A line of words, and tiles that hold a thumbnail and up to two lines of the file's name.
         case .shelf: (430, 110)
         // The ring, whose line reaches 2.5 pt below its frame.

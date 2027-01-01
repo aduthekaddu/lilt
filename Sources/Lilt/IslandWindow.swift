@@ -9,7 +9,7 @@ extension IslandPlacement {
     }
 }
 
-private extension DisplayFacts {
+extension DisplayFacts {
     @MainActor
     init(_ screen: NSScreen) {
         self.init(id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0,
@@ -27,12 +27,19 @@ final class IslandWindow {
     var onPaste: (() -> Bool)?
     /// Command-T: this activity is to float. Nil for Shift-Command-T, which puts all of them back.
     var onFloat: ((ActivityID?) -> Void)?
+    /// macOS says that the island is covered or out of sight, or that it can be seen again.
+    var onSeenChange: () -> Void = {}
+    var isSeen: Bool { panel.occlusionState.contains(.visible) }
+    private var occlusion: NSObjectProtocol?
 
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
         panel = IslandPanel(frame: NSRect(origin: .zero, size: size))
         host = IslandHostView(controller: controller, actions: actions, artwork: artwork, companion: companion)
         panel.contentView = host
+        occlusion = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onSeenChange() }
+        }
         panel.keyContent = host.focusTarget
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller, weak self] chord in
@@ -73,6 +80,8 @@ final class IslandWindow {
             if claim { panel?.claimKey() } else { panel?.yieldKey() }
         }
     }
+
+    deinit { occlusion.map(NotificationCenter.default.removeObserver) }
 
     func place(_ placement: IslandPlacement, canvas: CGSize) {
         let frame = NSRect(x: (placement.notchCenterX - canvas.width / 2).rounded(),

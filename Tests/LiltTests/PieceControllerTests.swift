@@ -327,10 +327,16 @@ struct PieceControllerTests {
         rig.music()
         floating(rig, "nowplaying")
         let piece = try #require(rig.pieces.pieces.first)
-        rig.island.send(.suppress(.userHidden, true))
-        #expect(piece.isHidden && !piece.panel.isVisible)
-        rig.island.send(.suppress(.userHidden, false))
-        #expect(!piece.isHidden && piece.panel.isVisible)
+        for reason in [Suppression.userHidden, .asleep] {
+            rig.island.send(.suppress(reason, true))
+            #expect(piece.isHidden && !piece.panel.isVisible)
+            rig.island.send(.suppress(reason, false))
+            #expect(!piece.isHidden && piece.panel.isVisible)
+        }
+        // The island makes way for a click on the menu bar, where no piece is.
+        rig.island.send(.suppress(.steppedAside, true))
+        #expect(!piece.isHidden)
+        rig.island.send(.suppress(.steppedAside, false))
         rig.island.send(.suppress(.fullscreen, true))
         #expect(piece.isHidden)
         rig.pieces.dockAll()
