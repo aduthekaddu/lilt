@@ -106,6 +106,8 @@ make run     # build and open it
 
 Lilt lives in the menu bar. Right-click the island for settings.
 
+What the tests cover, on your Mac and on GitHub, and what needs a person: [docs/testing.md](docs/testing.md).
+
 For the drive scripts, build a test copy with `LILT_BUNDLE_ID=dev.lilt.drive make app`. Pass its path before the output directory. The scripts read the bundle ID from the app and refuse the installed ID, `dev.lilt.Lilt`. Enable `LiltDebugInterface` in the test copy's domain for drives that need it.
 
 ### The `lilt` command
