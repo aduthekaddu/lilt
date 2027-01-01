@@ -308,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
+        agents.music.goOn()
         clipboard.stop()
         keepAwake.stop()
         fileWork.stop()
@@ -404,11 +405,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
+        actions.tellAgent = { [weak self] remark, agent, asked in self?.agents.say(remark, to: agent, answering: asked) }
+        actions.takeBackWords = { [weak self] agent in self?.agents.unsay(agent) }
+        actions.openFile = { path, line, place in if !EditorJump.open(path, line: line, near: place) { NSSound.beep() } }
+        actions.showFile = { path in NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+        actions.copyText = { text in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
         actions.showUse = { use in
             let app = use.isApp ? NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == use.id && $0.activationPolicy == .regular } : nil
             AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
         }
         agents.onSound = { SoundEngine.shared.play($0) }
+        agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
+        nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
@@ -567,6 +578,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+        agents.tunes.volume = Float(preferences.soundVolume)
+        agents.tuneRules = AgentTuneRules(isOn: preferences.soundsEnabled, playsWhenDone: preferences.playsTurns)
     }
 
     private func syncCompanion() {

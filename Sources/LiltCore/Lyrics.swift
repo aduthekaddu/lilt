@@ -7,16 +7,30 @@ public struct SyncedLyrics: Equatable, Sendable {
         public var time: TimeInterval
         /// Empty where the singer rests.
         public var text: String
+        /// How far the singer is in the words, for a file that times each of them. Most do not.
+        public var cues: [Cue]
 
-        public init(time: TimeInterval, text: String) {
+        public init(time: TimeInterval, text: String, cues: [Cue] = []) {
             self.time = time
             self.text = text
+            self.cues = cues
+        }
+    }
+
+    /// At `time` the first `characters` of a line have been sung.
+    public struct Cue: Equatable, Sendable {
+        public var time: TimeInterval
+        public var characters: Int
+
+        public init(time: TimeInterval, characters: Int) {
+            self.time = time
+            self.characters = characters
         }
     }
 
     /// In the order they are sung.
     public let lines: [Line]
-    /// Longer than any song, and what one page can lay out at once.
+    /// Longer than any song.
     static let maximumLines = 600
     static let maximumLineLength = 200
 
@@ -40,15 +54,40 @@ public struct SyncedLyrics: Equatable, Sendable {
                 rest = rest[rest.index(after: end)...]
             }
             guard !times.isEmpty, found.count + times.count <= Self.maximumLines else { continue }
-            // Some files time every word, as <01:02.34>. Lines are enough here.
-            let text = rest.replacing(/<\d+:\d+(?:[.:]\d+)?>/, with: "").trimmingCharacters(in: .whitespaces).prefix(Self.maximumLineLength)
-            found += times.map { Line(time: $0, text: String(text)) }
+            let (text, cues) = Self.words(rest)
+            // The words of a line that comes several times are timed for one of them.
+            found += times.map { Line(time: $0, text: text, cues: times.count == 1 ? cues : []) }
         }
         // A positive offset means that the words come sooner. Lines at one moment keep the file's order.
-        let sorted = found.enumerated().map { ($0.offset, Line(time: max(0, $0.element.time - offset), text: $0.element.text)) }
+        let sorted = found.enumerated().map { ($0.offset, $0.element.sooner(by: offset)) }
             .sorted { ($0.1.time, $0.0) < ($1.1.time, $1.0) }.map(\.1)
-        guard sorted.contains(where: { !$0.text.isEmpty }) else { return nil }
-        lines = sorted
+        self.init(sorted: sorted)
+    }
+
+    init?(sorted lines: [Line]) {
+        guard lines.contains(where: { !$0.text.isEmpty }) else { return nil }
+        self.lines = lines
+    }
+
+    static func isInOrder(_ cues: [Cue]) -> Bool { zip(cues, cues.dropFirst()).allSatisfy { $0.time <= $1.time } }
+
+    /// The words of a row, and their moments where the file has them: `<01:02.34>` before a word, and at the end of the
+    /// last one.
+    private static func words(_ row: Substring) -> (text: String, cues: [Cue]) {
+        var text = "", cues: [Cue] = [], rest = row
+        // Some files have a space on both sides of each moment.
+        func add(_ piece: Substring) { text += text.last?.isWhitespace ?? true ? piece.drop(while: \.isWhitespace) : piece }
+        while let mark = rest.firstMatch(of: /<(\d+:\d+(?:[.:]\d+)?)>/) {
+            add(rest[..<mark.range.lowerBound])
+            if let time = time(mark.1) { cues.append(Cue(time: time, characters: text.count)) }
+            rest = rest[mark.range.upperBound...]
+        }
+        add(rest)
+        let words = String(text.trimmingCharacters(in: .whitespaces).prefix(maximumLineLength))
+        cues = cues.map { Cue(time: $0.time, characters: min($0.characters, words.count)) }
+        // One moment says no more than the line's own, and moments that go back say nothing.
+        guard let last = cues.last, last.characters > 0, isInOrder(cues) else { return (words, []) }
+        return (words, cues)
     }
 
     /// "1:02", "01:02.3", "01:02.345" or "01:02:34", as seconds.
@@ -77,11 +116,99 @@ public struct SyncedLyrics: Equatable, Sendable {
         index(at: content.position(at: date) + (content.isPlaying ? Self.lead + 0.005 : 0))
     }
 
+    // MARK: - The light that runs through a line
+
+    /// Without the words' own moments, the light goes ahead of the voice rather than behind it: few sing this fast.
+    static let charactersPerSecond = 17.0
+
+    /// When the light starts on the line and when it has reached the end.
+    public func light(of index: Int) -> ClosedRange<TimeInterval> {
+        let line = lines[index]
+        if let first = line.cues.first, let last = line.cues.last {
+            // The end of the last word is not always told.
+            let end = last.characters < line.text.count ? last.time + Double(line.text.count - last.characters) / Self.charactersPerSecond : last.time
+            return min(first.time, line.time)...max(end, line.time)
+        }
+        let start = line.time - Self.lead, room = index + 1 < lines.count ? lines[index + 1].time - line.time : .infinity
+        return start...(start + min(max(0.35, Double(line.text.count) / Self.charactersPerSecond), max(0, room) * 0.75))
+    }
+
+    /// How many of the line's characters are lit at `position`, as a share of them all.
+    public func lit(_ index: Int, at position: TimeInterval) -> Double {
+        let line = lines[index], light = light(of: index)
+        guard position > light.lowerBound, !line.text.isEmpty else { return position >= light.upperBound ? 1 : 0 }
+        guard position < light.upperBound else { return 1 }
+        guard let after = line.cues.firstIndex(where: { $0.time > position }) ?? (line.cues.isEmpty ? nil : line.cues.count) else {
+            return (position - light.lowerBound) / (light.upperBound - light.lowerBound)
+        }
+        let before = after == 0 ? Cue(time: light.lowerBound, characters: 0) : line.cues[after - 1]
+        let next = after < line.cues.count ? line.cues[after] : Cue(time: light.upperBound, characters: line.text.count)
+        let share = next.time > before.time ? (position - before.time) / (next.time - before.time) : 1
+        return (Double(before.characters) + Double(next.characters - before.characters) * share) / Double(line.text.count)
+    }
+
+    // MARK: - Rests
+
+    /// A shorter rest is a breath, and gets nothing of its own.
+    static let shortestRest: TimeInterval = 4
+
+    /// The time without words from the line `index`, or before the first line for nil. Nil where somebody sings, and
+    /// after the last words.
+    public func rest(at index: Int?) -> ClosedRange<TimeInterval>? {
+        if let index, !lines[index].text.isEmpty { return nil }
+        let start = index.map { lines[$0].time } ?? 0
+        guard let end = lines[((index ?? -1) + 1)...].first(where: { !$0.text.isEmpty })?.time, end - start >= Self.shortestRest else { return nil }
+        return start...end
+    }
+
+    // MARK: - When to look
+
     /// When each line's turn comes, past ones included. Nothing else needs to wake up: a paused song has no turns,
     /// and neither has one that stands still.
     public func turns(of content: NowPlayingContent) -> [Date] {
         guard content.isPlaying, content.rate > 0 else { return [] }
-        return lines.map { content.elapsedAnchor.addingTimeInterval(($0.time - Self.lead - content.elapsed) / content.rate) }
+        return lines.map { content.date(at: $0.time - Self.lead) }
+    }
+}
+
+extension SyncedLyrics.Line {
+    fileprivate func sooner(by offset: TimeInterval) -> Self {
+        Self(time: max(0, time - offset), text: text, cues: cues.map { .init(time: max(0, $0.time - offset), characters: $0.characters) })
+    }
+}
+
+extension NowPlayingContent {
+    /// When the song, which plays, is at `position`.
+    fileprivate func date(at position: TimeInterval) -> Date { elapsedAnchor.addingTimeInterval((position - elapsed) / rate) }
+}
+
+extension SyncedLyrics {
+    public func moment(of content: NowPlayingContent, at date: Date) -> LyricsStage.Moment {
+        let line = index(of: content, at: date)
+        return .init(line: line, isResting: rest(at: line) != nil)
+    }
+}
+
+/// How the dots of a rest look at one moment: they fill one after the other, breathe while they wait, and swell and go
+/// just before the singer comes back.
+public struct RestDots: Equatable, Sendable {
+    /// How full each dot is.
+    public var fills: [Double]
+    public var scale: Double
+    public var opacity: Double
+
+    static let breath = 2.6, entrance = 0.5, exit = 0.65
+
+    public init(at position: TimeInterval, in rest: ClosedRange<TimeInterval>) {
+        let since = max(0, position - rest.lowerBound), left = max(0, rest.upperBound - SyncedLyrics.lead - position)
+        let share = since / max(0.1, rest.upperBound - rest.lowerBound - Self.exit)
+        fills = (0..<3).map { min(1, max(0, share * 3 - Double($0))) }
+        func smooth(_ x: Double) -> Double { let x = min(1, max(0, x)); return x * x * (3 - 2 * x) }
+        let came = smooth(since / Self.entrance), goes = min(1, left / Self.exit)
+        // Up for the first two fifths of the way out, then away.
+        let swell = goes >= 1 ? 0 : goes > 0.6 ? smooth((1 - goes) / 0.4) * 0.22 : 0.22 - smooth((0.6 - goes) / 0.6) * 0.72
+        scale = (0.6 + 0.4 * came) * (1 + 0.06 * sin(2 * .pi * since / Self.breath) * min(1, left / 1.3)) + swell
+        opacity = came * (goes > 0.6 ? 1 : smooth(goes / 0.6))
     }
 }
 
@@ -222,26 +349,31 @@ public struct LyricsRecord: Codable, Equatable, Sendable {
     public var instrumental: Bool?
     public var plainLyrics: String?
     public var syncedLyrics: String?
+    /// Whether the times in `lyricsfile` are those of the words.
+    public var hasWordSync: Bool?
+    public var lyricsfile: String?
 
     public var result: LyricsResult {
         if instrumental == true { return .instrumental }
+        if hasWordSync == true, let synced = lyricsfile.flatMap(SyncedLyrics.init(lyricsfile:)) { return .synced(synced) }
         if let synced = syncedLyrics.flatMap(SyncedLyrics.init(lrc:)) { return .synced(synced) }
         guard let words = plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return .unknown }
         return .plain(String(words.prefix(20_000)))
     }
 
     /// The record of a search that is this song: within 3 s as long as it, rather one with times, and of those the
-    /// one whose length is nearest, since the times of another cut drift. Without a length the first one is as good
-    /// a guess as any.
+    /// one whose length is nearest, since the times of another cut drift. Of those as long to the second, rather one that
+    /// times each word. Without a length the first one is as good a guess as any.
     public static func best(of records: [LyricsRecord], for song: LyricsQuery) -> LyricsRecord? {
         func distance(_ record: LyricsRecord) -> Double {
             guard let duration = song.duration else { return 0 }
             return record.duration.map { abs($0 - Double(duration)) } ?? .infinity
         }
+        func rank(_ record: LyricsRecord) -> (Double, Int, Double) { (distance(record).rounded(), record.hasWordSync == true ? 0 : 1, distance(record)) }
         // `min(by:)` gives the first of equal ones.
-        let fitting = records.filter { $0.isOf(song) && $0.result != .unknown && distance($0) <= 3 }
+        let fitting = records.filter { distance($0) <= 3 && $0.isOf(song) }.map { (record: $0, result: $0.result) }.filter { $0.result != .unknown }
         let synced = fitting.filter { if case .synced = $0.result { true } else { false } }
-        return (synced.isEmpty ? fitting : synced).min { distance($0) < distance($1) }
+        return (synced.isEmpty ? fitting : synced).min { rank($0.record) < rank($1.record) }?.record
     }
 
     /// A search also finds songs whose title or artist only has some of these words in it. The title has to be the

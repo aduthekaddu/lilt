@@ -239,8 +239,8 @@ public struct IslandLayout: Equatable, Sendable {
     public static let actionRowHeight = 38.0
     /// The cover, the position and the buttons of the Now Playing page.
     public static let playerHeight = 130.0
-    /// The words of a song, four or five lines of them, with the gap above.
-    public static let lyricsRowHeight = 138.0
+    /// The words of a song, five or six lines of them, with the gap above.
+    public static let lyricsRowHeight = 178.0
 
     /// How wide a page is, and how tall its body is laid out.
     private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
