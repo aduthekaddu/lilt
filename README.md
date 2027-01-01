@@ -97,6 +97,7 @@ lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10
 lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
+lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
 ```
@@ -113,7 +114,20 @@ Lilt answers each request, so the exit status can be trusted. `lilt ask` and `li
 | 1 | Lilt is not running, or it refused the request. The reason is on stderr. |
 | 2 | The command is wrong. Nothing was sent. |
 
-If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel`, `lilt doctor` and `lilt state` need the answer and fail without one. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
+
+#### `lilt doctor`: what works and what does not
+
+`lilt doctor` asks Lilt about each of its parts and prints one line for each. It exits with 1 when something that is turned on does not work, and `--json` prints the same for scripts.
+
+```
+Lilt 1.2.0 (3), process 4711
+ok       island         Shown at the notch of Built-in Retina Display.
+ok       now playing    The media helper answers.
+failed   accessibility  Not granted, so macOS shows its own volume and brightness display. Allow Lilt in System Settings > Privacy & Security > Accessibility.
+off      calendar       Upcoming events are turned off.
+ok       agents         Listening. Connected: Claude Code.
+```
 
 #### `lilt ask`: a question with buttons
 

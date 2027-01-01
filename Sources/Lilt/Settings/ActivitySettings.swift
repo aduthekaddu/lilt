@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct MediaSettings: View {
     @Bindable var preferences: Preferences
+    let bridge: MediaBridgeStatus
 
     var body: some View {
         Form {
@@ -34,7 +35,20 @@ struct MediaSettings: View {
                 Text("What these apps play stays off the island. To add the one that is playing now, right-click the island.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                LabeledContent {
+                    Button("Restart", action: bridge.restart)
+                } label: {
+                    MediaBridgeLabel(health: bridge.health)
+                }
+            } header: {
+                Text("Media helper")
+            } footer: {
+                Text("A small program inside Lilt that hears from macOS what plays. Restart it if a track that plays does not show.")
+                    .foregroundStyle(.secondary)
+            }
         }
+        .onAppear(perform: bridge.check)
     }
 
     private static func name(ofLinger seconds: TimeInterval) -> String {
@@ -54,6 +68,24 @@ struct MediaSettings: View {
         panel.prompt = "Never Show"
         guard panel.runModal() == .OK else { return }
         panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.forEach(preferences.ignorePlayer)
+    }
+}
+
+/// How the media helper is, in a word or a sentence.
+private struct MediaBridgeLabel: View {
+    let health: MediaBridgeHealth
+
+    var body: some View {
+        switch health {
+        case .working:
+            Label { Text(health.explanation) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        case .starting:
+            Label { Text(health.explanation) } icon: { ProgressView().controlSize(.small) }
+        case .restarting, .refused, .missing:
+            Label(health.explanation, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
