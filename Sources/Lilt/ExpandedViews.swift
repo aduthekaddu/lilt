@@ -1711,6 +1711,9 @@ struct ShelfItemView: View {
                     if !transforms.isEmpty {
                         Menu("Transform") { transformButtons(transforms, targets) }
                     }
+                    if names.allSatisfy(Shottr.opens), let shottr = actions?.shottr() {
+                        Button("Edit in Shottr") { shottr.edit(targets.map(\.url)) }
+                    }
                 }
             }
             Button("Show in Finder") { actions?.showShelfItemInFinder(item) }.disabled(!item.isAvailable)

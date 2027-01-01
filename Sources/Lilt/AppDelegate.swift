@@ -396,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
             self.controller.send(.selectPage(.activity(work.activityID)))
         }
+        actions.shottr = { Shottr.onThisMac }
         actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
         actions.resizeFile = { [weak self] id, bytes in self?.fileWork.resize(id, to: bytes) }
         fileWork.keep = { [weak self] urls in self?.keep(urls) ?? [] }

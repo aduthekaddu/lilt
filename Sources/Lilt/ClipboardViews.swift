@@ -388,6 +388,9 @@ private struct ClipboardCard: View {
             }
             if case .image = item.kind {
                 Button(FileTransformKind.copyText.title) { actions?.transformShelfItems(.copyText, [URL(fileURLWithPath: item.text)]) }
+                if let shottr = actions?.shottr() {
+                    Button("Edit in Shottr") { if actions?.copyClipboardItem(item.id) == true { shottr.editClipboard() } }
+                }
             }
             if case .file = item.kind {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.text)]) }
