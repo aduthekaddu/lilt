@@ -876,6 +876,7 @@ struct IslandEnvironment: View {
             .environment(\.agenda, state.agenda)
             .environment(\.homeTools, state.homeTools)
             .environment(\.vitals, state.vitals)
+            .environment(\.devTools, state.devTools)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedControl, state.selectedControl)
             .environment(\.wantedSize, state.wantedSize)

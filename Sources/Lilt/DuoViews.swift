@@ -87,7 +87,7 @@ private struct DuoPane: View {
         case .files(let work):
             DuoGenericPane(activity: activity, content: GenericContent(title: work.title, subtitle: work.detail, symbol: work.symbol, progress: work.progress), send: send)
                 .viewsFileWork(activity.id)
-        case .clipboard, .vitals:
+        case .clipboard, .vitals, .devTools:
             // Never half of a pair (`ActivityStore.duoPair`).
             EmptyView()
         }

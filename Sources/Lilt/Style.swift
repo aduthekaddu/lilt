@@ -140,6 +140,10 @@ private struct VitalsKey: EnvironmentKey {
     static let defaultValue: VitalsMonitor? = nil
 }
 
+private struct DevToolsKey: EnvironmentKey {
+    static let defaultValue: DevToolsMonitor? = nil
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -163,6 +167,11 @@ extension EnvironmentValues {
     var vitals: VitalsMonitor? {
         get { self[VitalsKey.self] }
         set { self[VitalsKey.self] = newValue }
+    }
+
+    var devTools: DevToolsMonitor? {
+        get { self[DevToolsKey.self] }
+        set { self[DevToolsKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {
