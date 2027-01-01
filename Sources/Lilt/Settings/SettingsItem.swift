@@ -52,6 +52,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .openShelfOnApproach, .island, "Open the shelf when a drag comes near the notch", "files drop"),
         SettingsItem(key: .soundsEnabled, .island, "Tactile sounds", "audio mute quiet"),
         SettingsItem(key: .uiSoundsEnabled, .island, "Interface clicks and opens", "audio sound mute"),
+        SettingsItem(key: .playsTurns, .island, "End an agent's turn with its own tune", "audio sound music claude codex cursor finish chime"),
         SettingsItem(key: .soundVolume, .island, "Volume", "sound loud quiet"),
         SettingsItem(id: "customSounds", .island, "Open Sounds Folder", "reload custom wav mp3 replace"),
         SettingsItem(key: .hideInFullscreen, .island, "Hide activities in fullscreen apps", "full screen video game movie"),

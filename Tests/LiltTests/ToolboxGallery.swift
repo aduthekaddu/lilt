@@ -47,7 +47,7 @@ extension GalleryScene {
                         .background(Color(nsColor: .windowBackgroundColor))
                         .environment(\.colorScheme, isDark ? .dark : .light)
                     let file = folder.appendingPathComponent("settings-\(name)-\(isDark ? "dark" : "light").png")
-                    group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), isDark: isDark, to: file) }
+                    group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), to: file, appearance: NSAppearance(named: isDark ? .darkAqua : .aqua)) }
                 }
             }
             for page in SettingsPage.allCases where page != .toolbox {
@@ -63,7 +63,7 @@ extension GalleryScene {
                                                hotKeys: keys, state: state, loginItems: .live(debugInterface: false))
                     .environment(\.foundItem, page == .island ? "haptics" : nil)
                     .background(Color(nsColor: .windowBackgroundColor))
-                group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), isDark: false, to: folder.appendingPathComponent("settings-page-\(page).png")) }
+                group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), to: folder.appendingPathComponent("settings-page-\(page).png"), appearance: NSAppearance(named: .aqua)) }
             }
             for query in ["glass", "sound", "xyzzy"] {
                 let found = SettingsState()

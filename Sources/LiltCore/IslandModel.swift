@@ -361,6 +361,8 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var pull = 0.0
     /// The agent the user went to while the island is open. The closed island shows the one `AgentLedger` puts in front.
     private var viewedAgent: AgentSessionKey?
+    /// The agent the user writes to, when another one has asked since. That one comes once the words are gone.
+    private var writtenToWhileAsked: AgentSessionKey?
     /// The page the user is typing on.
     private var editedPage: ExpandedPage?
     /// When resting on the island opened it, until it closes.
@@ -515,7 +517,11 @@ public struct IslandModel: Equatable, Sendable {
             if wasEditing, !isEditing, pointer == .outside, closesWithoutPointer {
                 schedule(.collapse, after: behavior.peekDuration, &effects)
             }
+            if wasEditing, !isEditing, let agent = writtenToWhileAsked, viewedAgent == agent { viewedAgent = nil }
+            writtenToWhileAsked = nil
             if isEditing {
+                // Whoever the words are for stays in view until the user goes elsewhere, whatever the other agents ask.
+                viewedAgent = viewedAgent ?? openAgents?.focus
                 cancel(.collapse, &effects)
                 // A click has it already; an accessibility client's press does not.
                 effects.append(.claimKeyboardFocus)
@@ -952,9 +958,17 @@ public struct IslandModel: Equatable, Sendable {
 
     /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
     /// is on (`ExpansionOrigin.takesKeyboardFocus`): the next keys may be meant for the app in front.
-    private var keyedActions: [ActivityAction] {
-        if behavior.voiceOver, case .expanded(_, let origin) = expansion, !origin.takesKeyboardFocus(voiceOver: false) { return [] }
-        return pageActions
+    private var keyedActions: [ActivityAction] { keysMayBeForOthers ? [] : pageActions }
+
+    private var keysMayBeForOthers: Bool {
+        guard behavior.voiceOver, case .expanded(_, let origin) = expansion else { return false }
+        return !origin.takesKeyboardFocus(voiceOver: false)
+    }
+
+    /// The agent that hears what is typed on the open island before anything there has the keys: the one in view.
+    public var agentToTypeTo: AgentSession? {
+        guard !isEditing, !keysMayBeForOthers, case .activity(let id)? = expansion.page, case .agents(let board)? = shown(id)?.content, board.front.reach != nil else { return nil }
+        return board.front
     }
 
     // MARK: - Transitions
@@ -989,7 +1003,14 @@ public struct IslandModel: Equatable, Sendable {
             viewedAgent = nil
             return
         }
-        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else { return }
+        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else {
+            writtenToWhileAsked = nil
+            return
+        }
+        guard !isEditing else {
+            if next != old.front.request?.asks { writtenToWhileAsked = viewed }
+            return
+        }
         if asks(viewed, in: old) != nil || next != old.front.request?.asks {
             viewedAgent = nil
         } else if let asking = new.sessions.first(where: { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }) {

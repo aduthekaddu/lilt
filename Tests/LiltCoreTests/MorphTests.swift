@@ -78,7 +78,10 @@ struct MorphTests {
                 #expect(small.width > 0 && small.height > 0 && small.height <= compactHeight, "\(template) \(role)")
                 #expect(small.width <= IslandLayout.wing(for: template), "\(template) \(role)")
                 #expect(large.width >= small.width && large.height >= small.height, "\(template) \(role)")
-                #expect(large.width < open.width / 2 && large.height < open.height / 2, "\(template) \(role)")
+                #expect(large.width < open.width / 2, "\(template) \(role)")
+                // The picture a transform works on is as tall as its page's body, beside the words.
+                let tallest = role == .picture ? open.height - notch.height : open.height / 2
+                #expect(large.height < tallest, "\(template) \(role)")
             }
         }
     }

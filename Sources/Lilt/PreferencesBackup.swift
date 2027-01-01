@@ -31,6 +31,7 @@ extension Preferences {
         flag(.haptics, \.haptics),
         flag(.soundsEnabled, \.soundsEnabled),
         flag(.uiSoundsEnabled, \.uiSoundsEnabled),
+        flag(.playsTurns, \.playsTurns),
         number(.soundVolume, \.soundVolume) { (0.05...0.8).contains($0) },
         text(.motionPreset, \.motionPresetName) { MotionPreset.all.map(\.name).contains($0) },
         flag(.reduceMotion, \.reduceMotion),

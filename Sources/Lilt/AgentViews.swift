@@ -11,6 +11,7 @@ struct AgentCompactTrailing: View {
         let session = board.front
         ZStack(alignment: .trailing) {
             switch session.phase {
+            case _ where board.playback != nil: TuneWing(playback: board.playback)
             case .waiting, .calling:
                 AgentMark(symbol: board.waiting > 1 ? "\(min(board.waiting, 50)).circle.fill" : session.phase == .calling ? "bell.fill" : "hand.raised.fill",
                           color: LiltStyle.lowPower)
@@ -38,9 +39,14 @@ struct AgentPip: View {
     let session: AgentSession
     let size: CGFloat
     var isTiny = false
+    /// Its last turn plays as a tune, and Pip dances to it.
+    var playback: AgentPlayback?
 
     var body: some View {
-        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: session.steps.last?.id ?? 0)
+        TimelineView(.explicit(playback?.changes ?? [.distantPast])) { context in
+            let heard = playback?.heard(at: context.date)
+            PipView(mood: heard?.mood ?? session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: heard?.beat ?? session.steps.last?.id ?? 0)
+        }
     }
 }
 
@@ -62,7 +68,7 @@ struct AgentExpanded: View {
             ZStack {
                 ForEach(shown, id: \.agent) { place, agent in
                     let y = (Double(place) + (slide?.offset ?? 0)) * distance
-                    AgentCard(activity, board: board.showing(agent), isFront: place == 0, slides: slide != nil)
+                    AgentCard(activity, board: board.showing(agent), isFront: place == 0, slides: slide != nil) { send(.editing($0)) }
                         // As pages slide: each frame says where it is, in whole pixels.
                         .animation(nil) { $0.offset(y: (y * displayScale).rounded() / displayScale) }
                         .allowsHitTesting(place == 0)
@@ -107,26 +113,80 @@ private struct AgentCard: View {
     let activity: Activity
     let board: AgentBoard
     let isFront: Bool, slides: Bool
+    /// The text field has the keyboard, or gave it back.
+    let editing: (Bool) -> Void
 
-    init(_ activity: Activity, board: AgentBoard, isFront: Bool, slides: Bool) {
+    init(_ activity: Activity, board: AgentBoard, isFront: Bool, slides: Bool, editing: @escaping (Bool) -> Void) {
         var activity = activity
         activity.content = .agents(board)
-        (self.activity, self.board, self.isFront, self.slides) = (activity, board, isFront, slides)
+        (self.activity, self.board, self.isFront, self.slides, self.editing) = (activity, board, isFront, slides, editing)
     }
 
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.agentDesk) private var desk
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        let session = board.front
+        let session = board.front, isWriting = isFront && desk?.writingTo == session.key
         VStack(alignment: .leading, spacing: openSize.scale(IslandLayout.agentGap)) {
             AgentHeader(activity: activity, board: board, isFront: isFront, slides: slides).frame(height: openSize.scale(IslandLayout.agentHeader))
             if let request = session.request, let question = request.question {
-                AgentQuestionCard(activity: activity, board: board, question: question)
+                AgentQuestionCard(activity: activity, board: board, question: question, isWriting: isWriting, editing: editing)
             } else {
-                AgentStageCard(stage: session.stage, request: session.request?.subject, scrolls: true, scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                AgentStageCard(stage: session.stage, request: session.request, listing: shown(of: session), tools: tools(of: session), scrolls: true,
+                               scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
+                    .environment(\.agentLinePress, press(in: session))
                     .frame(maxHeight: .infinity)
-                AgentFooter(activity: activity, board: board).frame(height: openSize.scale(28))
+                    .modifier(TuneCurtain(playback: board.playback))
+                ZStack(alignment: .bottom) {
+                    if isWriting {
+                        AgentReplyBar(session: session, editing: editing).transition(.textReplace(motion ?? MotionSystem()))
+                    } else {
+                        AgentFooter(activity: activity, board: board, list: shown(of: session)?.list) { desk?.toggle($0, of: session.key) }
+                            .frame(height: openSize.scale(28))
+                            .transition(.textReplace(motion ?? MotionSystem()))
+                    }
+                }
+                // The words take the rows they need, and the card has the rest.
+                .layoutPriority(1)
             }
+        }
+        // The work comes back once the agent asked something, and when the page opens again.
+        .onChange(of: session.request?.id) { if isFront, session.request != nil { desk?.closeList() } }
+        .onDisappear {
+            guard isFront else { return }
+            desk?.closeList()
+            if desk?.writingTo == session.key { desk?.stopWriting() }
+        }
+    }
+
+    /// What a press on a line of the change does: the next words are about it.
+    private func press(in session: AgentSession) -> AgentLinePress? {
+        var stage = session.stage
+        if case .permission(let call, _) = session.request?.subject { stage = call.stage }
+        guard isFront, session.reach != nil, let desk, case .diff(let diff) = stage, let file = diff.files.first else { return nil }
+        return AgentLinePress(chosen: desk.writingTo == session.key ? desk.draft(for: session.key).line : nil, file: file.path(in: session.folder)) { desk.write(to: session, about: $0) }
+    }
+
+    /// Nothing covers what the agent asks.
+    private func shown(of session: AgentSession) -> AgentListing? {
+        guard session.request == nil else { return nil }
+        return switch desk?.list(of: session.key) {
+        case .tasks: session.tasks.map { .tasks($0) }
+        case .files: session.diff.files.isEmpty ? nil : .files(session.diff.files, folder: session.folder, place: session.place)
+        case nil: nil
+        }
+    }
+
+    private func tools(of session: AgentSession) -> [AgentCardTools.Tool] {
+        var stage = session.stage
+        if case .permission(let call, _) = session.request?.subject { stage = call.stage }
+        return switch stage {
+        case .command(let command): [.copy(command.text, name: "Command")]
+        // While it asks, a file that will move is still where it was.
+        case .diff(let diff): diff.files.first { session.request != nil || !$0.isDeleted }.map { [.open(session.request == nil ? $0.path : $0.oldPath ?? $0.path, line: diff.firstLine, session.place)] } ?? []
+        case .message where session.request == nil: session.answer.map { [.copy($0, name: "Answer")] } ?? []
+        default: []
         }
     }
 }
@@ -138,6 +198,7 @@ private struct AgentHeader: View {
     let isFront: Bool, slides: Bool
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let session = board.front
@@ -160,13 +221,27 @@ private struct AgentHeader: View {
                 }
                 .lineLimit(1)
                 let status = AgentWords.status(session)
-                InPlaceSwap(key: status, alignment: .leading) {
-                    Text(status).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(AgentWords.color(session.phase)).lineLimit(1)
+                HStack(spacing: openSize.scale(6)) {
+                    InPlaceSwap(key: status, alignment: .leading) {
+                        Text(status).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(AgentWords.color(session.phase)).lineLimit(1)
+                    }
+                    .layoutPriority(1)
+                    if let model = session.model {
+                        // All of the name, or none of it when the line is full.
+                        ViewThatFits(in: .horizontal) {
+                            Text(model).font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary).fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .accessibilityLabel(Text("Model \(model)"))
+                    }
                 }
             }
+            .offset(x: board.isPipAway(motion) ? -pip.width - openSize.scale(10) : 0)
+            .animation(.snappy(duration: 0.32), value: board.isPipAway(motion))
             Spacer(minLength: 0)
             AgentVitals(session: session, limits: board.frontLimits)
-            // Where the time stands while it works.
+            // Where the time stands while it works. A question keeps all of its own row, so the user's own answer starts up here.
+            if session.request?.question != nil, session.reach != nil { AgentReplyButton(session: session, size: openSize.scale(24)) }
             if let action = board.answerElsewhere {
                 Button { actions?.performAction(activity.id, action.id) } label: {
                     Image(systemName: "arrow.up.forward").font(.system(size: openSize.scale(10.5), weight: .bold))
@@ -240,21 +315,39 @@ private struct AgentVitals: View {
 private struct AgentFooter: View {
     let activity: Activity
     let board: AgentBoard
+    /// The list the card shows.
+    let list: AgentDesk.List?
+    let toggle: (AgentDesk.List) -> Void
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
         let session = board.front
         HStack(spacing: openSize.scale(12)) {
-            GeometryReader { proxy in
-                let bar = openSize.scale(4), gap = openSize.scale(3)
-                AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
-                           height: proxy.size.height * 0.86)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            AgentScorePlayer(activity: activity.id, board: board)
+            if session.request != nil {
+                if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12)) }
+            } else {
+                HStack(spacing: 0) {
+                    if session.diff.hasChanges {
+                        AgentToggle(isOn: list == .files, help: "What it changed", toggle: { toggle(.files) }) {
+                            HStack(spacing: openSize.scale(6)) {
+                                AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12))
+                                // Files that only went or moved have no lines to count.
+                                if session.diff.files.count > 1 || session.diff.added + session.diff.removed == 0 { AgentFileCount(files: session.diff.files.count) }
+                            }
+                        }
+                    }
+                    if let tasks = session.tasks {
+                        AgentToggle(isOn: list == .tasks, help: tasks.current.map { "Now: \($0)" } ?? "Its to-do list", toggle: { toggle(.tasks) }) { AgentTaskCount(tasks: tasks) }
+                    }
+                }
+                // Their own room to press takes the place of the gaps beside them.
+                .padding(.horizontal, session.diff.hasChanges || session.tasks != nil ? -openSize.scale(7) : 0)
             }
-            if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12)) }
-            if let tasks = session.tasks, session.request == nil { AgentTaskCount(tasks: tasks) }
             if session.helpers > 0 { AgentChip(symbol: "person.2.fill", text: "\(session.helpers)") }
+            if !session.remarks.isEmpty { AgentWaitingWords(session: session) }
             HStack(spacing: openSize.scale(7)) {
+                if session.reach != nil { AgentReplyButton(session: session, size: openSize.scale(28)) }
                 ForEach(Array(board.actions.enumerated()), id: \.element.id) { index, action in
                     AgentButton(activity: activity.id, action: action, isMain: index == 0 && session.request != nil, height: openSize.scale(28), size: openSize.scale(12))
                         .fixedSize()
@@ -281,6 +374,51 @@ struct AgentDiffCount: View {
     }
 }
 
+/// A count below the card that opens the list behind it.
+private struct AgentToggle<Label: View>: View {
+    let isOn: Bool
+    let help: String
+    let toggle: () -> Void
+    @ViewBuilder let label: Label
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        Button(action: toggle) { label.padding(.horizontal, openSize.scale(7)).frame(height: openSize.scale(24)) }
+            .buttonStyle(AgentToggleStyle(isOn: isOn))
+            .help(help)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+private struct AgentToggleStyle: ButtonStyle {
+    let isOn: Bool
+    @LocalState private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Capsule().fill(Color.white.opacity(isOn ? 0.16 : isHovered ? 0.09 : 0)))
+            .contentShape(Capsule())
+            .modifier(PressDip(isPressed: configuration.isPressed, scale: 0.95))
+            .onHover { isHovered = $0 }
+    }
+}
+
+private struct AgentFileCount: View {
+    let files: Int
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        HStack(spacing: openSize.scale(2.5)) {
+            Image(systemName: "doc").font(.system(size: openSize.scale(9), weight: .semibold))
+            Text("\(files)").font(.system(size: openSize.scale(11), weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
+        }
+        .foregroundStyle(LiltStyle.secondary)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(files == 1 ? "in 1 file" : "in \(files) files"))
+    }
+}
+
 private struct AgentTaskCount: View {
     let tasks: AgentTasks
     @Environment(\.islandOpenSize) private var openSize
@@ -293,7 +431,6 @@ private struct AgentTaskCount: View {
                 .foregroundStyle(LiltStyle.secondary)
         }
         .fixedSize()
-        .help(tasks.current.map { "Now: \($0)" } ?? "Tasks")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(tasks.done) of \(tasks.total) tasks done"))
     }
@@ -372,87 +509,100 @@ private struct AgentRailStyle: ButtonStyle {
 /// What the agent does, drawn as the thing it is: the change, the command with the end of its output, or words.
 struct AgentStageCard: View {
     let stage: AgentStage
-    /// Comes before what the agent did last.
-    var request: AgentRequest.Subject?
+    /// Comes before what the agent did last, and before a list.
+    var request: AgentRequest?
+    var listing: AgentListing?
+    var tools: [AgentCardTools.Tool] = []
     /// The page shows all of a request, however long. The pop-up shows all of it or its beginning.
     var scrolls = false
     let scale: (Double) -> Double
     /// The most lines of code, and of words, it has room for.
     let lines: Int, wordLines: Int
     @Environment(\.islandMotion) private var motion
+    @Environment(\.islandActions) private var actions
+    @LocalState private var isHovered = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: scale(11), style: .continuous).fill(Color.white.opacity(0.055))
                 .overlay { RoundedRectangle(cornerRadius: scale(11), style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1) }
-            Group {
-                if let request {
-                    if scrolls { AgentReview(request: request, scale: scale) } else {
+            if let request {
+                Group {
+                    if scrolls, !tools.isEmpty { AgentReview(request: request.subject, scale: scale).agentToolMenu(tools, actions) }
+                    else if scrolls { AgentReview(request: request.subject, scale: scale) } else {
                         // A pop-up that shows only the beginning does not lay out the rest.
-                        Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
+                        Color.clear.overlay(alignment: .top) { AgentReviewLines(request: request.subject, most: lines, scale: scale).padding(insets).fixedSize(horizontal: false, vertical: true) }
                     }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) { content }.padding(insets)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Each request is a view of its own, however fast they come, so none is scrolled to where the one before was left.
+                .id(request.id)
+                .transition(.textReplace(motion ?? MotionSystem()))
+            } else if let listing {
+                AgentListingView(listing: listing, scale: scale)
+                    .id(listing.list)
+                    .transition(.textReplace(motion ?? MotionSystem()))
+            } else {
+                InPlaceSwap(key: stage.identity) {
+                    let page = Group {
+                        // On the page a text field that grows takes room from the card, which then shows fewer whole rows.
+                        if scrolls { GeometryReader { card in whole(in: card.size.height) } } else { whole(in: nil) }
+                    }
+                    if tools.isEmpty { page } else { page.contentShape(Rectangle()).agentToolMenu(tools, actions) }
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
-            .id(identity)
-            .transition(.textReplace(motion ?? MotionSystem()))
         }
         .clipShape(RoundedRectangle(cornerRadius: scale(11), style: .continuous))
+        // Never over a request: Allow covers what is seen, so nothing may lie on it.
+        .overlay(alignment: .topTrailing) {
+            if request == nil, listing == nil, !tools.isEmpty { AgentCardTools(tools: tools, shows: isHovered, scale: scale) }
+        }
+        .onHover { isHovered = $0 }
     }
 
     private var insets: EdgeInsets {
         EdgeInsets(top: scale(AgentPeek.cardPadding), leading: scale(AgentPeek.cardPadding + 1), bottom: scale(AgentPeek.cardPadding), trailing: scale(AgentPeek.cardPadding + 1))
     }
 
-    private var isSmall: Bool { if case .tool = stage, request == nil { true } else { false } }
+    private var isSmall: Bool { if case .tool = stage { true } else { false } }
 
-    @ViewBuilder private var content: some View {
+    /// What the agent did last, in as many whole rows as fit.
+    private func whole(in height: CGFloat?) -> some View {
+        func rows(_ most: Int, _ row: Double) -> Int { height.map { min(most, max(1, Int(($0 - 2 * scale(AgentPeek.cardPadding)) / scale(row) + 0.1))) } ?? most }
+        return VStack(alignment: .leading, spacing: 0) { content(lines: rows(lines, AgentPeek.lineHeight), wordLines: rows(wordLines, AgentPeek.wordHeight)) }
+            .padding(insets)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .leading : .topLeading)
+    }
+
+    @ViewBuilder private func content(lines: Int, wordLines: Int) -> some View {
         switch stage {
         case .idle:
-            words("Ready when you are.", color: LiltStyle.tertiary)
+            words("Ready when you are.", color: LiltStyle.tertiary, most: wordLines)
         case .prompt(let text):
             HStack(alignment: .top, spacing: scale(7)) {
                 Text("❯").foregroundStyle(LiltStyle.tertiary)
-                words(text, color: LiltStyle.primary)
+                words(text, color: LiltStyle.primary, most: wordLines)
             }
             .font(.system(size: scale(12.5), weight: .medium))
-        case .message(let text): words(text, color: LiltStyle.primary.opacity(0.88))
-        case .failure(let text): words(text, color: LiltStyle.warning)
+        case .message(let text): words(text, color: LiltStyle.primary.opacity(0.88), most: wordLines)
+        case .failure(let text): words(text, color: LiltStyle.warning, most: wordLines)
         case .tool(let work, let name, let subject):
             HStack(spacing: scale(8)) {
                 Image(systemName: work.symbol).font(.system(size: scale(13), weight: .semibold)).foregroundStyle(work.color).frame(width: scale(18))
                 Text(subject.isEmpty ? name : subject).font(.system(size: scale(12), weight: .medium, design: subject.isEmpty ? .default : .monospaced))
                     .foregroundStyle(LiltStyle.primary).lineLimit(1).truncationMode(.middle)
             }
-        case .diff(let diff): AgentDiffLines(diff: diff, scale: scale, lines: lines)
+        case .diff(let diff):
+            if let fate = diff.fate { words(fate, color: LiltStyle.primary, most: wordLines) } else { AgentDiffLines(diff: diff, scale: scale, lines: lines) }
         case .command(let command): AgentCommandLines(command: command, scale: scale, lines: lines)
         }
     }
 
-    private func words(_ text: String, color: Color) -> some View {
+    private func words(_ text: String, color: Color, most: Int) -> some View {
         Text(text).font(.system(size: scale(12.5), weight: .medium)).lineSpacing(scale(1)).foregroundStyle(color)
-            .lineLimit(wordLines)
+            .lineLimit(most)
             .textSelection(.disabled)
-    }
-
-    /// The same work going on keeps its place, and other work replaces it.
-    private var identity: String {
-        switch request {
-        case .permission(let call, _): return "asks \(call.name) \(call.subject)"
-        case .plan: return "plan"
-        case .questions, nil: break
-        }
-        return switch stage {
-        case .idle: "idle"
-        case .prompt: "prompt"
-        case .tool(_, let name, _): "tool \(name)"
-        case .diff(let diff): "diff \(diff.path) \(diff.lines.first?.text ?? "")"
-        case .command(let command): "command \(command.text)"
-        case .message: "message"
-        case .failure: "failure"
-        }
     }
 }
 
@@ -499,8 +649,13 @@ struct AgentReviewLines: View {
     var most = Int.max
     let scale: (Double) -> Double
 
+    /// The changed file, for the colours of its language.
+    private var file: String {
+        if case .permission(let call, _) = request, case .diff(let diff) = call.stage { diff.files.first?.name ?? diff.file } else { "" }
+    }
+
     private enum Line {
-        case words(String), command(String, isFirst: Bool), change(AgentDiffLine, hasNumber: Bool), tool(AgentToolCall), detail(String)
+        case words(String), command(String, isFirst: Bool), change(AgentDiffLine, row: Int, hasNumber: Bool, owner: String?), tool(AgentToolCall), detail(String)
     }
 
     var body: some View {
@@ -522,7 +677,7 @@ struct AgentReviewLines: View {
                 return command.text.components(separatedBy: "\n").enumerated().map { .command($1, isFirst: $0 == 0) } + details
             case .diff(let diff):
                 let hasNumber = diff.lines.contains { $0.number != nil }
-                return (diff.showsPath ? [.detail(diff.path)] : []) + diff.lines.map { .change($0, hasNumber: hasNumber) } + details
+                return (diff.showsPath ? [.detail(diff.path)] : []) + zip(diff.lines, diff.owners).enumerated().map { .change($1.0, row: $0, hasNumber: hasNumber, owner: $1.1) } + details
             default: return [.tool(call)] + details
             }
         }
@@ -535,11 +690,11 @@ struct AgentReviewLines: View {
         case .command(let text, let isFirst):
             whole {
                 Text("$").foregroundStyle(AgentWork.run.color).opacity(isFirst ? 1 : 0).accessibilityHidden(true)
-                Text(text).foregroundStyle(LiltStyle.primary)
+                Text(code: text, of: "command.sh", as: .asked).foregroundStyle(LiltStyle.primary)
             }
             .font(.system(size: scale(11.5), weight: .semibold, design: .monospaced))
-        case .change(let change, let hasNumber):
-            AgentDiffRow(line: change, hasNumber: hasNumber, wraps: true, scale: scale)
+        case .change(let change, let row, let hasNumber, let owner):
+            AgentDiffRow(line: change, row: row, file: owner ?? file, owner: owner, hasNumber: hasNumber, wraps: true, scale: scale)
         case .tool(let call):
             whole {
                 Image(systemName: call.work.symbol).font(.system(size: scale(11), weight: .semibold)).foregroundStyle(call.work.color).frame(width: scale(16)).accessibilityHidden(true)
@@ -572,60 +727,125 @@ struct AgentWarning: View {
 
 /// A change as in an editor: line numbers, and a tint behind what came and what went.
 private struct AgentDiffLines: View {
+    @Environment(\.agentLinePress) private var linePress
     let diff: AgentDiff
     let scale: (Double) -> Double
     let lines: Int
 
     var body: some View {
-        let shown = Array(window.enumerated())
+        let window = diff.window(lines, with: chosenRow), shown = Array(zip(window.indices, window).enumerated())
         let hasNumbers = diff.lines.contains { $0.number != nil }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(shown, id: \.offset) { _, line in
-                AgentDiffRow(line: line, hasNumber: hasNumbers, wraps: false, scale: scale)
+                AgentDiffRow(line: line.1, row: line.0, file: diff.file, hasNumber: hasNumbers, wraps: false, scale: scale)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(diff.file), \(diff.added) lines added, \(diff.removed) removed"))
-        .accessibilityValue(Text(spoken))
+        .accessibilityValue(Text(spoken(window)))
+        .accessibilityActions {
+            if let linePress {
+                ForEach(shown.filter { $0.element.1.kind != .context }, id: \.offset) { _, line in
+                    Button("Say something about: \(line.1.text.trimmingCharacters(in: .whitespaces))") { linePress.press(linePress.remark(line.1, row: line.0)) }
+                }
+            }
+        }
+    }
+
+    /// The line the user writes about, unless the agent has gone on to another change since.
+    private var chosenRow: Int? {
+        guard let linePress, let row = linePress.chosen?.row, diff.lines.indices.contains(row), linePress.remark(diff.lines[row], row: row) == linePress.chosen else { return nil }
+        return row
     }
 
     /// The lines on screen, as VoiceOver reads them.
-    private var spoken: String {
+    private func spoken(_ window: ArraySlice<AgentDiffLine>) -> String {
         window.map { line in
             let kind = switch line.kind { case .added: "Added"; case .removed: "Removed"; case .context: "Unchanged" }
             return "\(kind): \(line.text.trimmingCharacters(in: .whitespaces))"
         }.joined(separator: "\n")
     }
+}
 
-    /// Starts where the change starts, with a line before it when the rest still fits.
-    private var window: ArraySlice<AgentDiffLine> {
-        guard diff.lines.count > lines, let first = diff.lines.firstIndex(where: { $0.kind != .context }) else { return diff.lines.prefix(lines) }
-        return diff.lines.dropFirst(min(max(0, first - 1), diff.lines.count - lines)).prefix(lines)
+/// A press on a line of the change that is on the page.
+struct AgentLinePress {
+    /// The line the user writes about now.
+    let chosen: AgentRemark.Line?
+    /// The file, as the agent is told.
+    let file: String
+    let press: (AgentRemark.Line) -> Void
+
+    /// - Parameter owner: The line's file, when it is not the first one of the change.
+    func remark(_ line: AgentDiffLine, row: Int, of owner: String? = nil) -> AgentRemark.Line { AgentRemark.Line(file: owner ?? file, number: line.number, text: line.text, row: row) }
+}
+
+private struct AgentLinePressKey: EnvironmentKey {
+    static let defaultValue: AgentLinePress? = nil
+}
+
+extension EnvironmentValues {
+    var agentLinePress: AgentLinePress? {
+        get { self[AgentLinePressKey.self] }
+        set { self[AgentLinePressKey.self] = newValue }
     }
 }
 
 private struct AgentDiffRow: View {
+    @Environment(\.agentLinePress) private var linePress
+    @LocalState private var isHovered = false
     let line: AgentDiffLine
+    let row: Int
+    let file: String
+    var owner: String?
     let hasNumber: Bool
     /// In a request, where no part of a line may be out of sight.
     let wraps: Bool
     let scale: (Double) -> Double
 
     var body: some View {
+        let about = linePress.map { $0.remark(line, row: row, of: owner) }
+        let isChosen = about != nil && linePress?.chosen == about, isMarked = isChosen || isHovered && linePress != nil
         HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
-            if hasNumber {
-                Text(line.number.map(String.init) ?? "").foregroundStyle(color.opacity(line.kind == .context ? 0.32 : 0.75)).lineLimit(1)
-                    .frame(width: scale(27), alignment: .trailing)
-            } else {
-                Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color)
+            // The mark of a press stands where the number is, so it covers nothing of the line.
+            Group {
+                if hasNumber {
+                    Text(line.number.map(String.init) ?? "").foregroundStyle(color.opacity(line.kind == .context ? 0.32 : 0.75)).lineLimit(1)
+                        .frame(width: scale(27), alignment: .trailing)
+                } else {
+                    Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").foregroundStyle(color)
+                }
             }
-            Text(line.text.replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
+            .opacity(isMarked ? 0 : 1)
+            .overlay(alignment: .trailing) {
+                if isMarked { Image(systemName: "text.bubble.fill").font(.system(size: scale(9))).foregroundStyle(LiltStyle.primary).fixedSize() }
+            }
+            Text(code: line.text, of: file, as: wraps ? .asked : line.kind == .context ? .around : .shown).foregroundStyle(line.kind == .context ? LiltStyle.secondary : LiltStyle.primary)
                 .fixedSize(horizontal: false, vertical: wraps)
         }
         .font(.system(size: scale(11), weight: .medium, design: .monospaced))
         .lineLimit(wraps ? nil : 1)
         .frame(maxWidth: .infinity, minHeight: scale(AgentPeek.lineHeight), maxHeight: wraps ? nil : scale(AgentPeek.lineHeight), alignment: .leading)
-        .background { if line.kind != .context { Rectangle().fill(color.opacity(0.13)).padding(.horizontal, -scale(AgentPeek.cardPadding + 1)) } }
+        .background {
+            let edge = -scale(AgentPeek.cardPadding + 1)
+            if line.kind != .context { Rectangle().fill(color.opacity(0.13)).padding(.horizontal, edge) }
+            if isMarked { Rectangle().fill(Color.white.opacity(isChosen ? 0.16 : 0.09)).padding(.horizontal, edge) }
+        }
+        .modifier(LinePressing(press: about.flatMap { line in linePress.map { linePress in { linePress.press(line) } } }, isHovered: $isHovered))
+    }
+
+    /// Only a line on the page takes a press. On the pop-up a press opens the page.
+    private struct LinePressing: ViewModifier {
+        let press: (() -> Void)?
+        @Binding var isHovered: Bool
+
+        func body(content: Content) -> some View {
+            if let press {
+                content.contentShape(Rectangle()).onHover { isHovered = $0 }.onTapGesture(perform: press).help("Say something about this line")
+                    .accessibilityAction(named: "Say something about this line", press)
+            } else {
+                content
+            }
+        }
     }
 
     private var color: Color {
@@ -646,7 +866,7 @@ private struct AgentCommandLines: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: scale(7)) {
                 Text("$").foregroundStyle(AgentWork.run.color)
-                Text(command.text).foregroundStyle(LiltStyle.primary)
+                Text(code: command.text, of: "command.sh").foregroundStyle(LiltStyle.primary)
                     .lineLimit(command.output.isEmpty ? lines : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -676,7 +896,11 @@ private struct AgentQuestionCard: View {
     let activity: Activity
     let board: AgentBoard
     let question: AgentQuestion
+    /// The user answers in their own words, so the field stands where the answers were.
+    let isWriting: Bool
+    let editing: (Bool) -> Void
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let actions = board.actions, room = question.onPage
@@ -686,23 +910,33 @@ private struct AgentQuestionCard: View {
                     .lineLimit(AgentPeek.mostQuestionRows).minimumScaleFactor(AgentPeek.smallestQuestion)
                 Spacer(minLength: 0)
                 // The last action of a question with several answers sends them.
-                if question.allowsSeveral, let send = actions.last {
+                if question.allowsSeveral, !isWriting, let send = actions.last {
                     AgentButton(activity: activity.id, action: send, isMain: true, height: openSize.scale(28), size: openSize.scale(12)).fixedSize()
                 }
             }
             .frame(height: openSize.scale(room.height))
             let rows = stride(from: 0, to: question.options.count, by: 2).map { Array($0..<min($0 + 2, question.options.count)) }
-            VStack(spacing: openSize.scale(6)) {
-                ForEach(rows, id: \.first) { row in
-                    HStack(spacing: openSize.scale(6)) {
-                        ForEach(row, id: \.self) { index in
-                            AgentOption(activity: activity.id, action: actions[index], detail: question.options[index].detail,
-                                        isPicked: board.front.request?.picked.contains(index) == true, scale: { openSize.scale($0) })
+            if isWriting {
+                VStack(alignment: .leading, spacing: openSize.scale(6)) {
+                    // What the agent offered, since an answer often starts from it.
+                    Text(question.options.map(\.label).joined(separator: "  ·  ")).font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.secondary).lineLimit(1)
+                    AgentReplyBar(session: board.front, fills: true, editing: editing)
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
+            } else {
+                VStack(spacing: openSize.scale(6)) {
+                    ForEach(rows, id: \.first) { row in
+                        HStack(spacing: openSize.scale(6)) {
+                            ForEach(row, id: \.self) { index in
+                                AgentOption(activity: activity.id, action: actions[index], detail: question.options[index].detail,
+                                            isPicked: board.front.request?.picked.contains(index) == true, scale: { openSize.scale($0) })
+                            }
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
+                .transition(.textReplace(motion ?? MotionSystem()))
             }
-            .frame(maxHeight: .infinity)
         }
     }
 }
@@ -779,7 +1013,7 @@ struct AgentButton: View {
     }
 }
 
-private struct AgentButtonStyle: ButtonStyle {
+struct AgentButtonStyle: ButtonStyle {
     let isMain: Bool, isDanger: Bool
     let height: CGFloat, size: CGFloat
     let fills: Bool
@@ -843,7 +1077,7 @@ struct AgentPeekDetail: View {
             .frame(height: AgentPeek.titleHeight)
             .padding(.top, AgentPeek.titleTop)
             if peek.lines > 0 {
-                AgentStageCard(stage: session.stage, request: request?.subject, scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
+                AgentStageCard(stage: session.stage, request: request, scale: { $0 }, lines: peek.lines, wordLines: peek.lines)
                     .frame(height: peek.cardHeight)
                     .mask { if peek.continuesOnPage { LinearGradient(stops: [.init(color: .black, location: 0.45), .init(color: .black.opacity(0.25), location: 1)], startPoint: .top, endPoint: .bottom) } else { Color.black } }
                     .padding(.top, AgentPeek.gap)

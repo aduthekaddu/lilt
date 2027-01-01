@@ -66,12 +66,33 @@ public struct AgentSessionKey: Hashable, Sendable {
     public let agent: AgentKind
     public let id: String
 
+    private enum Origin: String, Sendable { case session, process, folder }
+    private let origin: Origin
+
     public init(agent: AgentKind, id: String) {
         self.agent = agent
         self.id = id
+        origin = .session
     }
 
-    public var rawValue: String { "\(agent.rawIdentifier)/\(id)" }
+    init(agent: AgentKind, session: String?, process: Int32?, folder: String?) {
+        self.agent = agent
+        if let session, !session.allSatisfy(\.isWhitespace) {
+            (origin, id) = (.session, session)
+        } else if let process {
+            (origin, id) = (.process, String(process))
+        } else {
+            (origin, id) = (.folder, folder ?? "default")
+        }
+    }
+
+    /// A folder can group work on the island, but it cannot tell which agent should hear a note.
+    var hearsWords: Bool { origin != .folder && (agent == .claude || agent == .codex) }
+
+    public var rawValue: String {
+        let source = origin == .session ? agent.rawIdentifier : "\(agent.rawIdentifier):\(origin.rawValue)"
+        return "\(source)/\(id)"
+    }
 }
 
 /// The kind of work a tool call does, whatever the agent calls the tool.

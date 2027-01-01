@@ -18,14 +18,18 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. A light runs through the line that is sung, word by word where the file has the words' own times. The other lines are out of focus and move up one after the other, three dots fill while nobody sings, and the colours of the cover drift behind it all. Scroll to read ahead, and click a line to go there. With Reduce Motion nothing moves, blurs or drifts. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
 - **Coding agents.** See what Claude Code, Codex, OpenCode, Copilot CLI, Gemini CLI, Antigravity and Cursor do, and answer Claude Code, Codex and OpenCode from the notch.
   - Every tool call draws one bar beside the notch. The colour is the kind of work, the height is how much it did, and red is a call that failed.
-  - The open page shows the last thing that happened: a change with its line numbers, a command with the end of its output, or the agent's words. Below it are the agent's to-do list, the lines it added and removed, how full its memory is and what is left of your plan.
+  - The open page shows the last thing that happened: a change with its line numbers in the colours of an editor, a command with the end of its output, or the agent's words. Below it are the lines and files it changed and how far its to-do list is; press either one to see all of it. The page also names the model, and shows how full its memory is and what is left of your plan.
+  - Press a changed file, or the arrow at the corner of a change, to open it in your editor: the one the agent runs in, or the one you have open. VS Code, Cursor, Windsurf, Zed and Xcode open it at the line. The same corner copies a command or the agent's answer.
+  - **Talk to Claude Code and Codex from the notch.** Press the speech bubble, or open the page with your shortcut and just type. While the agent works, it hears you with its next step and does not stop. You can take your words back until then. When it asks to do something, your words are the no and what to do instead, or your own answer to its question. For half an hour after Claude's turn, your words start the next one.
+  - **Comment on a line.** Press a line of a change and say what is wrong with it. The agent gets your words with the file, the line and its text.
   - Allow a command, allow it from now on, or deny it. Start a plan or send the agent back to it. Pick answers to its questions. The keys `1`, `2` and `3` press the buttons on an island you opened with a click or the shortcut. Lilt points out commands that are hard to take back, such as `rm -rf`, and offers no "Always" for them.
   - You see all of a request before you allow it, and what **Always** would cover. A short one has its buttons on the pop-up. A longer one opens on the page, where it scrolls. Lilt points out a change to a file outside the project's folder, also through a link, and writes out hidden characters. It leaves a request larger than 60 KB, or a question of more than four lines, to the agent's own window. A tool that only Claude's own window can allow, such as access to your apps for computer use, has **Deny** and a button that goes to that window.
   - With several agents, swipe up or down over the page, or click a face beside it, to see the next one. An agent that asks for something comes to the front by itself, but not in place of one whose question you are reading. A swipe up over the agent's name closes the island, and so does one anywhere on the page when only one agent runs.
+  - **Hear a turn.** When a turn is over, press the play button beside its bars and it plays as a short piece for piano and strings, while Pip hops from bar to bar. Every call is one note: a taller bar sings higher, a long wait is a held breath, a failed call leans on the next one until something works, and a turn that ends well comes home. The piano is the agent and the strings are its helpers. An hour of work becomes about twenty seconds. The tune holds no names, words or files of the work. It plays only when you ask, stops when an agent asks you something, and your music waits until it is over. Settings > Island can also end every turn with its last bars in place of the chime, as long as no music plays.
   - One press goes to the agent's own window: the tab in Terminal and iTerm, the pane in tmux, the project's window in an editor. While a request waits, the arrow beside it hands the request over to that window, so you can answer there.
   - Connect an agent in Settings > AI Agents or with `lilt agent install`. See [Coding agents](#coding-agents).
 - **Pip.** A music note with a face lives in the island. Pip follows the pointer, dances to your music, watches your agents work, swallows files you drop, sleeps when nothing happens and minds being poked too often. Pick one of six colours in Settings > Companion, or turn Pip off.
-- **Sounds.** Short, quiet sounds go with the island as it opens, and tell you that a timer or an agent is done or that an agent asks. Lilt computes them, so no audio files ship with it. Settings > Island turns them off. Put your own `.wav`, `.caf`, `.aiff`, `.m4a` or `.mp3` files into `~/Library/Application Support/Lilt/Sounds/` to replace them.
+- **Sounds.** Short, quiet sounds go with the island as it opens, and tell you that a timer or an agent is done or that an agent asks. Lilt computes them, and the tunes of your agents too, so no audio files ship with it. Settings > Island turns them off. Put your own `.wav`, `.caf`, `.aiff`, `.m4a` or `.mp3` files into `~/Library/Application Support/Lilt/Sounds/` to replace them.
 - **Timers, Focus Studio and Stay Awake.** Start quick timers (5, 10, 25 minutes), type your own with "+" (`45m`, `15 min tea`, `tea 1h30m`), start a 25-minute focus session with 5-minute breaks and a longer fourth one, or keep the display awake (Stay Awake, or `lilt awake [duration|indefinite|off]`). Two timers of the same length are numbered ("5 min", "5 min 2"), a click on a timer's name renames it, and Undo brings back a timer you stopped, for six seconds, with the end it had. Timers keep counting when Lilt quits, crashes or restarts.
 - **Clipboard history and notes.** What you copied stands in the open island as cards (`lilt clipboard`): a colour fills its card, a picture too, a link leads with its site. A click copies it again. Point at a card to pin it, delete it or add it to the queue, which "Copy next" then goes through in order. Search with Return to copy the first match. Notes, beside the history, is one page of text that is saved as you type, up to 50,000 characters. A clip longer than 200,000 characters is not kept. Concealed, transient and password-manager pasteboard items are skipped automatically, and local files use `0600` permissions.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
@@ -34,11 +38,18 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
-- **A shelf for files and clipboard drops.** Drag files towards the notch or press `Command-V` in the open island. Lilt keeps copied images as PNGs, web links as `.webloc` files and formatted text as RTF. Plain notes keep their spacing and take their name from the first words. Right-click a file to run local transforms (optimize images, convert PNG/JPEG, strip EXIF metadata, combine images or PDFs into one PDF, zip or extract archives).
+- **A shelf for files and clipboard drops.** Drag files towards the notch or press `Command-V` in the open island. Lilt keeps copied images as PNGs, web links as `.webloc` files and formatted text as RTF. Plain notes keep their spacing and take their name from the first words.
+  - **Remove Background.** Right-click a picture and its people, animals and things come off their background, as a new PNG beside the original. Drag it out of the island, copy it, or undo it.
+  - **Copy Text or Code.** Right-click a picture or a PDF to copy the words in it, scans and tall screenshots included. A QR code with a web address shows the address and a button to open it, a Wi-Fi code has one that copies its password. For a part of the screen, press `Control-Shift-Command-4`, then right-click the picture in the clipboard history.
+  - **Make Smaller.** Right-click a video or a sound to get a copy that is quick to send. Transform also has **Fit in 25 MB** and **Fit in 8 MB**, for mail and Discord, and **Save the Sound**. The notch shows how far it is.
+  - **Any size by hand.** When a video is done, its progress bar turns into a slider. Drag it, read the size and the picture that is left, and let go: the copy is made again in that size. The sizes that mail and chats take, such as 10 or 25 MB, are easy to hit.
+  - **Make a GIF** of a video, up to its first 15 seconds. It plays in the notch when it is done.
+  - **Transform** has the rest: optimize images, convert PNG/JPEG, strip EXIF metadata, combine images or PDFs into one PDF, split a PDF into pages, zip or extract archives.
+  - Everything is done on the Mac and offline. Originals are never changed. What takes long shows in the notch and can be stopped, which leaves nothing behind.
   - Command-click files to add or remove them from a selection. Shift-click to select a range. Drag a selected file to take the group, or drag **All** to take every available file. Click empty shelf space to clear the selection.
   - Open the island by click or shortcut. Use the arrows to focus a file, Space to preview it and Return to open it. Command-A selects all, Command-C copies files and Delete removes them from the shelf. Escape clears the selection first, then closes the island.
   - The shelf remembers files across launches and follows files you move or rename. Missing files stay dimmed until they return. Undo brings back removed files for six seconds. Originals stay where they are. Lilt deletes its own clipboard captures when Undo expires, so drag those out before removing them.
-- **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), Optimize, To PDF, Zip / Unzip, AirDrop or Mail.
+- **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail, or one of the actions that fit the files, such as Cut Out and Copy Text for pictures, or Smaller and GIF for videos.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
 - **Your own arrangement.** Settings > Toolbox lists every part of Lilt. Turn off what you don't use: nothing of it runs until you turn it on again. Drag the pages into your order, hide the ones that need no button in the header, and choose the tools on Home. A preview of the open island follows along. On the island itself, hold a page's button for a moment and drag it to its new place.
@@ -69,7 +80,7 @@ Opened from Downloads or the Desktop, or from the temporary folder where macOS r
 
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
-To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
+To uninstall, disconnect your coding agents in Settings > AI Agents and turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Copies of your agents' settings are in `~/Library/Application Support/Lilt/Backups`; delete them when you no longer need them. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
 
 There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
 
@@ -102,6 +113,7 @@ lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10
 lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
+lilt agent restore claude    # put its settings file back as it was before
 lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
@@ -181,10 +193,16 @@ Connect an agent on the page Settings > AI Agents, or in Terminal:
 ```sh
 lilt agent install claude    # or codex, opencode, copilot, gemini, agy, cursor, all
 lilt agent status
+lilt agent install claude --dry-run   # shows the change and makes none
+lilt agent restore claude    # puts the file back as it was
 lilt agent uninstall claude
 ```
 
-Connecting adds Lilt's hooks to the agent's own settings file and leaves the rest of the file as it is. Disconnecting takes them out again. Start the agent again afterwards. Two agents need one more step:
+Connecting adds Lilt's hooks to the agent's own settings file and leaves every other line of it as it is. Settings shows you the change before it is made. Disconnecting takes the hooks out again. Start the agent again afterwards.
+
+Before each change Lilt keeps a copy of the file in `~/Library/Application Support/Lilt/Backups`, which only you can read. **Undo** in Settings and `lilt agent restore` put it back. If you or the agent have changed the file since, Lilt first shows what you would lose. The clock beside an agent in Settings lists its copies: the first one, from before Lilt changed the file at all, the four newest, and the one that **Undo** puts back. Lilt leaves a file alone when it is read-only, is not plain JSON (with comments, for example) or changes while you look.
+
+Two agents need one more step:
 
 - **Codex** asks you to review new hooks the next time it starts. Lilt hears from Codex once you trust them.
 - **OpenCode** 2 or later keeps a service running. If OpenCode is open, run `opencode reload` once.
@@ -223,7 +241,7 @@ All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display)
 | Click to first motion | 47–67 ms | 52–56 ms | 56–83 ms |
 | Dropped frames in fast motion | 5.0 % (measurement floor ~4 %) | 3.2 % | 10.5 % |
 
-Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, and its music visualizer costs WindowServer less (Lilt +2.3 points of WindowServer CPU at 15 fps, Alcove +1.5, Droppy +2.4). Full method and numbers: [docs/performance.md](docs/performance.md).
+Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, and its music visualizer costs WindowServer less (Lilt +2.3 points of WindowServer CPU when its bars ran at 15 fps, Alcove +1.5, Droppy +2.4; at today's 24 fps Lilt was not measured). Full method and numbers: [docs/performance.md](docs/performance.md).
 
 ## How it is built
 

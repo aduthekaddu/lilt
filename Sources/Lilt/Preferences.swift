@@ -16,6 +16,7 @@ final class Preferences {
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
+        case playsTurns
         case debugInterface = "LiltDebugInterface"
 
         /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics.
@@ -51,6 +52,8 @@ final class Preferences {
     var soundsEnabled: Bool { didSet { save(.soundsEnabled, soundsEnabled) } }
     var uiSoundsEnabled: Bool { didSet { save(.uiSoundsEnabled, uiSoundsEnabled) } }
     var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
+    /// The last bars of an agent's turn play in place of the chime when it ends.
+    var playsTurns: Bool { didSet { save(.playsTurns, playsTurns) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
@@ -129,6 +132,7 @@ final class Preferences {
             Key.soundsEnabled.rawValue: true,
             Key.uiSoundsEnabled.rawValue: true,
             Key.soundVolume.rawValue: 0.25,
+            Key.playsTurns.rawValue: false,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
             Key.dualBubbles.rawValue: true,
@@ -183,6 +187,7 @@ final class Preferences {
         soundsEnabled = defaults.bool(forKey: Key.soundsEnabled.rawValue)
         uiSoundsEnabled = defaults.bool(forKey: Key.uiSoundsEnabled.rawValue)
         soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
+        playsTurns = defaults.bool(forKey: Key.playsTurns.rawValue)
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)

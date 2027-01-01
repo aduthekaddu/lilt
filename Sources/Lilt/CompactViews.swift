@@ -149,6 +149,13 @@ private struct BubbleContent: View {
             ShelfSymbol()
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
+        case .files(let work):
+            FileWorkPicture(work: work, isOpen: false).frame(width: side, height: side).clipShape(Circle())
+                .overlay {
+                    if let share = work.progress {
+                        ProgressRing(progress: share, color: accent ?? LiltStyle.defaultAccent, lineWidth: 2.5)
+                    }
+                }
         case .vitals:
             // Never in the closed island (`Activity.showsWhenClosed`).
             EmptyView()
@@ -201,6 +208,8 @@ struct CompactLeading: View {
             ShelfSymbol()
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
+        case .files:
+            SharedSlot(activity: activity, role: .picture, stage: stage)
         case .vitals:
             // Never in the closed island (`Activity.showsWhenClosed`).
             EmptyView()
@@ -249,6 +258,8 @@ struct CompactTrailing: View {
             }
         case .agents(let board):
             AgentCompactTrailing(board: board)
+        case .files(let work):
+            FileWorkMark(work: work, tint: accent ?? LiltStyle.defaultAccent)
         }
     }
 }
@@ -363,6 +374,7 @@ enum ActivityText {
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
         case .vitals: "Vitals"
         case .agents(let board): AgentWords.spoken(board)
+        case .files(let work): "\(work.title), \(work.detail)"
         }
     }
 }

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var brightness = BrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
+    private let fileWork = FileWorkSource()
     private let clipboard = ClipboardSource()
     private let vitals = VitalsMonitor()
     private let vitalsPage = VitalsSource()
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
+        fileWork.start(host)
         welcome.start(host)
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
@@ -193,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// In the island, as a drive that did not eject says why.
-    private func warn(_ title: String, _ reason: String, source: String = "transform") {
+    private func warn(_ title: String, _ reason: String, source: String = "shelf.full") {
         let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
         host.upsert(Activity(id: ActivityID(source), source: source, priority: .active, content: .generic(content),
@@ -252,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// decides when the drag has left; without its events the island behaves as before.
     private func wireDragWatcher() {
         tray.keep = { [weak self] urls in self?.keep(urls) ?? [] }
+        tray.transform = { [weak self] kind, urls, whenDone in self?.fileWork.begin(kind, urls, whenDone: whenDone) }
         tray.motion = { [weak self] in self?.preferences.motion ?? MotionSystem() }
         tray.look = { [weak self] in
             guard let self else { return FloatingTray.Look() }
@@ -333,8 +336,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
+        agents.music.goOn()
         clipboard.stop()
         keepAwake.stop()
+        fileWork.stop()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -361,18 +366,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         keepAwake.onActiveChange = { [weak self] active in
             self?.controller.state.isKeepAwakeActive = active
         }
+        // One with something to look at takes the user to its page, as a timer does.
         actions.transformShelfItems = { [weak self] kind, urls in
-            Task { @MainActor [weak self] in
-                let result = await FileTransformer.run(kind, on: urls)
-                guard let self else { return }
-                switch result {
-                case .made(let outputs, _):
-                    if self.keep(outputs).count == outputs.count { SoundEngine.shared.play(.drop) }
-                case .nothing(let animatedSkipped):
-                    let words = FileTransformPlan.refusal(kind, of: urls.map(\.lastPathComponent), animatedSkipped: animatedSkipped)
-                    self.warn(words.title, words.reason)
-                }
-            }
+            guard let self, let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
+            self.controller.send(.selectPage(.activity(work.activityID)))
+        }
+        actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
+        actions.resizeFile = { [weak self] id, bytes in self?.fileWork.resize(id, to: bytes) }
+        fileWork.keep = { [weak self] urls in self?.keep(urls) ?? [] }
+        fileWork.takeOffShelf = { [weak self] paths in self?.shelf.remove(paths) }
+        fileWork.onCopy = { [weak self] in self?.clipboard.refreshNow() }
+        fileWork.onQuietResult = { SoundEngine.shared.play(.drop) }
+        // Back to the shelf, where it was started and where what it made is.
+        fileWork.onEnd = { [weak self] id in
+            guard let self, self.controller.model.expansion.page == .activity(id), self.host.activity(IslandModel.shelfID) != nil else { return }
+            self.controller.send(.selectPage(.activity(IslandModel.shelfID)))
         }
         actions.toggleTimer = { [weak self] id in self?.timers.toggle(id) }
         actions.extendTimer = { [weak self] id, seconds in self?.timers.extend(id, by: seconds) }
@@ -435,11 +443,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
+        actions.tellAgent = { [weak self] remark, agent, asked in self?.agents.say(remark, to: agent, answering: asked) }
+        actions.takeBackWords = { [weak self] agent in self?.agents.unsay(agent) }
+        actions.openFile = { path, line, place in if !EditorJump.open(path, line: line, near: place) { NSSound.beep() } }
+        actions.showFile = { path in NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+        actions.copyText = { text in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
         actions.showUse = { use in
             let app = use.isApp ? NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == use.id && $0.activationPolicy == .regular } : nil
             AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
         }
         agents.onSound = { SoundEngine.shared.play($0) }
+        agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
+        nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
@@ -459,6 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             QuestionRequest.source: questions,
             AgentSource.source: agents,
             WelcomeStep.source: welcome,
+            FileWork.source: fileWork,
         ]
     }
 
@@ -616,6 +635,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+        agents.tunes.volume = Float(preferences.soundVolume)
+        agents.tuneRules = AgentTuneRules(isOn: preferences.soundsEnabled, playsWhenDone: preferences.playsTurns)
     }
 
     private func syncCompanion() {
