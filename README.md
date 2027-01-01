@@ -90,7 +90,14 @@ Opened from Downloads or the Desktop, or from the temporary folder where macOS r
 
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
-To uninstall, disconnect your coding agents in Settings > AI Agents and turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Copies of your agents' settings are in `~/Library/Application Support/Lilt/Backups`; delete them when you no longer need them. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
+To uninstall, disconnect your coding agents in Settings > AI Agents and turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`.
+
+Deleting the app leaves its files on your Mac, and with them what you copied and wrote. Once Lilt has quit, delete these too:
+
+- `~/Library/Application Support/Lilt` holds the text of your clipboard history (`clipboard-history.json`), your note (`scratchpad.txt`), the snippets, commands and recent answers of the line (`quick-line.json`), your own sounds (`Sounds`) and copies of your agents' settings (`Backups`).
+- `~/Library/Caches/dev.lilt.Lilt` holds the pictures of your clipboard history, what you pasted on the shelf, and lyrics. Take out what you want to keep first.
+- `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
+- The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
 
 There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
 
