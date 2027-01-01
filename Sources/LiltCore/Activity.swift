@@ -102,7 +102,8 @@ public enum ActivityContent: Equatable, Sendable {
     public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals, mirror
+        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals
+        case mirror
     }
 }
 
