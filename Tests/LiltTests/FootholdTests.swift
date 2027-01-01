@@ -341,7 +341,9 @@ final class LowPointer {
     }
 
     /// Waits until the page is in its place and drawn there.
-    func settle() async { await until { controller.model.pageSwipe == .idle && controller.pendingWork == 0 } }
+    func settle() async {
+        await until { controller.model.pageSwipe == .idle && controller.pendingWork == 0 && !controller.isShapeMoving }
+    }
 
     /// Whether the island draws anything under the pointer.
     var hasPixel: Bool {
