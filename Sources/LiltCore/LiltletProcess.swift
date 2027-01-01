@@ -225,8 +225,8 @@ public final class LiltletProcess: @unchecked Sendable {
     }
 }
 
-/// Hears when there is something to read, and can be held back. The other end then fills up and waits.
-private final class HeldReader {
+/// Hears when there is something to read, and can be held back. The other end then fills up and waits. Everything here is on `queue`.
+private final class HeldReader: @unchecked Sendable {
     let descriptor: Int32
     private let queue: DispatchQueue
     private let source: DispatchSourceRead

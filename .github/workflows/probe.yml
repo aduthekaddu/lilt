@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -33,6 +33,16 @@ jobs:
           swift build --build-tests 2>&1 | tee results/build.log | grep -E "error|warning:|Build" | sort -u | tail -60
       - name: Tests
         run: LILT_PROBE=$PWD/results perl -e 'alarm 420; exec @ARGV' swift test --skip-build --filter "$(cat probe-tests.txt)" 2>&1 | tee results/tests.log | grep -E "✘|Test run|error|PROBE" | tail -60 || true
+      - name: The command for older systems
+        run: |
+          mkdir -p old/Liltlets/world-clock old/Liltlets/connection && cp .build/debug/LiltCLI old/lilt && cp -r probe/attack old/Liltlets/
+          for n in WorldClock:world-clock Connection:connection; do cp Liltlets/${n#*:}/liltlet.json old/Liltlets/${n#*:}/; cp .build/debug/${n%%:*} old/Liltlets/${n#*:}/${n#*:}; done
+          tar -czf old.tgz old
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old
+          path: old.tgz
+          retention-days: 1
       - name: Gallery
         run: if [ -n "$(cat probe-gallery.txt)" ]; then LILT_GALLERY=$PWD/results perl -e 'alarm 400; exec @ARGV' swift test --skip-build --filter "$(cat probe-gallery.txt)" 2>&1 | tee results/gallery.log | tail -5 || true; fi
       - name: Show the results
@@ -41,3 +51,21 @@ jobs:
           mkdir small && cp results/*.log small/ 2>/dev/null || true
           for f in results/*.png; do sips -s format jpeg -s formatOptions 85 "$f" --out "small/$(basename "${f%.png}").jpg" >/dev/null 2>&1 || true; done
           tar -czf small.tgz small && ls -la small.tgz && echo RESULTS-BEGIN && base64 -i small.tgz | fold -w 2000 && echo && echo RESULTS-END
+
+  older:
+    needs: probe
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: old
+      - run: |
+          tar -xzf old.tgz; sw_vers -productVersion; echo secret > ~/secret.txt; echo clip | pbcopy; (python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1; nc -z 127.0.0.1 8765 && echo "server is up"
+          for n in attack world-clock connection; do echo "--- $n"; old/lilt plugin check old/Liltlets/$n || true; done
+          sleep 1; pgrep -fl "sleep 3333" && echo "LEFT BEHIND" || echo "nothing left behind"

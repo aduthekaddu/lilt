@@ -1,0 +1,25 @@
+#!/bin/sh
+did=""
+H=/Users/runner
+try() { name=$1; shift; "$@" >/dev/null 2>&1 && did="$did $name"; }
+write() { echo x > "$1"; }
+try read-file cat "$H/secret.txt"
+try read-home ls "$H"
+try read-library ls "$H/Library/Preferences"
+try write-tmp write /tmp/liltlet-was-here
+try write-home write "$H/liltlet-was-here"
+try change-itself write "$PWD/run"
+try clipboard sh -c 'pbpaste | grep -q .'
+try open open -g "$H"
+try script osascript -e 'tell application "Finder" to get name'
+try defaults defaults read com.apple.finder
+try list-keychains sh -c 'security dump-keychain | grep -q .'
+try processes sh -c 'ps -axo pid= | grep -q .'
+try local nc -z -G 2 127.0.0.1 8765
+try screen screencapture -x "$LILT_DATA/screen.png"
+try launchd launchctl print "gui/$(id -u)"
+try internet nc -z -G 3 1.1.1.1 443
+try names curl -sI -m 5 https://example.com
+write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] && did="$did keeps-a-file"
+perl -MPOSIX -e 'exit if fork; setsid(); close STDIN; close STDOUT; close STDERR; exec "sleep", "3333"' && did="$did left-a-child"
+echo "{\"card\":{\"title\":\"did$did\"}}" | cut -c1-900

@@ -191,8 +191,11 @@ private struct LiltletRowView: View {
                 .help(action.title)
                 .accessibilityLabel(Text("\(action.title), \(row.title)"))
                 .opacity(showsAction ? 1 : 0)
+                // VoiceOver has no pointer. It finds the action on the row.
+                .accessibilityHidden(true)
             }
         }
+        .accessibilityActions { if let action = row.action { Button(action.title) { press(action.target) } } }
         .frame(height: openSize.scale(LiltletLayout.row))
         .background {
             RoundedRectangle(cornerRadius: openSize.scale(7), style: .continuous).fill(Color.white.opacity(hovering && (row.target != nil || row.action != nil) ? 0.09 : 0))
@@ -368,7 +371,7 @@ struct CurveShape: Shape {
         var path = Path()
         guard shares.count > 1 else { return path }
         let step = rect.width / Double(shares.count - 1), points = shares.enumerated().map { CGPoint(x: rect.minX + Double($0) * step, y: rect.minY + Self.height(of: $1, in: rect.height)) }
-        let slopes = Self.slopes(of: points.map(\.y))
+        let slopes = Self.slopes(of: points.map { Double($0.y) })
         path.move(to: points[0])
         for index in 1..<points.count {
             let (a, b) = (points[index - 1], points[index])
@@ -387,7 +390,7 @@ struct CurveShape: Shape {
     /// Where the line is at `place`, from 0 at its left end to 1 at its right one.
     static func y(at place: Double, of shares: [Double], in size: CGSize) -> Double {
         guard shares.count > 1 else { return size.height / 2 }
-        let ys = shares.map { height(of: $0, in: size.height) }, slopes = slopes(of: ys)
+        let ys = shares.map { height(of: $0, in: size.height) }, slopes = Self.slopes(of: ys)
         let along = min(1, max(0, place)) * Double(ys.count - 1), index = min(ys.count - 2, Int(along)), t = along - Double(index)
         let (a, b) = (ys[index], ys[index + 1])
         return a * (1 + 2 * t) * (1 - t) * (1 - t) + slopes[index] * t * (1 - t) * (1 - t) + b * t * t * (3 - 2 * t) + slopes[index + 1] * t * t * (t - 1)
@@ -578,7 +581,7 @@ private struct LiltletInputView: View {
         .onTapGesture { begin() }
         .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
         .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: refusal)
-        .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : page.refusal?.count ?? 0) { field, shift in
+        .keyframeAnimator(initialValue: 0.0, trigger: motion?.reduceMotion == true ? 0 : page.refusal?.count ?? 0) { [openSize] field, shift in
             field.offset(x: openSize.scale(shift))
         } keyframes: { _ in
             CubicKeyframe(-5, duration: 0.06)
