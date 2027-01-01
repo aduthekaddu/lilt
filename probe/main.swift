@@ -50,6 +50,19 @@ MainActor.assumeIsolated {
         say("bars: leave"); listener.leave(ObjectIdentifier(follower))
         while listener.isListening { RunLoop.main.run(until: Date() + 0.005) }
         say("bars: closed, leave \(leave.state)"); wait(0.5)
+    case "cost":    // cost <ticked|live|still> <seconds>: one set of bars in a window of its own
+        let listener = SoundListener.make(leave)!
+        let window = NSWindow(contentRect: NSRect(x: 300, y: 500, width: 60, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
+        window.backgroundColor = .black; window.level = .floating
+        let bars = VisualizerView(frame: NSRect(x: 21, y: 13, width: 18, height: 14))
+        window.contentView!.wantsLayer = true; window.contentView!.addSubview(bars); window.orderFrontRegardless()
+        bars.update(isPlaying: true, color: .systemPink, mode: VisualizerMode(rawValue: args[1])!, tintEase: nil, player: "dev.lilt.probe.play", listener: args[1] == "live" ? listener : nil)
+        func spent() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
+        wait(3); say("cost \(args[1]): begins ticking \(bars.isTicking) listening \(listener.isListening)"); let a = spent(); wait(Double(args[2])!)
+        say(String(format: "cost %@: app %.2f %% of a core, ticking %@", args[1], (spent() - a) / Double(args[2])! * 100, "\(bars.isTicking)"))
+        bars.update(isPlaying: false, color: .systemPink, mode: VisualizerMode(rawValue: args[1])!, tintEase: nil, player: "dev.lilt.probe.play", listener: listener)
+        let end = Date(); while listener.isListening || bars.isTicking { RunLoop.main.run(until: Date() + 0.005) }
+        say(String(format: "cost %@: paused, link and tap gone after %.3f s", args[1], Date().timeIntervalSince(end)))
     case "ask":
         let listener = SoundListener.make(leave)!
         say("ask"); listener.ask(); wait(3); say("ask: \(leave.state) listening \(listener.isListening)")

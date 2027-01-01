@@ -102,8 +102,7 @@ struct MixerDeskTests {
         #expect(MixerExpanded.shown(ledger.apps).map(\.name) == ["3", "4", "5"])
     }
 
-    @Test func theEndsOfASliderCatchTheFinger() {
-        // The slider's own rule is private; the meter's is not.
+    @Test func theMeterIsInLoudness() {
         #expect(LevelMeterView.height(of: 0) == 0 && LevelMeterView.height(of: 1) == 1)
         #expect(LevelMeterView.height(of: 0.1) > 0.4 && LevelMeterView.height(of: 0.1) < 0.6)
     }

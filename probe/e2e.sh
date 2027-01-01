@@ -36,6 +36,11 @@ sleep 9; kill $(pid "Play.app"); sleep 6; show
 run "the bars follow a song"
 cp $S/probe/song.wav .; go Lilt bars dev.lilt.probe.play 21; sleep 0.7; go Play play $W/song.wav 18; sleep 2; ps -o cputime,rss,command -p $(pid "Lilt.app") >> o.y; sleep 10; ps -o cputime,rss,command -p $(pid "Lilt.app") >> o.y; sleep 11
 show > bars.txt; grep -v BARS bars.txt; cat o.y; grep -c BARS bars.txt; cp bars.txt $S/
+run "what the bars cost: app, WindowServer and coreaudiod, in seconds of processor time"
+ticks() { for p in WindowServer coreaudiod; do echo "$(now) $1 $p $(ps -o time= -p $(pgrep -x $p | head -1))"; done >> o.y; }
+go Play play $W/song.wav 18
+for m in still ticked live; do go Lilt cost $m 10; sleep 3.5; ticks "$m before"; sleep 9; ticks "$m 9 s later"; sleep 2; [ $m = ticked ] && { go Play play $W/song.wav 18; }; done
+show
 run "not allowed"
 allow kTCCServiceAudioCapture dev.lilt.probe.lilt 0; sudo killall tccd
 go Play play $W/tone.wav 20; sleep 1; go Rec record BlackHole 14; sleep 1

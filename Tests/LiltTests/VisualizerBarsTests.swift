@@ -84,7 +84,7 @@ struct VisualizerBarsTests {
                                 styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let ear = StillEar(), listener = SoundListener(ear: ear), bars = VisualizerView(frame: NSRect(x: 0, y: 0, width: 18, height: 14))
+        let ear = StillEar(), listener = SoundListener(ear: ear, leave: SoundLeave()), bars = VisualizerView(frame: NSRect(x: 0, y: 0, width: 18, height: 14))
         window.contentView = bars
         func update(isPlaying: Bool, player: String = "com.apple.Music") {
             bars.update(isPlaying: isPlaying, color: .white, mode: .live, tintEase: nil, player: player, listener: listener)
