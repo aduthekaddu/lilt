@@ -126,7 +126,8 @@ private struct MirrorWords: View {
                 .accessibilityHidden(true)
             Text(content.words?.title ?? "").font(.system(size: openSize.scale(14), weight: .semibold)).foregroundStyle(LiltStyle.primary)
             Text(content.words?.detail ?? "").font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
-            ForEach(activity.actions) { ActionButton(activityID: activity.id, action: $0).fixedSize().padding(.top, openSize.scale(8)) }
+            HStack(spacing: openSize.scale(8)) { ForEach(activity.actions) { ActionButton(activityID: activity.id, action: $0).fixedSize() } }
+                .padding(.top, activity.actions.isEmpty ? 0 : openSize.scale(8))
         }
         .multilineTextAlignment(.center)
         .lineLimit(2)

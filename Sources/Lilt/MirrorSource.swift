@@ -20,7 +20,18 @@ protocol CameraHardware: Sendable {
     func turnOff()
 }
 
-enum CameraAccess: Sendable { case granted, notAsked, refused, restricted, unavailable }
+enum CameraAccess: Sendable {
+    case granted, notAsked, refused, restricted, unavailable
+
+    var fault: MirrorFault? {
+        switch self {
+        case .granted, .notAsked: nil
+        case .refused: .refused
+        case .restricted: .restricted
+        case .unavailable: .unavailable
+        }
+    }
+}
 
 /// Works the camera for one look at a time, on a queue of its own.
 final class CameraRunner: @unchecked Sendable {
@@ -70,23 +81,27 @@ final class CameraRunner: @unchecked Sendable {
         }
     }
 
+    /// `tell` hears what there is to choose from while this look is on.
+    func list(_ look: Int, tell: @escaping @MainActor @Sendable ([MirrorCamera]) -> Void) {
+        queue.async {
+            guard self.isWanted(look) else { return }
+            let all = self.hardware.cameras().all
+            onMain { tell(all) }
+        }
+    }
+
     private func isWanted(_ look: Int) -> Bool { wanted.withLock { $0 } == look }
 
     private func begin(_ look: Int, _ camera: String?, _ page: Page) {
         guard isWanted(look) else { return }
         // The camera of the look before, if the user took another one.
         turnOff()
-        func fail(_ fault: MirrorFault) { onMain { page.report(.failed(fault)) } }
-        switch hardware.access() {
-        case .granted: open(look, camera, page)
-        case .refused: fail(.refused)
-        case .restricted: fail(.restricted)
-        case .unavailable: fail(.unavailable)
-        case .notAsked:
-            onMain { page.report(.asking) }
-            hardware.ask { isGranted in
-                self.queue.async { if isGranted { self.open(look, camera, page) } else { onMain { page.report(.failed(.refused)) } } }
-            }
+        let access = hardware.access()
+        if let fault = access.fault { return onMain { page.report(.failed(fault)) } }
+        guard access == .notAsked else { return open(look, camera, page) }
+        onMain { page.report(.asking) }
+        hardware.ask { isGranted in
+            self.queue.async { if isGranted { self.open(look, camera, page) } else { onMain { page.report(.failed(.refused)) } } }
         }
     }
 
@@ -248,6 +263,7 @@ final class MirrorSource: ActivitySource, ActionHandling {
             switch effect {
             case .start(let look, let camera): turnOn(look, camera)
             case .stop(let look): turnOff(look)
+            case .list(let look): runner.list(look) { [weak self] in self?.send(.camera(look: look, .cameras($0))) }
             }
         }
         let after = lens.content

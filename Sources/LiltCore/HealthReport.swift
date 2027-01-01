@@ -90,9 +90,14 @@ extension HealthReport.Check {
     }
 
     /// `tookToStop` is how long the camera needed to go off the last time.
-    public static func mirror(isOn: Bool, isRefused: Bool, hasCameraOn: Bool, tookToStop: TimeInterval?) -> Self {
+    public static func mirror(isOn: Bool, fault: MirrorFault?, hasCameraOn: Bool, tookToStop: TimeInterval?) -> Self {
         guard isOn else { return Self("mirror", .off, "The camera mirror is turned off.") }
-        guard !isRefused else { return Self("mirror", .failed, "Not granted. Allow Lilt in System Settings > Privacy & Security > Camera.") }
+        switch fault {
+        case .refused: return Self("mirror", .failed, "Not granted. Allow Lilt in System Settings > Privacy & Security > Camera.")
+        case .restricted: return Self("mirror", .failed, "Cameras are turned off on this Mac. Whoever manages it can turn them on.")
+        case .unavailable: return Self("mirror", .failed, "This build can't use the camera. Use the app bundle.")
+        case .noCamera, .silent, nil: break
+        }
         guard !hasCameraOn else { return Self("mirror", .ok, "Lilt has a camera on now, for its mirror.") }
         guard let tookToStop else { return Self("mirror", .ok, "Lilt has no camera on.") }
         return Self("mirror", tookToStop > MirrorLease.mostToStop ? .warning : .ok, "Lilt has no camera on. The last one was off \(Int((tookToStop * 1000).rounded(.up))) ms after its page closed.")

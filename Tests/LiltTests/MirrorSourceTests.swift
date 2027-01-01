@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import LiltCore
 import os
 import Testing
@@ -153,7 +154,7 @@ struct MirrorSourceTests {
         #expect(await until { cameras[\.answer] != nil })
         cameras[\.answer]?(false)
         #expect(await until { sight == .fault(.refused) })
-        #expect(controller.model.activities[IslandModel.mirrorID]?.actions == [MirrorContent.allow])
+        #expect(controller.model.activities[IslandModel.mirrorID]?.actions == [MirrorContent.allow, MirrorContent.lookAgain])
     }
 
     @Test func aCameraThatGivesNothingCanBeTriedAgain() async {
@@ -184,6 +185,18 @@ struct MirrorSourceTests {
         _ = target.perform(menu.items[1].action, with: menu.items[1])
         #expect(await until { cameras[\.ready]?.id == "desk" && cameras[\.isOn] && mirror.heldCamera == "desk" })
         #expect(cameras[\.starts] == 2)
+    }
+
+    /// A camera that is plugged in shows in the menu at once, and one that left is no longer offered.
+    @Test func theMenuFollowsWhatIsConnected() async {
+        await open()
+        cameras.state.withLockUnchecked { $0.all.append(MirrorCamera(id: "phone", name: "Phone", kind: .phone)) }
+        NotificationCenter.default.post(name: AVCaptureDevice.wasConnectedNotification, object: nil)
+        #expect(await until { mirror.menu().menu.items.count == 3 })
+        cameras.state.withLockUnchecked { $0.all.removeLast(2) }
+        NotificationCenter.default.post(name: AVCaptureDevice.wasDisconnectedNotification, object: nil)
+        #expect(await until { mirror.menu().menu.items.count == 1 })
+        #expect(cameras[\.isOn] && cameras[\.starts] == 1 && sight == .open(cameras[\.all][0]))
     }
 
     /// Nobody said that the page went. The camera asks by itself, and finds out.

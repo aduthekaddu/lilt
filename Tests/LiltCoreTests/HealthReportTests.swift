@@ -34,9 +34,11 @@ struct HealthReportTests {
     }
 
     @Test func theMirrorSaysWhetherLiltHasACameraOn() {
-        func check(isRefused: Bool = false, hasCameraOn: Bool = false, tookToStop: TimeInterval? = nil) -> HealthReport.Check { .mirror(isOn: true, isRefused: isRefused, hasCameraOn: hasCameraOn, tookToStop: tookToStop) }
-        #expect(HealthReport.Check.mirror(isOn: false, isRefused: true, hasCameraOn: false, tookToStop: nil).status == .off)
-        #expect(check(isRefused: true).status == .failed)
+        func check(_ fault: MirrorFault? = nil, hasCameraOn: Bool = false, tookToStop: TimeInterval? = nil) -> HealthReport.Check { .mirror(isOn: true, fault: fault, hasCameraOn: hasCameraOn, tookToStop: tookToStop) }
+        #expect(HealthReport.Check.mirror(isOn: false, fault: .refused, hasCameraOn: false, tookToStop: nil).status == .off)
+        #expect(check(.refused).status == .failed && check(.refused).detail.contains("System Settings"))
+        // There the user's own settings have no say.
+        #expect(check(.restricted).status == .failed && !check(.restricted).detail.contains("System Settings"))
         #expect(check(hasCameraOn: true, tookToStop: 0.1).detail == "Lilt has a camera on now, for its mirror.")
         #expect(check() == .init("mirror", .ok, "Lilt has no camera on."))
         #expect(check(tookToStop: 0.0612) == .init("mirror", .ok, "Lilt has no camera on. The last one was off 62 ms after its page closed."))

@@ -69,7 +69,8 @@ public struct MirrorContent: Equatable, Sendable {
     public var actions: [ActivityAction] {
         switch sight {
         case .shut: [Self.look]
-        case .fault(.refused): [Self.allow]
+        // macOS does not say when the user changes their mind in its settings.
+        case .fault(.refused): [Self.allow, Self.lookAgain]
         case .fault(.silent): [Self.lookAgain]
         // A camera that is connected shows by itself.
         case .fault(.noCamera), .fault(.restricted), .fault(.unavailable), .asking, .opening, .open: []
@@ -131,6 +132,8 @@ public struct MirrorLens: Equatable, Sendable {
         case asking
         /// It starts, and these are there to choose from.
         case starts(MirrorCamera, among: [MirrorCamera])
+        /// One was connected or left while it is on.
+        case cameras([MirrorCamera])
         /// The first picture is on screen.
         case shows
         case shared(Bool)
@@ -142,6 +145,8 @@ public struct MirrorLens: Equatable, Sendable {
     public enum Effect: Equatable, Sendable {
         /// Turns on this camera, or the one macOS prefers.
         case start(look: Int, camera: String?)
+        /// Reports what there is to choose from now.
+        case list(look: Int)
         case stop(look: Int)
     }
 
@@ -181,6 +186,7 @@ public struct MirrorLens: Equatable, Sendable {
             return number == look ? heard(report) : []
 
         case .camerasChanged:
+            if let look { return [.list(look: look)] }
             // The one that was missing may have come.
             return wasAsked && content.sight == .fault(.noCamera) ? start() : []
         }
@@ -193,6 +199,8 @@ public struct MirrorLens: Equatable, Sendable {
         case .starts(let camera, let cameras):
             self.camera = camera
             (content.sight, content.cameras) = (.opening, cameras)
+        case .cameras(let cameras):
+            content.cameras = cameras
         case .shows:
             guard let camera, content.sight == .opening else { return [] }
             content.sight = .open(camera)

@@ -74,7 +74,7 @@ struct MirrorLensTests {
     }
 
     @Test func aFaultLetsGoOfTheCameraAndSaysWhatToDo() {
-        for (fault, actions) in [(MirrorFault.refused, [MirrorContent.allow]), (.silent, [MirrorContent.lookAgain]), (.noCamera, []), (.restricted, []), (.unavailable, [])] {
+        for (fault, actions) in [(MirrorFault.refused, [MirrorContent.allow, MirrorContent.lookAgain]), (.silent, [MirrorContent.lookAgain]), (.noCamera, []), (.restricted, []), (.unavailable, [])] {
             var lens = MirrorLens()
             _ = lens.handle(.pageIsThere(press: 1))
             #expect(lens.handle(.camera(look: 1, .failed(fault))) == [.stop(look: 1)])
@@ -88,8 +88,13 @@ struct MirrorLensTests {
         _ = lens.handle(.pageIsThere(press: 1))
         _ = lens.handle(.camera(look: 1, .failed(.noCamera)))
         #expect(lens.handle(.camerasChanged) == [.start(look: 2, camera: nil)])
-        // While one is on, another that comes changes nothing.
-        #expect(lens.handle(.camerasChanged) == [])
+        // While one is on, the other only comes to the menu.
+        _ = lens.handle(.camera(look: 2, .starts(lid, among: [lid])))
+        #expect(lens.handle(.camerasChanged) == [.list(look: 2)])
+        _ = lens.handle(.camera(look: 2, .cameras([lid, desk])))
+        #expect(lens.content.cameras == [lid, desk] && lens.look == 2)
+        _ = lens.handle(.camera(look: 2, .cameras([lid])))
+        #expect(lens.handle(.chose("desk")) == [], "It left, and is not in the menu any more.")
         // Nor does one turn on for a page that is gone.
         _ = lens.handle(.camera(look: 2, .failed(.noCamera)))
         _ = lens.handle(.pageWent)
@@ -128,7 +133,7 @@ struct MirrorLensTests {
         var running: Set<Int> = []
         for _ in 0..<300 {
             let look = max(1, (lens.look ?? 1) - Int.random(in: 0...1, using: &random))
-            let reports: [MirrorLens.Report] = [.asking, .starts(lid, among: [lid, desk]), .shows, .shared(.random(using: &random)), .failed(.silent), .failed(.noCamera), .lapsed]
+            let reports: [MirrorLens.Report] = [.asking, .starts(lid, among: [lid, desk]), .shows, .shared(.random(using: &random)), .cameras([lid]), .failed(.silent), .failed(.noCamera), .lapsed]
             let event: MirrorLens.Event
             switch Int.random(in: 0..<11, using: &random) {
             case 0...1:
@@ -150,6 +155,7 @@ struct MirrorLensTests {
                 switch effect {
                 case .start(let look, _): running.insert(look)
                 case .stop(let look): running.remove(look)
+                case .list(let look): #expect(running.contains(look))
                 }
             }
             #expect(running.count <= 1 && running.first == lens.look, "after \(event)")
