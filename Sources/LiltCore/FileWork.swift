@@ -168,6 +168,8 @@ public enum FileWorkEvent: Equatable, Sendable {
     case viewed(Int, Bool)
     /// The time of its result is up, unless it was given another since.
     case expired(Int, deadline: Int)
+    /// The shelf was turned off, or Lilt quits. Nothing goes on, and nothing that waits begins. What was made stays where it is.
+    case allOff
 }
 
 public enum FileWorkEffect: Equatable, Sendable {
@@ -346,6 +348,12 @@ public struct FileWorkLedger: Sendable {
             guard let entry = entries[number], entry.deadline == deadline, !entry.isViewed, !entry.work.isWorking else { return [] }
             entries[number] = nil
             return [.end(entry.work.activityID)]
+
+        case .allOff:
+            defer { entries = [:] }
+            return entries.values.sorted { $0.work.number < $1.work.number }.flatMap {
+                ($0.work.isWorking ? [.stop($0.work.number)] : []) + ($0.isShown ? [.end($0.work.activityID)] : []) as [FileWorkEffect]
+            }
         }
     }
 

@@ -85,7 +85,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
-        fileWork.start(host)
         welcome.start(host)
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
@@ -340,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         clipboard.stop()
         keepAwake.stop()
         fileWork.stop()
+        StagingFolders.shared.removeAll()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -368,7 +368,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         // One with something to look at takes the user to its page, as a timer does.
         actions.transformShelfItems = { [weak self] kind, urls in
-            guard let self, let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
+            guard let self else { return }
+            // A clip's menu offers it too.
+            guard self.preferences[.shelf] else { return self.warn("Shelf is off", "Turn it on in Settings › Toolbox.") }
+            guard let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
             self.controller.send(.selectPage(.activity(work.activityID)))
         }
         actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
@@ -491,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .calendar: []
         case .scripts: [external, questions]
         case .stayAwake: [keepAwake]
-        case .shelf: [shelf]
+        case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]
         case .vitals: [vitalsPage]
         case .battery: [battery]
