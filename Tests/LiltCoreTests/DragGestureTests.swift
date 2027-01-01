@@ -140,6 +140,77 @@ struct ShakeTests {
     }
 }
 
+/// How many looks completed a hold. Each look is the time and whether the key was down.
+private func holds(_ looks: [(time: TimeInterval, isDown: Bool)]) -> Int {
+    var hold = KeyHold()
+    return looks.filter { hold.look(isDown: $0.isDown, at: $0.time) }.count
+}
+
+/// A look every 50 ms, as the drag watcher's timer does, with the key down while `down` says so.
+private func looks(for duration: TimeInterval, start: TimeInterval = 1_000, _ down: (Double) -> Bool) -> [(time: TimeInterval, isDown: Bool)] {
+    stride(from: 0.0, through: duration, by: 0.05).map { t in (time: start + t, isDown: down(t)) }
+}
+
+@Suite("Key hold")
+struct KeyHoldTests {
+    @Test func aKeyHeldForAFifthOfASecondCounts() {
+        var hold = KeyHold()
+        #expect(!hold.look(isDown: true, at: 1_000))
+        #expect(!hold.look(isDown: true, at: 1_000.15))
+        #expect(hold.look(isDown: true, at: 1_000.2))
+        #expect(hold.hasFired)
+    }
+
+    /// 0.3 - 0.1 is a little less than 0.2, and looks come on a timer.
+    @Test func aHoldThatIsJustLongEnoughCounts() {
+        var hold = KeyHold()
+        #expect(!hold.look(isDown: true, at: 0.1))
+        #expect(hold.look(isDown: true, at: 0.3))
+    }
+
+    @Test func aTapCountsForNothing() {
+        #expect(holds(looks(for: 2) { (0.5..<0.65).contains($0) }) == 0)
+        #expect(holds(looks(for: 2) { _ in false }) == 0)
+    }
+
+    @Test func lettingGoStartsTheHoldAgain() {
+        var hold = KeyHold()
+        #expect(!hold.look(isDown: true, at: 10))
+        #expect(!hold.look(isDown: true, at: 10.15))
+        #expect(!hold.look(isDown: false, at: 10.2))
+        #expect(!hold.look(isDown: true, at: 10.25))
+        #expect(!hold.look(isDown: true, at: 10.4))
+        #expect(hold.look(isDown: true, at: 10.45))
+    }
+
+    @Test func reportsOncePerDrag() {
+        #expect(holds(looks(for: 3) { _ in true }) == 1)
+        #expect(holds(looks(for: 3) { $0.truncatingRemainder(dividingBy: 1) < 0.5 }) == 1)
+    }
+
+    /// The key went down before the drag turned out to carry files: the hold counts from the first look.
+    @Test func aKeyDownAtTheFirstLookCountsFromThere() {
+        var hold = KeyHold()
+        #expect(!hold.look(isDown: true, at: 5))
+        #expect(hold.look(isDown: true, at: 5.2))
+    }
+
+    @Test func looksFromBeforeTheLastOneAreIgnored() {
+        var hold = KeyHold()
+        #expect(!hold.look(isDown: true, at: 20))
+        // Taken as it comes, it would break the hold.
+        #expect(!hold.look(isDown: false, at: 19.9))
+        #expect(!hold.look(isDown: false, at: .nan))
+        #expect(!hold.look(isDown: true, at: 20.1))
+        #expect(hold.look(isDown: true, at: 20.2))
+    }
+
+    @Test func everyKeyButNoneIsAKey() {
+        #expect(TrayKey.allCases.filter { $0 != TrayKey.none } == [.option, .control, .shift, .command])
+        #expect(TrayKey(rawValue: "none") == TrayKey.none)
+    }
+}
+
 @Suite("Drag approach")
 struct DragApproachTests {
     let zone = CGRect(x: 500, y: 700, width: 450, height: 154)
