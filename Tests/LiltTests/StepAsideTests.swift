@@ -35,6 +35,18 @@ struct StepAsideTests {
         #expect(!rig.controller.model.isExpanded, "the pointer has not rested on it since")
     }
 
+    /// Thrown onto the island, the pointer is reported there once and then lies still.
+    @Test(arguments: [true, false])
+    func itGivesWayToAPointerThatIsReportedOnce(asEntry: Bool) async throws {
+        let rig = try rig(.option, held: .option)
+        defer { rig.close() }
+        let place = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY)
+        asEntry ? rig.cross(to: place) : rig.jump(to: place)
+        #expect(rig.controller.state.presentation == .hidden)
+        try await Task.sleep(for: .seconds(0.5))
+        #expect(!rig.controller.model.isExpanded)
+    }
+
     @Test func anotherKeyOrNoneChosenOpensItAsAlways() throws {
         for (key, held) in [(StepAsideKey.option, NSEvent.ModifierFlags.command), (.none, .option), (.option, [])] {
             let rig = try rig(key, held: held)
@@ -65,6 +77,43 @@ struct StepAsideTests {
         rig.host.lookForKey(at: ProcessInfo.processInfo.systemUptime)
         #expect(rig.controller.state.presentation == .hidden)
         #expect(!rig.host.isWatchingKey)
+    }
+
+    /// The key goes down a moment before the island would open, between two looks at it.
+    @Test func aKeyPressedJustBeforeItOpensCounts() async throws {
+        let rig = try rig(.option, held: [])
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.05, haptics: false, stepAside: .option)))
+        rig.host.behaviorChanged()
+        rig.jump(to: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        #expect(rig.host.pendingWorkCount == 1)
+        rig.host.heldKeys = { .option }
+        #expect(await until { rig.host.pendingWorkCount == 0 })
+        #expect(!rig.controller.model.isExpanded)
+        #expect(rig.controller.state.presentation == .hidden)
+        rig.host.heldKeys = { [] }
+        rig.host.lookAtStepAsideKey()
+        try await Task.sleep(for: .seconds(0.1))
+        #expect(rig.controller.state.presentation.kind == .compact, "the pointer has not rested on it since")
+    }
+
+    /// The key is up again before the pointer has rested long enough. That rest was not for the island.
+    @Test func aKeyHeldForAMomentTakesTheRestBack() async throws {
+        let rig = try rig(.option, held: [])
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(hoverDelay: 0.2, haptics: false, stepAside: .option)))
+        rig.host.behaviorChanged()
+        rig.jump(to: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        rig.host.heldKeys = { .option }
+        rig.host.lookForKey(at: ProcessInfo.processInfo.systemUptime)
+        #expect(rig.controller.state.presentation == .hidden)
+        rig.host.heldKeys = { [] }
+        rig.host.lookAtStepAsideKey()
+        #expect(rig.host.pendingWorkCount == 0)
+        try await Task.sleep(for: .seconds(0.4))
+        #expect(rig.controller.state.presentation.kind == .compact)
+        rig.moveSlowly(for: 0.3, speed: 5)
+        #expect(rig.controller.model.isExpanded, "it moved and rested")
     }
 
     /// A pointer that was left on the island for an hour does not wake the Mac.

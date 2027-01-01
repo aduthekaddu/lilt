@@ -3,10 +3,10 @@ import Foundation
 /// Decides when a pointer that moved onto the island has come to rest on it.
 ///
 /// The host feeds it the pointer's entry point and every movement sample while the pointer is
-/// over the island, with timestamps it supplies. A pointer rests once it has moved at least once
-/// since entering and has then stayed slower than `speedLimit` for `restDuration`. A fast
-/// movement restarts the clock. An island that grows under a still pointer reports an entry
-/// but no movement, so it never rests until the pointer moves. Movement after a pause of
+/// over the island, with timestamps it supplies. A pointer rests once it has moved onto the island
+/// or on it, and has then stayed slower than `speedLimit` for `restDuration`. A fast
+/// movement restarts the clock. An island that grows under a still pointer is an entry without
+/// movement, so that pointer never rests until it moves. Movement after a pause of
 /// `idleGap` starts afresh: speed is measured from there, and a new rest can follow. A pointer
 /// that only creeps on, as under a finger lying on the trackpad, is still resting.
 ///
@@ -57,21 +57,21 @@ public struct HoverIntent: Equatable, Sendable {
     /// when it has not moved yet or has already rested.
     public var deadline: TimeInterval? {
         guard !hasFired, let restingSince else { return nil }
-        return restingSince + restDuration + (overshot ? Self.overshootRest : 0)
+        return restingSince + restDuration + (overshot && topEdge != nil ? Self.overshootRest : 0)
     }
 
     private func isAtTopEdge(_ y: Double) -> Bool { topEdge.map { y >= $0 - 2 } ?? false }
 
-    /// The pointer entered the island at this point. Entering is not movement.
-    public mutating func enter(x: Double, y: Double, at time: TimeInterval) {
+    /// The pointer is on the island now, at this point: it `moved` there, or the island came to it.
+    public mutating func enter(x: Double, y: Double, at time: TimeInterval, moved: Bool = false) {
         let sample = Sample(x: x, y: y, time: time)
         last = sample
         segmentStart = sample
         segmentLength = 0
-        restingSince = nil
+        restingSince = moved ? time : nil
         hasFired = false
         enteredAt = time
-        overshot = isAtTopEdge(y)
+        overshot = moved && isAtTopEdge(y)
     }
 
     public mutating func exit() {
@@ -87,8 +87,8 @@ public struct HoverIntent: Equatable, Sendable {
         let sample = Sample(x: x, y: y, time: time)
         guard let previous = last, let start = segmentStart else {
             // A sample without an entry (AppKit can order them either way): treat it as the entry.
-            enter(x: x, y: y, at: time)
-            return false
+            enter(x: x, y: y, at: time, moved: true)
+            return check(at: time)
         }
         let step = ((x - previous.x) * (x - previous.x) + (y - previous.y) * (y - previous.y)).squareRoot()
         // A sample that goes nowhere is no movement, so a pause still counts from the last one that did.
@@ -133,10 +133,9 @@ public struct HoverIntent: Equatable, Sendable {
         return true
     }
 
-    /// Takes back a rest the host did not act on, so the next movement, however slow, starts
-    /// the clock again. Without this only a fast movement or a pause would.
+    /// Takes back a rest the host did not act on, or one that is still to come. The next movement, however slow,
+    /// starts the clock again. After a rest only a fast movement or a pause would do that without this.
     public mutating func withdrawRest() {
-        guard hasFired else { return }
         hasFired = false
         restingSince = nil
     }
