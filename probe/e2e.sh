@@ -22,28 +22,35 @@ pid() { pgrep -n -f "$1" ; }
 now() { python3 -c 'import time;print("%8.3f" % ((time.time()-978307200)%10000))'; }
 run "the app's own mixer: one app of two, by steps"
 go Play play $W/tone.wav 60; sleep 1
-go Rec record BlackHole 24; sleep 1
+go Rec hear BlackHole 24; sleep 1
 go Lilt mixer Play outputs,0.5,0.25,mute,mute,close,open,1,mute,off,wait:1
 sleep 16; show
 run "killed while an app is turned down, and while one is muted"
-go Rec record BlackHole 13; sleep 1
+go Rec hear BlackHole 13; sleep 1
 go Lilt mixer Play 0.5,wait:30; sleep 4; kill -9 $(pid "Lilt.app"); echo "$(now) -- killed" >> o.x; sleep 1.5
 go Lilt mixer Play mute,wait:30; sleep 3; kill -9 $(pid "Lilt.app"); echo "$(now) -- killed" >> o.x; sleep 2
 show
 run "another output while it is turned down, a drag, and the app quits"
-go Lilt mixer Play 0.5,output:Virtual,wait:1,outputs,output:BlackHole,wait:1,drag:,wait:8
+go Rec hear BlackHole 14; sleep 0.5; go Lilt mixer Play 0.5,output:Virtual,wait:1,outputs,output:BlackHole,wait:1,drag:,wait:8
 sleep 9; kill $(pid "Play.app"); sleep 6; show
+run "a song that goes on while bars come and go"
+go Play play $W/tone.wav 9; sleep 1; go Rec hear BlackHole 7; sleep 1; go Lilt blink dev.lilt.probe.play 3; sleep 7; show
 run "the bars follow a song"
 cp $S/probe/song.wav .; go Lilt bars dev.lilt.probe.play 21; sleep 0.7; go Play play $W/song.wav 18; sleep 2; ps -o cputime,rss,command -p $(pid "Lilt.app") >> o.y; sleep 10; ps -o cputime,rss,command -p $(pid "Lilt.app") >> o.y; sleep 11
 show > bars.txt; grep -v BARS bars.txt; cat o.y; grep -c BARS bars.txt; cp bars.txt $S/
+run "how much later a turned-down app is heard, and its pitch on a device with another rate"
+$T clickfile click.wav 30
+go Rec hear BlackHole 10; sleep 0.7; go Play play $W/click.wav 12; sleep 3; go Lilt mixer Play 0.5,wait:3; sleep 10; show
+run "44.1 kHz"
+$T rate BlackHole 44100; go Play play $W/tone.wav 9; sleep 0.5; go Rec hear BlackHole 8; sleep 2; go Lilt mixer Play 0.5,wait:2,0.25,mute,1; sleep 8; show; $T rate BlackHole 48000
 run "what the bars cost: app, WindowServer and coreaudiod, in seconds of processor time"
 ticks() { for p in WindowServer coreaudiod; do echo "$(now) $1 $p $(ps -o time= -p $(pgrep -x $p | head -1))"; done >> o.y; }
 go Play play $W/song.wav 18
 for m in still ticked live; do go Lilt cost $m 10; sleep 3.5; ticks "$m before"; sleep 9; ticks "$m 9 s later"; sleep 2; [ $m = ticked ] && { go Play play $W/song.wav 18; }; done
 show
-run "not allowed"
+kill $(pid "Play.app"); run "not allowed"
 allow kTCCServiceAudioCapture dev.lilt.probe.lilt 0; sudo killall tccd
-go Play play $W/tone.wav 20; sleep 1; go Rec record BlackHole 14; sleep 1
+go Play play $W/tone.wav 20; sleep 1; go Rec hear BlackHole 14; sleep 1
 go Lilt mixer Play 0.5,wait:1,mute,wait:1; sleep 7; go Lilt bars dev.lilt.probe.play 3; sleep 5
 show | grep -v "BARS 0"
 run "the pane"

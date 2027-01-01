@@ -54,7 +54,6 @@ Live bars ask for 30 steps a second and leave out those that would move no bar b
 | For comparison, the bars that move by themselves | 24 |
 
 So with a full band they draw a quarter more often than the default bars, and cost WindowServer that much more.
-MEASURED
 
 ## Behind the lock screen, while an agent works
 

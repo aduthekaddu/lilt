@@ -5,10 +5,13 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func say(_ s: String) { print(String(format: "%8.3f ", CFAbsoluteTimeGetCurrent().truncatingRemainder(dividingBy: 10000)) + s) }
 let args = Array(CommandLine.arguments.dropFirst())
 @MainActor final class Follower: SoundFollower { var calls = 0; func soundChanged() { calls += 1; say("bars: the sound is back") } }
-@MainActor func wait(_ seconds: Double) { RunLoop.main.run(until: Date() + seconds) }
+@MainActor func wait(_ seconds: Double) {
+    let end = Date() + seconds
+    while let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+}
 
 @MainActor func drive() {
-    _ = NSApplication.shared
+    NSApplication.shared.setActivationPolicy(.accessory)
     let leave = SoundLeave()
     switch args[0] {
     case "mixer":   // mixer <name> <step,step…>: each step is a volume, "mute", "wait:<s>", "close", "open", "off", "on", "output:<name>"
@@ -52,6 +55,7 @@ let args = Array(CommandLine.arguments.dropFirst())
         say("bars: closed, leave \(leave.state)"); wait(0.5)
     case "cost":    // cost <ticked|live|still> <seconds>: one set of bars in a window of its own
         let listener = SoundListener.make(leave)!
+        NSApp.finishLaunching()
         let window = NSWindow(contentRect: NSRect(x: 300, y: 500, width: 60, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
         window.backgroundColor = .black; window.level = .floating
         let bars = VisualizerView(frame: NSRect(x: 21, y: 13, width: 18, height: 14))
@@ -63,6 +67,9 @@ let args = Array(CommandLine.arguments.dropFirst())
         bars.update(isPlaying: false, color: .systemPink, mode: VisualizerMode(rawValue: args[1])!, tintEase: nil, player: "dev.lilt.probe.play", listener: listener)
         let end = Date(); while listener.isListening || bars.isTicking { RunLoop.main.run(until: Date() + 0.005) }
         say(String(format: "cost %@: paused, link and tap gone after %.3f s", args[1], Date().timeIntervalSince(end)))
+    case "blink":   // blink <player> <times>: bars that come and go, as on pause and play
+        let listener = SoundListener.make(leave)!, follower = Follower()
+        for _ in 0..<Int(args[2])! { say("blink: join"); listener.join(follower, player: args[1]); wait(1); _ = listener.heights(at: CACurrentMediaTime()); listener.leave(ObjectIdentifier(follower)); wait(0.7) }
     case "ask":
         let listener = SoundListener.make(leave)!
         say("ask"); listener.ask(); wait(3); say("ask: \(leave.state) listening \(listener.isListening)")

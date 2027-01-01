@@ -728,6 +728,8 @@ public struct IslandModel: Equatable, Sendable {
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
             guard showsHUD, behavior.toolbox.isOn(state.kind.part) else { break }
+            // The mixer's own slider shows it already, and is often what changed it.
+            if state.kind == .volume, showsPage(of: Self.mixerID) { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if !state.isMuted, state.level <= 0 || state.level >= 1 {

@@ -225,5 +225,36 @@ case "tone":     // tone <file> <seconds> <hz> <amplitude>
     b.frameLength = AVAudioFrameCount(n)
     for c in 0..<2 { for i in 0..<n { b.floatChannelData![c][i] = Float(args[4])! * Float(sin(2 * .pi * Double(args[3])! * Double(i) / rate)) } }
     try! file.write(from: b)
+case "clickfile":   // a short burst every half second
+    let rate = 48000.0, n = Int(rate * Double(args[2])!)
+    let file = try! AVAudioFile(forWriting: URL(fileURLWithPath: args[1]), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16])
+    let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(n))!
+    b.frameLength = AVAudioFrameCount(n)
+    for c in 0..<2 { for i in 0..<n { b.floatChannelData![c][i] = i % 24000 < 480 ? 0.8 * Float(cos(2 * .pi * 1000 * Double(i % 24000) / rate)) : 0 } }
+    try! file.write(from: b)
+case "rate":     // rate <device> <hz>
+    let d = ids(system, kAudioHardwarePropertyDevices).first { str($0, kAudioObjectPropertyName).contains(args[1]) }!
+    var a = addr(kAudioDevicePropertyNominalSampleRate), v = Double(args[2])!
+    let e = AudioObjectSetPropertyData(d, &a, 0, nil, 8, &v); usleep(500_000); say("set \(e), now \(f64(d, kAudioDevicePropertyNominalSampleRate) ?? -1)")
+case "hear":     // hear <device> <seconds>: the pitch, the level, and when within each half second a click comes
+    let d = ids(system, kAudioHardwarePropertyDevices).first { str($0, kAudioObjectPropertyName).contains(args[1]) }!
+    let rate = f64(d, kAudioDevicePropertyNominalSampleRate)!
+    var proc: AudioDeviceIOProcID?, index = 0, silent = 0, before: Float = 0, rises = 0, top: Float = 0
+    AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil) { _, input, time, _, _ in
+        let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))[0], x = b.mData!.assumingMemoryBound(to: Float.self), ch = Int(b.mNumberChannels)
+        for i in 0..<Int(b.mDataByteSize) / 4 / ch {
+            let v = x[i * ch]
+            if before <= 0, v > 0 { rises += 1 }
+            before = v; top = max(top, abs(v))
+            if abs(v) > 0.05 {
+                if silent > 96, silent < 20000 { let ms = Double(silent) / rate * 1000; DispatchQueue.main.async { say(String(format: "gap of %.1f ms", ms)) } }
+                if silent > 2000 { let ms = (Double(index + i) / rate).truncatingRemainder(dividingBy: 0.5) * 1000; DispatchQueue.main.async { say(String(format: "click at %.1f ms, %.2f", ms, v)) } }
+                silent = 0
+            } else { silent += 1 }
+        }
+        index += Int(b.mDataByteSize) / 4 / ch
+    }
+    AudioDeviceStart(d, proc)
+    for _ in 0..<Int(args[2])! { RunLoop.current.run(until: Date() + 1); let r = rises, t = top; rises = 0; top = 0; if t > 0 { say(String(format: "%d Hz, level %.3f", r, t)) } }
 default: print("?")
 }
