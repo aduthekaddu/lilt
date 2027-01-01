@@ -75,6 +75,8 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     /// The end of a turn has its chime, and no tune, while the user's music plays or may be playing.
     private func take(_ event: AgentHookEvent, request: String?) {
+        // Read before the server stopped, and handed over after.
+        guard host != nil else { return }
         if case .finished = event.kind, tuneRules.playsWhenDone { send(.tuneRules(AgentTuneRules(isOn: tuneRules.isOn, playsWhenDone: music.report.isQuiet))) }
         send(.hook(event, requestID: request, isInFront: isInFront(event)))
         switch event.kind {

@@ -12,7 +12,7 @@ struct AgentSettings: View {
         let present = connections.present
         Form {
             Section {
-                Toggle("Show coding agents", isOn: $preferences.agentHooksEnabled)
+                Toggle("Show coding agents", isOn: $preferences[.agents])
             } footer: {
                 note("Each session gets its own Pip. You see what it changes and runs as it happens, and you answer its questions from the island.")
             }
@@ -26,7 +26,7 @@ struct AgentSettings: View {
             } footer: {
                 note("Connecting adds Lilt to the agent's own settings and leaves every other line as it is. You see the change first, and Lilt keeps a copy of the file. A session that is already open connects when you start it again.")
             }
-            .disabled(!preferences.agentHooksEnabled)
+            .disabled(!preferences[.agents])
 
             if connections.status[.claude] == .current {
                 Section {

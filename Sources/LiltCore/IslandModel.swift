@@ -26,6 +26,8 @@ public struct IslandBehavior: Equatable, Sendable {
     public var guardsTopEdge: Bool
     /// Show the first two activities side by side where the island would open on the page of one of them.
     public var autoDuo: Bool
+    /// Which parts are on, and how the user arranged their pages.
+    public var toolbox: Toolbox
 
     public static let hoverDelayRange: ClosedRange<TimeInterval> = 0.15...1.0
 
@@ -33,7 +35,7 @@ public struct IslandBehavior: Equatable, Sendable {
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
                 hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
                 voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false,
-                stepAside: StepAsideKey = .none, guardsTopEdge: Bool = false) {
+                stepAside: StepAsideKey = .none, guardsTopEdge: Bool = false, toolbox: Toolbox = Toolbox()) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -48,6 +50,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.autoDuo = autoDuo
         self.stepAside = stepAside
         self.guardsTopEdge = guardsTopEdge
+        self.toolbox = toolbox
     }
 }
 
@@ -386,7 +389,13 @@ public struct IslandModel: Equatable, Sendable {
     }
 
     /// Whether `toggleDuo` does something. A pair stays open while a stopped timer in it can be undone, and always has a way out.
-    public var canShowDuo: Bool { isDuo || activities.duoPair != nil }
+    public var canShowDuo: Bool { isDuo || duoPair != nil }
+
+    /// Two activities to show side by side. One whose page is hidden is not half of a page either.
+    private var duoPair: (primary: Activity, secondary: Activity)? {
+        guard !behavior.toolbox.hidden.isEmpty else { return activities.duoPair }
+        return ActivityStore(activities.ranked.filter { !behavior.toolbox.hidesPage(of: $0) }).duoPair
+    }
 
     public var isDuo: Bool {
         if case .duo? = expansion.page { return true }
@@ -400,7 +409,7 @@ public struct IslandModel: Equatable, Sendable {
 
     /// Pages the expanded island can show, in display order.
     public var pages: [ExpandedPage] {
-        openPages ?? (activities.ranked.map { ExpandedPage.activity($0.id) } + [.home])
+        openPages ?? behavior.toolbox.pages(of: activities.ranked)
     }
 
     /// The pages two fingers go through. Two activities side by side are in the place of the first one, also while they
@@ -580,14 +589,13 @@ public struct IslandModel: Equatable, Sendable {
             guard !isDragging, !isSuppressed else { break }
             if case .expanded(let current, let origin) = expansion {
                 if case .duo(let primary, _) = current {
-                    let target: ExpandedPage = activities[primary] != nil ? .activity(primary) : (topActivityPage ?? .home)
-                    view(target, origin: origin)
+                    view(activities[primary] != nil ? .activity(primary) : firstPage, origin: origin)
                     effects.append(.feedback(.pageTurn))
-                } else if let pair = activities.duoPair {
+                } else if let pair = duoPair {
                     view(.duo(pair.primary.id, pair.secondary.id), origin: origin)
                     effects.append(.feedback(.pageTurn))
                 }
-            } else if let pair = activities.duoPair {
+            } else if let pair = duoPair {
                 expand(origin: .shortcut, now: now, showing: .duo(pair.primary.id, pair.secondary.id), &effects)
             }
 
@@ -597,11 +605,15 @@ public struct IslandModel: Equatable, Sendable {
             view(agent, &effects)
 
         case .upsert(let activity, let alert):
+            // Off means off, also for what its source had under way when the part was turned off.
+            guard behavior.toolbox.shows(activity) else { return [] }
             // A hard ceiling no producer can push past; sources enforce tighter limits of their own.
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
             if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
-            if previous == nil { openPages?.append(.activity(stored.id)) }
+            if previous == nil, openPages != nil, !behavior.toolbox.hidesPage(of: stored) {
+                if behavior.toolbox.order.isEmpty { openPages?.append(.activity(stored.id)) } else { openPages = row(with: hiddenOpenPages) }
+            }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
             } else if timers[.expiry(stored.id)] != nil {
@@ -751,7 +763,7 @@ public struct IslandModel: Equatable, Sendable {
             setPinned(pinned, now: now, &effects)
 
         case .dragEntered:
-            guard !isSuppressed else { break }
+            guard !isSuppressed, takesFiles else { break }
             isDragging = true
             editedPage = nil
             // A drag over the island brings the pointer back to it.
@@ -781,10 +793,17 @@ public struct IslandModel: Equatable, Sendable {
             }
 
         case .setBehavior(let newBehavior):
+            let isRearranged = newBehavior.toolbox != behavior.toolbox, brought = hiddenOpenPages
             behavior = newBehavior
+            if isRearranged {
+                for activity in activities.ranked where !behavior.toolbox.shows(activity) { removeActivity(activity.id, &effects) }
+                // The pages take their new places at once. Those of an open island otherwise keep theirs until it closes.
+                openPages = isExpanded ? row(with: brought) : nil
+            }
         }
 
         if wasExpanded != isExpanded { openPages = isExpanded ? pages : nil }
+        keepOpenPageInRow()
         if !isExpanded { viewedAgent = nil }
         if let headerID, !isExpanded || isDragging || expansion.page?.contains(headerID) == true || activities[headerID] == nil {
             self.headerID = nil
@@ -846,6 +865,9 @@ public struct IslandModel: Equatable, Sendable {
     public static let clipboardID: ActivityID = "clipboard"
     public static let vitalsID: ActivityID = "vitals"
 
+    /// Whether files can be dropped on the island.
+    public var takesFiles: Bool { behavior.toolbox.isOn(.shelf) }
+
     /// Whether an activity's page is in the open island, in front or sliding in beside the one that is.
     public func showsPage(of id: ActivityID) -> Bool {
         guard case .expanded(let page, _, _) = presentation else { return false }
@@ -855,11 +877,38 @@ public struct IslandModel: Equatable, Sendable {
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {
         if activities[Self.shelfID] != nil { return .activity(Self.shelfID) }
-        return topActivityPage ?? .home
+        return firstPage
     }
 
-    private var topActivityPage: ExpandedPage? {
-        activities.primary.map { .activity($0.id) }
+    /// What the island shows when nothing asks for another page: the first one of the user's order. Without an order it is
+    /// the highest-ranked activity that also shows on the closed island, or Home.
+    private var firstPage: ExpandedPage {
+        let toolbox = behavior.toolbox
+        let arranged = toolbox.pages(of: activities.ranked)
+        guard toolbox.order.isEmpty else { return arranged[0] }
+        if let top = activities.ranked.first(where: { $0.showsWhenClosed && !toolbox.hidesPage(of: $0) }) { return .activity(top.id) }
+        return arranged.contains(.home) ? .home : arranged[0]
+    }
+
+    /// A hidden page that was opened from somewhere else gets a place at the end until the island closes, so that
+    /// the header shows where the user is, and two fingers and the keys lead away from it.
+    private mutating func keepOpenPageInRow() {
+        let page: ExpandedPage
+        switch expansion.page {
+        case .activity(let id), .duo(let id, _): page = .activity(id)
+        case .home: page = .home
+        case .dropZone, nil: return
+        }
+        if openPages?.contains(page) == false { openPages?.append(page) }
+    }
+
+    /// The hidden pages that have a place because they were opened from somewhere else.
+    private var hiddenOpenPages: [ExpandedPage] { (openPages ?? []).filter(isHidden) }
+
+    /// The pages in their places, and at the end those hidden ones that keep one until the island closes.
+    private func row(with hidden: [ExpandedPage]) -> [ExpandedPage] {
+        let row = behavior.toolbox.pages(of: activities.ranked)
+        return row + hidden.filter { !row.contains($0) && pageExists($0) }
     }
 
     /// The activity as the island shows it: on the open agents' page, with the agent the user went to in front.
@@ -1050,21 +1099,23 @@ public struct IslandModel: Equatable, Sendable {
         }
     }
 
+    /// Whether the island can go to a page, hidden or not.
     private func pageExists(_ page: ExpandedPage) -> Bool {
-        if case .duo(let first, let second) = page {
-            return activities[first] != nil && activities[second] != nil
+        switch page {
+        case .home: true
+        case .activity(let id): activities[id] != nil
+        case .duo(let first, let second): activities[first] != nil && activities[second] != nil
+        case .dropZone: false
         }
-        return pages.contains(page)
     }
 
-    /// What the closed island opens on (docs/architecture.md, "Opening the island"), or nil for
-    /// Home when nothing is live.
-    private func openingPage(now: Date) -> ExpandedPage? {
+    /// What the closed island opens on (docs/architecture.md, "Opening the island").
+    private func openingPage(now: Date) -> ExpandedPage {
         if let peek, activities[peek] != nil { return .activity(peek) }
-        let new = activities.ranked.first { newActivities.contains($0.id) }
-        let page = new.map { .activity($0.id) } ?? rememberedPage(now: now) ?? topActivityPage
-        guard behavior.autoDuo, case .activity(let id)? = page, activities[id]?.asksSomething == false,
-              let pair = activities.duoPair, pair.primary.id == id || pair.secondary.id == id else { return page }
+        let new = activities.ranked.first { newActivities.contains($0.id) && !behavior.toolbox.hidesPage(of: $0) }
+        let page = new.map { .activity($0.id) } ?? rememberedPage(now: now) ?? firstPage
+        guard behavior.autoDuo, case .activity(let id) = page, activities[id]?.asksSomething == false,
+              let pair = duoPair, pair.primary.id == id || pair.secondary.id == id else { return page }
         return .duo(pair.primary.id, pair.secondary.id)
     }
 
@@ -1072,8 +1123,18 @@ public struct IslandModel: Equatable, Sendable {
         guard let lastPage else { return nil }
         // A negative interval means the clock went backwards; the memory can't be trusted.
         let age = now.timeIntervalSince(lastPage.closedAt)
-        guard age >= 0, age < Self.pageMemoryDuration, pageExists(lastPage.page) else { return nil }
+        guard age >= 0, age < Self.pageMemoryDuration, pageExists(lastPage.page), !isHidden(lastPage.page) else { return nil }
         return lastPage.page
+    }
+
+    /// Whether the user took the page out of the header. It opens only when they ask for it.
+    private func isHidden(_ page: ExpandedPage) -> Bool {
+        switch page {
+        case .home: behavior.toolbox.hidden.contains(.home)
+        case .activity(let id): activities[id].map(behavior.toolbox.hidesPage) ?? false
+        case .duo(let first, let second): isHidden(.activity(first)) || isHidden(.activity(second))
+        case .dropZone: false
+        }
     }
 
     private func isJustHoverOpened(now: Date) -> Bool {
@@ -1097,11 +1158,11 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func expand(origin: ExpansionOrigin, now: Date, showing asked: ExpandedPage? = nil,
                                  _ effects: inout [IslandEffect]) {
         cancel(.collapse, &effects)
-        if let page = asked ?? openingPage(now: now) {
-            view(page, origin: origin)
-        } else {
-            expansion = .expanded(page: .home, origin: origin)
-        }
+        let page = asked ?? openingPage(now: now)
+        // Home for want of anything else is not a page the user went to, so it is not the one to come back to.
+        let isLeftOver = page == .home && rememberedPage(now: now) == nil
+        view(page, origin: origin)
+        if isLeftOver { viewedPage = nil }
         clearPeek(&effects)
         isHeldAfterMenu = false
         if origin == .hover { hoverOpenedAt = now }
@@ -1199,11 +1260,10 @@ public struct IslandModel: Equatable, Sendable {
         if timers[.expiry(id)] != nil { cancel(.expiry(id), &effects) }
         if peek == id { clearPeek(&effects) }
         if case .expanded(.activity(id), let origin) = expansion {
-            expansion = .expanded(page: topActivityPage ?? .home, origin: origin)
+            expansion = .expanded(page: firstPage, origin: origin)
         } else if case .expanded(.duo(let first, let second), let origin) = expansion, first == id || second == id {
             let survivor = first == id ? second : first
-            let next: ExpandedPage = activities[survivor] != nil ? .activity(survivor) : (topActivityPage ?? .home)
-            expansion = .expanded(page: next, origin: origin)
+            expansion = .expanded(page: activities[survivor] != nil ? .activity(survivor) : firstPage, origin: origin)
         }
     }
 

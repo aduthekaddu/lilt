@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var controller: IslandController!
     private var window: IslandWindow!
     private var host: ActivityHost!
-    private var sources: [ActivitySource] = []
+    private lazy var parts = PartSources { [unowned self] in sources(of: $0) }
     private let timers = TimerSource()
     private lazy var nowPlaying = NowPlayingSource(artwork: artwork, lyrics: LyricsSource(look: LyricsLibrary(server: preferences.lyricsServer).look))
     private let power = PowerMonitor()
@@ -33,10 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
+    private let external = ExternalActivityReceiver()
     private let agents = AgentSource()
     private let welcome = WelcomeSource()
-    /// Sources a setting can turn off, and which of them are running.
-    private var running: Set<ObjectIdentifier> = []
     /// Tracks expanded transitions so clipboard captures freshly copied content on open.
     private var wasExpanded = false
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
@@ -78,19 +77,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         host = ActivityHost(controller: controller)
         controller.state.vitals = vitals
         wireActions()
-        let external = ExternalActivityReceiver()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcut?.title }
+        welcome.takesFiles = { [preferences] in preferences[.shelf] }
         let landingFolders = [.downloadsDirectory, .desktopDirectory].flatMap { FileManager.default.urls(for: $0, in: .userDomainMask) }
         if let place = InstallPlace.toLeave(app: Bundle.main.bundleURL, landingFolders: landingFolders) {
             welcome.asksToMove = { [preferences] in !preferences.saidToLeave(place) }
             welcome.saidToMove = { [preferences] in preferences.storeSaidToLeave(place) }
         }
-        sources = [timers, keepAwake, fileWork, external, questions, nowPlaying, battery, shelf, calendar, welcome]
-        // A timer that ended while Lilt was closed finishes as the source starts.
-        timers.playsSound = preferences.timerSound
-        keepAwake.playsSound = preferences.timerSound
-        for source in sources { source.start(host) }
+        welcome.start(host)
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
             self?.battery.powerChanged(from: previous, to: current)
@@ -114,10 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return }
             self.clipboard.refreshNow()
             self.controller.send(.command(.expand))
-            if self.preferences.clipboardHistory {
-                self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
-            }
+            self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
         }
+        commands?.isOn = { [preferences] in preferences[$0] }
         commands?.checkHealth = { [weak self] answer in
             // The media helper is the one part that can hang without anybody noticing, so it is asked first.
             self?.nowPlaying.check { if let self { answer(self.health) } }
@@ -213,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
     private func pasteToShelf() -> Bool {
+        guard preferences[.shelf] else { return false }
         let urls = ClipboardShelf.urlsFromPasteboard()
         guard !keep(urls).isEmpty else { return false }
         controller.send(.selectPage(.activity(IslandModel.shelfID)))
@@ -312,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         clipboard.stop()
         keepAwake.stop()
         fileWork.stop()
+        StagingFolders.shared.removeAll()
         PartialArchiveLedger.shared.removeLive()
     }
 
@@ -340,14 +336,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         // One with something to look at takes the user to its page, as a timer does.
         actions.transformShelfItems = { [weak self] kind, urls in
-            guard let self, let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
+            guard let self else { return }
+            // A clip's menu offers it too.
+            guard self.preferences[.shelf] else { return self.warn("Shelf is off", "Turn it on in Settings › Toolbox.") }
+            guard let work = self.fileWork.begin(kind, urls), kind.hasPage else { return }
             self.controller.send(.selectPage(.activity(work.activityID)))
         }
         actions.viewFileWork = { [weak self] id, isViewed in self?.fileWork.viewed(id, isViewed) }
         actions.resizeFile = { [weak self] id, bytes in self?.fileWork.resize(id, to: bytes) }
-        actions.tick = { [weak self] in
-            if self?.preferences.haptics == true { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
-        }
         fileWork.keep = { [weak self] urls in self?.keep(urls) ?? [] }
         fileWork.takeOffShelf = { [weak self] paths in self?.shelf.remove(paths) }
         fileWork.onCopy = { [weak self] in self?.clipboard.refreshNow() }
@@ -381,6 +377,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.toggleClipboardStack = { [weak self] id in self?.clipboard.toggleStack(id) }
         actions.popClipboardStack = { [weak self] in self?.clipboard.popStack() }
         actions.setClipboardMode = { [weak self] mode in self?.clipboard.setMode(mode) }
+        actions.showClipboard = { [weak self] mode in
+            self?.clipboard.setMode(mode)
+            self?.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
+        }
+        actions.openSettings = { [weak self] in self?.settings.show() }
+        actions.movePage = { [preferences] in preferences.toolbox.move($0, behind: $1, shown: $2) }
+        actions.tick = { [preferences] in
+            if preferences.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        }
         actions.updateScratchpad = { [weak self] text in self?.clipboard.updateScratchpad(text) }
         actions.clearScratchpad = { [weak self] in self?.clipboard.clearScratchpad() }
         actions.undoScratchpad = { [weak self] in self?.clipboard.undoScratchpad() }
@@ -447,24 +452,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ]
     }
 
-    /// Starts or stops each source a setting controls, and passes on the rest. Safe to repeat.
+    /// What runs while a part is on.
+    private func sources(of part: LiltPart) -> [ActivitySource] {
+        switch part {
+        case .nowPlaying: [nowPlaying]
+        case .timers: [timers]
+        case .agents: [agents]
+        // It needs the user's permission first (`applySourcePreferences`).
+        case .calendar: []
+        case .scripts: [external, questions]
+        case .stayAwake: [keepAwake]
+        case .shelf: [shelf, fileWork]
+        case .clipboard: [clipboard]
+        case .vitals: [vitalsPage]
+        case .battery: [battery]
+        case .heat: [heat]
+        case .drives: [drives]
+        case .audioOutput: [audioOutput]
+        case .volume: [volume]
+        case .brightness: [brightness]
+        }
+    }
+
+    /// Starts and stops the parts as the toolbox says, and passes on the settings of each. Safe to repeat.
     private func applySourcePreferences(atLaunch: Bool = false) {
-        setRunning(volume, preferences.volumeHUD)
-        setRunning(brightness, preferences.brightnessHUD)
-        setRunning(drives, preferences.drives)
-        setRunning(audioOutput, preferences.audioOutputChanges)
-        setRunning(agents, preferences.agentHooksEnabled)
-        setRunning(clipboard, preferences.clipboardHistory)
-        setRunning(vitalsPage, preferences.vitals)
-        setRunning(heat, preferences.heatWarning)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         nowPlaying.lyrics?.handle(.allowed(preferences.looksUpLyrics))
         nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
-        battery.isEnabled = preferences.batteryMoments
+        // A timer that ended while Lilt was closed finishes, with its sound, as the source starts.
         timers.playsSound = preferences.timerSound
         keepAwake.playsSound = preferences.timerSound
+        parts.follow(preferences.toolbox, host: host)
+        power.watchesBattery = preferences[.battery]
 
-        let wantsEvents = preferences.upcomingEvents
+        let wantsEvents = preferences[.calendar]
         guard wantsEvents != upcomingEventsApplied else { return }
         upcomingEventsApplied = wantsEvents
         guard wantsEvents else {
@@ -472,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         // Only the user turning it on may ask; at launch it starts only if access was already granted.
+        calendar.start(host)
         calendar.enable(mayAsk: !atLaunch) { [weak self] access in
             guard let self else { return }
             let note: String? = switch access {
@@ -484,18 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard access != .granted else { return }
             // Nothing started; show the switch as off so turning it on asks again.
             self.upcomingEventsApplied = false
-            if self.preferences.upcomingEvents { self.preferences.upcomingEvents = false }
-        }
-    }
-
-    private func setRunning(_ source: ActivitySource, _ on: Bool) {
-        let key = ObjectIdentifier(source)
-        if on, !running.contains(key) {
-            running.insert(key)
-            source.start(host)
-        } else if !on, running.contains(key) {
-            running.remove(key)
-            source.stop()
+            if self.preferences[.calendar] { self.preferences[.calendar] = false }
         }
     }
 
@@ -518,8 +529,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func applyPreferences() {
-        applySourcePreferences()
+        // Before the sources: a part that is turned on finds the island ready for it.
         controller.send(.setBehavior(preferences.behavior))
+        applySourcePreferences()
         window.host.behaviorChanged()
         controller.updateMotion(preferences.motion)
         syncSoundEngine()
@@ -533,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
         dragWatcher.options = preferences.dragOptions
-        if !preferences.shakeForTray { tray.hide() }
+        if !preferences.dragOptions.shake { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()
@@ -546,7 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// for it to answer, so it is not installed at all. Each switch also gates its own keys,
     /// through the source's reported controls or availability (false while stopped).
     private var wantsHUDReplacement: Bool {
-        preferences.replaceSystemHUD && (preferences.volumeHUD || preferences.brightnessHUD)
+        preferences.replaceSystemHUD && (preferences[.volume] || preferences[.brightness])
     }
 
     @objc private func accessibilityChanged() {
@@ -560,6 +572,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func makeIslandMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Arrange Pages…", action: #selector(arrangePages), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Hide This Page", action: #selector(hidePage(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         let hide = NSMenuItem(title: "Hide Island", action: #selector(toggleHidden(_:)), keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
@@ -576,6 +591,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func openSettings() {
         settings.show()
+    }
+
+    @objc private func arrangePages() {
+        settings.show(.toolbox)
+    }
+
+    /// The page the menu was opened on, whatever the island shows by now.
+    @objc private func hidePage(_ item: NSMenuItem) {
+        if let page = item.representedObject as? PageKind { preferences.toolbox.setHidden(page, true) }
     }
 
     private func syncSoundEngine() {
@@ -641,10 +665,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         func info(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
         return HealthReport(version: AppVersion.display(short: info("CFBundleShortVersionString"), build: info("CFBundleVersion")), process: ProcessInfo.processInfo.processIdentifier, checks: [
             .island(on: screen?.localizedName, hasNotch: placement?.notch.hasNotch == true, hidden: Array(controller.model.suppressions)),
-            .nowPlaying(nowPlaying.status.health),
+            .nowPlaying(isOn: preferences[.nowPlaying], nowPlaying.status.health),
             .accessibility(isWanted: wantsHUDReplacement, isGranted: hudReplacement.status != .needsAccessibility),
-            .calendar(isOn: preferences.upcomingEvents, isGranted: CalendarSource.access == .granted),
-            .agents(isOn: preferences.agentHooksEnabled, isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
+            .calendar(isOn: preferences[.calendar], isGranted: CalendarSource.access == .granted),
+            .agents(isOn: preferences[.agents], isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
                     connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
         ])
     }
@@ -714,6 +738,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.isHidden = nowPlaying.player == nil
             item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""
             item.representedObject = nowPlaying.player?.bundleID
+        }
+        if item.action == #selector(hidePage(_:)) {
+            let page = controller.model.isExpanded ? PageLabel.labels(for: controller.model).first { $0.page == controller.model.expansion.page }?.kind : nil
+            item.isHidden = page == nil
+            item.representedObject = page
         }
         return true
     }

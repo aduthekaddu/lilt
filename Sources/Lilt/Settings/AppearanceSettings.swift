@@ -79,7 +79,7 @@ private struct AppearancePreview: View {
         let geometry = IslandGeometry(width: openSize.scale(176), height: openSize.scale(80), topRadius: 5, bottomRadius: 18, shadow: 1)
         let tint = accent ?? Self.coverTint
         ZStack(alignment: .top) {
-            wallpaper
+            PreviewWallpaper()
             IslandSurface(geometry: geometry, notchHeight: notch.height, glass: surface == .glass && !reduceTransparency,
                           glassMounted: true, open: true, dormant: false, highContrast: false,
                           ambientTint: ambientGlow ? tint : nil)
@@ -95,16 +95,6 @@ private struct AppearancePreview: View {
         .accessibilityElement()
         .accessibilityLabel(Text("Preview of the open island"))
         .accessibilityAddTraits(.isImage)
-    }
-
-    private var wallpaper: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.32, green: 0.36, blue: 0.62), Color(red: 0.62, green: 0.4, blue: 0.5)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Circle().fill(Color(red: 1, green: 0.85, blue: 0.5)).frame(width: 70).offset(x: -70, y: 30)
-            Circle().fill(Color(red: 0.45, green: 0.85, blue: 0.95)).frame(width: 54).offset(x: 80, y: -6)
-            Capsule().fill(Color.white.opacity(0.85)).frame(width: 120, height: 10).offset(x: 10, y: 44)
-        }
     }
 
     private func content(tint: Color) -> some View {
@@ -136,5 +126,22 @@ private struct AppearancePreview: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// What is behind an island in a preview, with enough on it for glass to show that it is glass.
+struct PreviewWallpaper: View {
+    var hasShapes = true
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.32, green: 0.36, blue: 0.62), Color(red: 0.62, green: 0.4, blue: 0.5)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if hasShapes {
+                Circle().fill(Color(red: 1, green: 0.85, blue: 0.5)).frame(width: 70).offset(x: -70, y: 30)
+                Circle().fill(Color(red: 0.45, green: 0.85, blue: 0.95)).frame(width: 54).offset(x: 80, y: -6)
+                Capsule().fill(Color.white.opacity(0.85)).frame(width: 120, height: 10).offset(x: 10, y: 44)
+            }
+        }
     }
 }

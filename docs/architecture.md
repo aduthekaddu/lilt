@@ -62,11 +62,13 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   ActivityStore                  ordered by priority, then recency; picks the primary, right-bubble, left-bubble, and Duo pair
   IslandModel.reduce(_:now:)     mutates the model for one event, returns effects; timers are effects with tokens
   Presentation                   derived from the model: hidden, dormant, compact, peek, hud, expanded (single or Duo)
+  LiltPart, Toolbox              every part that can be turned off, and how the user arranged the pages and Home
   IslandLayout                   presentation + notch metrics -> target geometry (size, radii, shadow, bubbles, foothold)
   IslandPlacement                what macOS reports about the displays -> which one, and where its notch is
   Swipe                          two fingers sliding the open pages (PageSwipe) or the agents on theirs (AgentSwipe): held,
                                  settling or idle, and what leads from one to the next
   Fullscreen                     the windows on screen -> whether an app is fullscreen on the island's display
+  RowDrag                        a row dragged along a list: where it is drawn and which place it has taken
   WakeCycle                      whether anybody can see the island, and when to look at the displays again after a wake
   MotionSpec / Spring            named springs, analytic overshoot and settle time
   MagneticField                  hover 3D tilt, pull, spotlight, and live swipe-indicator track math
@@ -103,6 +105,7 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubbles and the pointer's foothold
+  PartSources                    starts and stops what runs for each part as the toolbox says
   Views                          SwiftUI: IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
                                  Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
@@ -149,7 +152,7 @@ lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --
 - how far two fingers have pulled the island down or pushed it up (`pull`), 0 at rest;
 - the two-finger swipe on the open island, from page to page (`PageSwipe`) or from agent to agent (`AgentSwipe`), if any, and the agent the user went to;
 - suppressions (fullscreen, user-hidden, no display, asleep, stepped aside);
-- the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo and the like) and whether VoiceOver is on;
+- the behaviour settings (hover delays, haptics, dual bubbles, Auto Duo, the toolbox and the like) and whether VoiceOver is on;
 - the live timer tokens.
 
 Nothing else in the app keeps island state. `Presentation` is computed from the model, never stored. `model.reduce(event, now: date)` applies one event to the model in place and returns effects (schedule or cancel a timer, give feedback, watch for outside clicks), and the controller performs them. A timer fires as `.timerFired(token)`; the reducer ignores tokens it no longer holds. This replaces Alcove's 20 debounce tasks and generation counters with one rule.
@@ -195,6 +198,25 @@ All sessions of all agents are one activity, `agents`, so they take one place in
   - *Back.* Putting a copy back is a change like any other, with a copy of its own. One press is enough while the file is still what Lilt wrote (each copy has the SHA-256 of that). If someone else has changed it since, the user sees first what would be lost.
   - A symbolic link stays a link, and the file keeps its permissions. Claude's status line is wrapped and not replaced: Lilt reads the numbers and then runs the old command.
 
+### The toolbox
+
+`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: fifteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
+
+`Toolbox` is what the user made of them: the parts that are off, the order of the pages, the pages without a button in the header, and the tools in Home's row. `Preferences` stores it and `IslandBehavior.toolbox` brings it to the reducer. It is edited in Settings > Toolbox.
+
+- **Off means off.** `PartSources` never starts the sources of a part that is off and stops them when it is turned off, so it has no observer, timer, helper process or socket and asks for no permission. The reducer ends its activities and refuses new ones, whatever a source still had under way. With the shelf off no drag is followed or accepted and no work on files goes on, and with the battery off macOS reports only Low Power Mode. `lilt timer`, `lilt clipboard` and `lilt awake` are refused with the part's name.
+- **Order.** Until the user moves a page the order is empty: the pages go by the store's ranking and Home is the last. From the first move on, every page has its place whatever happens. Pages of one part, such as several timers, stay together. What only pops up, such as a drive, goes behind them. `Toolbox.pageList` puts a page that a newer Lilt added behind the one it follows in `PageKind.all`. A page moves in Settings (`ReorderableRows`) or by its button in the header (`PageButtons`), which comes loose after it was held for a quarter of a second, so a press that slips moves nothing. `RowDrag` says where the held one is drawn and which place it has taken.
+- **Hidden pages.** A hidden page has no button in the header, and swipes pass it by. Its part still runs, and the page opens from its pop-up, its bubble or its command. While it is open it has a place at the end of the row. When everything is hidden there is Home.
+- **Home's tools.** `HomeToolRow` draws `Toolbox.homeTools`. When their words do not fit, the last ones show only their symbol (`HomeTool.withWords`). A tool leaves the row while its part is off and has its place again afterwards.
+- **What is stored.** One switch for each part and three lists, each only once the user changes it. The parts that had a switch before there was a toolbox keep its key, so an update changes nothing. A name that this version does not know is left out.
+
+To add a part:
+
+1. Add a case to `LiltPart` with its title, detail, symbol, the `source` of its activities and a key of its own.
+2. Say in `AppDelegate.sources(of:)` what runs for it, and in `ToolboxSettings` which colour its icon has.
+
+Its switch, its place among the pages, the end of its activities when it is turned off and the preview in Settings follow from that. The compiler asks for both steps. A new button on Home is a case of `HomeTool` and what it draws in `HomeToolRow`.
+
 ### Three activities, and two side by side
 
 The closed island shows at most three activities. The first has the notch and the wings. The second, the highest-ranked of the others, has a round bubble 8 pt beside the right wing with its cover, its ring or its symbol. The third has the same on the left, unless `IslandBehavior.dualBubbles` is off. A fourth waits until one of them ends. The compact and peek presentations carry them (`Presentation.bubble`, `Presentation.leftBubble`), so a view cannot show a bubble in any other state:
@@ -225,17 +247,20 @@ However it is opened, except by a drag or from the bubble, it shows the first of
 1. the activity peeking now;
 2. an activity that is new since the island last closed. New means it started or it alerted (a new track, a timer that started or finished, a drive that mounted, a script's activity). When several are new, the highest in the store's ranking wins;
 3. the page last viewed, if the island closed less than five minutes ago;
-4. the highest-ranked activity;
-5. Home.
+4. the first page of the user's order, if there is one ([The toolbox](#the-toolbox));
+5. the highest-ranked activity;
+6. Home.
 
-With `IslandBehavior.autoDuo`, rules 2 to 4 show the two first activities side by side when the page they pick belongs to one of them and that one asks nothing.
+A hidden page is only ever the first of these.
+
+With `IslandBehavior.autoDuo`, rules 2 to 5 show the two first activities side by side when the page they pick belongs to one of them and that one asks nothing.
 
 What counts as new:
 
 - Opening on a page, picking one or dropping files makes everything old. A drag that drops nothing does not.
 - An update without an alert is not new. With track peeks turned off, that includes a new track in a player already showing.
 - While open, an alert on another page briefly takes the header title's place. It does not change which page opens next. A HUD has priority over that title.
-- Page buttons keep their opening order, including Home. New pages go at the end. The row starts at a fixed distance from the notch so adding a button leaves the others in place. Closing restores the live ranking.
+- Page buttons keep their opening order, including Home. New pages go at the end, or to their place in the user's order. The row starts at a fixed distance from the notch so adding a button leaves the others in place. Closing restores the live ranking.
 - Timers that ring less than a second apart share the first ring's alert while it is visible. Two names fit in the message. For more timers the message gives the first name and the count of the rest. Each timer keeps its own page.
 - A `background` activity that starts without an alert is not new. That covers the shelf, which is published at launch and again when a file check finds its files.
 
@@ -314,7 +339,7 @@ Nobody sees the island while the Mac or its displays sleep, or while another use
 - Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`, `agents`, `clipboard`, `files`) that the app knows how to render, each at one size that scales with the open size.
 - External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
 - Built-in generic activities may carry actions (`ActivityAction`: id, title, optional symbol, role): pills in the open island, the first as a button in the peek (all of them in [a peek that stays](#a-peek-that-stays)). A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions, except the answers of a question, which go through the same routing to `QuestionSource`. The peek's action buttons and its close button have fixed frames (`IslandLayout.peekActionFrames`, `peekDismissFrame`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page is taller by `IslandLayout.progressRowHeight` with a progress bar and by `actionRowHeight` with actions, both scaled with the open size, and the canvas is measured to fit both at Large.
-- System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Two have a timer. The clipboard history compares `NSPasteboard.changeCount`, one number, every 1.5 seconds (3 in Low Power Mode, never while the displays sleep), because macOS tells no one that something was copied; without it, only the last of several copies made in one app would be kept. Settings > Activities turns the history and its timer off. Upcoming events has one only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
+- System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Two have a timer. The clipboard history compares `NSPasteboard.changeCount`, one number, every 1.5 seconds (3 in Low Power Mode, never while the displays sleep), because macOS tells no one that something was copied; without it, only the last of several copies made in one app would be kept. Turning Clipboard and notes off stops the history and its timer. Upcoming events has one only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
 - No third-party code ever runs inside Lilt.
 
 ## Decisions and the alternatives that lost
@@ -390,7 +415,7 @@ Nobody sees the island while the Mac or its displays sleep, or while another use
 - **Feedback is one effect.** The model says `.feedback(kind)` whatever the settings are. The controller plays the sound and, if haptics are on, taps the trackpad. An activity whose source has its own sound (`hasOwnSound`: agents and timers) alerts without a second one.
 - **The settings window exists only while it is open.** It is a `NavigationSplitView` in a window of one width, so no page is measured and no page resizes it. Closing it drops the window and its views, so no preview, timer or observer of Settings outlives it; opening it again builds it in about a tenth of a second, at the place and on the page it was closed.
 - **Test input is guarded.** The probe presses a mouse button only when, at that moment, the accessibility hit test puts the press in the app under test and Mission Control is closed. The hit test follows the window server's routing, so a transparent part of a window reports the window underneath. Scenarios with malformed drag paths, or that would leave the button held, are refused before any input. This came after a drive ran with Mission Control left open by an earlier shelf test and dragged another app's window thumbnail into the Spaces bar.
-- **Replacing the system HUD is opt-in.** By default Lilt observes volume and brightness changes and its HUD appears beside the system's. The setting "Replace the system volume and brightness HUD" (off by default, on the Activities page with the Volume and Brightness switches) runs an active `CGEventTap` at the session level, inserted at the head, for system-defined events only, so the window server wakes Lilt for those and nothing else, and nothing runs while idle. When the user turns the setting on, Lilt asks macOS to show its Accessibility prompt (`AXIsProcessTrustedWithOptions`). It never asks at launch, and it never changes the permission itself. Until it is granted the setting reads "Needs Accessibility" with a button to the Accessibility pane, and Lilt re-checks when it becomes active and when settings open. The rule throughout: a key the user presses does what macOS would have done, by Lilt or by macOS, in the order pressed, and a burst of ordinary keys never loses a step.
+- **Replacing the system HUD is opt-in.** By default Lilt observes volume and brightness changes and its HUD appears beside the system's. The setting "Replace the system volume and brightness HUD" (off by default, on the Activities page; the switches for the HUDs themselves are in Toolbox) runs an active `CGEventTap` at the session level, inserted at the head, for system-defined events only, so the window server wakes Lilt for those and nothing else, and nothing runs while idle. When the user turns the setting on, Lilt asks macOS to show its Accessibility prompt (`AXIsProcessTrustedWithOptions`). It never asks at launch, and it never changes the permission itself. Until it is granted the setting reads "Needs Accessibility" with a button to the Accessibility pane, and Lilt re-checks when it becomes active and when settings open. The rule throughout: a key the user presses does what macOS would have done, by Lilt or by macOS, in the order pressed, and a burst of ordinary keys never loses a step.
   - *Where the HUD shows.* Closed, the HUD is the island's presentation. Open, it takes the title's place in the header's left wing (the closed HUD's icon and a bar as wide as the title area, with the same stretch past the ends), cross-fading with the title on `islandFade` (without a HUD, a title that changes in place, such as a drive's page as it ejects, is replaced through `InPlaceSwap`); the page buttons stay and keep working. So `IslandModel.showsHUD` is true whenever the island is not hidden (suppressed, except HUDs kept in fullscreen apps), and opening or closing the island never moves keys between Lilt and macOS.
   - *Controls and ownership.* The tap recognises media key events (subtype 8) for sound up, sound down, mute, brightness up and brightness down (`MediaKeyPress`); everything else goes back unchanged, keyboard illumination included. Keys belong to two controls: the output (volume and mute of the current default output device) and the built-in display's brightness. Each control is Lilt's or macOS's at any moment (`KeyOwnership`, on one monotonic clock, system uptime). Lilt takes a new press only if the control is not latched, Lilt's HUD can show (decided when the key is accepted), the hardware allows that key (from the snapshot), and the control has been quiet for at least a second, counted from the later of its latest event passed to macOS and the start of its generation. Every event of a control that goes to macOS (a press, a repeat or a key up, a system shortcut, a key Lilt could not take) restarts its quiet second. Presses with Control or Command, and with Option but not Shift, are macOS shortcuts (an external display's brightness, mirroring, Sound or Displays settings) and always go to macOS (`MediaKeyModifiers`). Ownership overrides press claims (`MediaKeyDecider`): the moment a control is macOS's (a passed press of it, a latch, a new generation) the rest of any press Lilt took on it goes to macOS; a press that started with macOS stays with macOS to its key up, and the repeats and key up of a press Lilt still owns follow its first decision.
   - *Generations and latches.* A generation starts when a tap session starts, when the default output device changes (output only) and when the tap is turned back on after the window server disabled it (every control), so each starts as macOS's for a second. A control is latched to macOS after a press that came out unchanged or uncertain, or a transaction (reads, writes and readback) slower than 250 ms, until its next generation.

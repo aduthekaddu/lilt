@@ -79,6 +79,12 @@ final class TimerSource: ActivitySource {
     var playsSound = true
     /// Fires when a Focus Studio focus block finishes so Pip can celebrate.
     var onFocusCompleted: (() -> Void)?
+    /// Counts the starts, so that the deadline of an earlier one's Undo does not end the Undo of this one.
+    private var run = 0
+    /// Does something after a length of time on screen, which pauses while the Mac sleeps.
+    var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -86,6 +92,7 @@ final class TimerSource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        run += 1
         clockObserver = NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.send(.checkClock) }
         }
@@ -99,12 +106,13 @@ final class TimerSource: ActivitySource {
         wake(at: nil)
         for id in ledger.ids { host?.end(id) }
         ledger = TimerLedger()
+        host = nil
     }
 
     /// Nil when there are already `TimerLedger.maximumTimers`.
     @discardableResult
     func startTimer(duration: TimeInterval, label: String) -> ActivityID? {
-        guard let id = ledger.nextID else { return nil }
+        guard host != nil, let id = ledger.nextID else { return nil }
         send(.start(duration: duration, label: label))
         return id
     }
@@ -112,7 +120,7 @@ final class TimerSource: ActivitySource {
     /// Starts a Focus Studio Pomodoro timer (default 25m Focus block).
     @discardableResult
     func startFocus(_ session: FocusSession = FocusSession()) -> ActivityID? {
-        guard let id = ledger.nextID else { return nil }
+        guard host != nil, let id = ledger.nextID else { return nil }
         send(.startFocus(session))
         return id
     }
@@ -155,6 +163,8 @@ final class TimerSource: ActivitySource {
     func owns(_ id: ActivityID) -> Bool { ledger.ids.contains(id) }
 
     private func send(_ event: TimerEvent) {
+        // While Timers is off the saved ones stay as they are.
+        guard host != nil else { return }
         for effect in ledger.reduce(event, now: Date()) { perform(effect) }
     }
 
@@ -176,9 +186,9 @@ final class TimerSource: ActivitySource {
                 }
             }
         case .expireUndo(let number, let delay):
-            // A length of time on screen, so it pauses while the Mac sleeps.
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            after(delay) { [weak self, run] in
+                guard let self, self.run == run else { return }
+                self.send(.undoExpired(number: number))
             }
         case .wake(let date):
             wake(at: date)
@@ -227,6 +237,9 @@ final class ExternalActivityReceiver: NSObject, ActivitySource {
 
     func stop() {
         DistributedNotificationCenter.default().removeObserver(self)
+        for id in live { host?.end(id) }
+        live = []
+        commands = [:]
     }
 
     @objc private func received(_ notification: Notification) {
@@ -350,7 +363,9 @@ final class ShelfSource: ActivitySource {
     private static let pathsKey = "shelfPaths"
     /// What else is known about those files (`ShelfRecord`), as a property list.
     private static let recordsKey = "shelfRecords"
-    private var stopped = false
+    private var stopped = true
+    /// Counts the starts, so that what an earlier one still had under way changes nothing in this one.
+    private var run = 0
     private var watchdogs: [Int: Task<Void, Never>] = [:]
 
     private let captures: URL?
@@ -364,6 +379,7 @@ final class ShelfSource: ActivitySource {
     func start(_ host: ActivityHost) {
         self.host = host
         stopped = false
+        run += 1
         if let captures {
             let files = try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)
             launchCaptures = Set((files ?? []).map(\.path))
@@ -372,8 +388,13 @@ final class ShelfSource: ActivitySource {
         send(.launch(saved: ShelfRecord.saved(paths: defaults.stringArray(forKey: Self.pathsKey) ?? [], records: records ?? [])))
     }
 
+    /// Takes the shelf off the island. Its files stay saved, so the next start brings them back.
     func stop() {
         stopped = true
+        for watchdog in watchdogs.values { watchdog.cancel() }
+        watchdogs = [:]
+        host?.end(IslandModel.shelfID)
+        ledger = ShelfLedger()
     }
 
     /// Keeps dropped files and returns the ones it kept. Not all of them when there is no room: what was pasted
@@ -384,7 +405,7 @@ final class ShelfSource: ActivitySource {
         let items = urls.suffix(4 * ShelfContent.maximumItems).filter(\.isFileURL).map {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
-        guard !items.isEmpty else { return [] }
+        guard !stopped, !items.isEmpty else { return [] }
         let pasted = shelf.items.filter { $0.isAvailable && URL(fileURLWithPath: $0.path).deletingLastPathComponent().path == captures?.path }
         send(.drop(items, keeping: Set(pasted.map(\.path))))
         // Each new file gets its bookmark now, so it can be followed even if it is renamed before
@@ -415,6 +436,8 @@ final class ShelfSource: ActivitySource {
     }
 
     private func send(_ event: ShelfEvent) {
+        // Its page can still be fading out, with buttons that would clear what is saved.
+        guard !stopped else { return }
         let before = ledger.retainedPaths
         let effects = ledger.reduce(event, now: Date())
         if let captures {
@@ -445,8 +468,11 @@ final class ShelfSource: ActivitySource {
             host?.end(IslandModel.shelfID)
         case .expireUndo(let number, let delay):
             // A length of time on screen, so it pauses while the Mac sleeps.
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                MainActor.assumeIsolated { self?.send(.undoExpired(number: number)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, run] in
+                MainActor.assumeIsolated {
+                    guard let self, self.run == run, !self.stopped else { return }
+                    self.send(.undoExpired(number: number))
+                }
             }
         case .check(let path, let bookmark, let generation):
             // A hung file system call (a dead network volume) never returns; the watchdog lets
@@ -457,9 +483,9 @@ final class ShelfSource: ActivitySource {
                 self.watchdogs[generation] = nil
                 self.send(.checkTimedOut(path: path, generation: generation))
             }
-            Task { [weak self] in
+            Task { [weak self, run] in
                 let found = await ShelfFinder.find(path, bookmark: bookmark)
-                guard let self else { return }
+                guard let self, self.run == run, !self.stopped else { return }
                 self.watchdogs.removeValue(forKey: generation)?.cancel()
                 self.send(.checkReturned(path: path, generation: generation, found: found))
             }

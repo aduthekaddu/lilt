@@ -9,12 +9,18 @@ struct MediaSettings: View {
     var body: some View {
         Form {
             Section {
+                Toggle("Show what is playing", isOn: $preferences[.nowPlaying])
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                    .disabled(!preferences[.nowPlaying])
+            }
+            Section {
                 Picker("Visualizer", selection: $preferences.visualizer) {
                     Text("Automatic").tag("auto")
                     Text("Smooth").tag("smooth")
                     Text("Efficient").tag("ticked")
                     Text("Still").tag("still")
                 }
+                .disabled(!preferences[.nowPlaying])
             } footer: {
                 Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
@@ -23,9 +29,11 @@ struct MediaSettings: View {
                 Picker("Keep a paused track", selection: $preferences.pausedLinger) {
                     ForEach(NowPlayingRules.pausedLingers, id: \.self) { Text(Self.name(ofLinger: $0)).tag($0) }
                 }
+                .disabled(!preferences[.nowPlaying])
             }
             Section {
                 Toggle("Look up lyrics", isOn: $preferences.looksUpLyrics)
+                    .disabled(!preferences[.nowPlaying])
             } footer: {
                 Text("The button beside play shows the words, and marks the line that is sung. Lilt asks \(preferences.lyricsServer.host() ?? "the server") about a song only while they show, and sends its title, artist, album and length. The answers stay on this Mac.")
                     .foregroundStyle(.secondary)
@@ -44,8 +52,9 @@ struct MediaSettings: View {
             Section {
                 LabeledContent {
                     Button("Restart", action: bridge.restart)
+                        .disabled(!preferences[.nowPlaying])
                 } label: {
-                    MediaBridgeLabel(health: bridge.health)
+                    MediaBridgeLabel(health: preferences[.nowPlaying] ? bridge.health : nil)
                 }
             } header: {
                 Text("Media helper")
@@ -77,17 +86,19 @@ struct MediaSettings: View {
     }
 }
 
-/// How the media helper is, in a word or a sentence.
+/// How the media helper is, in a word or a sentence. Without Now Playing there is none.
 private struct MediaBridgeLabel: View {
-    let health: MediaBridgeHealth
+    let health: MediaBridgeHealth?
 
     var body: some View {
         switch health {
-        case .working:
-            Label { Text(health.explanation) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-        case .starting:
-            Label { Text(health.explanation) } icon: { ProgressView().controlSize(.small) }
-        case .restarting, .refused, .missing:
+        case nil:
+            Text("Off").foregroundStyle(.secondary)
+        case .working?:
+            Label { Text(MediaBridgeHealth.working.explanation) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        case .starting?:
+            Label { Text(MediaBridgeHealth.starting.explanation) } icon: { ProgressView().controlSize(.small) }
+        case let health?:
             Label(health.explanation, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
@@ -132,29 +143,24 @@ struct ActivitySettings: View {
 
     var body: some View {
         Form {
-            Section("Moments") {
-                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
-                Toggle("Battery and charging changes", isOn: $preferences.batteryMoments)
-                Toggle("Drives you connect, with an Eject button", isOn: $preferences.drives)
-                Toggle("Audio output changes", isOn: $preferences.audioOutputChanges)
+            Section("Timers") {
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+                    .disabled(!preferences[.timers] && !preferences[.stayAwake])
             }
             Section {
-                Toggle("Volume", isOn: $preferences.volumeHUD)
-                Toggle("Brightness", isOn: $preferences.brightnessHUD)
                 Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
                 if preferences.replaceSystemHUD {
                     HUDReplacementStatus(replacement: hudReplacement)
                 }
             } header: {
-                Text("HUDs")
+                Text("Volume and brightness")
             } footer: {
-                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn a HUD off here, macOS keeps its keys.")
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Toggle("Upcoming events", isOn: $preferences.upcomingEvents)
+                Toggle("Upcoming events", isOn: $preferences[.calendar])
                 if let note = preferences.calendarNote {
                     Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -165,7 +171,7 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Clipboard history and quick scratchpad", isOn: $preferences.clipboardHistory)
+                Toggle("Clipboard history and quick scratchpad", isOn: $preferences[.clipboard])
             } header: {
                 Text("Clipboard")
             } footer: {
@@ -173,8 +179,8 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Vitals page", isOn: $preferences.vitals)
-                Toggle("Warn when the Mac gets hot", isOn: $preferences.heatWarning)
+                Toggle("Vitals page", isOn: $preferences[.vitals])
+                Toggle("Warn when the Mac gets hot", isOn: $preferences[.heat])
             } header: {
                 Text("Your Mac")
             } footer: {

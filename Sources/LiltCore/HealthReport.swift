@@ -65,7 +65,8 @@ extension HealthReport.Check {
         return Self("island", .ok, "Shown \(place).")
     }
 
-    public static func nowPlaying(_ health: MediaBridgeHealth) -> Self {
+    public static func nowPlaying(isOn: Bool, _ health: MediaBridgeHealth) -> Self {
+        guard isOn else { return Self("now playing", .off, "Now Playing is turned off.") }
         let status: Status = switch health {
         case .working: .ok
         case .starting: .warning
