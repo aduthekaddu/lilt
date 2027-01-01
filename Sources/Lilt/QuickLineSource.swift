@@ -237,9 +237,9 @@ final class QuickLineSource: ActionHandling {
             reach.clipboard.updateScratchpad(after)
             guard reach.clipboard.content.scratchpad == after else { return "Your note is full" }
             finish()
-            receipt(LineReader.oneLine(text), "Added to your note", symbol: "note.text", undo: "that note") { [clipboard = reach.clipboard] in
+            receipt(LineReader.oneLine(text), "Added to your note", symbol: "note.text", undo: "that note") { [weak self, clipboard = reach.clipboard] in
                 // Only what this added is taken back, and only if nothing was written after it.
-                guard clipboard.content.scratchpad == after else { return false }
+                guard self?.isOn(.clipboard) == true, clipboard.content.scratchpad == after else { return false }
                 clipboard.updateScratchpad(before)
                 return true
             }
@@ -403,7 +403,6 @@ final class QuickLineSource: ActionHandling {
             var commands = self.line.runs
             commands[index].phase = phase
             self.line.show(commands)
-            if !self.line.text.isEmpty { self.line.readAgain() }
             // A command dismissed earlier comes back with its own Stop action and eventual result.
             var activity = running
             let actions = phase == .canForceStop ? [ActivityAction(id: Self.stopAction, title: "Force Stop", symbol: "stop.fill", role: .destructive)] : []

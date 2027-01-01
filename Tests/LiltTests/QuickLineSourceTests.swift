@@ -146,6 +146,29 @@ struct QuickLineSourceTests {
         #expect(!desk.keepAwake.isActive)
     }
 
+    @Test func undoLeavesTheNoteAloneWhileTheClipboardIsOff() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("note buy milk")
+        #expect(desk.clipboard.content.scratchpad == "buy milk")
+        var behavior = desk.controller.model.behavior
+        behavior.toolbox = Toolbox(off: [.clipboard])
+        desk.controller.send(.setBehavior(behavior))
+        desk.undoFromTheReceipt()
+        #expect(desk.clipboard.content.scratchpad == "buy milk")
+    }
+
+    @Test func aCommandThatEndsIsNotOnOfferToBeStopped() async {
+        let desk = desk("wait", "sleep 0.5")
+        defer { desk.close() }
+        desk.enter("wait")
+        desk.controller.send(.openLine)
+        for key in "stop wait" { desk.line.type(desk.line.text + String(key)) }
+        #expect(desk.line.chosen?.act == .stopRun("line.run.1"))
+        #expect(await until { desk.line.runs.isEmpty })
+        #expect(desk.line.chosen?.act != .stopRun("line.run.1"))
+    }
+
     @Test func aTimerThatWasPausedElsewhereIsNotResumedByPausingIt() throws {
         let desk = Desk()
         defer { desk.close() }

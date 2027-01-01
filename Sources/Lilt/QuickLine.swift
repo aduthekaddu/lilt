@@ -77,7 +77,12 @@ final class QuickLine {
 
     func show(_ book: LineBook) { if self.book != book { self.book = book } }
     func show(undoName: String?) { if self.undoName != undoName { self.undoName = undoName } }
-    func show(_ runs: [LineContext.Run]) { if self.runs != runs { self.runs = runs } }
+    func show(_ runs: [LineContext.Run]) {
+        guard self.runs != runs else { return }
+        self.runs = runs
+        // What is typed can be about one of them.
+        if !text.isEmpty { readAgain() }
+    }
 
     // MARK: Opening and closing
 
