@@ -159,8 +159,8 @@ struct AgentTuneTests {
         return AgentTune(notes: notes, bars: [], beat: 0.6, home: 0.9, length: 1.8, ending: .done, key: 0)
     }
 
-    @Test func theSoundIsStereoWithoutClicks() {
-        let tune = Self.scale(), sound = TuneSynthesizer.render(tune)
+    @Test func theSoundIsStereoWithoutClicks() throws {
+        let tune = Self.scale(), sound = try #require(TuneSynthesizer.render(tune))
         for side in [sound.left, sound.right] {
             #expect(side.count == Int(tune.length * 44_100) && side.contains { abs($0) > 0.05 })
             #expect(side.allSatisfy { abs($0) < 0.98 } && abs(side[0]) < 0.001 && abs(side[side.count - 1]) < 0.001)
@@ -174,7 +174,7 @@ struct AgentTuneTests {
 
     @Test func aSoftTurnIsAsLoudAsAStrongOne() {
         func level(_ tune: AgentTune) -> Float {
-            let left = TuneSynthesizer.render(tune).left
+            let left = TuneSynthesizer.render(tune)?.left ?? []
             var energy: Float = 0
             for sample in left { energy += sample * sample }
             return (energy / Float(left.count)).squareRoot()
@@ -183,8 +183,16 @@ struct AgentTuneTests {
         #expect(strong < 1.5 * soft && soft < 1.5 * strong)
     }
 
-    @Test func theFileSaysWhatItHolds() {
-        let data = TuneSynthesizer.wavData(for: Self.scale())
+    /// Someone pressed stop while the sound was still being made.
+    @Test func aSoundThatNobodyWantsIsLeftUnfinished() {
+        for looks in [0, 3, 12] {
+            var left = looks
+            #expect(TuneSynthesizer.wavData(for: Self.scale()) { left -= 1; return left >= 0 } == nil)
+        }
+    }
+
+    @Test func theFileSaysWhatItHolds() throws {
+        let data = try #require(TuneSynthesizer.wavData(for: Self.scale()))
         func number<T: FixedWidthInteger>(at place: Int, _ type: T.Type) -> Int { Int(data.subdata(in: place..<place + MemoryLayout<T>.size).withUnsafeBytes { $0.loadUnaligned(as: T.self).littleEndian }) }
         #expect(String(decoding: data.prefix(4), as: UTF8.self) == "RIFF" && number(at: 22, UInt16.self) == 2 && number(at: 32, UInt16.self) == 4)
         #expect(number(at: 28, UInt32.self) == 44_100 * 4 && number(at: 40, UInt32.self) == data.count - 44)
