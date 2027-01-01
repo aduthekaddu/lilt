@@ -85,6 +85,39 @@ struct FileWorkLedgerTests {
         #expect(try #require(shown(ledger.reduce(.progressed(1, 7), now: now))).work.progress == 1)
     }
 
+    /// macOS takes half a minute for its text reader the first time an app asks for it, and the bar stands at a half.
+    @Test func theFirstReadingSaysWhyItStands() throws {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.copyText, files: ["/p/note.png"]), now: now)
+        let moved = ledger.reduce(.progressed(1, 0.5), now: now)
+        #expect(moved.contains(.tellIfStill(1, at: 0.5, after: 3)))
+        #expect(ledger.reduce(.stoodStill(1, at: 0.4), now: now).isEmpty)
+        let stands = try #require(shown(ledger.reduce(.stoodStill(1, at: 0.5), now: now)))
+        #expect(stands.work.detail == "macOS prepares its text reader the first time." && stands.work.progress == 0.5 && !stands.alert)
+        #expect(ledger.reduce(.stoodStill(1, at: 0.5), now: now).isEmpty)
+        #expect(try #require(shown(ledger.reduce(.progressed(1, 0.6), now: now))).work.detail == "note.png")
+        // Once it went on, a reading that stands is only slow.
+        #expect(ledger.reduce(.stoodStill(1, at: 0.6), now: now).isEmpty)
+        _ = ledger.reduce(.start(.copyText, files: ["/p/other.png"]), now: now)
+        #expect(ledger.reduce(.progressed(2, 0.5), now: now).count == 1)
+        #expect(ledger.reduce(.stoodStill(2, at: 0.5), now: now).isEmpty)
+    }
+
+    @Test func whatIsNeverPreparedForSaysNothingWhenItStands() {
+        var ledger = FileWorkLedger()
+        _ = ledger.reduce(.start(.removeBackground, files: ["/p/cat.jpg"]), now: now)
+        #expect(ledger.reduce(.progressed(1, 0.5), now: now).count == 1)
+        // Stopped while it stood: macOS may not be ready, so the next one says it again.
+        _ = ledger.reduce(.start(.copyText, files: ["/p/note.png"]), now: now)
+        _ = ledger.reduce(.progressed(2, 0.5), now: now)
+        #expect(shown(ledger.reduce(.stoodStill(2, at: 0.5), now: now)) != nil)
+        _ = ledger.reduce(.dismiss(2), now: now)
+        #expect(ledger.reduce(.stoodStill(2, at: 0.5), now: now).isEmpty)
+        _ = ledger.reduce(.start(.copyText, files: ["/p/note.png"]), now: now)
+        _ = ledger.reduce(.progressed(3, 0.5), now: now)
+        #expect(shown(ledger.reduce(.stoodStill(3, at: 0.5), now: now))?.work.isPreparing == true)
+    }
+
     @Test func stoppingEndsTheWorkAndWhatComesAfterIsIgnored() {
         var ledger = FileWorkLedger()
         _ = ledger.reduce(.start(.removeBackground, files: ["/p/a.jpg"]), now: now)

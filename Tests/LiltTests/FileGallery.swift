@@ -40,6 +40,9 @@ extension GalleryScene {
             show(rig, 117, .copyText, "letter.pdf", .working(0.4), FilePicture.letter)
             timer(rig, TimerContent(label: "Tea", duration: 240, endsAt: rig.clock + 97))
         },
+        GalleryScene(name: "files-reading-first", look: .open(FileWork.activityID(128))) { rig in
+            show(rig, 128, .copyText, "letter.pdf", .working(0.5), FilePicture.letter, isPreparing: true)
+        },
     ]
 
     private static let cutout = FileWork.Phase.made(["/tmp/gallery/plant-cutout.png"], summary: "1.2 MB")
@@ -64,9 +67,9 @@ extension GalleryScene {
     }
 
     private static func show(_ rig: Rig, _ number: Int, _ kind: FileTransformKind, _ file: String, _ phase: FileWork.Phase, _ picture: NSImage?,
-                             saving: FileSaving? = nil, isWaiting: Bool = false) {
+                             saving: FileSaving? = nil, isWaiting: Bool = false, isPreparing: Bool = false) {
         var work = FileWork(number: number, kind: kind, files: ["/tmp/gallery/\(file)"], phase: phase)
-        (work.saving, work.isWaiting) = (saving, isWaiting)
+        (work.saving, work.isWaiting, work.isPreparing) = (saving, isWaiting, isPreparing)
         if let picture { FilePictures.shared.store(before: picture, for: work.activityID) }
         if case .made = phase { FilePictures.shared.store(after: FilePicture.plantAlone, for: work.activityID) }
         rig.host.upsert(Activity(id: work.activityID, source: FileWork.source, priority: .active, content: .files(work), startedAt: rig.clock), alert: !work.isWorking)

@@ -122,6 +122,10 @@ public enum FileTransformKind: String, CaseIterable, Equatable, Hashable, Sendab
         }
     }
 
+    /// What to say when it stands still because macOS gets something ready that it needs. macOS does that once for
+    /// each app, and for the text reader it took 25 seconds.
+    var preparation: String? { self == .copyText ? "macOS prepares its text reader the first time." : nil }
+
     /// Whether the files in another order give another result.
     var isOrdered: Bool { self == .mergePDF || self == .copyText }
 
