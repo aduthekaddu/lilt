@@ -151,6 +151,8 @@ final class Gain: @unchecked Sendable {
         loudest = max(loudest, peak)
         let target = wanted, pair = self.pair
         lock.unlock()
+        // One speaker plays both sides.
+        let isMono = pair.0 == pair.1 || Self.channel(pair.1, of: played) == nil
         let start = current
         var end = start
         for (channel, side) in [(pair.0, 0), (pair.1, 1)] {
@@ -159,8 +161,7 @@ final class Gain: @unchecked Sendable {
             for frame in 0..<min(frames, room) {
                 gain += min(Self.step, max(-Self.step, target - gain))
                 let left = source[frame * from], right = from > 1 ? source[frame * from + 1] : left
-                // One speaker plays both sides.
-                data[frame * stride] = (pair.0 == pair.1 ? (left + right) / 2 : side == 0 ? left : right) * gain
+                data[frame * stride] = (isMono ? (left + right) / 2 : side == 0 ? left : right) * gain
             }
             end = gain
         }

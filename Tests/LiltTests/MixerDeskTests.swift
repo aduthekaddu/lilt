@@ -179,9 +179,10 @@ struct GainTests {
         #expect(render(gain, sides, into: [1, 1]).map { $0[50] } == [0.2, 0.8])
     }
 
-    @Test func oneSpeakerPlaysBothSides() {
+    /// Some devices with one channel name it twice, and some name a second one that they do not have.
+    @Test(arguments: [0, 1]) func oneSpeakerPlaysBothSides(right: Int) {
         let gain = settled(1)
-        gain.channels = (0, 0)
+        gain.channels = (0, right)
         let sound = render(gain, (0..<100).flatMap { _ in [Float(0.2), 0.8] }, into: [1])[0]
         #expect(sound.allSatisfy { abs($0 - 0.5) < 1e-6 })
     }
