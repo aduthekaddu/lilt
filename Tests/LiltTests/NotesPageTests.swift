@@ -19,7 +19,7 @@ extension PointerTests {
             island.controller.send(.upsert(notes, alert: false))
             await island.open()
             // On the page, as the hand that swipes it is.
-            island.controller.send(.pointerEntered)
+            island.arrive()
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
 
@@ -55,7 +55,7 @@ extension PointerTests {
             let full = String(repeating: "All of it. ", count: ClipboardContent.maximumNoteLength / 11 + 1).prefix(ClipboardContent.maximumNoteLength)
             show(String(full))
             await island.open()
-            island.controller.send(.pointerEntered)
+            island.arrive()
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
             let text = try await write(on: island)
@@ -91,7 +91,7 @@ extension PointerTests {
             island.actions.updateScratchpad = { show($0) }
             show("milk")
             await island.open()
-            island.controller.send(.pointerEntered)
+            island.arrive()
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
             let text = try await write(on: island)
@@ -117,7 +117,7 @@ extension PointerTests {
             island.controller.send(.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
                                                     content: .clipboard(ClipboardContent(scratchpad: note, mode: .scratchpad)), startedAt: Date()), alert: false))
             await island.open()
-            island.controller.send(.pointerEntered)
+            island.arrive()
             island.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
             await island.pointer.settle(0.4)
 

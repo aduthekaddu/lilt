@@ -274,13 +274,13 @@ final class IslandHostView: NSView {
 
     /// The pointer's foothold with this page. A pointer on the page gets one as a swipe lets go: when the page it goes
     /// to does not reach the pointer, and when that one does but its outline still has to come back. It keeps it until
-    /// the page in its place reaches it where it is now, which can be elsewhere on the foothold than where it lay.
+    /// the page is drawn in its place and reaches it where it is now, which can be elsewhere on the foothold than where it lay.
     private func foothold(on page: IslandGeometry) -> Foothold? {
         guard let point = pointerLocation else { return page.foothold }
         let place = place(of: point)
         let pointer = Foothold(x: place.x, y: place.y)
         return switch (page.foothold, controller.model.pageSwipe) {
-        case (let foothold?, .idle): IslandShape(page).reaches(pointer) ? nil : foothold
+        case (let foothold?, .idle) where !controller.isShapeMoving: IslandShape(page).reaches(pointer) ? nil : foothold
         case (let foothold?, _): foothold
         case (nil, .settling) where part(at: point) == .inside:
             IslandShape(page).reaches(pointer) && IslandShape(controller.state.geometry).reaches(pointer) ? nil : pointer

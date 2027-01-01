@@ -227,16 +227,18 @@ final class DrawnIsland {
         self.hosting = hosting
     }
 
-    /// Waits until the drawing has stopped changing and the controller has nothing left to do.
-    func settle() async throws {
-        let end = Date().addingTimeInterval(15)
+    /// Waits until the drawing has stopped changing and the controller has nothing left to do. Counts looks, not seconds:
+    /// on a busy Mac an island can take longer than any limit to open, and a picture taken before is not one at rest.
+    func settle(sourceLocation: SourceLocation = #_sourceLocation) async throws {
         var last = Data(), unchanged = 0
-        while Date() < end, unchanged < 5 || controller.pendingWork > 0 {
+        for _ in 0..<250 {
             try await Task.sleep(for: .milliseconds(60))
             let now = try picture().pixels
             unchanged = now == last ? unchanged + 1 : 0
             last = now
+            if unchanged >= 5, controller.pendingWork == 0 { return }
         }
+        Issue.record("The island still moves. \(controller.pendingWork) pieces of work are left.", sourceLocation: sourceLocation)
     }
 
     func close() {

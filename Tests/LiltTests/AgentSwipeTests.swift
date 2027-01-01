@@ -109,7 +109,7 @@ extension PointerTests {
             island.controller.send(.upsert(agents, alert: false))
             await island.open()
             island.controller.send(.selectPage(.activity(agents.id)))
-            island.controller.send(.pointerEntered)
+            island.arrive()
             await island.pointer.settle(0.4)
             return (island, try #require(island.pointer.panel.contentView as? IslandHostView))
         }
