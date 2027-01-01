@@ -140,6 +140,68 @@ struct ShakeTests {
     }
 }
 
+/// Which looks completed a hold. Each look is the time and whether the key was down.
+private func fired(_ looks: [(time: TimeInterval, isDown: Bool)]) -> [Bool] {
+    var hold = KeyHold()
+    return looks.map { hold.look(isDown: $0.isDown, at: $0.time) }
+}
+
+/// How many looks completed a hold.
+private func holds(_ looks: [(time: TimeInterval, isDown: Bool)]) -> Int {
+    fired(looks).filter { $0 }.count
+}
+
+/// A look every 50 ms, as the drag watcher's timer does, with the key down while `down` says so.
+private func looks(for duration: TimeInterval, start: TimeInterval = 1_000, _ down: (Double) -> Bool) -> [(time: TimeInterval, isDown: Bool)] {
+    stride(from: 0.0, through: duration, by: 0.05).map { t in (time: start + t, isDown: down(t)) }
+}
+
+@Suite("Key hold")
+struct KeyHoldTests {
+    @Test func aKeyHeldForAFifthOfASecondCounts() {
+        #expect(fired([(1_000, true), (1_000.15, true), (1_000.2, true)]) == [false, false, true])
+        var hold = KeyHold()
+        _ = hold.look(isDown: true, at: 1)
+        _ = hold.look(isDown: true, at: 1.2)
+        #expect(hold.hasFired)
+    }
+
+    /// 0.3 - 0.1 is a little less than 0.2, and looks come on a timer.
+    @Test func aHoldThatIsJustLongEnoughCounts() {
+        #expect(fired([(0.1, true), (0.3, true)]) == [false, true])
+    }
+
+    @Test func aTapCountsForNothing() {
+        #expect(holds(looks(for: 2) { (0.5..<0.65).contains($0) }) == 0)
+        #expect(holds(looks(for: 2) { _ in false }) == 0)
+    }
+
+    @Test func lettingGoStartsTheHoldAgain() {
+        #expect(fired([(10, true), (10.15, true), (10.2, false), (10.25, true), (10.4, true), (10.45, true)])
+            == [false, false, false, false, false, true])
+    }
+
+    @Test func reportsOncePerDrag() {
+        #expect(holds(looks(for: 3) { _ in true }) == 1)
+        #expect(holds(looks(for: 3) { $0.truncatingRemainder(dividingBy: 1) < 0.5 }) == 1)
+    }
+
+    /// The key went down before the drag turned out to carry files: the hold counts from the first look.
+    @Test func aKeyDownAtTheFirstLookCountsFromThere() {
+        #expect(fired([(5, true), (5.2, true)]) == [false, true])
+    }
+
+    /// Taken as they come, the two looks in the middle would break the hold.
+    @Test func looksFromBeforeTheLastOneAreIgnored() {
+        #expect(fired([(20, true), (19.9, false), (.nan, false), (20.1, true), (20.2, true)]) == [false, false, false, false, true])
+    }
+
+    @Test func everyKeyButNoneIsAKey() {
+        #expect(TrayKey.allCases.filter { $0 != TrayKey.none } == [.option, .control, .shift, .command])
+        #expect(TrayKey(rawValue: "none") == TrayKey.none)
+    }
+}
+
 @Suite("Drag approach")
 struct DragApproachTests {
     let zone = CGRect(x: 500, y: 700, width: 450, height: 154)

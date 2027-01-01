@@ -110,7 +110,7 @@ final class TrayState {
     var companionSkin: CompanionSkin? = nil
 }
 
-/// The floating tray a shake summons: one parked, non-activating panel, shown centred on the
+/// The floating tray a shake or a held key summons: one parked, non-activating panel, shown centred on the
 /// pointer and reused for every summon.
 @MainActor
 final class FloatingTray {
