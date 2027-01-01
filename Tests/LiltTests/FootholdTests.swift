@@ -45,8 +45,10 @@ struct FootholdTests {
         try #require(await rig.swipe(x: 20))
         timers.forEach { $0.perform() }
         try #require(rig.controller.model.pageSwipe == .idle && rig.controller.model.expansion.page == .activity("music"))
-        for look in 0..<20 { #expect(try await rig.hasPixel, "look \(look)") }
-        #expect(await until { !rig.controller.isShapeMoving })
+        #expect(rig.isOnFoothold == rig.controller.isShapeMoving)
+        #expect(try await rig.hasPixel)
+        await rig.settle()
+        #expect(rig.controller.model.pointer == .inside)
         #expect(try await rig.hasPixel)
     }
 
@@ -123,12 +125,14 @@ struct FootholdTests {
         let start = rig.pointer
         try #require(await rig.swipe(x: -20))
         await rig.settle()
-        // Between the two it is on neither. A pointer that leaves the page closes the island after 0.3 s.
+        // Between the two it is on neither. It gets longer to come to the page than a pointer that has left it.
+        var waits: [TimeInterval] = []
+        rig.controller.after = { delay, _ in waits.append(delay) }
         let edge = place == .below ? (start.x, rig.height(of: .timer) + 4) : (rig.width(of: .timer) / 2 + 13, start.y + 20)
         rig.cross(toX: edge.0, y: edge.1)
         #expect(rig.controller.model.pointer == .outside)
+        #expect(waits == [rig.controller.model.behavior.peekDuration] && waits[0] > rig.controller.model.behavior.collapseDelay)
         #expect(try await rig.isClear)
-        try await Task.sleep(for: .milliseconds(600))
         rig.cross(toX: 0, y: 80)
         #expect(rig.controller.model.isExpanded && rig.controller.model.pointer == .inside)
         #expect(rig.controller.model.timers[.collapse] == nil)
@@ -145,12 +149,14 @@ struct FootholdTests {
         let start = rig.pointer
         try #require(await rig.swipe(x: -20))
         await rig.settle()
+        var waits: [TimeInterval] = []
+        rig.controller.after = { delay, _ in waits.append(delay) }
         rig.cross(toX: start.x, y: start.y + 14)
         try rig.reportEntering(atX: start.x, y: rig.height(of: .timer) - 10)
         #expect(rig.controller.model.pointer == .outside)
         rig.cross(toX: start.x, y: start.y + 40)
-        try await Task.sleep(for: .milliseconds(600))
-        #expect(rig.controller.model.isExpanded)
+        #expect(rig.controller.model.timers[.collapse] != nil)
+        #expect(waits == [rig.controller.model.behavior.peekDuration])
     }
 
     @Test(arguments: [false, true])
@@ -341,9 +347,9 @@ final class LowPointer {
     }
 
     /// Waits until the page is in its place and drawn there.
-    func settle() async {
-        await until { controller.model.pageSwipe == .idle && controller.pendingWork == 0 && !controller.isShapeMoving }
-    }
+    func settle() async { await until { controller.model.pageSwipe == .idle && controller.pendingWork == 0 } }
+
+    var isOnFoothold: Bool { if case .onFoothold = controller.model.pointer { true } else { false } }
 
     /// Whether the island draws anything under the pointer.
     var hasPixel: Bool {

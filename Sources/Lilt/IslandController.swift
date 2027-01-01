@@ -262,8 +262,9 @@ final class IslandController {
         state.motion = motion
     }
 
-    /// Reducer timers, render-settling callbacks and a glide's frames still pending, for leak checks in the debug state.
-    var pendingWork: Int { timers.count + pendingSettles + glides.values.count { $0.stop != nil } }
+    /// Reducer timers, render-settling callbacks, a glide's frames and the silhouette's springs still pending, for leak
+    /// checks in the debug state.
+    var pendingWork: Int { timers.count + pendingSettles + glides.values.count { $0.stop != nil } + shapeSprings }
 
     /// Render-settling callbacks scheduled and not yet run.
     private var pendingSettles = 0
