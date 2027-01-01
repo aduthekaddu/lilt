@@ -65,7 +65,7 @@ extension GalleryScene {
                     book.commands = [LineCommand(name: "deploy", script: "make deploy", showsOutput: true)]
                 }
                 let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(health: .working),
-                                               hotKeys: keys, quickLine: quickLine, state: state, loginItems: .live(debugInterface: false))
+                                               hotKeys: keys, quickLine: quickLine, liltlets: .quiet(), state: state, loginItems: .live(debugInterface: false))
                     .environment(\.foundItem, page == .island ? "haptics" : nil)
                     .background(Color(nsColor: .windowBackgroundColor))
                 group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), to: folder.appendingPathComponent("settings-page-\(page).png"), appearance: NSAppearance(named: .aqua)) }

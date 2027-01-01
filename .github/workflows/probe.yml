@@ -9,7 +9,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   probe:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +22,13 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build
-          key: liltlet-build-${{ github.run_id }}
-          restore-keys: liltlet-build-
+          key: liltlet-build-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: liltlet-build-${{ matrix.os }}-
       - name: Build
         run: |
           mkdir -p results
+          ls -d /Applications/Xcode_26*.app | sort -V | tail -1 | xargs -I{} sudo xcode-select -s {}/Contents/Developer
+          sw_vers; swift --version
           set -o pipefail
           swift build --build-tests 2>&1 | tee results/build.log | grep -E "error|warning:|Build" | sort -u | tail -60
       - name: Tests

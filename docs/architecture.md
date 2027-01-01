@@ -101,6 +101,9 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   QuestionRequest, QuestionWait  what `lilt ask` sends, and when its wait is over
   WelcomeStep                    the steps of the first launch, and what leads from one to the next
   InstallPlace                   whether Lilt runs from a folder it should be moved out of
+  LiltletLedger, LiltletStream   when a Liltlet's program runs, and when it has failed; its lines, and how fast they are read
+  LiltletFence, LiltletProcess   the sandbox a Liltlet runs in; its program, a private socket to it, and its end
+  LiltletFolder, PluginCommand   the Liltlets on this Mac and what the user agreed to; what `lilt plugin` writes and prints
   ProcessWatch                   tells once when a process ends, and how; the kernel wakes it
   MediaBridgeMessage             the lines the Now Playing helper writes, with finite numbers only
   MediaBridgeHealth              how that helper is doing, for Settings and `lilt doctor`
@@ -109,6 +112,12 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   SyncedLyrics, LyricsSession    a song's lines with their times, and when Lilt may ask a server for them
   LyricsStage, RestDots          where the lines stand at each moment, and how the dots of a pause look
 
+LiltletKit (no AppKit; the library for a Liltlet in Swift, and LiltCore reads with it)
+  LiltletManifest, LiltletCard   what a Liltlet is, and what it shows, as data
+  LiltletMessage, LiltletEvent   the lines between a Liltlet and Lilt, with the place of every mistake
+  LiltletLayout                  how tall a card is
+  Liltlet                        hears events and shows cards
+
 Lilt (app)
   IslandController               owns the model, runs effects, feeds events in
   IslandPanel + IslandHostView   one non-activating panel per island; tracking areas on the island, its bubbles and the pointer's foothold
@@ -116,7 +125,7 @@ Lilt (app)
   PartSources                    starts and stops what runs for each part as the toolbox says
   Views                          SwiftUI: PieceView, IslandShape (Animatable), MagneticSurface, compact wings, peek, HUD, expanded pages, DuoExpandedView, ClipboardViews, Pip, AgentScore, AgentExpanded
   Sources                        NowPlaying (via the bridge), Volume, Brightness, Battery, Timer (with Focus Studio), KeepAwake (IOKit), Clipboard, External,
-                                 Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome
+                                 Drives, AudioOutput, Calendar (opt-in), Question, Agent (Unix socket), Welcome, Liltlet
   QuickLine, QuickLineSource     the line being typed; does what it says, shows a receipt with Undo and keeps the book
   SleepWatcher                   feeds macOS's sleep, wake and session notifications to WakeCycle
   FileTransformer                off-main-thread ImageIO, PDFKit, and ditto file transforms with atomic non-clobbering publish
@@ -132,6 +141,8 @@ Lilt (app)
 
 LiltMediaBridge (helper app, bundle ID com.apple.lilt.media-bridge)
   MediaRemote -> JSON lines on stdout; commands on stdin. Exits when Lilt closes the pipe.
+
+Liltlets/world-clock, Liltlets/connection (programs in Lilt.app/Contents/Resources/Liltlets, off at first)
 
 lilt (CLI)  posts ExternalActivityRequest as a distributed notification. With --pid (or LILT_PID)
             every notification carries "pid" in its userInfo, and other Lilt processes ignore it.
@@ -209,7 +220,7 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 
 ### The toolbox
 
-`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: fifteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
+`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: sixteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
 
 `Toolbox` is what the user made of them: the parts that are off, the order of the pages, the pages without a button in the header, and the tools in Home's row. `Preferences` stores it and `IslandBehavior.toolbox` brings it to the reducer. It is edited in Settings > Toolbox.
 
@@ -378,13 +389,24 @@ Nobody sees the island while the Mac or its displays sleep, or while another use
 - **Recover.** Once all parts are awake and the displays have reported nothing for half a second (three seconds at most), Lilt looks at everything once: where the notch is, whether an app is fullscreen, the key tap, the player and the clipboard. Then the island comes back.
 - **A report that never comes.** After a wake and after each change of the displays, Lilt also asks the main display whether it is lit. So a missing notification cannot keep the island away.
 
+### Liltlets
+
+A Liltlet is a folder with a manifest and a program in any language ([liltlets.md](liltlets.md) is the guide for who makes one). The program hears events and answers with cards. A card is data (`LiltletCard`), and `LiltletExpanded` draws it from fixed blocks, so a Liltlet decides what stands on its page and never how it looks or moves.
+
+- **One process each.** `LiltletProcess` starts it suspended, with one end of a nameless socket pair as its standard input and output, in a process group of its own. Nobody else can connect to that socket. Reading and writing is on a queue of its own, and the main thread gets cards that are already checked. When the program ends, whatever it started ends with it, also a process that left the group: macOS names the responsible program of each (`responsibility_get_pid_responsible_for_pid`).
+- **The fence.** `LiltletFence` starts it under `sandbox-exec` with a profile that refuses everything it does not name. Paths go in as parameters, so a folder's name cannot change a rule. `responsibility_spawnattrs_setdisclaim` makes the program responsible for itself: otherwise macOS would give it the permissions of the app that started it, such as Accessibility. If either is missing, nothing starts. `sh` sets limits on processor time, file size and the number of processes, and then becomes the program.
+- **When it runs.** `LiltletLedger` has the rules, as events in and effects out. It runs while its page is on screen, and with its page closed only if the user agreed to that and its card has `live`. It fails when it says nothing for 8 seconds, does not answer a press for 10, writes what cannot be read or crashes. Its page then says so in the heading, above the last card, and no other page changes. After three failures in a row it waits for Try Again. Nothing of it costs anything at rest.
+- **How fast it is read.** `LiltletStream` takes 30 lines at once and 12 a second after that. Above that Lilt stops reading, the connection fills up, and the program sleeps in its own write. It cannot make Lilt work.
+- **What the user agreed to.** A choice (`LiltletChoice`) holds the SHA-256 of all files of the folder, and they are read once more at each start. For one that came with Lilt it holds only what it may do, as its files are part of Lilt. The sheet before the first start is in Lilt's words (`LiltletAccess.words`), and what the author says is marked as the author's. No settings file carries a choice to another Mac.
+- **A card cannot pass for something else.** Words lose what is invisible or turns a line around (`LiltletText`). The header marks the page with a puzzle piece, an input says whom the text goes to, and names of Lilt and macOS are refused. Only a press opens a link or copies, and a control that came less than 0.3 seconds ago takes none. A link needs `internet`, as it can carry out what the Liltlet knows.
+
 ### Extensibility
 
-- Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`, `agents`, `clipboard`, `files`) that the app knows how to render, each at one size that scales with the open size.
+- Built-in sources implement `ActivitySource` and publish `Activity` values. Content is a closed set of templates (`nowPlaying`, `shelf`, `timer`, `battery`, `generic`, `agents`, `clipboard`, `files`, `vitals`, `liltlet`) that the app knows how to render, each at one size that scales with the open size.
 - External clients publish `generic` activities through the CLI or a distributed notification, validated and rate-limited at the boundary.
 - Built-in generic activities may carry actions (`ActivityAction`: id, title, optional symbol, role): pills in the open island, the first as a button in the peek (all of them in [a peek that stays](#a-peek-that-stays)). A press reaches `IslandActions.performAction(activity, action)`; `ActivityActionRouting` checks the activity still offers it and hands it to the source named by the activity's `source`. External activities never have actions, except the answers of a question, which go through the same routing to `QuestionSource`. The peek's action buttons and its close button have fixed frames (`IslandLayout.peekActionFrames`, `peekDismissFrame`) that the host view hit-tests, so a press there reaches the button instead of opening the island. A page is taller by `IslandLayout.progressRowHeight` with a progress bar and by `actionRowHeight` with actions, both scaled with the open size, and the canvas is measured to fit both at Large.
 - System sources are event-driven and cost nothing at rest: drives from NSWorkspace mount notifications, output changes from a Core Audio listener on the system object. Two have a timer. The clipboard history compares `NSPasteboard.changeCount`, one number, every 1.5 seconds (3 in Low Power Mode, never while the displays sleep), because macOS tells no one that something was copied; without it, only the last of several copies made in one app would be kept. Turning Clipboard and notes off stops the history and its timer. Upcoming events has one only while it is on: it wakes at the moments `UpcomingEvents` names (ten minutes before, at the start, five minutes after), never within a minute of its last look, and also on EventKit's change notification. It asks for calendar access only when the user turns it on.
-- No third-party code ever runs inside Lilt.
+- No third-party code ever runs inside Lilt. A [Liltlet](#liltlets) is a program of its own.
 
 ## Decisions and the alternatives that lost
 
@@ -395,7 +417,8 @@ Nobody sees the island while the Mac or its displays sleep, or while another use
 | Moving a piece | `PieceMotion` stepped by a display link, and the window's origin set in each frame | A SwiftUI spring on an offset in one display-sized window: it cannot be caught with its speed, and a clear window that large is composited all day. `performDrag(with:)`: the window server moves the window, so there is no neck, no speed to throw with and no way to tell when it nears the notch. |
 | Hover | Tracking area on the island's own pixels | Global mouse monitors: measured ~9× idle CPU and 50+ wakeups/s while the mouse moves anywhere (Droppy). Polling: wakes constantly. |
 | Open sizes | Every length and point size on a page goes through `OpenSize.scale` | One `scaleEffect` on the page: it moves hit areas, accessibility frames and morph places correctly, but text is drawn at Standard and then stretched, which blurs it at Large and Compact. The elements that travel are drawn outside the page and would need their own scale anyway. |
-| Extensions | Declarative activities over IPC | In-process dylibs (Droppy): a crash in one takes down the island, and library validation must be disabled. |
+| Extensions | Declarative activities over IPC, and Liltlets: programs of their own that send cards | In-process dylibs (Droppy): a crash in one takes down the island, and library validation must be disabled. Web views: a browser for each card, and every page looks different. |
+| Keeping Liltlets in | `sandbox-exec` with a profile of Lilt's own | An App Sandbox entitlement: it is part of a program's signature, so a script cannot have one. ExtensionKit and XPC services: each extension has to be an app built and signed in Xcode. No sandbox and a warning: whoever installs one would have to read its code. `sandbox-exec` is marked as deprecated, and macOS and large apps still use it. Without it no Liltlet starts. |
 | Now Playing | `com.apple.`-prefixed helper streaming JSON lines | Perl-hosted adapter: works today but depends on a system interpreter and an extra framework; same gate either way. |
 | Packaging | SwiftPM targets plus a bundling script | Xcode project: not installed on the build machine, and harder for agents and contributors to drive from a terminal. |
 

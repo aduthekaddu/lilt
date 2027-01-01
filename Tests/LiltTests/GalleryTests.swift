@@ -42,6 +42,19 @@ struct GalleryTests {
         }
     }
 
+    /// The pages of Liltlets, those that come with Lilt among them, and what Settings says about one.
+    @Test func liltlets() async throws {
+        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for scene in GalleryScene.liltlets { group.addTask { try await scene.draw(to: Self.folder) } }
+            for size in OpenSize.allCases where size != .standard {
+                for scene in GalleryScene.liltlets where ["liltlet-tea", "liltlet-clock"].contains(scene.name) { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
+            }
+            group.addTask { try await GalleryScene.drawLiltletSettings(to: Self.folder) }
+            try await group.waitForAll()
+        }
+    }
+
     /// The page that connects agents, and what it shows before it changes a file.
     @Test func agentSettings() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-gallery-\(UUID().uuidString)")

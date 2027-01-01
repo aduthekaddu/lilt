@@ -134,7 +134,8 @@ final class LiltletSource: ActivitySource, ActionHandling {
         guard let host else { return }
         for (id, run) in runs where !folders.contains(where: { $0 == run.folder && standing(of: $0) == .on }) { turnOff(id) }
         for (place, folder) in folders.enumerated() {
-            guard runs[folder.id] == nil, standing(of: folder) == .on, let manifest = folder.manifest else { continue }
+            guard runs[folder.id] == nil, standing(of: folder) == .on, var manifest = folder.manifest else { continue }
+            if !KnownSymbols.has(manifest.symbol) { manifest.symbol = LiltletManifest.defaultSymbol }
             let run = Run(folder, manifest)
             runs[folder.id] = run
             // The oldest of all, so they come after everything that goes on, and in this order.
@@ -248,7 +249,7 @@ final class LiltletSource: ActivitySource, ActionHandling {
         }
         Task.detached(priority: .userInitiated) {
             let started: Result<LiltletProcess, LiltletFailure>
-            let now = LiltletFolder(url: folder.url, origin: folder.origin, content: LiltletFolder.read(folder.url))
+            let now = LiltletFolder(url: folder.url, origin: folder.origin, content: LiltletFolder.read(folder.url, folder.origin))
             if let manifest = now.manifest, now.consent == folder.consent {
                 do throws(LiltletProblem) {
                     let fence = try LiltletFence(manifest, code: folder.url, data: files, home: home)
@@ -280,6 +281,7 @@ final class LiltletSource: ActivitySource, ActionHandling {
         switch report {
         case .said(.card(let card)): send(.said(.card(card.withKnownSymbols)), to: run)
         case .said(let message): send(.said(message), to: run)
+        case .passedOver: break
         case .broke(let failure): send(.broke(failure), to: run)
         case .ended(let end, let words):
             run.program = .none

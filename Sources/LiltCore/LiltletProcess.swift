@@ -9,6 +9,8 @@ import LiltletKit
 public final class LiltletProcess: @unchecked Sendable {
     public enum Report: Equatable, Sendable {
         case said(LiltletMessage)
+        /// Names in what it said that Lilt does not know, for the one who writes it.
+        case passedOver([String])
         case broke(LiltletFailure)
         /// Always the last one.
         case ended(ProcessEnd, lastWords: String?)
@@ -16,6 +18,7 @@ public final class LiltletProcess: @unchecked Sendable {
 
     public let pid: pid_t
     private let access: LiltletAccess
+    private let namesUnknown: Bool
     private let queue: DispatchQueue
     private let report: @Sendable (Report) -> Void
     private let talk: HeldReader
@@ -27,9 +30,11 @@ public final class LiltletProcess: @unchecked Sendable {
     private var isOver = false
     /// How long a program has between being asked to stop and being made to.
     private static let stopsWithin = 2.0
+    /// So many more than the user has now, and it can start no other. macOS has no limit for one program and those that it starts.
+    private static let mostProcesses = 400
 
     /// Starts the program and tells it `first`. `report` is called on the main queue.
-    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
+    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, namesUnknown: Bool = false, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
         let name = fence.manifest.run[0], program = fence.code.appendingPathComponent(name).path, files = FileManager.default
         guard files.isExecutableFile(atPath: LiltletFence.sandbox) else { throw LiltletProblem("", "This macOS has no sandbox to keep it in.") }
         guard files.isExecutableFile(atPath: program) else {
@@ -45,6 +50,8 @@ public final class LiltletProcess: @unchecked Sendable {
             ends.forEach { close($0) }
             throw LiltletProblem("", "Lilt has too many files open.")
         }
+        var fence = fence
+        fence.mostProcesses = Self.processes().count + Self.mostProcesses
         let started = Self.spawn(fence.command, environment: environment, folder: fence.code.path, talk: ends[1], errors: errors[1])
         close(ends[1])
         close(errors[1])
@@ -56,7 +63,7 @@ public final class LiltletProcess: @unchecked Sendable {
         var on: Int32 = 1
         setsockopt(ends[0], SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
 
-        (pid, access, self.report) = (started, fence.manifest.access, report)
+        (pid, access, self.namesUnknown, self.report) = (started, fence.manifest.access, namesUnknown, report)
         queue = DispatchQueue(label: "dev.lilt.liltlet.\(fence.manifest.id)", qos: .userInitiated)
         talk = HeldReader(ends[0], queue: queue)
         complaints = HeldReader(errors[0], queue: queue)
@@ -66,7 +73,7 @@ public final class LiltletProcess: @unchecked Sendable {
         watch = ProcessWatch(pid) { [self] end in queue.async { self.ended(end) } }
         tell(first)
         if watch == nil {
-            Darwin.kill(-pid, SIGKILL)
+            endAll()
             queue.async { self.ended(.signaled(SIGKILL)) }
         }
         Darwin.kill(pid, SIGCONT)
@@ -85,12 +92,12 @@ public final class LiltletProcess: @unchecked Sendable {
             guard !isOver else { return }
             shutdown(talk.descriptor, SHUT_WR)
             Darwin.kill(-pid, SIGTERM)
-            queue.asyncAfter(deadline: .now() + Self.stopsWithin) { [self] in if !isOver { Darwin.kill(-pid, SIGKILL) } }
+            queue.asyncAfter(deadline: .now() + Self.stopsWithin) { [self] in if !isOver { endAll() } }
         }
     }
 
     /// Ends it at once, for when Lilt itself is about to end.
-    public func kill() { queue.sync { if !isOver { _ = Darwin.kill(-pid, SIGKILL) } } }
+    public func kill() { queue.sync { if !isOver { endAll() } } }
 
     // MARK: - On its queue
 
@@ -108,7 +115,8 @@ public final class LiltletProcess: @unchecked Sendable {
         var news: [LiltletMessage] = []
         for line in lines {
             do throws(LiltletProblem) {
-                let message = try LiltletMessage.read(line, access: access)
+                let (message, unknown) = try LiltletMessage.readAll(line, access: access)
+                if namesUnknown, !unknown.isEmpty { send(.passedOver(unknown)) }
                 if case .card = message, case .card? = news.last { news.removeLast() }
                 news.append(message)
             } catch {
@@ -150,7 +158,7 @@ public final class LiltletProcess: @unchecked Sendable {
         }
         isOver = true
         // What it started and left behind goes with it. Until it is waited for, its number belongs to nobody else.
-        Darwin.kill(-pid, SIGKILL)
+        endAll()
         var status: Int32 = 0
         waitpid(pid, &status, 0)
         talk.end()
@@ -158,6 +166,29 @@ public final class LiltletProcess: @unchecked Sendable {
         watch = nil
         let words = LineOutput.lastLine(of: LineOutput.plain(String(decoding: lastComplaints, as: UTF8.self)))
         send(.ended(end, lastWords: words.flatMap { LiltletText.clean($0, most: 120) }))
+    }
+
+    /// Ends the program and whatever it started, also what has left its process group. macOS knows for each process which
+    /// program is responsible for it, and for these it is the Liltlet's own (`spawn`).
+    private func endAll() {
+        typealias Responsible = @convention(c) (pid_t) -> pid_t
+        defer { Darwin.kill(-pid, SIGKILL) }
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return }
+        let responsible = unsafeBitCast(symbol, to: Responsible.self)
+        // One that starts others as fast as it can has a few new ones after each look.
+        for _ in 0..<20 {
+            let left = Self.processes().filter { $0 != pid && responsible($0) == pid }
+            if left.isEmpty { break }
+            left.forEach { Darwin.kill($0, SIGKILL) }
+        }
+    }
+
+    /// Those of this user.
+    private static func processes() -> [pid_t] {
+        let room = Int(proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)) / MemoryLayout<pid_t>.size
+        var pids = [pid_t](repeating: 0, count: max(0, room) + 64)
+        let bytes = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return pids.prefix(max(0, Int(bytes) / MemoryLayout<pid_t>.size)).filter { $0 > 0 }
     }
 
     // MARK: - Starting

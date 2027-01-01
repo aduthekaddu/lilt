@@ -62,6 +62,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **A tray anywhere.** Shake a file drag and a tray appears at the pointer: drop on Keep (the shelf), AirDrop, Mail, or one of the actions that fit the files, such as Cut Out and Copy Text for pictures, or Smaller and GIF for videos.
 - **Live activities from anywhere.** Any script can show progress, a countdown or a status with the bundled `lilt` command. Lilt never loads their code, and it checks and rate-limits every request.
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
+- **Liltlets.** Small add-ons with a page of their own in the island. Two come with Lilt, off at first: World Clock has the time in other cities and the best hour to reach them all, and Connection shows how quickly the internet answers. [Make your own](docs/liltlets.md) in any language: it sends rows, rings, charts, buttons and inputs as JSON, and Lilt draws them. Each runs as a program of its own, which macOS keeps away from your files and other apps, and only while you look at its page. If one crashes or hangs, only its own page says so.
 - **Your own arrangement.** Settings > Toolbox lists every part of Lilt. Turn off what you don't use: nothing of it runs until you turn it on again. Drag the pages into your order, hide the ones that need no button in the header, and choose the tools on Home. A preview of the open island follows along. On the island itself, hold a page's button for a moment and drag it to its new place.
 - **Settings you can find.** Type in the search (`Command-F`) and go straight to a control, also by another word for it or with a slip of a letter. `Command-[` and `Command-]`, or the side buttons of a mouse, go back and forward. Settings > Backup lists what you changed, takes any of it back, and saves every setting in one readable file for another Mac.
 - **Shortcuts for single pages.** In Settings > Shortcuts, give Now Playing, your agents, the shelf, the clipboard, your notes, Vitals and Stay Awake keys that work in every app. The same keys close the island again. When keys clash, Lilt says with what: another of its own, macOS or another app.
@@ -94,7 +95,7 @@ To uninstall, disconnect your coding agents in Settings > AI Agents and turn off
 
 Deleting the app leaves its files on your Mac, and with them what you copied and wrote. Once Lilt has quit, delete these too:
 
-- `~/Library/Application Support/Lilt` holds the text of your clipboard history (`clipboard-history.json`), your note (`scratchpad.txt`), the snippets, commands and recent answers of the line (`quick-line.json`), your own sounds (`Sounds`) and copies of your agents' settings (`Backups`).
+- `~/Library/Application Support/Lilt` holds the text of your clipboard history (`clipboard-history.json`), your note (`scratchpad.txt`), the snippets, commands and recent answers of the line (`quick-line.json`), your own sounds (`Sounds`), copies of your agents' settings (`Backups`), and the Liltlets you added with the files they keep (`Liltlets`, `Liltlet Files`).
 - `~/Library/Caches/dev.lilt.Lilt` holds the pictures of your clipboard history, what you pasted on the shelf, and lyrics. Take out what you want to keep first.
 - `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
 - The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
@@ -135,6 +136,7 @@ lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
 lilt agent restore claude    # put its settings file back as it was before
+lilt plugin new tea-time     # start a Liltlet of your own; `check` tries it and `add` puts it in Lilt
 lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
@@ -270,12 +272,13 @@ Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, an
 - `Sources/Lilt`: the AppKit and SwiftUI shell. One fixed, non-activating panel per island; the window server's per-pixel hit testing passes clicks through clear pixels, and a tracking area on the island's own pixels replaces global mouse-move monitors. File drags are followed through global monitors on the left button only, so moving the pointer never wakes Lilt.
 - `Sources/LiltMediaBridge`: reads Now Playing through MediaRemote. macOS only answers callers whose bundle ID starts with `com.apple.`, so the bridge is a separate helper with such an ID, streaming JSON lines to the app.
 - `Sources/lilt-cli`: the `lilt` command.
+- `Sources/LiltletKit` and `Liltlets`: the card of a Liltlet as data, which Lilt and Liltlets in Swift share, and the Liltlets that come with Lilt.
 
 Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove and Droppy, with evidence labels: [docs/research/](docs/research/README.md).
 
 ## Permissions
 
-Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again.
+Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again. A Liltlet reaches the internet only if it asked for that before you turned it on, and Connection is the one of Lilt's own that does.
 
 Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on; macOS 27 calls that Device Control and Data Access, and macOS 27.3 System & App Protection Override. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 

@@ -433,6 +433,9 @@ private struct LiltletButtonView: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandOpenSize) private var openSize
 
+    /// A button that copies shows it, whatever its words are.
+    private var copies: String? { if case .copy = button.target { "doc.on.doc" } else { nil } }
+
     /// Lilt opens and copies, so Lilt says what.
     static func help(_ target: LiltletTarget) -> String? {
         switch target {
@@ -452,7 +455,7 @@ private struct LiltletButtonView: View {
             HStack(spacing: openSize.scale(5)) {
                 if isWaiting {
                     WaitRing(color: .white).frame(width: openSize.scale(10), height: openSize.scale(10))
-                } else if let symbol = showsCopied ? "checkmark" : button.symbol {
+                } else if let symbol = showsCopied ? "checkmark" : button.symbol ?? copies {
                     Image(systemName: symbol).font(.system(size: openSize.scale(11), weight: .semibold))
                         .contentTransition(motion?.reduceMotion == true ? .identity : .symbolEffect(.replace))
                 }

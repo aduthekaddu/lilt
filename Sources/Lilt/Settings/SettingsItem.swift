@@ -80,7 +80,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(id: "snippets", .quickLine, "Add Snippet", "quick line text signature address expand copy snippets"),
         SettingsItem(id: "commands", .quickLine, "Add Command", "quick line shell script terminal run commands"),
         SettingsItem(id: "answers", .quickLine, "Recent answers", "quick line calculator sums tape history clear"),
-        SettingsItem(key: .liltlets, .liltlets, "On this Mac", "liltlets plugin plugins extension extensions add-on addon module install world clock connection"),
+        SettingsItem(id: "liltletList", .liltlets, "Liltlets on this Mac", "liltlets plugin plugins extension extensions add-on addon module install world clock connection"),
         SettingsItem(id: "liltletCommand", .liltlets, "Make one", "liltlets plugin extension develop write script sdk"),
         SettingsItem(id: "login", .general, "Open Lilt at login", "start launch startup boot automatically"),
         SettingsItem(key: .showMenuBarIcon, .general, "Show the menu bar icon", "status item hide"),

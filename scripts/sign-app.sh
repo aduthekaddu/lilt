@@ -17,4 +17,9 @@ sign() {
 
 sign com.apple.lilt.media-bridge "$app/Contents/Helpers/LiltMediaBridge.app"
 sign dev.lilt.cli "$app/Contents/Helpers/lilt"
+for folder in "$app"/Contents/Resources/Liltlets/*/; do
+    [ -d "$folder" ] || continue
+    name=$(basename "$folder")
+    sign "dev.lilt.liltlet.$name" "$folder$name"
+done
 sign "$bundle_id" "$app"

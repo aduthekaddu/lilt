@@ -66,7 +66,7 @@ struct ToolboxTests {
     /// An order stored by a version without some of the pages.
     @Test func aPageThatIsNewGoesBehindTheOneItFollows() {
         let toolbox = Toolbox(isOn: { _ in true }, order: ["home", "shelf", "nowPlaying"], hidden: [], tools: nil)
-        #expect(toolbox.pageList == [.home, .part(.shelf), .part(.clipboard), .part(.vitals), .part(.nowPlaying), .part(.timers), .part(.agents), .part(.calendar), .part(.scripts), .part(.stayAwake)])
+        #expect(toolbox.pageList == [.home, .part(.shelf), .part(.clipboard), .part(.vitals), .part(.liltlets), .part(.nowPlaying), .part(.timers), .part(.agents), .part(.calendar), .part(.scripts), .part(.stayAwake)])
         #expect(Set(toolbox.pageList) == Set(PageKind.all))
     }
 

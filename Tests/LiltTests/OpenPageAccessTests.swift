@@ -6,7 +6,7 @@ import Testing
 
 /// The kinds of open page, each with something of every kind it can show.
 enum OpenPage: CaseIterable, Sendable {
-    case home, nowPlaying, timer, battery, generic, shelf, clipboard, files
+    case home, nowPlaying, timer, battery, generic, shelf, clipboard, files, liltlet
 
     static let id: ActivityID = "page"
 
@@ -21,6 +21,7 @@ enum OpenPage: CaseIterable, Sendable {
         case .shelf: Self.shelf(1...6)
         case .clipboard: Self.clipboard()
         case .files: .files(FileWork(number: 1, kind: .removeBackground, files: ["/tmp/lilt-no-such.jpg"], phase: .made(["/tmp/lilt-no-such-cutout.png"], summary: "1.2 MB")))
+        case .liltlet: .liltlet(LiltletPage.tea)
         }
         return content.map { Activity(id: Self.id, source: "test", priority: .active, content: $0, startedAt: Date()) }
     }

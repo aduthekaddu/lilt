@@ -46,7 +46,7 @@ struct LiltletSettings: View {
                     Text("or drop one here").font(.callout).foregroundStyle(.tertiary)
                 }
             } header: {
-                Text("On this Mac").item(.liltlets)
+                Text("Liltlets on this Mac").item("liltletList")
             } footer: {
                 note("A new one is off until you have seen what it may do. When its files change, Lilt asks again.")
             }

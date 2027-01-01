@@ -49,7 +49,7 @@ final class LiltletReader {
 
     private init(_ fields: [String: LiltletValue], at place: String) { (self.fields, self.place) = (fields, place) }
 
-    func path(_ name: String) -> String { place.isEmpty ? name : "\(place).\(name)" }
+    func path(_ name: String) -> String { place.isEmpty ? name : name.isEmpty ? place : "\(place).\(name)" }
 
     func fail(_ name: String, _ reason: String) -> LiltletProblem { LiltletProblem(path(name), reason) }
 
