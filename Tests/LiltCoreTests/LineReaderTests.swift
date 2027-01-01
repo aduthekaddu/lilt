@@ -115,6 +115,7 @@ import Testing
         context.now += 11 * 3600
         #expect(first("remind me tonight at 2am", context)?.act == .startTimer(3600, label: "2:00 AM"))
         #expect(first("remind me tonight at 9pm", context)?.act == .startTimer(72_000, label: "9:00 PM"))
+        #expect(first("remind me this night at 2am", context)?.act == .startTimer(3600, label: "2:00 AM"))
         // The night of this Friday has not begun.
         #expect(first("remind me friday night at 2am", context)?.state == .refused)
     }

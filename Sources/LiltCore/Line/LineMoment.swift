@@ -361,7 +361,7 @@ struct LineMoment {
         if let half = Self.dayHalves[last] {
             words.removeLast()
             if words == ["in", "the"] || words == ["at"] { return Day(half: half) }
-            if words == ["this"] { return Day(date: calendar.startOfDay(for: now), half: half) }
+            if words == ["this"] { return Day(date: calendar.startOfDay(for: now), half: half, isTonight: half == .night) }
             guard !words.isEmpty, var day = self.day(words), day.half == nil, day.date != nil else { return nil }
             day.half = half
             return day
