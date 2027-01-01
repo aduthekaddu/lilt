@@ -38,8 +38,35 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 
 - Render-server animation costs Lilt's process nothing but costs WindowServer the most.
 - Removing the content mask, the blur, or the shadow; making the backing opaque; layer-backing the host view; or shrinking the window did not change this (each ±1 point).
-- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. Since 1.2 that link asks for 24 fps (`VisualizerBars`, 15 to 30). Its cost at 24 fps has not been measured, so expect it to be above the row in the table. In Low Power Mode the bars stand still.
+- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. Since 1.2 that link asks for 24 fps (`FramePace.bars`, 15 to 30). Its cost at 24 fps has not been measured, so expect it to be above the row in the table. In Low Power Mode the bars stand still.
 - Alcove's WindowServer cost is still lower per update, and why is an open question.
+
+## Behind the lock screen, while an agent works
+
+An agent at work has a slow pulse beside the notch, drawn about six times a second. Measured on 31 December 2026 on the same Mac (macOS 27.3) with `lilt-probe rusage` over 10 s, both apps at the same time:
+
+| | CPU | Energy | Idle wakeups |
+| --- | --- | --- | --- |
+| Lilt 1.2.0-rc.2 | 0.458 % | 0.368 mW | 6.70/s |
+| **Lilt**, clocks stop when nobody can see them | 0.018 % | 0.015 mW | 0.40/s |
+
+The bars and the pulse now stop whenever macOS says that the island's window cannot be seen (`SeenView`). On screen, the pulse costs 0.24 % CPU and 0.18 mW.
+
+## Memory
+
+| | Footprint |
+| --- | --- |
+| Just started | 19–21 MB |
+| Open, glass surface | 96–121 MB, of which 54–66 MB are the glass, in graphics memory |
+| 8 s after closing | 36 MB; the system has taken the glass back |
+| After Settings was open once | 54–57 MB |
+
+- Ten minutes after the island closed, and when the Mac goes to sleep, Lilt lets go of covers, file icons and thumbnails that nothing on screen needs (`IdleTrim`). By their limits these are at most about 5 MB.
+- What Settings leaves behind is not data: 18.5 MB of the allocator's 36 MB were in use. `malloc_zone_pressure_relief` gave none of it back, so Lilt does not call it.
+
+## Frame rate
+
+Page and agent glides ask for 120 frames a second and allow 60 (`FramePace`). In Low Power Mode the system decides. The effect on a 120 Hz display is not measured: this Mac's display has 60 Hz.
 
 ## Motion on screen
 
