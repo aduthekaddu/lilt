@@ -56,9 +56,10 @@ extension PointerTests {
                 #expect(preferences.toolbox.pageList.firstIndex(of: .home) == count - 2)
                 _ = try await element("Move Home: \(count - 1) of \(count)", in: pointer)
                 // The last place is the last place.
-                try await element("Move Clipboard and notes: \(count) of \(count)", in: pointer).increase()
+                let last = PageKind.all[count - 2]
+                try await element("Move \(last.title): \(count) of \(count)", in: pointer).increase()
                 await pointer.settle(0.1)
-                #expect(preferences.toolbox.pageList.last == .part(.clipboard))
+                #expect(preferences.toolbox.pageList.last == last)
             }
         }
 
