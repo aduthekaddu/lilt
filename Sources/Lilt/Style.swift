@@ -47,6 +47,10 @@ final class IslandActions {
     /// Brings back the timer just stopped.
     var undoTimer: () -> Void = {}
     var media: (MediaCommand) -> Void = { _ in }
+    /// Opens and closes the drawer with the words, and what is pressed in it.
+    var lyrics: (LyricsSession.Input) -> Void = { _ in }
+    /// Whom Lilt would ask, for the question whether it may.
+    var lyricsServer = "lrclib.net"
     var openShelfItem: (ShelfItem) -> Void = { _ in }
     var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
     var removeShelfItems: ([String]) -> Void = { _ in }
@@ -70,6 +74,8 @@ final class IslandActions {
     var openFile: (String, Int?, AgentPlace?) -> Void = { _, _, _ in }
     var showFile: (String) -> Void = { _ in }
     var copyText: (String) -> Void = { _ in }
+    /// Goes to an app of the vitals page, or to Activity Monitor for what has no window to show.
+    var showUse: (AppUse) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
     var togglePinClipboardItem: (UUID) -> Void = { _ in }
     var removeClipboardItem: (UUID) -> Void = { _ in }
@@ -109,6 +115,10 @@ private struct AgendaKey: EnvironmentKey {
     static let defaultValue: [CalendarEventFacts] = []
 }
 
+private struct VitalsKey: EnvironmentKey {
+    static let defaultValue: VitalsMonitor? = nil
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -121,6 +131,11 @@ extension EnvironmentValues {
     var agenda: [CalendarEventFacts] {
         get { self[AgendaKey.self] }
         set { self[AgendaKey.self] = newValue }
+    }
+
+    var vitals: VitalsMonitor? {
+        get { self[VitalsKey.self] }
+        set { self[VitalsKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {
@@ -186,6 +201,9 @@ final class ArtworkProvider {
         guard pins.removeValue(forKey: owner) != nil else { return }
         evict(retention.trim(protecting: protected))
     }
+
+    /// Lets go of every cover but the ones on screen and the one that is wanted.
+    func trim() { evict(retention.clear(protecting: protected)) }
 
     private var protected: Set<String> {
         var ids = pins.values.reduce(into: Set<String>()) { $0.formUnion($1) }

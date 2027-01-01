@@ -53,6 +53,9 @@ final class AgentHookServer: @unchecked Sendable {
 
     func stop() { queue.sync { shutDown() } }
 
+    /// Whether the socket is open, and still the one at `path`.
+    var isListening: Bool { queue.sync { listener != nil && file == Self.inode(path) } }
+
     private func shutDown() {
         guard let listener else { return }
         listener.cancel()

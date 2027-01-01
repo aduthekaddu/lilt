@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKey: GlobalHotKey
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
@@ -33,7 +34,7 @@ struct SettingsView: View {
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .agents: AgentSettings(preferences: preferences)
-        case .nowPlaying: MediaSettings(preferences: preferences)
+        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .general: GeneralSettings(preferences: preferences, hotKey: hotKey, state: state, loginItems: loginItems)
         case .automation: AutomationSettings()

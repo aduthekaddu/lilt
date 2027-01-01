@@ -68,23 +68,18 @@ struct LevelBarTests {
         let bar = HostedBar(Self.volume(1), width: Self.width)
         defer { bar.close() }
         let full = Self.width + CGFloat(HUDStretch.distance)
-        var repeats = 0
-        // On a Mac with little time to spare many presses come late.
-        for press in 1...1000 where repeats < 8 {
-            let began = Date()
-            let ends = await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.08).map(\.end)
-            // Another test held up the next press for too long to be a repeat of this one, or took all of
-            // this one's frames: the key is held anew.
-            guard Date().timeIntervalSince(began) < 0.11, let nearest = ends.min() else {
-                repeats = 0
-                continue
+        var looks = 0
+        // On a Mac with little time to spare the bar sees many presses late, also when they are planned closer together
+        // than those of a real key. Only frames in which it saw every press in time say something about a held key.
+        for press in 1...1000 where looks < 20 {
+            for frame in await bar.show(Self.volume(1, stretch: HUDStretch(direction: .up, serial: press)), for: 0.05) {
+                // The first presses bring the bar out, and take longer than one press alone holds it there.
+                guard bar.held(at: frame.time) > HUDStretch.hold + 0.03 else { continue }
+                looks += 1
+                #expect(frame.end > full - 1, "The bar fell back to \(frame.end - Self.width) pt between repeats.")
             }
-            repeats += 1
-            // The first two bring the bar out, and take longer than one press alone holds it there.
-            guard repeats > 2 else { continue }
-            #expect(nearest > full - 1, "The bar fell back to \(nearest - Self.width) pt between repeats.")
         }
-        #expect(repeats == 8, "The key was never held.")
+        #expect(looks >= 20, "The key was never held.")
         #expect(await bar.settles(at: Self.width), "The stretch stayed out.")
     }
 
@@ -120,6 +115,8 @@ struct LevelBarTests {
 @MainActor @Observable
 private final class ShownHUD {
     var hud: HUDState
+    /// When SwiftUI got to each press.
+    @ObservationIgnored var presses: [TimeInterval] = []
     init(_ hud: HUDState) { self.hud = hud }
 }
 
@@ -130,6 +127,7 @@ private struct FedBar: View {
 
     var body: some View {
         StretchingLevelBar(hud: shown.hud, width: width, height: 6)
+            .onChange(of: shown.hud.stretch) { shown.presses.append(ProcessInfo.processInfo.systemUptime) }
             .frame(width: width + 2 * HostedBar.margin, height: 20)
             .background(Color.black)
             .environment(\.islandMotion, motion)
@@ -188,6 +186,16 @@ private final class HostedBar {
             frames.append(frame)
         }
         return frames
+    }
+
+    /// For how long the bar has seen a held key at `time`: presses that came before the bar would let go.
+    func held(at time: TimeInterval) -> TimeInterval {
+        var since = time
+        for press in shown.presses.reversed() where press <= time {
+            guard since - press < HUDStretch.hold - 0.01 else { break }
+            since = press
+        }
+        return time - since
     }
 
     /// Whether the fill comes to rest with its right end `end` points along.
