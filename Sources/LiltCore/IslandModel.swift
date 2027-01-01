@@ -833,7 +833,9 @@ public struct IslandModel: Equatable, Sendable {
 
         case .stepSize(let larger):
             if case .size(let wanted) = selectedControl, keyedControls.contains(.size(nil)), let (sizes, size) = openWork?.slider {
-                selectedControl = .size(sizes.step(from: wanted ?? size, larger: larger))
+                // A copy outside the slider's sizes has nothing further on that side, and keeps the size it has.
+                let next = sizes.step(from: wanted ?? size, larger: larger)
+                selectedControl = .size(next == size ? nil : next)
             } else {
                 // The slider is away while the video is made, and its keys go to the buttons as everywhere else.
                 selectControl(forward: larger)

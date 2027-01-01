@@ -329,11 +329,12 @@ struct FileWorkMark: View {
 struct FileWorkExpanded: View {
     let activity: Activity
     let work: FileWork
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.selectedControl) private var selected
-    /// The size under the finger, while the bar is dragged.
+    /// The size under the finger, while the bar is dragged, or where VoiceOver brought it without the keys.
     @LocalState private var wanted: Int64?
 
     /// Where the finger or the keys have moved the slider, and nil while it is at the size the copy has.
@@ -378,7 +379,7 @@ struct FileWorkExpanded: View {
                 // Once a file is smaller, the bar that was full goes back to what is left of it.
                 if let share = work.progress ?? saving?.share {
                     HStack(spacing: openSize.scale(8)) {
-                        SizeBar(share: share, sizes: work.slider?.sizes, size: moved ?? work.slider?.size ?? 0, color: accent ?? LiltStyle.defaultAccent, wanted: $wanted) {
+                        SizeBar(share: share, sizes: work.slider?.sizes, size: moved ?? work.slider?.size ?? 0, color: accent ?? LiltStyle.defaultAccent, wanted: $wanted, send: send) {
                             actions?.resizeFile(activity.id, $0)
                         }
                         Text(saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
@@ -412,6 +413,7 @@ private struct SizeBar: View {
     let size: Int64
     let color: Color
     @Binding var wanted: Int64?
+    let send: (IslandEvent) -> Void
     let choose: (Int64) -> Void
     @LocalState private var isNear = false
     @Environment(\.islandActions) private var actions
@@ -421,6 +423,8 @@ private struct SizeBar: View {
 
     private var knob: CGFloat { openSize.scale(12) }
     private var hasKeys: Bool { if case .size = selected { true } else { false } }
+    /// The size that the keys chose.
+    private var keyed: Int64? { if case .size(let size) = selected { size } else { nil } }
 
     var body: some View {
         let place = sizes?.position(of: wanted ?? size) ?? share, spring = (motion ?? MotionSystem()).spring(.micro)
@@ -461,21 +465,30 @@ private struct SizeBar: View {
         .frame(height: openSize.scale(5))
         // The result is replaced or gone.
         .onChange(of: sizes == nil) { wanted = nil }
+        // The keys go on from the size of the copy or their own.
+        .onChange(of: selected) { wanted = nil }
         .help(sizes == nil ? "" : "Drag for another size")
         .accessibilityRepresentation {
             if let sizes {
                 let place = sizes.position(of: wanted ?? size)
                 // VoiceOver goes one step up or down. Where that is, the keys know too.
-                Slider(value: Binding(get: { place }, set: { if $0 != place { wanted = sizes.step(from: wanted ?? size, larger: $0 > place) } }), in: 0...1, step: 0.05) { Text("Size") }
+                Slider(value: Binding(get: { place }, set: { if $0 != place { step(along: sizes, larger: $0 > place) } }), in: 0...1, step: 0.05) { Text("Size") }
                     .accessibilityValue(FileWork.size(wanted ?? size))
                     .accessibilityAction(named: "Make it this size") {
-                        if let wanted { choose(wanted) }
+                        if let wanted = wanted ?? keyed { choose(wanted) }
                         wanted = nil
                     }
             } else {
                 ProgressView(value: share)
             }
         }
+    }
+
+    /// With the keys on the slider VoiceOver moves their size, so that Return makes the one that is shown.
+    private func step(along sizes: SizeChoice, larger: Bool) {
+        if hasKeys { return send(.stepSize(larger: larger)) }
+        let from = wanted ?? size, next = sizes.step(from: from, larger: larger)
+        if next != from { wanted = next }
     }
 }
 

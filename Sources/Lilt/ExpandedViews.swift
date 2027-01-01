@@ -77,7 +77,7 @@ struct ExpandedView: View {
                 case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
-                case .files(let work): FileWorkExpanded(activity: shownActivity, work: work)
+                case .files(let work): FileWorkExpanded(activity: shownActivity, work: work, send: send)
                 case .vitals: VitalsExpanded()
                 }
             } else if shownPage == .line, let line = actions?.line {

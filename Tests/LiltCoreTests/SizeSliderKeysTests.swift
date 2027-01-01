@@ -9,10 +9,10 @@ struct SizeSliderKeysTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let sizes = SizeChoice(MediaFacts(bytes: 72_000_000, duration: 60, width: 1920, height: 1080, frameRate: 30, videoRate: 9_000_000, audioRate: 128_000, channels: 2))!
 
-    /// A video of 72 MB that was brought to 30 MB.
-    private func video(working: Bool = false) -> Activity {
+    /// A video of 72 MB that was brought to 30 MB, or to another size.
+    private func video(working: Bool = false, after: Int64 = 30_000_000) -> Activity {
         var work = FileWork(number: 1, kind: .makeSmaller, files: ["/a.mov"], phase: working ? .working(0.2) : .made(["/a-small.mp4"], summary: ""))
-        work.saving = FileSaving(before: 72_000_000, after: 30_000_000)
+        work.saving = FileSaving(before: 72_000_000, after: after)
         work.sizes = sizes
         return Activity(id: work.activityID, source: FileWork.source, priority: .active, content: .files(work), startedAt: now)
     }
@@ -97,6 +97,20 @@ struct SizeSliderKeysTests {
         #expect(island.asked.isEmpty)
         island.send(.escape)
         #expect(!island.model.isExpanded)
+    }
+
+    /// A copy can be larger or smaller than all that the slider has. A key towards that end has nowhere to go.
+    @Test(arguments: [true, false])
+    func aKeyThatChangesNothingChoosesNothing(larger: Bool) {
+        var island = Island(video(after: larger ? sizes.largest + 1_000_000 : sizes.smallest - 1_000), now: now)
+        island.send(.shortcut)
+        island.press(Self.up, larger ? Self.right : Self.left)
+        #expect(island.model.selectedControl == .size(nil))
+        island.press(Self.enter)
+        #expect(island.asked.isEmpty)
+        // The other way there are sizes.
+        island.press(larger ? Self.left : Self.right)
+        #expect(island.model.wantedSize != nil)
     }
 
     /// A size that was not made is not kept for later.

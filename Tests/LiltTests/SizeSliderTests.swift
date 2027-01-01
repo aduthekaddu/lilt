@@ -60,6 +60,31 @@ struct SizeSliderTests {
         #expect(island.controller.model.isExpanded)
     }
 
+    /// VoiceOver and the keys move the same slider, one after the other in any order.
+    @Test func returnMakesTheSizeThatIsShown() async throws {
+        let island = OpenIsland(.home)
+        defer { island.close() }
+        var asked: [Int64] = []
+        island.controller.onResize = { asked.append($1) }
+        let activity = video()
+        island.controller.send(.upsert(activity, alert: false))
+        island.controller.send(.selectPage(.activity(activity.id)))
+        func stepUp() async throws {
+            try #require(await island.spoken().first { $0.words.hasPrefix("Size") }).increase()
+        }
+        func title() async -> String? { await island.spoken().map(\.words).first { $0.hasPrefix("Fit in") } }
+        try await stepUp()
+        #expect(await title() != nil)
+        island.controller.send(.selectAction(forward: false))
+        island.controller.send(.stepSize(larger: false))
+        #expect(await title() == "Fit in \(FileWork.size(try #require(island.controller.model.wantedSize)))")
+        try await stepUp()
+        try await stepUp()
+        let shown = await title()
+        island.controller.send(.pressSelectedAction)
+        #expect(asked.count == 1 && shown == asked.first.map { "Fit in \(FileWork.size($0))" })
+    }
+
     /// Where the sizes are close together, one step along the slider can round back to the size it came from.
     @Test func voiceOverReachesTheLargestSize() async throws {
         let sizes = try #require([10.0, 30, 60, 300, 1800].compactMap { duration in
