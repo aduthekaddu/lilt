@@ -172,6 +172,15 @@ struct ActivitySettings: View {
                 Text("Keeps your recent clips and quick notes locally in the open island. Items from password managers and concealed pasteboard types are skipped automatically.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Vitals page", isOn: $preferences.vitals)
+                Toggle("Warn when the Mac gets hot", isOn: $preferences.heatWarning)
+            } header: {
+                Text("Your Mac")
+            } footer: {
+                Text("Shows how busy the processor, memory and network are, and which apps use the most. Lilt measures only while you look at the page.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

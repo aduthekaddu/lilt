@@ -149,6 +149,9 @@ private struct BubbleContent: View {
             ShelfSymbol()
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
+        case .vitals:
+            // Never in the closed island (`Activity.showsWhenClosed`).
+            EmptyView()
         }
     }
 }
@@ -198,6 +201,9 @@ struct CompactLeading: View {
             ShelfSymbol()
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
+        case .vitals:
+            // Never in the closed island (`Activity.showsWhenClosed`).
+            EmptyView()
         }
     }
 }
@@ -225,6 +231,8 @@ struct CompactTrailing: View {
             Text("\(clip.items.count)")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(LiltStyle.secondary)
+        case .vitals:
+            EmptyView()
         case .generic(let generic):
             if let progress = generic.progress {
                 ProgressRing(progress: progress, color: accent ?? LiltStyle.accent(generic.accent), lineWidth: 2.5)
@@ -353,6 +361,7 @@ enum ActivityText {
         case .shelf(let s): "Shelf, \(s.items.count) \(s.items.count == 1 ? "item" : "items")"
         case .clipboard(let c): "Clipboard, \(c.items.count) \(c.items.count == 1 ? "clip" : "clips")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
+        case .vitals: "Vitals"
         case .agents(let board): AgentWords.spoken(board)
         }
     }

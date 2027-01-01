@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let clipboard = ClipboardSource()
+    private let vitals = VitalsMonitor()
+    private let vitalsPage = VitalsSource()
+    private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
@@ -72,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.show()
 
         host = ActivityHost(controller: controller)
+        controller.state.vitals = vitals
         wireActions()
         let external = ExternalActivityReceiver()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
@@ -290,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func lookAtPages(of model: IslandModel) {
         let isSeen = window.isSeen
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
+        vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -394,6 +399,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
+        actions.showUse = { use in
+            let app = use.isApp ? NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == use.id && $0.activationPolicy == .regular } : nil
+            AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
+        }
         agents.onSound = { SoundEngine.shared.play($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
@@ -425,6 +434,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(audioOutput, preferences.audioOutputChanges)
         setRunning(agents, preferences.agentHooksEnabled)
         setRunning(clipboard, preferences.clipboardHistory)
+        setRunning(vitalsPage, preferences.vitals)
+        setRunning(heat, preferences.heatWarning)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
         nowPlaying.lyrics?.handle(.allowed(preferences.looksUpLyrics))
         nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
