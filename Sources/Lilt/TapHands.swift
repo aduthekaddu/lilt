@@ -1,0 +1,182 @@
+import Accelerate
+import CoreAudio
+import LiltCore
+import os
+
+/// Makes one app quieter than the others: a tap takes its sound off the speakers, and Lilt plays it there again, as loud
+/// as the user wants it.
+@available(macOS 14.2, *)
+final class TapHands: MixerHands, @unchecked Sendable {
+    /// As many samples at a time as Core Audio gives by itself. More would put the sound further behind the picture.
+    private static let frames: UInt32 = 512
+    /// How long one waits for the first sound of an app that plays, and how often it looks.
+    private static let patience = 30, pause = DispatchTimeInterval.milliseconds(50)
+    /// A slider that is dragged over its end comes back. Taking the tap down and up would be heard as a gap each time.
+    private static let lingers = DispatchTimeInterval.milliseconds(600)
+
+    /// Everything that waits for Core Audio, and the apps, belong to this queue.
+    private let queue = DispatchQueue(label: "dev.lilt.mixer", qos: .userInitiated)
+    private var apps: [String: TurnedDownApp] = [:]
+    private var plans: [String: VolumePlan] = [:]
+    /// The gains by app, for whoever asks how loud one is without waiting for the queue.
+    private let gains = OSAllocatedUnfairLock<[String: Gain]>(initialState: [:])
+
+    func listen(to processes: [UInt32], answer: @escaping @MainActor (Bool) -> Void) {
+        queue.async { [self] in
+            let tail = SoundTail()
+            let device = SoundTap(.these(processes), silences: false).flatMap { SoundTapDevice(reading: $0, frames: Self.frames) { tapped, _ in tail.append(tapped) } }
+            guard let device, device.start() else { return reply(false, answer) }
+            look(at: tail, of: device, times: Self.patience, answer)
+        }
+    }
+
+    private func look(at tail: SoundTail, of device: SoundTapDevice, times: Int, _ answer: @escaping @MainActor (Bool) -> Void) {
+        if tail.hasHeard || times == 0 { return reply(tail.hasHeard, answer) }
+        queue.asyncAfter(deadline: .now() + Self.pause) { self.look(at: tail, of: device, times: times - 1, answer) }
+    }
+
+    private func reply(_ heard: Bool, _ answer: @escaping @MainActor (Bool) -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { answer(heard) } }
+    }
+
+    func follow(_ plans: [String: VolumePlan]) {
+        queue.async { [self] in
+            guard plans != self.plans else { return }
+            self.plans = plans
+            for (id, plan) in plans {
+                // A tap keeps the programs it was made for, so when another helper of the app plays it gets a new one.
+                if let app = apps[id], app.processes == plan.processes, app.follow(plan) { continue }
+                // Rather too loud than gone: an app that Lilt cannot play in its place is let go.
+                let app = TurnedDownApp(plan, frames: Self.frames)
+                gains.withLock { $0[id] = app?.gain }
+                apps[id] = app
+            }
+            for id in apps.keys where plans[id] == nil {
+                apps[id]?.gain.target = 1
+                queue.asyncAfter(deadline: .now() + Self.lingers) { [self] in
+                    guard self.plans[id] == nil else { return }
+                    gains.withLock { $0[id] = nil }
+                    apps[id] = nil
+                }
+            }
+        }
+    }
+
+    func peak(of app: String) -> Float { gains.withLock { $0[app] }?.takePeak() ?? 0 }
+}
+
+/// An app that Lilt plays in its place.
+@available(macOS 14.2, *)
+private final class TurnedDownApp {
+    let processes: [UInt32]
+    let gain = Gain()
+    private let tap: SoundTap
+    private let frames: UInt32
+    private var device: SoundTapDevice?
+    private var output: AudioObjectID?
+    private var isRunning = false
+
+    init?(_ plan: VolumePlan, frames: UInt32) {
+        guard let tap = SoundTap(.these(plan.processes), silences: true) else { return nil }
+        self.tap = tap
+        self.frames = frames
+        processes = plan.processes
+        guard follow(plan) else { return nil }
+    }
+
+    /// False when it cannot be played. Its sound is gone for as long as the tap is there.
+    func follow(_ plan: VolumePlan) -> Bool {
+        gain.target = plan.gain
+        let wanted = plan.device ?? AudioDevices.defaultOutput()
+        if device == nil || wanted != output, let wanted, let uid = AudioDevices.uid(of: wanted) {
+            gain.channels = AudioDevices.stereoChannels(of: wanted)
+            // The tap keeps the app silent in between.
+            device = nil
+            device = SoundTapDevice(reading: tap, output: uid, frames: frames) { [gain] in gain.render($0, $1) }
+            output = wanted
+            isRunning = false
+        }
+        guard let device else { return false }
+        // What is muted or plays nothing needs nobody to play it. The tap keeps it off the speakers.
+        let shouldRun = plan.isPlaying && plan.gain > 0
+        guard shouldRun != isRunning else { return true }
+        if shouldRun { isRunning = device.start() } else {
+            device.pause()
+            isRunning = false
+        }
+        return isRunning == shouldRun
+    }
+}
+
+/// Plays a sound quieter, on Core Audio's own thread.
+final class Gain: @unchecked Sendable {
+    /// The whole way from silent to full takes as long as 10 ms at 48 kHz. Quicker would click.
+    private static let step: Float = 1 / 480
+
+    private let lock = OSAllocatedUnfairLock()
+    private var wanted: Float = 0
+    private var loudest: Float = 0
+    private var pair = (0, 1)
+    /// What the last sample was played with. Only Core Audio's thread has it.
+    private var current: Float = 0
+
+    var target: Float {
+        get { lock.withLock { wanted } }
+        set { lock.withLock { wanted = newValue } }
+    }
+
+    /// The left and the right channel of the output, counted from 0. It is the same for mono.
+    var channels: (Int, Int) {
+        get { lock.withLock { pair } }
+        set { lock.withLock { pair = newValue } }
+    }
+
+    func takePeak() -> Float {
+        lock.lock()
+        defer {
+            loudest = 0
+            lock.unlock()
+        }
+        return loudest
+    }
+
+    func render(_ tapped: UnsafeMutableAudioBufferListPointer, _ played: UnsafeMutableAudioBufferListPointer) {
+        for buffer in played { memset(buffer.mData, 0, Int(buffer.mDataByteSize)) }
+        // The tap is the last input. Those before it belong to the output device.
+        guard let input = tapped.last, let source = input.mData?.assumingMemoryBound(to: Float.self), input.mNumberChannels > 0 else { return }
+        let from = Int(input.mNumberChannels), frames = Int(input.mDataByteSize) / MemoryLayout<Float>.size / from
+        var peak: Float = 0
+        vDSP_maxmgv(source, 1, &peak, vDSP_Length(frames * from))
+        lock.lock()
+        loudest = max(loudest, peak)
+        let target = wanted, pair = self.pair
+        lock.unlock()
+        let start = current
+        var end = start
+        for (channel, side) in [(pair.0, 0), (pair.1, 1)] {
+            guard let (data, stride, room) = Self.channel(channel, of: played) else { continue }
+            var gain = start
+            for frame in 0..<min(frames, room) {
+                gain += min(Self.step, max(-Self.step, target - gain))
+                let left = source[frame * from], right = from > 1 ? source[frame * from + 1] : left
+                // One speaker plays both sides.
+                data[frame * stride] = (pair.0 == pair.1 ? (left + right) / 2 : side == 0 ? left : right) * gain
+            }
+            end = gain
+        }
+        current = end
+    }
+
+    /// Where a channel lies. A device has all of them in one buffer, or a buffer for each, or some of both.
+    private static func channel(_ channel: Int, of buffers: UnsafeMutableAudioBufferListPointer) -> (UnsafeMutablePointer<Float>, stride: Int, frames: Int)? {
+        var first = 0
+        for buffer in buffers {
+            let count = Int(buffer.mNumberChannels)
+            if channel < first + count, let data = buffer.mData?.assumingMemoryBound(to: Float.self) {
+                return (data + (channel - first), count, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / count)
+            }
+            first += count
+        }
+        return nil
+    }
+}

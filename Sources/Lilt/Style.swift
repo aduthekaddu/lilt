@@ -67,7 +67,7 @@ final class IslandActions {
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
     /// A press on one of an activity's actions; the source that owns the activity handles it.
     var performAction: (ActivityID, String) -> Void = { _, _ in }
-    /// Pops up the audio output devices at the pointer.
+    /// Pops up the audio output devices at the pointer, and the way to the mixer.
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
@@ -140,6 +140,10 @@ private struct VitalsKey: EnvironmentKey {
     static let defaultValue: VitalsMonitor? = nil
 }
 
+private struct MixerKey: EnvironmentKey {
+    static let defaultValue: MixerDesk? = nil
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -163,6 +167,11 @@ extension EnvironmentValues {
     var vitals: VitalsMonitor? {
         get { self[VitalsKey.self] }
         set { self[VitalsKey.self] = newValue }
+    }
+
+    var mixer: MixerDesk? {
+        get { self[MixerKey.self] }
+        set { self[MixerKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {

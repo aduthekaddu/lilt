@@ -72,6 +72,7 @@ struct PieceView: View {
             .environment(\.artwork, artwork)
             .environment(\.islandMotion, island.motion)
             .environment(\.visualizerMode, island.visualizerMode)
+            .environment(\.soundListener, island.soundListener)
             .environment(\.islandAccent, island.accent.map { LiltStyle.accent($0) })
             .environment(\.colorScheme, .dark)
     }
@@ -126,7 +127,7 @@ private struct PieceContent: View {
         case .timer(let timer): TimerPiece(piece: piece, timer: timer, commands: commands)
         case .agents(let board): AgentPiece(piece: piece, board: board, commands: commands, actions: actions)
         case .generic(let generic): GenericPiece(piece: piece, generic: generic, commands: commands)
-        case .battery, .shelf, .clipboard, .vitals, .files: EmptyView()
+        case .battery, .shelf, .clipboard, .vitals, .mixer, .files: EmptyView()
         }
     }
 }

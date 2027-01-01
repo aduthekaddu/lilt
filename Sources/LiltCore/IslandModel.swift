@@ -728,6 +728,8 @@ public struct IslandModel: Equatable, Sendable {
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
             guard showsHUD, behavior.toolbox.isOn(state.kind.part) else { break }
+            // The mixer's own slider shows it already, and is often what changed it.
+            if state.kind == .volume, showsPage(of: Self.mixerID) { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if !state.isMuted, state.level <= 0 || state.level >= 1 {
@@ -975,6 +977,7 @@ public struct IslandModel: Equatable, Sendable {
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
     public static let vitalsID: ActivityID = "vitals"
+    public static let mixerID: ActivityID = "mixer"
 
     /// Whether files can be dropped on the island.
     public var takesFiles: Bool { behavior.toolbox.isOn(.shelf) }

@@ -53,6 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var placement: IslandPlacement?
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
+    /// Whether macOS lets Lilt hear other apps, for the live bars and the mixer.
+    private let soundLeave = SoundLeave()
+    private lazy var soundListener = SoundListener.make(soundLeave)
+    private lazy var mixer = MixerDesk.make(soundLeave)
+    private lazy var mixerPage = MixerSource(desk: mixer)
+    /// The choice of bars as last applied, so macOS asks the user as they choose the live ones.
+    private var visualizerApplied: String?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
                                                              mediaBridge: nowPlaying.status, hotKeys: hotKeys)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
@@ -81,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         host = ActivityHost(controller: controller)
         controller.state.vitals = vitals
+        controller.state.mixer = mixer
         wireActions()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcuts[.island]?.title }
@@ -177,6 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         hotKeys.onPress = { [weak self] in self?.pressed($0) }
         hotKeys.set(preferences.shortcuts)
         settings.quickLine = line
+        settings.state.soundLeave = soundLeave
+        settings.state.listenAgain = { [weak self] in self?.soundListener?.ask() }
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
@@ -337,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let isSeen = window.isSeen
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
+        mixer.setWatching(isSeen && model.showsPage(of: IslandModel.mixerID))
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -521,6 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]
         case .vitals: [vitalsPage]
+        case .mixer: [mixerPage]
         case .battery: [battery]
         case .heat: [heat]
         case .drives: [drives]
@@ -566,8 +578,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// Output devices that can become the default, with the current one checked.
-    /// Choosing one makes it the default.
+    /// Output devices that can become the default, with the current one checked, and the way to the mixer.
+    /// Choosing a device makes it the default.
     private func showOutputMenu() {
         let target = OutputMenuTarget { [weak self] id in self?.audioOutput.select(id) }
         let menu = NSMenu()
@@ -581,8 +593,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = choice.checked ? .on : .off
             menu.addItem(item)
         }
+        if preferences[.mixer], !controller.model.showsPage(of: IslandModel.mixerID) {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Volume of Each App…", action: #selector(showMixer), keyEquivalent: "").target = self
+        }
         window.host.popUp(menu, keeping: target)
     }
+
+    @objc private func showMixer() { controller.send(.selectPage(.activity(IslandModel.mixerID))) }
 
     private func applyPreferences() {
         // Before the sources: a part that is turned on finds the island ready for it.
@@ -720,7 +738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pieces.showsProgress = !power.isLowPowerMode
     }
 
-    /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
+    /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode, and "live" ones too.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
     private func updateVisualizerMode() {
         let mode: VisualizerMode
@@ -729,9 +747,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "smooth": mode = .smooth
         case "ticked": mode = .ticked
         case "still": mode = .still
+        case "live" where soundListener != nil: mode = power.isLowPowerMode ? .still : .live
         default: mode = power.isLowPowerMode ? .still : .ticked
         }
+        if mode == .live, controller.state.soundListener == nil { controller.state.soundListener = soundListener }
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
+        if preferences.visualizer == "live", let visualizerApplied, visualizerApplied != "live" { soundListener?.ask() }
+        visualizerApplied = preferences.visualizer
     }
 
     /// What `lilt doctor` prints.

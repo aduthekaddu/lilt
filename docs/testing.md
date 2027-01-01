@@ -47,6 +47,7 @@ A hosted Mac has no notch, no permissions and nobody at the mouse. Check these b
 | Settings window, next track, every feature once | `scripts/drive-settings.sh`, `scripts/drive-next-track.sh`, `scripts/drive-features.sh` |
 | Volume and brightness keys | By hand, with the permission from [Permissions](../README.md#permissions) |
 | Calendar, Terminal and iTerm | By hand: macOS asks for permission once |
+| Live bars and the mixer with real players, headphones and a change of output | By hand: macOS asks for permission once |
 | Real players, drives, batteries, several displays, sleep | By hand |
 | Smoothness and energy | `tools/`, as in [performance.md](performance.md) |
 | The tools' own tests | `cd tools/probe && swift test`, `python3 tools/tests/test_swiftmeta.py` |

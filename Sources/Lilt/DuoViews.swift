@@ -87,7 +87,7 @@ private struct DuoPane: View {
         case .files(let work):
             DuoGenericPane(activity: activity, content: GenericContent(title: work.title, subtitle: work.detail, symbol: work.symbol, progress: work.progress), send: send)
                 .viewsFileWork(activity.id)
-        case .clipboard, .vitals:
+        case .clipboard, .vitals, .mixer:
             // Never half of a pair (`ActivityStore.duoPair`).
             EmptyView()
         }
@@ -123,7 +123,7 @@ private struct DuoNowPlayingPane: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: .fade(MotionSystem.artworkCrossFade))
+                VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: .fade(MotionSystem.artworkCrossFade), player: content.sourceBundleID)
                     .frame(width: openSize.scale(16), height: openSize.scale(13))
             }
             HStack(spacing: openSize.scale(14)) {

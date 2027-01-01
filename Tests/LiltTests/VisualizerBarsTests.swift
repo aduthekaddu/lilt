@@ -78,6 +78,38 @@ struct VisualizerBarsTests {
         #expect(bars.isDancing)
     }
 
+    /// What listens and what draws must both be over within half a second of a pause.
+    @Test func liveBarsListenOnlyWhileTheyDance() async throws {
+        let window = SeenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 60, height: 40),
+                                styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ear = StillEar(), listener = SoundListener(ear: ear, leave: SoundLeave()), bars = VisualizerView(frame: NSRect(x: 0, y: 0, width: 18, height: 14))
+        window.contentView = bars
+        func update(isPlaying: Bool, player: String = "com.apple.Music") {
+            bars.update(isPlaying: isPlaying, color: .white, mode: .live, tintEase: nil, player: player, listener: listener)
+        }
+        update(isPlaying: false)
+        #expect(!bars.isTicking && !listener.isListening)
+        update(isPlaying: true)
+        #expect(bars.isTicking && listener.isListening && ear.players == ["com.apple.Music"])
+        // Another player with the same bars.
+        update(isPlaying: true, player: "com.apple.Safari")
+        #expect(ear.players == ["com.apple.Music", "com.apple.Safari"])
+        let paused = ContinuousClock.now
+        update(isPlaying: false)
+        #expect(!bars.isTicking)
+        await until(every: .milliseconds(5)) { ear.closes == 1 }
+        #expect(ear.closes == 1 && !listener.isListening)
+        #expect(paused.duration(to: .now) < .milliseconds(500) || ProcessInfo.processInfo.environment["CI"] != nil)
+        // Behind the lock screen nobody sees them, so nobody listens either.
+        update(isPlaying: true)
+        window.isSeen = false
+        #expect(!bars.isTicking)
+        await until(every: .milliseconds(5)) { ear.closes == 2 }
+        #expect(!listener.isListening)
+    }
+
     /// Bars with no room for their gaps have no width, rather than a negative one that is painted
     /// outside the view.
     @Test(arguments: [0, 3, 6] as [CGFloat])
