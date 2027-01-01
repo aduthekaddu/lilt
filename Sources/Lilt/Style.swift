@@ -18,6 +18,8 @@ enum LiltStyle {
     static let neutralTint = Color(red: 0.82, green: 0.82, blue: 0.82)
 
     static let rest = Color(red: 0.36, green: 0.84, blue: 0.74)
+    /// Warm white-amber tint for keyboard backlight HUD feedback.
+    static let keyboardGlow = Color(red: 1.0, green: 0.91, blue: 0.70)
 
     /// Orange, and calmer in a break between two focus blocks.
     static func tint(for timer: TimerContent) -> Color {

@@ -106,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         power.start()
         clipboard.setLowPowerMode(power.isLowPowerMode)
         updateProgressLine()
+        controller.updateHUDPercentage(preferences.hudPercentage)
         updateVisualizerMode()
         updateCompanionContext()
         wireHUDReplacement()

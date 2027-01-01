@@ -103,8 +103,8 @@ struct KeyOwnershipTests {
     }
 
     @Test func anUnavailableControlIsMacOSs() {
-        var keys = decider(snapshot(output: nil, display: nil))
-        let snap = snapshot(output: nil, display: nil)
+        var keys = decider(snapshot(output: nil, display: nil, keyboard: nil))
+        let snap = snapshot(output: nil, display: nil, keyboard: nil)
         for key in MediaKey.allCases {
             #expect(keys.handle(down(key), modifiers: [], snapshot: snap, now: 5, apply: never) == .passed)
         }
