@@ -191,6 +191,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             FilePictures.shared.forget(id)
             if let number = FileWork.number(of: id) { jobs[number] = nil }
         case .tellIfLong(let number, let delay): after(delay, .tookLong(number))
+        case .tellIfStill(let number, let share, let delay): after(delay, .stoodStill(number, at: share))
         case .expire(let number, let deadline, let delay): after(delay, .expired(number, deadline: deadline))
         }
     }
