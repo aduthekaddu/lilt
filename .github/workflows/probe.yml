@@ -1,0 +1,37 @@
+name: Mirror (temporary)
+on:
+  push:
+    branches: [probe/mirror]
+permissions:
+  contents: read
+concurrency:
+  group: probe-mirror
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: probe-mirror-${{ github.run_id }}
+          restore-keys: probe-mirror-
+      - name: Build
+        run: |
+          mkdir -p results
+          set -o pipefail
+          swift build --build-tests 2>&1 | tee results/build.log | grep -E "error|warning:|Build" | sort -u | tail -60
+      - name: Tests
+        run: LILT_PROBE=$PWD/results perl -e 'alarm 420; exec @ARGV' swift test --skip-build --no-parallel --filter "$(cat probe-tests.txt)" 2>&1 | tee results/tests.log | grep -E "✘|Test run|error|PROBE" | tail -60 || true
+      - name: Gallery
+        run: LILT_GALLERY=$PWD/results LILT_GALLERY_ONLY="$(cat probe-scenes.txt)" perl -e 'alarm 200; exec @ARGV' swift test --skip-build --filter "$(cat probe-gallery.txt)" 2>&1 | tee results/gallery.log | tail -5 || true
+      - name: Show the results
+        if: always()
+        run: |
+          mkdir small && cp results/*.log small/ 2>/dev/null || true
+          for f in results/*.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "small/$(basename "${f%.png}").jpg" >/dev/null 2>&1 || true; done
+          tar -czf small.tgz small && ls -la small.tgz && echo RESULTS-BEGIN && base64 -i small.tgz | fold -w 2000 && echo && echo RESULTS-END

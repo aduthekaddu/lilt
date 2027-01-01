@@ -1,0 +1,248 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Lilt
+import LiltCore
+
+/// The open Now Playing page, drawn by Lilt's views in a hosting view that is never ordered
+/// front. `NowPlayingPageTests` re-reads inside every notification. SwiftUI does that only
+/// sometimes, so this test looks at the title the real page drew.
+///
+/// Each pass opens the page on one track, then changes tracks twice. The new cover is in
+/// the same bridge line as the new title. Without the registrar the page can keep drawing
+/// the previous title. The pass is repeated because that depends on observer order.
+///
+/// The accessibility tree says what the page holds, not what it drew, so the check compares the
+/// title's pixels with the same words drawn by a plain `Text` (`TitleInk`). The text swap is a
+/// real animation, and the check waits on the wall clock until that swap has had time to finish.
+/// It does not advance the controller's timers or artwork expiry. The scrubber's clock follows
+/// `TimelineView`'s date, so the check is the title.
+///
+/// A click anywhere else on the Mac would collapse the open island, so the fixture's controller
+/// does not watch for one.
+@MainActor
+@Suite("Rendered Now Playing page")
+struct NowPlayingRenderedPageTests {
+    @Test func openPageRendersEachNewTrack() async throws {
+        // Four new view trees. A single tree can keep a lucky observer order for every skip.
+        for _ in 1...4 {
+            let page = OffscreenIsland()
+            defer { page.close() }
+            try await page.open(showing: .springConstant)
+            // Short, so that it does not scroll: a moving line has no one picture.
+            try await page.change(to: .notch)
+            try await page.change(to: .springConstant)
+        }
+    }
+}
+
+/// Real island views in a window that stays off screen and is never ordered front.
+@MainActor
+final class OffscreenIsland {
+    let window: NSWindow
+    let hosting: NSHostingView<IslandEnvironment>
+    let controller: IslandController
+    let source: NowPlayingSource
+    private var bridge = Bridge()
+    private var closed = false
+    /// The last title the page was seen to draw, named when the page is stuck on it.
+    private var shownTitle: String?
+
+    init() {
+        _ = NSApplication.shared
+        let artwork = ArtworkProvider()
+        let controller = IslandController(
+            notch: NotchMetrics(width: 185, height: 32, hasNotch: true),
+            behavior: IslandBehavior(haptics: false),
+            motion: MotionSystem(preset: .lively, reduceMotion: false))
+        // The bars are not part of this check. Still mode keeps them from animating.
+        controller.state.visualizerMode = .still
+        controller.watchClicks = { _ in nil }
+        let actions = IslandActions()
+        let hosting = NSHostingView(rootView: IslandEnvironment(
+            state: controller.state, actions: actions, artwork: artwork
+        ) { event in
+            controller.send(event)
+        })
+        let size = controller.canvasSize
+        let window = NSWindow(
+            contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        let host = ActivityHost(controller: controller)
+        let source = NowPlayingSource(artwork: artwork)
+        source.peeksOnTrackChange = true
+        source.start(host)
+        self.window = window
+        self.hosting = hosting
+        self.controller = controller
+        self.source = source
+    }
+
+    func close() {
+        guard !closed else { return }
+        closed = true
+        source.stop()
+        controller.send(.command(.collapse))
+        window.contentView = nil
+        window.close()
+    }
+
+    /// Show `track` on the open Now Playing page and wait until the page has drawn its title.
+    func open(showing track: Track) async throws {
+        feed(track)
+        controller.send(.command(.expand))
+        controller.send(.pointerEntered)
+        controller.send(.selectPage(.activity(NowPlayingSource.activityID)))
+        try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
+        try await expectRendered(track.title)
+        // The cover is mounted with the page. Give its `onChange` a moment to be in place,
+        // and let the opening fade finish, before the track change that has to flush.
+        await pump(0.6)
+        try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
+    }
+
+    /// One bridge line: the new track and, when the cover id changed, its image. Then the
+    /// page must draw the new title. Waiting does not repair a page that rendered the old one.
+    func change(to track: Track) async throws {
+        feed(track)
+        try #require(modelTitle() == track.title, "The source did not apply \(track.title). Model is \(modelTitle()).")
+        await pump(0.45)
+        try await expectRendered(track.title)
+        try #require(!window.isVisible, "The hosting window was ordered onto the screen.")
+    }
+
+    private func feed(_ track: Track) {
+        let now = Date()
+        source.receive(bridge.state(track, playing: true, elapsed: 0, at: now), at: now)
+    }
+
+    private func modelTitle() -> String {
+        guard let activity = controller.model.activities[NowPlayingSource.activityID],
+              case .nowPlaying(let content) = activity.content else { return "none" }
+        return content.title
+    }
+
+    /// Waits until the page draws `title`. It gives up after a number of looks, not at a time:
+    /// other suites can hold the main thread for seconds.
+    private func expectRendered(_ title: String) async throws {
+        let wanted = try TitleInk(of: title, in: titleBand().size)
+        var drawn: TitleInk?
+        for _ in 1...100 {
+            hosting.layoutSubtreeIfNeeded()
+            let ink = try TitleInk(in: titleBand(), of: hosting)
+            if ink.matches(wanted) {
+                shownTitle = title
+                return
+            }
+            drawn = ink
+            await pump(0.05)
+        }
+        var note = "The page never drew \(title). The model holds \(modelTitle())."
+        if let shownTitle, let drawn, drawn.matches(try TitleInk(of: shownTitle, in: titleBand().size)) {
+            note += " The page still draws \(shownTitle)."
+        }
+        note += " Ink \(drawn?.box.debugDescription ?? "none") in the band \(titleBand()), wanted \(wanted.box)."
+        // Kept only when `swift test` is given `--attachments-path`.
+        for (ink, name) in [(wanted, "wanted-title.png"), (drawn, "drawn-title.png")] {
+            if let png = ink?.bitmap.representation(using: .png, properties: [:]) { Attachment.record([UInt8](png), named: name) }
+        }
+        try #require(Bool(false), Comment(rawValue: note))
+    }
+
+    /// Sleeps so the main actor can apply SwiftUI updates. A plain run-loop spin does not.
+    private func pump(_ seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let slice = min(0.02, end.timeIntervalSinceNow)
+            if slice <= 0 { break }
+            try? await Task.sleep(for: .seconds(slice))
+        }
+    }
+
+    /// The title line of the open Now Playing page, in the hosting view's bounds.
+    /// The row is centred on the artwork, and the line sits above its byline.
+    private func titleBand() -> CGRect {
+        let bounds = hosting.bounds
+        let notch = controller.layout.notch
+        let island = IslandLayout.expandedSize(for: .nowPlaying, notch: notch)
+        let art = MorphMetrics.size(.artwork, template: .nowPlaying, stage: .expanded)
+        let bars = MorphMetrics.size(.bars, template: .nowPlaying, stage: .expanded)
+        let columnGap: CGFloat = 13
+        let trailingGap: CGFloat = 8
+        let width = CGFloat(island.width) - IslandLayout.pageInset * 2 - CGFloat(art.width) - columnGap - trailingGap - CGFloat(bars.width)
+        let x = (bounds.width - CGFloat(island.width)) / 2 + IslandLayout.pageInset + CGFloat(art.width) + columnGap
+        let titleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        let bylineFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        let titleHeight = ceil(titleFont.ascender - titleFont.descender + titleFont.leading)
+        let bylineHeight = ceil(bylineFont.ascender - bylineFont.descender + bylineFont.leading)
+        let stack = titleHeight + 2 + bylineHeight
+        let fromTop = CGFloat(notch.height) + IslandLayout.pageTop + (CGFloat(art.height) - stack) / 2 - 1
+        let height = titleHeight + 1
+        let y = hosting.isFlipped ? fromTop : bounds.height - fromTop - height
+        return CGRect(x: x, y: y, width: width, height: height).integral
+    }
+}
+
+/// The painted pixels of one line of white text on black, without the empty space around it, so
+/// two drawings of the same words compare equal wherever they sit.
+@MainActor
+private struct TitleInk {
+    /// The captured area, and where the ink is in it, in pixels.
+    let bitmap: NSBitmapImageRep
+    let box: CGRect
+    private var levels: [Int] = []
+
+    /// `title` as the open page should draw it, rendered on its own.
+    init(of title: String, in size: CGSize) throws {
+        let text = Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).fixedSize()
+        let hosting = NSHostingView(rootView: text
+            .frame(width: size.width, height: size.height, alignment: .leading).background(.black))
+        // The same kind of window as the page's, so both are drawn at the same scale.
+        let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: -30000, y: -30000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        hosting.layoutSubtreeIfNeeded()
+        try self.init(in: hosting.bounds, of: hosting)
+        try #require(!levels.isEmpty, "The reference for \(title) is blank.")
+    }
+
+    /// What `view` draws in `area`.
+    init(in area: CGRect, of view: NSView) throws {
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+        view.cacheDisplay(in: area, to: bitmap)
+        self.bitmap = bitmap
+        let bytes = try #require(bitmap.bitmapData)
+        // The red channel stands for all three: the text is white on black.
+        func level(_ x: Int, _ y: Int) -> Int { Int(bytes[y * bitmap.bytesPerRow + x * bitmap.bitsPerPixel / 8]) }
+        var (left, top, right, bottom) = (bitmap.pixelsWide, bitmap.pixelsHigh, 0, 0)
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide where level(x, y) > 25 {
+                (left, top, right, bottom) = (min(left, x), min(top, y), max(right, x + 1), max(bottom, y + 1))
+            }
+        }
+        guard left < right else {
+            box = .zero
+            return
+        }
+        box = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        levels = (top..<bottom).flatMap { y in (left..<right).map { level($0, y) } }
+    }
+
+    /// The same words: the ink has the same size and all but the same pixels. A finished title
+    /// differs by nothing; the small allowance is for smoothing. Other words of the same length,
+    /// and a title still fading in, differ by far more.
+    func matches(_ other: TitleInk) -> Bool {
+        guard !levels.isEmpty, box.size == other.box.size else { return false }
+        let difference = zip(levels, other.levels).reduce(0) { $0 + abs($1.0 - $1.1) }
+        return Double(difference) < 0.05 * Double(other.levels.reduce(0, +))
+    }
+}
