@@ -19,7 +19,7 @@ final class ClipboardSource: ActivitySource {
     private var lastChangeCount: Int
     private var pollTimer: DispatchSourceTimer?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var isSleeping = false
+    private var isResting = false
     private var isLowPower = false
     private var stopped = true
     /// The app in front since it was last told that this changed. What is on the pasteboard now was copied there.
@@ -95,6 +95,15 @@ final class ClipboardSource: ActivitySource {
         guard isLowPower != lowPower else { return }
         isLowPower = lowPower
         if !stopped { rescheduleTimer() }
+    }
+
+    /// Nobody copies anything while the Mac sleeps, so nothing is polled either.
+    func setResting(_ resting: Bool) {
+        guard isResting != resting else { return }
+        isResting = resting
+        guard !stopped else { return }
+        rescheduleTimer()
+        if !resting { refreshNow() }
     }
 
     /// Reads the pasteboard immediately if its change counter advanced (called on island open or app switch).
@@ -338,29 +347,12 @@ final class ClipboardSource: ActivitySource {
                 MainActor.assumeIsolated { self?.appChanged() }
             }
         )
-        workspaceObservers.append(
-            center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.isSleeping = true
-                    self?.rescheduleTimer()
-                }
-            }
-        )
-        workspaceObservers.append(
-            center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.isSleeping = false
-                    self?.rescheduleTimer()
-                    self?.refreshNow()
-                }
-            }
-        )
     }
 
     private func rescheduleTimer() {
         pollTimer?.cancel()
         pollTimer = nil
-        guard !stopped, !isSleeping else { return }
+        guard !stopped, !isResting else { return }
         let interval: TimeInterval = isLowPower ? 3.0 : 1.5
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(500))

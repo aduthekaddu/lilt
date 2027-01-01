@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKey: GlobalHotKey
     var quickLine: (source: QuickLineSource, hotKey: GlobalHotKey)?
     @Bindable var state: SettingsState
@@ -34,7 +35,7 @@ struct SettingsView: View {
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .agents: AgentSettings(preferences: preferences)
-        case .nowPlaying: MediaSettings(preferences: preferences)
+        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .quickLine:
             if let quickLine { QuickLineSettings(preferences: preferences, hotKey: quickLine.hotKey, source: quickLine.source) }

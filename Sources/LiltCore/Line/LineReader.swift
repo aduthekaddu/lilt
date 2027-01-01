@@ -628,7 +628,7 @@ private struct LineWords {
         case .tooLarge: ("Too large to work out", "")
         case .hasNoAnswer: ("There is no such number", "")
         case .mixes(let first, let second): ("\(first) and \(second) don't add up", "They measure different things")
-        case .needsRate: ("Rates need the internet", "Lilt works without it")
+        case .needsRate: ("Rates need the internet", "This line works without it")
         }
         return LineReading(kind, text.answer, reading: text.reading, state: .refused)
     }

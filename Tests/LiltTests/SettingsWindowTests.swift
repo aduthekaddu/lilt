@@ -152,7 +152,7 @@ private final class MotionPage {
         preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: macReducesMotion)
         _ = NSApplication.shared
         state.page = .motion
-        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(),
+        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(),
                                 hotKey: GlobalHotKey(), state: state,
                                 loginItems: .live(debugInterface: false))
         window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: SettingsView.width, height: 500),
@@ -185,7 +185,8 @@ private final class SettingsRig {
 
     init() {
         _ = NSApplication.shared
-        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKey: hotKey)
+        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(),
+                                              mediaBridge: MediaBridgeStatus(), hotKey: hotKey)
         let island = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
         let source = QuickLineSource(line: QuickLine(), host: ActivityHost(controller: island), reach: .init(
             timers: TimerSource(defaults: MemoryDefaults()), keepAwake: KeepAwakeSource(acquireAssertion: { _ in 1 }, releaseAssertion: { _ in }),

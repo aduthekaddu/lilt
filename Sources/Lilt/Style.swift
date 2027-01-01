@@ -47,6 +47,10 @@ final class IslandActions {
     /// Brings back the timer just stopped.
     var undoTimer: () -> Void = {}
     var media: (MediaCommand) -> Void = { _ in }
+    /// Opens and closes the drawer with the words, and what is pressed in it.
+    var lyrics: (LyricsSession.Input) -> Void = { _ in }
+    /// Whom Lilt would ask, for the question whether it may.
+    var lyricsServer = "lrclib.net"
     var openShelfItem: (ShelfItem) -> Void = { _ in }
     var showShelfItemInFinder: (ShelfItem) -> Void = { _ in }
     var removeShelfItems: ([String]) -> Void = { _ in }
@@ -180,6 +184,9 @@ final class ArtworkProvider {
         guard pins.removeValue(forKey: owner) != nil else { return }
         evict(retention.trim(protecting: protected))
     }
+
+    /// Lets go of every cover but the ones on screen and the one that is wanted.
+    func trim() { evict(retention.clear(protecting: protected)) }
 
     private var protected: Set<String> {
         var ids = pins.values.reduce(into: Set<String>()) { $0.formUnion($1) }

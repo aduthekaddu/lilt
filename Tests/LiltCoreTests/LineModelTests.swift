@@ -54,6 +54,16 @@ import Testing
         #expect(model.expansion.page == .activity("build"))
     }
 
+    /// A sleep ends the typing, as the field goes away with the island.
+    @Test func aPinnedLineIsThereAfterASleepAndTakesNoKeys() {
+        var model = model(.openLine, .setPinned(true), .suppress(.asleep, true), .editing(false))
+        #expect(model.presentation == .hidden)
+        let effects = model.reduce(.suppress(.asleep, false), now: now)
+        #expect(model.presentation == .expanded(page: .line, activity: nil))
+        #expect(!model.isEditing && !effects.contains(.claimKeyboardFocus))
+        #expect(!self.model(.openLine, .suppress(.asleep, true)).isExpanded)
+    }
+
     @Test func itsShortcutBringsTheKeysBackToAPinnedLine() {
         var model = model(.openLine, .setPinned(true), .editing(false))
         #expect(model.isExpanded && !model.isEditing)

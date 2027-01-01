@@ -12,6 +12,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private let preferences: Preferences
     private let hudReplacement: SystemHUDReplacement
+    private let mediaBridge: MediaBridgeStatus
     private let hotKey: GlobalHotKey
     private let loginItems: LoginItemActions
     /// Set once the island is there.
@@ -23,9 +24,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static let initialHeight: CGFloat = 640
     private static let frameName = "Settings"
 
-    init(preferences: Preferences, hudReplacement: SystemHUDReplacement, hotKey: GlobalHotKey) {
+    init(preferences: Preferences, hudReplacement: SystemHUDReplacement, mediaBridge: MediaBridgeStatus, hotKey: GlobalHotKey) {
         self.preferences = preferences
         self.hudReplacement = hudReplacement
+        self.mediaBridge = mediaBridge
         self.hotKey = hotKey
         self.loginItems = .live(debugInterface: preferences.debugInterface)
     }
@@ -47,7 +49,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// The window, off screen until it is ordered front.
     func makeWindow() -> NSWindow {
-        let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement,
+        let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge,
                                                                  hotKey: hotKey, quickLine: quickLine, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
