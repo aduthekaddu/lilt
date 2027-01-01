@@ -154,6 +154,36 @@ struct FileWorkLedgerTests {
         #expect(ledger.running.count == 1)
     }
 
+    /// Two at once would each take twice as long, and slow down whatever else uses the encoder.
+    @Test func videosAreMadeOneAfterTheOther() throws {
+        var ledger = FileWorkLedger()
+        func runs(_ effects: [FileWorkEffect]) -> [Int] { effects.compactMap { if case .run(let work) = $0 { work.number } else { nil } } }
+        #expect(runs(ledger.reduce(.start(.makeSmaller, files: ["/a.mov"]), now: now)) == [1])
+        let second = ledger.reduce(.start(.saveSound, files: ["/b.mov"]), now: now)
+        #expect(runs(second).isEmpty && shown(second)?.work.title == "Next in line")
+        #expect(runs(ledger.reduce(.start(.makeGIF, files: ["/c.mov"]), now: now)).isEmpty)
+        // A picture does not wait for them.
+        #expect(runs(ledger.reduce(.start(.removeBackground, files: ["/d.jpg"]), now: now)) == [4])
+
+        let next = ledger.reduce(.finished(1, .made(["/a-small.mp4"], summary: ""), saving: FileSaving(before: 1000, after: 105)), now: now)
+        #expect(runs(next) == [2] && shown(next)?.work.saving?.percent == 90)
+        #expect(ledger.work(2)?.isWaiting == false && ledger.work(3)?.isWaiting == true)
+        // One that waits can be called off, and the one that runs too.
+        #expect(runs(ledger.reduce(.dismiss(3), now: now)).isEmpty)
+        #expect(runs(ledger.reduce(.start(.fit8MB, files: ["/e.mov"]), now: now)).isEmpty)
+        #expect(runs(ledger.reduce(.dismiss(2), now: now)) == [5])
+    }
+
+    @Test func pagesStayInOrderByName() {
+        #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 7, of: 124) == "Report 007.pdf")
+        #expect(FileTransformPlan.pageName(of: "Report.pdf", page: 2, of: 3) == "Report 2.pdf")
+        #expect(FileTransformPlan.outputFilename(for: .splitPDF, inputs: ["Report.pdf"]) == "Report pages")
+        #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["song.wav"]) == "song-small.m4a")
+        #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"]) == "Clip-small.mp4")
+        // A film can be nothing but sound.
+        #expect(FileTransformPlan.outputFilename(for: .makeSmaller, inputs: ["Clip.MOV"], hasPicture: false) == "Clip-small.m4a")
+    }
+
     /// A disk takes 255 bytes for a name, and three of them can be one letter.
     @Test func aLongNameLeavesRoomForWhatIsAdded() {
         let long = String(repeating: "長", count: 82) + ".jpg"
@@ -175,6 +205,10 @@ struct FileWorkLedgerTests {
         #expect(title(["a.jpg", "b.jpg"], [.noSpace, .failed]) == "Not enough space on the disk")
         #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.needsPassword]).title == "bank.pdf needs a password")
         #expect(FileTransformPlan.refusal(.copyText, of: ["bank.pdf"], because: [.notAllowed]).title == "bank.pdf is protected")
+        #expect(FileTransformPlan.refusal(.fit8MB, of: ["a.mov"], because: [.small]).title == "a.mov fits already")
+        #expect(FileTransformPlan.refusal(.makeSmaller, of: ["a.mov", "b.mov"], because: [.small, .small]).title == "2 files are small already")
+        #expect(FileTransformPlan.refusal(.fit8MB, of: ["film.mov"], because: [.tooLong]).reason == "Not much of a picture would be left in 8 MB.")
+        #expect(FileTransformPlan.shortRefusal(.makeSmaller, because: [.small]) == "Small already")
         #expect(FileTransformPlan.refusal(.copyText, of: ["sky.jpg", "bank.pdf"], because: [.noText, .notAllowed]).title == "1 file is protected")
         #expect(FileTransformPlan.refusal(.copyText, of: ["a.pdf", "b.pdf"], because: [.needsPassword, .needsPassword]).title == "2 files need a password")
         #expect(FileTransformPlan.shortRefusal(.copyText, because: [.noText, .needsPassword]) == "Needs a password")
@@ -187,7 +221,12 @@ struct FileWorkLedgerTests {
         #expect(FileTransformPlan.leadingTransforms(for: ["scan.pdf"]) == [.copyText])
         #expect(FileTransformPlan.leadingTransforms(for: ["notes.txt"]).isEmpty)
         #expect(FileTransformPlan.trayTransforms(for: ["photo.jpg", "cat.heic"]) == [.removeBackground, .copyText, .optimizeImage, .mergePDF, .compress])
-        #expect(FileTransformPlan.trayTransforms(for: ["scan.pdf"]) == [.copyText, .compress])
+        #expect(FileTransformPlan.trayTransforms(for: ["scan.pdf"]) == [.copyText, .splitPDF, .compress])
+        #expect(FileTransformPlan.leadingTransforms(for: ["clip.mov"]) == [.makeSmaller, .makeGIF])
+        #expect(FileTransformPlan.trayTransforms(for: ["clip.mov", "b.MP4"]) == [.makeSmaller, .makeGIF, .fit25MB, .fit8MB, .saveSound])
+        #expect(FileTransformPlan.trayTransforms(for: ["song.wav"]) == [.makeSmaller, .compress])
+        // The Mac does not play this one by itself.
+        #expect(FileTransformPlan.trayTransforms(for: ["film.mkv"]) == [.compress])
         #expect(FileTransformPlan.trayTransforms(for: ["old.zip"]) == [.extractArchive])
         #expect(FileTransformPlan.trayTransforms(for: ["Photos", "notes.txt"]) == [.compress])
         // Not known: what the tray offered before it looked at the files.
