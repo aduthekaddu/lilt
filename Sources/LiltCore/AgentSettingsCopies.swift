@@ -38,6 +38,8 @@ public struct AgentSettingsCopy: Equatable, Sendable, Identifiable {
     let about: About
 
     public var id: String { folder.lastPathComponent }
+    /// A folder can have two paths on a Mac, and a copy is the same one by either.
+    public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.about == b.about }
     public var savedAt: Date { about.savedAt }
     public var reason: Reason { about.reason }
 
@@ -63,12 +65,13 @@ struct AgentSettingsCopies {
     /// The newest first. A folder that is not a copy is left out, and left alone.
     var all: [AgentSettingsCopy] {
         let folders = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
-        return folders.compactMap { folder in
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.aboutName)),
-                  let about = try? JSONDecoder().decode(AgentSettingsCopy.About.self, from: data), about.isPossible else { return nil }
-            return AgentSettingsCopy(folder: folder, about: about)
-        }
-        .sorted { $0.savedAt > $1.savedAt }
+        return folders.compactMap(Self.copy(in:)).sorted { $0.savedAt > $1.savedAt }
+    }
+
+    private static func copy(in folder: URL) -> AgentSettingsCopy? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(aboutName)),
+              let about = try? JSONDecoder().decode(AgentSettingsCopy.About.self, from: data), about.isPossible else { return nil }
+        return AgentSettingsCopy(folder: folder, about: about)
     }
 
     /// Keeps `change.before`, and reads it back before it says so.
@@ -92,7 +95,9 @@ struct AgentSettingsCopies {
         guard try AgentSettingsCopy(folder: own, about: about).read() == change.before else { throw CocoaError(.fileWriteUnknown) }
         let place = free(Self.name(savedAt))
         try files.moveItem(at: own, to: place)
-        return AgentSettingsCopy(folder: place, about: about)
+        // As `all` finds it: a date loses a little on its way through the file.
+        guard let copy = Self.copy(in: place) else { throw CocoaError(.fileWriteUnknown) }
+        return copy
     }
 
     func remove(_ copy: AgentSettingsCopy) { try? FileManager.default.removeItem(at: copy.folder) }
@@ -102,7 +107,7 @@ struct AgentSettingsCopies {
         // The one that Undo puts back stays too. After several ways back and forth it is not among the newest.
         let all = all, undo = all.first { $0.reason != .restore }
         for copy in all.dropFirst(Self.most - 1).dropLast() where copy != undo { remove(copy) }
-        PrivateFile.sweep(folder, prefix: Self.unfinished, at: now)
+        PrivateFile.sweep(folder, prefix: Self.unfinished, type: .typeDirectory, at: now)
     }
 
     /// As the Mac names its screenshots.
@@ -134,12 +139,18 @@ enum PrivateFile {
         guard try Data(contentsOf: place) == data else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    /// Takes away what a run that ended halfway left behind. Another run may be writing one right now, so only old ones go.
-    static func sweep(_ folder: URL, prefix: String, at now: Date) {
-        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    /// Takes away what a run that ended halfway left behind. Another run may be writing one right now, so only old ones go,
+    /// and only what has the exact name and type Lilt gives them. Whatever else is there is somebody's own.
+    static func sweep(_ folder: URL, prefix: String, type: FileAttributeType, at now: Date) {
+        let files = FileManager.default
+        let found = (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for item in found where item.lastPathComponent.hasPrefix(prefix) {
-            guard let date = try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, now.timeIntervalSince(date) > 3600 else { continue }
-            try? FileManager.default.removeItem(at: item)
+            let suffix = String(item.lastPathComponent.dropFirst(prefix.count))
+            guard UUID(uuidString: suffix)?.uuidString == suffix,
+                  let attributes = try? files.attributesOfItem(atPath: item.path),
+                  attributes[.type] as? FileAttributeType == type,
+                  let date = attributes[.modificationDate] as? Date, now.timeIntervalSince(date) > 3600 else { continue }
+            try? files.removeItem(at: item)
         }
     }
 }

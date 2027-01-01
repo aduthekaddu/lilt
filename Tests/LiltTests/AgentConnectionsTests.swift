@@ -36,10 +36,28 @@ struct AgentConnectionsTests {
         #expect(try rig.text == Self.own)
         rig.page.confirm()
         #expect(rig.page.review == nil && rig.page.status[.claude] == .current)
-        #expect(rig.page.notice == .done("Claude Code is connected.", undo: .claude))
+        let copy = try #require(rig.page.copies[.claude]?.first)
+        #expect(rig.page.notice == .done("Claude Code is connected.", undo: .init(target: .claude, copy: copy)))
         rig.page.undo(.claude)
         #expect(rig.page.review == nil && rig.page.status[.claude] == .absent)
         #expect(try rig.text == Self.own)
+    }
+
+    @Test(arguments: [AgentSettingsEdit.disconnect, .readLimits(true, cliPath: "lilt")])
+    func undoStillOffersItsOwnCopyAfterAnotherChange(_ later: AgentSettingsEdit) throws {
+        let rig = try Rig()
+        defer { rig.clean() }
+        rig.page.connect(.claude)
+        rig.page.confirm()
+        let original = try #require(rig.page.copies[.claude]?.first)
+        try AgentHookInstaller.apply(AgentHookInstaller.change(.claude, later, home: rig.home), home: rig.home)
+        let theirs = try rig.text
+        rig.page.refresh()
+        rig.page.undo(.claude)
+        let review = try #require(rig.page.review)
+        #expect(review.undoesMore && review.change.edit == .restore(original))
+        #expect(try rig.text == theirs)
+        #expect(rig.page.copies[.claude]?.count == 2)
     }
 
     @Test func undoShowsWhatElseItWouldTake() throws {

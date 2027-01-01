@@ -132,8 +132,9 @@ public enum AgentHookInstaller {
         return change
     }
 
-    /// Keeps a copy of the file, and then makes it exactly what `change` says. Either all of it happens or nothing does.
-    public static func apply(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws {
+    /// Makes exactly the change shown and returns the copy that undoes it. No change needs no copy.
+    @discardableResult
+    public static func apply(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws -> AgentSettingsCopy? {
         try apply(change, home: home, now: now, meanwhile: { _ in })
     }
 
@@ -141,18 +142,20 @@ public enum AgentHookInstaller {
     enum Moment { case change, back }
 
     /// - Parameter meanwhile: Runs in each of these moments, for tests.
-    static func apply(_ change: AgentSettingsChange, home: URL, now: Date, meanwhile: (Moment) throws -> Void) throws {
-        guard change.changesSomething else { return }
+    @discardableResult
+    static func apply(_ change: AgentSettingsChange, home: URL, now: Date, meanwhile: (Moment) throws -> Void) throws -> AgentSettingsCopy? {
+        guard change.changesSomething else { return nil }
         let copies = AgentSettingsCopies(change.target, home: home), copy: AgentSettingsCopy
         do { copy = try copies.save(change, at: now) }
         catch { throw InstallError.noCopy(change.file.path, reason: error.localizedDescription) }
-        do { try write(change, at: now, meanwhile) }
+        do { try write(change, home: home, at: now, meanwhile) }
         catch {
             // The file is as it was, so this copy would only take the place of another one.
             copies.remove(copy)
             throw error
         }
         copies.prune(at: now)
+        return copy
     }
 
     /// The copies of the agent's settings, the newest first.
@@ -165,27 +168,28 @@ public enum AgentHookInstaller {
         copies(target, home: home).first { $0.reason != .restore }
     }
 
-    /// Whether the file that `change` starts from is still what Lilt last wrote. If not, putting a copy back also undoes what someone
-    /// else changed since. It does not look at the file again: a save after this look is for `apply` to find.
+    /// A copy can go back without a warning only at the same path, over what Lilt wrote there most recently.
+    /// A save after the preview is for `apply` to find.
     public static func isUntouched(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        guard let last = copies(change.target, home: home).first else { return false }
+        guard let last = copies(change.target, home: home).first, last.about.path == change.file.path else { return false }
+        if case .restore(let copy) = change.edit, copy != last { return false }
         return last.about.wrote == change.before.mark
     }
 
     public static func status(_ target: AgentHookTarget, cliPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Status {
         guard let file = try? place(target, home: home), let data = try? look(at: file).data else { return .absent }
         if target == .opencode { return data == Data(openCodePlugin(home: home).utf8) ? .current : .outdated }
-        guard let root = JSONText.value(of: data), !JSONText.isSame(root, removed(target, from: root)) else { return .absent }
-        return JSONText.isSame(root, installed(target, in: root, command: command(target, cliPath: cliPath))) ? .current : .outdated
+        guard let root = JSONText.value(of: data) else { return .absent }
+        // Also when nothing is left to add, because the user's own commands run Lilt for every event.
+        if JSONText.isSame(root, installed(target, in: root, command: command(target, cliPath: cliPath))) { return .current }
+        return JSONText.isSame(root, removed(target, from: root)) ? .absent : .outdated
     }
 
     /// The events in this file that run Lilt.
     static func hooks(_ target: AgentHookTarget, in data: Data) -> [String] {
         guard let root = JSONText.value(of: data) else { return [] }
         let lists = (target == .antigravity ? root["lilt"] : root["hooks"]) as? [String: Any] ?? [:]
-        return lists.filter { _, value in
-            (value as? [[String: Any]])?.contains { isLilt($0) || ($0["hooks"] as? [[String: Any]])?.contains(where: isLilt) == true } == true
-        }.keys.sorted()
+        return lists.filter { callsLilt($0.value) }.keys.sorted()
     }
 
     /// The `lilt` a hook should run: the one inside this app, or else an installed one.
@@ -242,51 +246,46 @@ public enum AgentHookInstaller {
     static func installed(_ target: AgentHookTarget, in old: [String: Any], command: String) -> [String: Any] {
         var root = removed(target, from: old)
         func handler(_ event: String, scale: Int = 1) -> [String: Any] { ["type": "command", "command": command, "timeout": seconds(event) * scale] }
-        switch target {
-        case .claude, .codex, .gemini:
-            var hooks = root["hooks"] as? [String: Any] ?? [:]
-            for event in events(target) {
+        let key = target == .antigravity ? "lilt" : "hooks"
+        var hooks = root[key] as? [String: Any] ?? [:]
+        for event in events(target) {
+            // A command that also does something else belongs to the user. It already reports this event, unless it is for some tools only.
+            if reportsAll(hooks[event]) || (target == .antigravity && reportsAll(root[event])) { continue }
+            let entry: [String: Any]
+            switch target {
+            case .claude, .codex, .gemini:
                 // Gemini counts in milliseconds.
                 var handlers = [handler(event, scale: target == .gemini ? 1000 : 1)]
                 // The second one stays behind when Claude's turn is over, and wakes it with what the user types on the island.
                 if target == .claude, event == "Stop" { handlers.append(["type": "command", "command": command + " --listen", "timeout": patience, "asyncRewake": true]) }
-                hooks[event] = (hooks[event] as? [Any] ?? []) + [["matcher": "*", "hooks": handlers] as [String: Any]]
+                entry = ["matcher": "*", "hooks": handlers]
+            case .cursor:
+                entry = ["command": command, "timeout": seconds(event)]
+            case .antigravity:
+                entry = event.hasSuffix("ToolUse") ? ["matcher": "*", "hooks": [handler(event)]] : handler(event)
+            case .copilot:
+                entry = ["type": "command", "bash": command, "timeoutSec": seconds(event)]
+            case .opencode: continue
             }
-            root["hooks"] = hooks
-        case .cursor:
-            var hooks = root["hooks"] as? [String: Any] ?? [:]
-            for event in events(target) { hooks[event] = (hooks[event] as? [Any] ?? []) + [["command": command, "timeout": seconds(event)] as [String: Any]] }
-            root["hooks"] = hooks
-            if root["version"] == nil { root["version"] = 1 }
-        case .antigravity:
-            var definition: [String: Any] = [:]
-            for event in events(target) {
-                definition[event] = event.hasSuffix("ToolUse") ? [["matcher": "*", "hooks": [handler(event)]] as [String: Any]] : [handler(event)]
-            }
-            root["lilt"] = definition
-        case .copilot:
-            // With names written like this, Copilot says in each message which event it is.
-            var hooks = root["hooks"] as? [String: Any] ?? [:]
-            for event in events(target) { hooks[event] = (hooks[event] as? [Any] ?? []) + [["type": "command", "bash": command, "timeoutSec": seconds(event)] as [String: Any]] }
-            root["hooks"] = hooks
-            if root["version"] == nil { root["version"] = 1 }
-        case .opencode: break
+            hooks[event] = (hooks[event] as? [Any] ?? []) + [entry]
         }
+        if !hooks.isEmpty { root[key] = hooks }
+        if target == .cursor || target == .copilot, root["version"] == nil { root["version"] = 1 }
         return root
     }
 
     static func removed(_ target: AgentHookTarget, from old: [String: Any]) -> [String: Any] {
         var root = old
-        if let hooks = root["hooks"] as? [String: Any] {
-            let rest = hooks.compactMapValues(withoutLilt)
+        let key = target == .antigravity ? "lilt" : "hooks"
+        if let hooks = root[key] as? [String: Any] {
+            let rest = hooks.compactMapValues { withoutLilt($0, for: target) }
             // An empty object the user wrote stays; one that only held Lilt goes.
-            root["hooks"] = rest.isEmpty && !hooks.isEmpty ? nil : rest
+            root[key] = rest.isEmpty && !hooks.isEmpty ? nil : rest
             if target == .cursor || target == .copilot, rest.isEmpty, Set(root.keys) == ["version"] { root = [:] }
         }
         if target == .antigravity {
-            root["lilt"] = nil
             // An earlier version wrote the events where Antigravity expects the names of hooks.
-            for (event, value) in root where value is [Any] { root[event] = withoutLilt(value) }
+            for (event, value) in root where value is [Any] { root[event] = withoutLilt(value, for: target) }
         }
         return root
     }
@@ -304,12 +303,12 @@ public enum AgentHookInstaller {
     }
 
     /// A list of hooks, or of groups of hooks, without Lilt's. Nil when nothing else was in it.
-    private static func withoutLilt(_ value: Any) -> Any? {
+    private static func withoutLilt(_ value: Any, for target: AgentHookTarget) -> Any? {
         guard let entries = value as? [[String: Any]] else { return value }
         let rest = entries.compactMap { entry -> [String: Any]? in
-            if isLilt(entry) { return nil }
+            if hookTarget(entry) == target { return nil }
             guard let inner = entry["hooks"] as? [[String: Any]] else { return entry }
-            let kept = inner.filter { !isLilt($0) }
+            let kept = inner.filter { hookTarget($0) != target }
             if kept.isEmpty, !inner.isEmpty { return nil }
             var entry = entry
             entry["hooks"] = kept
@@ -318,17 +317,38 @@ public enum AgentHookInstaller {
         return rest.isEmpty && !entries.isEmpty ? nil : rest
     }
 
-    /// Whether the command runs `lilt hook`, whatever its path and with or without quotes around it.
+    /// A hook can run Lilt on its own or as one part of a longer command.
+    private static func callsLilt(_ value: Any?) -> Bool {
+        guard let entries = value as? [[String: Any]] else { return false }
+        return entries.contains { isLilt($0) || callsLilt($0["hooks"]) }
+    }
+
+    private static func reportsAll(_ value: Any?) -> Bool {
+        guard let entries = value as? [[String: Any]] else { return false }
+        return entries.contains { ["", "*", ".*"].contains($0["matcher"] as? String ?? "") && (isLilt($0) || callsLilt($0["hooks"])) }
+    }
+
     static func isLilt(_ entry: [String: Any]) -> Bool {
         guard let command = entry["command"] as? String ?? entry["bash"] as? String else { return false }
-        return command.range(of: #"^\s*('.*/lilt'|"[^"]*/lilt"|([^\s'"]*/)?lilt)\s+hook(\s|$)"#, options: .regularExpression) != nil
+        return command.range(of: #"(?:^|[;&|\n])\s*('.*/lilt'|"[^"]*/lilt"|([^\s'"]*/)?lilt)\s+hook(\s|[;&|<>]|$)"#, options: .regularExpression) != nil
+    }
+
+    private static func hookTarget(_ entry: [String: Any]) -> AgentHookTarget? {
+        guard let command = entry["command"] as? String ?? entry["bash"] as? String else { return nil }
+        return hookTarget(command)
+    }
+
+    /// Only a complete command that runs Lilt and nothing else can go. A single quote in a path is written as '\''.
+    static func hookTarget(_ command: String) -> AgentHookTarget? {
+        guard let match = command.wholeMatch(of: /(?:'(?:[^']|'\\'')*\/lilt'|"[^"$`\\]*\/lilt"|(?:[A-Za-z0-9_.\/+-]*\/)?lilt) hook --agent ([a-z]+)(?: --listen)?/) else { return nil }
+        return AgentHookTarget.allCases.first { $0.argument == match.1 }
     }
 
     /// Whether a list of hooks, or one entry of it, has nothing in it but Lilt.
     static func isOnlyLilt(_ value: Any) -> Bool {
         if let list = value as? [Any] { return !list.isEmpty && list.allSatisfy(isOnlyLilt) }
         guard let entry = value as? [String: Any] else { return false }
-        return isLilt(entry) || entry["hooks"].map(isOnlyLilt) == true
+        return hookTarget(entry) != nil || entry["hooks"].map(isOnlyLilt) == true
     }
 
     static func command(_ target: AgentHookTarget, cliPath: String) -> String { "\(quoted(cliPath)) hook --agent \(target.argument)" }
@@ -379,11 +399,18 @@ public enum AgentHookInstaller {
     /// Settings are often links into a folder of dotfiles. The file a link leads to is the one to change, or the link would become a file.
     private static func place(_ target: AgentHookTarget, home: URL) throws -> URL {
         let file = home.appendingPathComponent(target.configPath), files = FileManager.default
-        guard (try? files.destinationOfSymbolicLink(atPath: file.path)) != nil else { return file }
         let real = URL(fileURLWithPath: AgentText.real(file.path))
-        guard files.fileExists(atPath: real.deletingLastPathComponent().path), (try? files.destinationOfSymbolicLink(atPath: real.path)) == nil else {
-            throw InstallError.lostLink(file.path)
+        // A link can also be a folder on the way to the file. The home folder itself can have two names on macOS.
+        let direct = URL(fileURLWithPath: AgentText.real(home.path)).appendingPathComponent(target.configPath)
+        if real.path == direct.path, (try? files.destinationOfSymbolicLink(atPath: file.path)) == nil { return file }
+        func isLink(_ path: String) -> Bool { (try? files.destinationOfSymbolicLink(atPath: path)) != nil }
+        // Folders that are missing are made, but not where a link says there is one already. That disk is only not connected.
+        var folder = home
+        for name in target.configPath.split(separator: "/").dropLast() {
+            folder.appendPathComponent(String(name))
+            guard !isLink(folder.path) || files.fileExists(atPath: folder.path) else { throw InstallError.lostLink(file.path) }
         }
+        guard !isLink(real.path), !isLink(file.path) || files.fileExists(atPath: real.deletingLastPathComponent().path) else { throw InstallError.lostLink(file.path) }
         return real
     }
 
@@ -409,13 +436,13 @@ public enum AgentHookInstaller {
         return old
     }
 
-    private static func write(_ change: AgentSettingsChange, at now: Date, _ meanwhile: (Moment) throws -> Void) throws {
+    private static func write(_ change: AgentSettingsChange, home: URL, at now: Date, _ meanwhile: (Moment) throws -> Void) throws {
         let files = FileManager.default, file = change.file, folder = file.deletingLastPathComponent()
         let prefix = ".\(file.lastPathComponent).lilt-"
         // First the new file, and after the two change places, the old one.
         let other = folder.appendingPathComponent(prefix + UUID().uuidString)
         var keepsOther = false
-        defer { if !keepsOther { try? files.removeItem(at: other) } }
+        defer { if !keepsOther { unlink(other.path) } }
         func failed() -> Error { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         // Some disks can neither let two files change places nor promise to replace nothing. A last look comes close to it.
         func putInPlace() throws {
@@ -424,12 +451,14 @@ public enum AgentHookInstaller {
             guard rename(other.path, file.path) == 0 else { throw failed() }
         }
         do {
+            guard try place(change.target, home: home) == file else { throw InstallError.changedMeanwhile(file.path) }
             if case .present(let data, let mode) = change.after {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 try PrivateFile.create(data, at: other, mode: mode)
             }
             guard try look(at: file) == change.before else { throw InstallError.changedMeanwhile(file.path) }
             try meanwhile(.change)
+            guard try place(change.target, home: home) == file else { throw InstallError.changedMeanwhile(file.path) }
             // The agent and editors write to this file too, so what the change takes away is looked at once more, and goes back
             // when someone saved the file just now.
             switch (change.before, change.after) {
@@ -473,7 +502,7 @@ public enum AgentHookInstaller {
         } catch {
             throw InstallError.writeFailed("Could not write \((file.path as NSString).abbreviatingWithTildeInPath): \(error.localizedDescription)")
         }
-        PrivateFile.sweep(folder, prefix: prefix, at: now)
+        PrivateFile.sweep(folder, prefix: prefix, type: .typeRegular, at: now)
     }
 
     // MARK: - OpenCode
