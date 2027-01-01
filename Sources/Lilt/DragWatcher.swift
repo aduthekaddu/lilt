@@ -141,6 +141,9 @@ final class DragWatcher {
     /// Looks at the tray's key. It opens the tray once it has been held for `KeyHold.duration`.
     func lookAtKey(at time: TimeInterval) {
         guard let flag = options.trayKey.flag, session != nil else { return }
+        // A drop over another app may not tell the monitors that the button came up. A key still held after the drop
+        // must not bring a tray for a drag that is over.
+        guard pressedButtons() & 1 != 0 else { return endSession() }
         if session?.keyHold.look(isDown: heldKeys().contains(flag), at: time) == true {
             summonTray(at: pointer())
         }

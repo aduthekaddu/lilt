@@ -13,13 +13,14 @@ struct DragWatcherTests {
         var keys: NSEvent.ModifierFlags = []
         var time: TimeInterval = 1_000
         var point = CGPoint(x: 400, y: 300)
+        var buttons = 1
         var trays: [CGPoint] = []
 
         init(_ options: DragWatcher.Options) {
             watcher.heldKeys = { [unowned self] in self.keys }
             watcher.pointer = { [unowned self] in self.point }
             watcher.now = { [unowned self] in self.time }
-            watcher.pressedButtons = { 1 }
+            watcher.pressedButtons = { [unowned self] in self.buttons }
             watcher.onSummonTray = { [unowned self] in self.trays.append($0) }
             watcher.options = options
             // The real mouse, which other tests move, tells it of nothing. The test tells it of the drag.
@@ -84,6 +85,20 @@ struct DragWatcherTests {
         rig.look(after: 0.1)
         rig.look(after: 0.5)
         #expect(rig.trays.isEmpty)
+    }
+
+    /// A drop over another app may not reach the monitors. A key held after the drop opens nothing, and the drag ends.
+    @Test func aKeyHeldAfterTheDropOpensNothing() {
+        let rig = Rig(Self.keyOnly(.option))
+        defer { rig.end() }
+        rig.keys = [.option]
+        rig.beginDrag()
+        rig.look(after: 0.15)
+        rig.buttons = 0
+        rig.look(after: 0.05)
+        rig.look(after: 0.1)
+        #expect(rig.trays.isEmpty)
+        #expect(!rig.watcher.isFollowingDrag && !rig.watcher.isWatchingKey)
     }
 
     /// Lilt hears of a key only while a file drag goes on, and only when a key is chosen.
