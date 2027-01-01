@@ -65,6 +65,34 @@ struct SettingsWindowTests {
         #expect(text.selectedRange() == NSRange(location: 0, length: 5))
     }
 
+    /// Typed and pressed as at the keyboard: Command-F, a word, Return.
+    @Test func returnInTheSearchOpensTheResult() async throws {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        let window = rig.controller.makeWindow(), state = rig.controller.state
+        window.layoutIfNeeded()
+        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                          context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+        }
+        let commandF = try press("f", 3, .command)
+        await until(looks: 500) { window.performKeyEquivalent(with: commandF) && (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        let editor = try #require(window.firstResponder as? NSTextView, "Command-F did not go to the search.")
+        editor.insertText("glas", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await until(looks: 500) { state.query == "glas" }
+        window.sendEvent(try press("\r", 36))
+        #expect(state.page == .appearance && state.found == "surfaceStyle")
+        // The one chosen with the arrow keys comes before the first.
+        editor.selectAll(nil)
+        editor.insertText("sound", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await until(looks: 500) { state.query == "sound" }
+        let second = SettingsItem.found(for: "sound")[1].id
+        state.show(second)
+        state.lit = nil
+        window.sendEvent(try press("\r", 36))
+        #expect(state.found == second && state.lit == second)
+    }
+
     @Test func closingTheWindowEndsTheRecordingOfAShortcut() async throws {
         let rig = SettingsRig()
         defer { rig.close() }

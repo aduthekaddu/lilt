@@ -118,6 +118,12 @@ final class SettingsState {
         found = item
         lit = item
     }
+
+    /// Return in the search: goes to the chosen result, or to the first.
+    func showResult() {
+        let results = SettingsItem.found(for: query)
+        if let result = results.first(where: { $0.id == found }) ?? results.first { show(result.id) }
+    }
 }
 
 /// The pages, or what the search found.
@@ -157,7 +163,6 @@ private struct SettingsSidebar: View {
             if !state.query.isEmpty, found.isEmpty { Text("No settings for “\(state.query)”").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding() }
         }
         .searchable(text: $state.query, placement: .sidebar, prompt: "Search")
-        .onSubmit(of: .search) { if let first = found.first { state.show(first.id) } }
     }
 }
 

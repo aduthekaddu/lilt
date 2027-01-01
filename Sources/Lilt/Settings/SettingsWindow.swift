@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import LiltCore
 import SwiftUI
 
@@ -95,7 +96,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 /// Lilt has no menu bar of its own, so the window answers the standard window shortcuts itself, and those of a window
-/// with pages: Command-F for the search, Command-[ and Command-] or the mouse's side buttons for back and forward.
+/// with pages: Command-F for the search, Return in it for its result, Command-[ and Command-] or the mouse's side buttons
+/// for back and forward.
 private final class SettingsWindow: NSWindow {
     private let state: SettingsState
 
@@ -112,7 +114,18 @@ private final class SettingsWindow: NSWindow {
             default: break
             }
         }
+        // SwiftUI's `onSubmit(of: .search)` did not hear of it in this window (seen on macOS 27.3).
+        if event.type == .keyDown, [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)), isTypingASearch,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
+            return state.showResult()
+        }
         super.sendEvent(event)
+    }
+
+    /// The keys go to the search field. While an input method composes a word, Return belongs to that word.
+    private var isTypingASearch: Bool {
+        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText() else { return false }
+        return sequence(first: editor as NSView, next: \.superview).contains { $0 is NSSearchField }
     }
 
     private func search() {

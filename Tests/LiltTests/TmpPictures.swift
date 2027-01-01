@@ -73,6 +73,60 @@ struct TmpGalleryTests {
         }
     }
 
+    /// Why Return did nothing: which window and which order of modifiers hears of it.
+    @Test func whoHearsReturn() async throws {
+        final class Heard { var order: [String] = [] }
+        NSApplication.shared.setActivationPolicy(.regular)
+        for (name, style) in [("split-outside", 0), ("split-inside", 1), ("split-on-split", 2), ("plain-list", 3)] {
+            let heard = Heard()
+            struct Sidebar: View {
+                let style: Int, heard: Heard
+                @LocalState private var query = ""
+                @LocalState private var chosen: Int?
+                var body: some View {
+                    let list = List(0..<5, id: \.self, selection: $chosen) { Text("Row \($0) \(query)").tag($0) }
+                    switch style {
+                    case 0, 3: list.searchable(text: $query, placement: .sidebar).onSubmit(of: .search) { heard.order.append("submit \(query)") }
+                    case 1: list.onSubmit(of: .search) { heard.order.append("submit \(query)") }.searchable(text: $query, placement: .sidebar)
+                    default: list
+                    }
+                }
+            }
+            struct Root: View {
+                let style: Int, heard: Heard
+                @LocalState private var query = ""
+                var body: some View {
+                    switch style {
+                    case 3: Sidebar(style: style, heard: heard)
+                    case 2: NavigationSplitView { Sidebar(style: style, heard: heard) } detail: { Text("x") }
+                        .searchable(text: $query, placement: .sidebar).onSubmit(of: .search) { heard.order.append("submit \(query)") }
+                    default: NavigationSplitView { Sidebar(style: style, heard: heard) } detail: { Text("x") }
+                    }
+                }
+            }
+            let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 700, height: 400), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentViewController = NSHostingController(rootView: Root(style: style, heard: heard))
+            window.setContentSize(NSSize(width: 700, height: 400))
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            try await Task.sleep(for: .seconds(1))
+            func field(in view: NSView) -> NSSearchField? { (view as? NSSearchField) ?? view.subviews.lazy.compactMap(field).first }
+            guard let search = field(in: window.contentView!.superview!) else { print("RETURN", name, "no search field"); continue }
+            window.makeFirstResponder(search)
+            (window.firstResponder as? NSTextView)?.insertText("glas", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await Task.sleep(for: .milliseconds(500))
+            for _ in 0..<2 {
+                let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                           characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+                NSApp.sendEvent(key)
+                try await Task.sleep(for: .milliseconds(400))
+            }
+            print("RETURN", name, heard.order, "key:", window.isKeyWindow, "action:", search.action as Any, "delegate:", search.delegate.map { String(describing: type(of: $0)) } as Any, "first:", String(describing: window.firstResponder))
+            window.close()
+        }
+    }
+
     @Test func realWindow() async throws {
         let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
         NSApplication.shared.setActivationPolicy(.regular)
