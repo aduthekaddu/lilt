@@ -1,0 +1,17 @@
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2027-01-01 01:33:08.541.
+Test Suite 'LiltPackageTests.xctest' started at 2027-01-01 01:33:08.551.
+Test Suite 'LiltPackageTests.xctest' passed at 2027-01-01 01:33:08.551.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 01:33:08.551.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.009) seconds
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite "Piece screen probe" started.
+◇ Test pull() started.
+SCREEN (0.0, 0.0, 1024.0, 768.0) (0.0, 63.0, 1024.0, 674.0) 1.0
+PIECES ["nowplaying (979.996523240671, 660.995936437849) (694.0, -155.0, 572.0, 524.0) 3 true", "tea (43.98949665008286, 74.98069237146679) (-242.0, 467.0, 572.0, 452.0) 3 true", "rice (979.9157105605254, 74.9648794001339) (694.0, 467.0, 572.0, 452.0) 3 true", "agents (44.0246960712638, 660.998064860092) (-486.0, -123.0, 1060.0, 460.0) 3 true"]
+✔ Test pull() passed after 17.600 seconds.
+✔ Suite "Piece screen probe" passed after 17.601 seconds.
+✔ Test run with 1 test in 1 suite passed after 17.601 seconds.

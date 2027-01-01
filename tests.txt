@@ -1,0 +1,7 @@
+[0/1] Planning build
+Test Suite 'LiltPackageTests.xctest' passed at 2027-01-01 01:33:28.059.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 01:33:28.059.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.005) seconds
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0

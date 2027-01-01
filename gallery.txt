@@ -1,0 +1,15 @@
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2027-01-01 01:33:33.105.
+Test Suite 'LiltPackageTests.xctest' started at 2027-01-01 01:33:33.107.
+Test Suite 'LiltPackageTests.xctest' passed at 2027-01-01 01:33:33.107.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 01:33:33.107.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite "Gallery" started.
+◇ Test island() started.
+✔ Test island() passed after 38.318 seconds.
+✔ Suite "Gallery" passed after 38.319 seconds.
+✔ Test run with 1 test in 1 suite passed after 38.319 seconds.
