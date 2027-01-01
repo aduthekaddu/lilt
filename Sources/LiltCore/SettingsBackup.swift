@@ -16,12 +16,14 @@ public struct SettingsBackup: Equatable, Sendable {
         case notLilt
         /// Written by a Lilt whose files this one cannot read.
         case tooNew
+        /// The exported settings would be too large for Lilt to read back.
+        case tooLarge
     }
 
     /// Counts up when an older Lilt could no longer make sense of a file.
     static let version = 1
     static let kind = "lilt-settings"
-    /// Many times what every setting needs. Anything larger is some other file, and is not read to its end.
+    /// Lilt reads and writes settings files up to this size, including the final newline.
     public static let mostBytes = 100_000
 
     /// The version of Lilt that wrote it.
@@ -59,7 +61,9 @@ public struct SettingsBackup: Equatable, Sendable {
     public func data() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(File(kind: Self.kind, version: Self.version, app: app, settings: settings)) + Data("\n".utf8)
+        let data = try encoder.encode(File(kind: Self.kind, version: Self.version, app: app, settings: settings)) + Data("\n".utf8)
+        guard data.count <= Self.mostBytes else { throw Problem.tooLarge }
+        return data
     }
 }
 

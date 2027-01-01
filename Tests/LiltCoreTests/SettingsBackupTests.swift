@@ -27,10 +27,17 @@ struct SettingsBackupTests {
     }
 
     @Test func aFileFarTooLargeIsNotLilts() throws {
-        var large = backup
-        large.settings["ignoredPlayers"] = .list(Array(repeating: "com.example.player", count: 10_000))
-        let data = try large.data()
+        let data = Data(repeating: 32, count: SettingsBackup.mostBytes + 1) + (try backup.data())
         #expect(throws: SettingsBackup.Problem.notLilt) { try SettingsBackup(data: data) }
+    }
+
+    @Test func anImportThatGrowsTooLargeToReadCannotBeExported() throws {
+        let players = (0..<6000).map { String(format: "com.a.x%04d", $0) }
+        let compact = try JSONSerialization.data(withJSONObject: [
+            "kind": "lilt-settings", "version": 1, "settings": ["ignoredPlayers": players]
+        ])
+        let large = try SettingsBackup(data: compact)
+        #expect(throws: SettingsBackup.Problem.tooLarge) { try large.data() }
     }
 
     /// Whatever its settings look like by then.

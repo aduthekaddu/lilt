@@ -77,6 +77,32 @@ extension PointerTests {
             }
         }
 
+        @Test func aHeldButtonStaysPutWhenAnotherPageEnds() async throws {
+            try await island(["Tea", "Eggs"]) { island, _ in
+                let labels = PageLabel.labels(for: island.controller.model)
+                try #require(labels.count == 3)
+                guard case .activity(let ending) = labels[1].page else {
+                    Issue.record("Expected a timer before Home.")
+                    return
+                }
+                let first = try await middle(of: labels[0].title, in: island)
+                let last = try await middle(of: "Home", in: island)
+                var ticks = 0, moves = 0
+                island.actions.tick = { ticks += 1 }
+                island.actions.movePage = { _, _, _ in moves += 1 }
+                await island.pointer.press(first)
+                await island.until { ticks > 0 }
+                #expect(ticks > 0)
+                island.controller.send(.end(ending))
+                await island.until { island.controller.pendingWork == 0 }
+                let home = try await middle(of: "Home", in: island)
+                await island.pointer.drag(to: home)
+                await island.pointer.drag(to: last)
+                await island.pointer.release(last)
+                #expect(moves == 0)
+            }
+        }
+
         @Test func aButtonThatIsHeldMovesItsPage() async throws {
             try await island(["Tea"]) { island, _ in
                 takesMoves(island)
@@ -104,10 +130,12 @@ extension PointerTests {
                 let first = try await middle(of: names[0], in: island), second = try await middle(of: names[1], in: island)
                 await island.pointer.press(second)
                 await island.pointer.settle(0.4)
+                // Newer versions of macOS count the way from the first movement after the hold.
+                await island.pointer.drag(to: second)
                 for step in 1...6 { await island.pointer.drag(to: CGPoint(x: second.x + (first.x - second.x) * Double(step) / 6, y: second.y)) }
                 await island.pointer.settle(0.6)
                 let held = try await middle(of: names[1], in: island), other = try await middle(of: names[0], in: island)
-                #expect(abs(held.x - first.x) < 2 && abs(other.x - second.x) < 2, "The held one is at \(held.x), the other at \(other.x).")
+                #expect(abs(held.x - first.x) < 2 && abs(other.x - second.x) < 2, "The held one is at \(held.x), not \(first.x), the other at \(other.x), not \(second.x).")
                 await island.pointer.release(first)
                 await island.pointer.settle(0.6)
                 let after = try await middle(of: names[1], in: island)

@@ -55,7 +55,8 @@ struct EverySettingTests {
 struct SettingsNavigationTests {
     @Test func whatPeopleTypeLeadsToTheControl() {
         for (query, id) in [("glass", "surfaceStyle"), ("vibration", "haptics"), ("airpods", LiltPart.audioOutput.key), ("caffeine", LiltPart.stayAwake.key),
-                            ("start at login", "login"), ("export", "backup"), ("codex", "agents"), ("shelf shortcut", ShortcutAction.shelf.key), ("fullscren", "hideInFullscreen")] {
+                            ("start at login", "login"), ("export", "backup"), ("codex", "agents"), ("shelf shortcut", ShortcutAction.shelf.key), ("fullscren", "hideInFullscreen"),
+                            ("plan limits", "agents"), ("Reload Custom Sounds", "customSounds")] {
             #expect(SettingsItem.found(for: query).prefix(3).contains { $0.id == id }, "\(query) finds \(SettingsItem.found(for: query).prefix(3).map(\.id))")
         }
         #expect(SettingsItem.found(for: "xyzzy").isEmpty)
@@ -119,8 +120,9 @@ struct SettingsFileTests {
         let other = Preferences(defaults: defaults, macReducesMotion: false)
         var changes = 0
         other.onChange = { changes += 1 }
+        let before = other.backup(app: "")
         let restored = other.restore(try SettingsBackup(data: file))
-        #expect(restored == Preferences.Restored(count: Preferences.entries.count))
+        #expect(restored == Preferences.Restored(count: Preferences.entries.count, before: before))
         #expect(changes == 1, "The app heard of it \(changes) times.")
         #expect(other.backup(app: "1.2.0") == preferences.backup(app: "1.2.0"))
         #expect(other.toolbox == preferences.toolbox && other.shortcuts == preferences.shortcuts)
@@ -138,6 +140,103 @@ struct SettingsFileTests {
         #expect(restored.leftOut == ["accentColor", "haptics", "hoverDelay", "openSize", "shortcut", "somethingNew"])
         preferences.progressLine = false
         #expect(preferences.backup(app: "") == before)
+    }
+
+    @Test func onlyTheLatestBackupRequestCanChangeSettings() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let files = BackupSettings.Files()
+        let original = preferences.haptics
+        await files.save(preferences.backup(app: ""), to: file).value
+        #expect(files.outcome?.isProblem == false)
+        preferences.haptics.toggle()
+        let earlier = files.load(file, into: preferences)
+        let later = files.load(file.appendingPathComponent("missing"), into: preferences)
+        await later.value
+        await earlier.value
+        #expect(files.outcome?.isProblem == true)
+        #expect(preferences.haptics != original)
+        await files.load(file, into: preferences).value
+        #expect(preferences.haptics == original)
+        #expect(files.outcome?.before?.settings == ["haptics": .flag(!original)])
+    }
+
+    /// A file on a slow disk can take a while, and the user looks at another page meanwhile.
+    @Test func anImportGoesOnWhileAnotherPageIsOpen() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let original = preferences.haptics
+        try preferences.backup(app: "").data().write(to: file)
+        preferences.haptics.toggle()
+        let state = SettingsState()
+        state.page = .backup
+        let hosting = NSHostingView(rootView: SettingsPageContent(
+            preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(), hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false)))
+        hosting.frame = NSRect(x: 0, y: 0, width: 540, height: 900)
+        hosting.layoutSubtreeIfNeeded()
+        let request = state.files.load(file, into: preferences)
+        #expect(state.files.isBusy)
+        state.page = .motion
+        hosting.layoutSubtreeIfNeeded()
+        await request.value
+        #expect(!state.files.isBusy && preferences.haptics == original)
+        #expect(state.files.outcome?.before?.settings == ["haptics": .flag(!original)])
+    }
+
+    @Test func anOversizedExportLeavesThePreviousFileAlone() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let original = try preferences.backup(app: "").data()
+        try original.write(to: file)
+        preferences.ignoredPlayers = (0..<6000).map { String(format: "com.a.x%04d", $0) }
+        let files = BackupSettings.Files()
+        await files.save(preferences.backup(app: ""), to: file).value
+        #expect(files.outcome?.isProblem == true)
+        #expect(try Data(contentsOf: file) == original)
+    }
+
+    @Test func undoingAResetKeepsALaterPageMove() {
+        preferences.haptics.toggle()
+        let original = preferences.haptics
+        let before = preferences.reset(preferences.changedEntries)
+        preferences.toolbox.move(.home, to: 0)
+        preferences.restore(before)
+        #expect(preferences.haptics == original)
+        #expect(preferences.toolbox.pageList.first == .home)
+    }
+
+    @Test func undoingAnImportLeavesUnchangedAndUnusableEntriesAlone() {
+        let original = preferences.haptics
+        let restored = preferences.restore(SettingsBackup(app: "", settings: [
+            "haptics": .flag(!original), Toolbox.orderKey: .list([]), "soundVolume": .number(100)
+        ]))
+        preferences.toolbox.move(.home, to: 0)
+        preferences.soundVolume = 0.73
+        preferences.restore(restored.before)
+        #expect(preferences.haptics == original)
+        #expect(preferences.toolbox.pageList.first == .home)
+        #expect(preferences.soundVolume == 0.73)
+    }
+
+    @Test func anArrangementNeedsAKnownNameUnlessItIsEmpty() {
+        let keys = [Toolbox.orderKey, Toolbox.hiddenKey, Toolbox.toolsKey]
+        func file(_ names: [String]) -> SettingsBackup {
+            SettingsBackup(app: "", settings: Dictionary(uniqueKeysWithValues: keys.map { ($0, .list(names)) }))
+        }
+        let mixed = preferences.restore(file(["unknown", "shelf", "notes"]))
+        #expect(mixed.count == 3)
+        #expect(preferences.toolbox.storedOrder == ["shelf"])
+        #expect(preferences.toolbox.storedHidden == ["shelf"])
+        #expect(preferences.toolbox.storedTools == ["notes"])
+        let before = preferences.toolbox
+        let invalid = preferences.restore(file(["unknown"]))
+        #expect(invalid.count == 0 && invalid.leftOut == keys.sorted())
+        #expect(preferences.toolbox == before)
+        let cleared = preferences.restore(file([]))
+        #expect(cleared.count == 3)
+        #expect(preferences.toolbox.storedOrder.isEmpty)
+        #expect(preferences.toolbox.storedHidden.isEmpty)
+        #expect(preferences.toolbox.storedTools.isEmpty)
     }
 
     @Test func resettingGoesBackToHowLiltCame() {

@@ -90,6 +90,8 @@ final class SettingsState {
     private var visits = [SettingsPage.island]
     private var place = 0
     private static let mostVisits = 50
+    /// The settings file that is read or written. It goes on while another page is open.
+    let files = BackupSettings.Files()
     /// What is typed into the search.
     var query = ""
     /// The control the user was led to on this page, by its id. The search keeps it chosen.

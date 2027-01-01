@@ -16,6 +16,8 @@ extension Preferences {
         var count = 0
         /// The settings this version does not know, or whose value it cannot use. They stayed as they were.
         var leftOut: [String] = []
+        /// Undo restores just the entries whose values changed.
+        var before = SettingsBackup(app: "", settings: [:])
     }
 
     /// Nothing in here says anything about this Mac or its user. What Lilt remembers for itself, such as the
@@ -70,9 +72,9 @@ extension Preferences {
     }
 
     private static let arrangement: [Entry] = [
-        list(Toolbox.orderKey) { $0.toolbox.storedOrder } set: { $0.toolbox = $0.toolbox.with(order: $1) },
-        list(Toolbox.hiddenKey) { $0.toolbox.storedHidden } set: { $0.toolbox = $0.toolbox.with(hidden: $1) },
-        list(Toolbox.toolsKey) { $0.toolbox.storedTools } set: { $0.toolbox = $0.toolbox.with(tools: $1) },
+        arrangement(Toolbox.orderKey, \.storedOrder) { $0.with(order: $1) },
+        arrangement(Toolbox.hiddenKey, \.storedHidden) { $0.with(hidden: $1) },
+        arrangement(Toolbox.toolsKey, \.storedTools) { $0.with(tools: $1) },
     ]
 
     private static let shortcutEntries: [Entry] = ShortcutAction.allCases.map { action in
@@ -101,8 +103,10 @@ extension Preferences {
     /// The settings that are not as Lilt came with them.
     var changedEntries: [Entry] { Self.entries.filter { $0.read(self) != Self.firstValue(of: $0.key) } }
 
-    func reset(_ entries: [Entry]) {
-        applyingOnce { for entry in entries { _ = entry.write(self, Self.firstValue(of: entry.key)) } }
+    @discardableResult
+    func reset(_ entries: [Entry]) -> SettingsBackup {
+        let settings = Dictionary(uniqueKeysWithValues: entries.map { ($0.key, Self.firstValue(of: $0.key)) })
+        return restore(SettingsBackup(app: "", settings: settings)).before
     }
 
     func backup(app: String) -> SettingsBackup {
@@ -117,7 +121,11 @@ extension Preferences {
         applyingOnce {
             let entries = Dictionary(uniqueKeysWithValues: Self.entries.map { ($0.key, $0) })
             for (key, value) in backup.settings.sorted(by: { $0.key < $1.key }) {
-                if entries[key]?.write(self, value) == true { restored.count += 1 } else { restored.leftOut.append(key) }
+                guard let entry = entries[key] else { restored.leftOut.append(key); continue }
+                let before = entry.read(self)
+                guard entry.write(self, value) else { restored.leftOut.append(key); continue }
+                restored.count += 1
+                if entry.read(self) != before { restored.before.settings[key] = before }
             }
         }
         return restored
@@ -143,6 +151,18 @@ extension Preferences {
         Entry(key: key.rawValue, read: { .text($0[keyPath: path]) }, write: { preferences, value in
             guard case .text(let text) = value, isValid(text) else { return false }
             preferences[keyPath: path] = text
+            return true
+        })
+    }
+
+    /// An empty list clears the choice. A list of names this version cannot use leaves it alone.
+    private static func arrangement(_ key: String, _ stored: KeyPath<Toolbox, [String]>,
+                                    change: @escaping (Toolbox, [String]) -> Toolbox) -> Entry {
+        Entry(key: key, read: { .list($0.toolbox[keyPath: stored]) }, write: { preferences, value in
+            guard case .list(let names) = value else { return false }
+            let next = change(preferences.toolbox, names)
+            guard names.isEmpty || !next[keyPath: stored].isEmpty else { return false }
+            preferences.toolbox = next
             return true
         })
     }

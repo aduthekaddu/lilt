@@ -122,6 +122,14 @@ public enum Expansion: Equatable, Sendable {
 
 public enum HUDKind: String, Sendable, Codable, CaseIterable {
     case volume, brightness, keyboardBrightness
+
+    /// The Brightness switch covers both the display and the keyboard.
+    var part: LiltPart {
+        switch self {
+        case .volume: .volume
+        case .brightness, .keyboardBrightness: .brightness
+        }
+    }
 }
 
 public struct HUDState: Equatable, Sendable {
@@ -642,7 +650,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
-            guard showsHUD else { break }
+            guard showsHUD, behavior.toolbox.isOn(state.kind.part) else { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if !state.isMuted, state.level <= 0 || state.level >= 1 {
@@ -799,6 +807,10 @@ public struct IslandModel: Equatable, Sendable {
             let isRearranged = newBehavior.toolbox != behavior.toolbox, brought = hiddenOpenPages
             behavior = newBehavior
             if isRearranged {
+                if let hud, !behavior.toolbox.isOn(hud.kind.part) {
+                    self.hud = nil
+                    cancel(.hud, &effects)
+                }
                 for activity in activities.ranked where !behavior.toolbox.shows(activity) { removeActivity(activity.id, &effects) }
                 // The pages take their new places at once. Those of an open island otherwise keep theirs until it closes.
                 openPages = isExpanded ? row(with: brought) : nil
