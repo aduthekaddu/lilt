@@ -99,6 +99,22 @@ extension PointerTests {
             #expect(marked() == [2])
         }
 
+        /// A short intro has no dots, and the line that is sung first is still the one that comes next.
+        @Test func beforeTheFirstLineTheNearestIsTheBrightest() async throws {
+            let soon = SyncedLyrics(lrc: "[00:03.00]Line number 1\n[00:08.00]Line number 2\n[00:13.00]Line number 3")!
+            let (island, _) = await open(at: 0, of: soon)
+            defer { island.close() }
+            func drawn(_ view: NSView?) -> LinesView? { view as? LinesView ?? view?.subviews.lazy.compactMap(drawn).first }
+            let lines = try #require(drawn(island.pointer.panel.contentView))
+            // The words in focus and the words out of it. One of the two shows.
+            func brightness(_ index: Int) throws -> Float {
+                let layers = try #require(lines.lines[index]?.root.sublayers)
+                return max(layers[1].opacity, layers[3].opacity)
+            }
+            let (first, second, third) = try (brightness(0), brightness(1), brightness(2))
+            #expect(first > second && second >= third)
+        }
+
         /// The room between two lines belongs to the nearer one, so the pointer is never on nothing.
         @Test func thereIsNoGapBetweenTwoLines() async throws {
             let (island, sent) = await open(at: 1)

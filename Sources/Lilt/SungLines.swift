@@ -256,7 +256,7 @@ final class LinesView: NSView {
         defer { CATransaction.commit() }
         if let before, before.set != new.set || before.reducesMotion != new.reducesMotion { clear() }
 
-        let isFirst = lines.isEmpty, first = new.moment.line ?? (new.moment.isResting ? -1 : 0)
+        let isFirst = lines.isEmpty, first = new.moment.line ?? -1
         // A little more than what shows, for those on their way in and out.
         let spare = 90 * new.point, wanted = new.set.stage.lines(from: new.shift - spare, to: new.shift + bounds.height + spare, at: new.moment)
         for (index, line) in lines where !wanted.contains(index) {
