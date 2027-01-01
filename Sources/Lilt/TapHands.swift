@@ -44,14 +44,12 @@ final class TapHands: MixerHands, @unchecked Sendable {
             guard plans != self.plans else { return }
             self.plans = plans
             for (id, plan) in plans {
-                // Another helper of the app plays. A tap keeps the programs it was made for, so it gets a new one.
-                if let app = apps[id], app.processes == plan.processes {
-                    app.follow(plan)
-                } else {
-                    let app = TurnedDownApp(plan, frames: Self.frames)
-                    gains.withLock { $0[id] = app?.gain }
-                    apps[id] = app
-                }
+                // A tap keeps the programs it was made for, so when another helper of the app plays it gets a new one.
+                if let app = apps[id], app.processes == plan.processes, app.follow(plan) { continue }
+                // Rather too loud than gone: an app that Lilt cannot play in its place is let go.
+                let app = TurnedDownApp(plan, frames: Self.frames)
+                gains.withLock { $0[id] = app?.gain }
+                apps[id] = app
             }
             for id in apps.keys where plans[id] == nil {
                 apps[id]?.gain.target = 1
@@ -83,12 +81,11 @@ private final class TurnedDownApp {
         self.tap = tap
         self.frames = frames
         processes = plan.processes
-        follow(plan)
-        // Without a device its sound would be gone.
-        if device == nil { return nil }
+        guard follow(plan) else { return nil }
     }
 
-    func follow(_ plan: VolumePlan) {
+    /// False when it cannot be played. Its sound is gone for as long as the tap is there.
+    func follow(_ plan: VolumePlan) -> Bool {
         gain.target = plan.gain
         let wanted = plan.device ?? AudioDevices.defaultOutput()
         if device == nil || wanted != output, let wanted, let uid = AudioDevices.uid(of: wanted) {
@@ -99,13 +96,15 @@ private final class TurnedDownApp {
             output = wanted
             isRunning = false
         }
+        guard let device else { return false }
         // What is muted or plays nothing needs nobody to play it. The tap keeps it off the speakers.
         let shouldRun = plan.isPlaying && plan.gain > 0
-        guard shouldRun != isRunning else { return }
-        if shouldRun { isRunning = device?.start() == true } else {
-            device?.pause()
+        guard shouldRun != isRunning else { return true }
+        if shouldRun { isRunning = device.start() } else {
+            device.pause()
             isRunning = false
         }
+        return isRunning == shouldRun
     }
 }
 
@@ -133,10 +132,12 @@ final class Gain: @unchecked Sendable {
     }
 
     func takePeak() -> Float {
-        lock.withLock {
-            defer { loudest = 0 }
-            return loudest
+        lock.lock()
+        defer {
+            loudest = 0
+            lock.unlock()
         }
+        return loudest
     }
 
     func render(_ tapped: UnsafeMutableAudioBufferListPointer, _ played: UnsafeMutableAudioBufferListPointer) {
@@ -146,10 +147,10 @@ final class Gain: @unchecked Sendable {
         let from = Int(input.mNumberChannels), frames = Int(input.mDataByteSize) / MemoryLayout<Float>.size / from
         var peak: Float = 0
         vDSP_maxmgv(source, 1, &peak, vDSP_Length(frames * from))
-        let (target, pair) = lock.withLock {
-            loudest = max(loudest, peak)
-            return (wanted, pair)
-        }
+        lock.lock()
+        loudest = max(loudest, peak)
+        let target = wanted, pair = self.pair
+        lock.unlock()
         let start = current
         var end = start
         for (channel, side) in [(pair.0, 0), (pair.1, 1)] {

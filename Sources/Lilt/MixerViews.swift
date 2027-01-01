@@ -260,7 +260,7 @@ private struct VolumeSlider: View {
     private var knob: CGFloat { openSize.scale(13) }
 
     var body: some View {
-        let place = held ?? level, spring = (motion ?? MotionSystem()).spring(.micro), isOut = isNear || held != nil
+        let place = CGFloat(held ?? level), spring = (motion ?? MotionSystem()).spring(.micro), isOut = isNear || held != nil
         GeometryReader { proxy in
             let room = max(1, proxy.size.width - knob), filled = place <= 0 ? 0 : knob / 2 + room * place + (place >= 1 ? knob / 2 : 0)
             ZStack(alignment: .leading) {

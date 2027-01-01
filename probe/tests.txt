@@ -1,1 +1,1 @@
-Mixer|GainTests|SoundListener|SoundBars|Visualizer|Toolbox|PartSources|EverySetting|SettingsSearch|ObservedState|PageLabel
+LiltCoreTests|Mixer|GainTests|SoundListener|SoundBars|Visualizer|Toolbox|PartSources|EverySetting|SettingsSearch|ObservedState|PageLabel|OpenSize|PageButton

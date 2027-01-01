@@ -144,12 +144,12 @@ final class SoundTail: @unchecked Sendable {
 
     /// Copies `length` samples that end `delay` samples ago. False until there are so many.
     func copy(_ length: Int, before delay: Int, to target: UnsafeMutablePointer<Float>) -> Bool {
-        lock.withLock {
-            let start = count - delay - length
-            guard start >= 0, delay + length <= Self.room else { return false }
-            for index in 0..<length { target[index] = samples[(start + index) & (Self.room - 1)] }
-            return true
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        let start = count - delay - length
+        guard start >= 0, delay + length <= Self.room else { return false }
+        for index in 0..<length { target[index] = samples[(start + index) & (Self.room - 1)] }
+        return true
     }
 
     func callOnce(_ source: DispatchSourceUserDataAdd?) { lock.withLock { wake = source } }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import LiltCore
 
 /// Whether macOS lets Lilt hear other apps. There is no call that tells: without the leave all is silent. So Lilt knows
@@ -84,7 +85,7 @@ final class SoundListener {
     var isDeaf: Bool { if case .deaf = phase { true } else { false } }
     var isListening: Bool { phase != .closed }
 
-    init(ear: SoundEar, leave: SoundLeave = SoundLeave(), now: @escaping () -> TimeInterval = CACurrentMediaTime) {
+    init(ear: SoundEar, leave: SoundLeave, now: @escaping () -> TimeInterval = CACurrentMediaTime) {
         self.ear = ear
         self.leave = leave
         self.now = now
