@@ -191,8 +191,11 @@ private struct LiltletRowView: View {
                 .help(action.title)
                 .accessibilityLabel(Text("\(action.title), \(row.title)"))
                 .opacity(showsAction ? 1 : 0)
+                // VoiceOver has no pointer. It finds the action on the row.
+                .accessibilityHidden(true)
             }
         }
+        .accessibilityActions { if let action = row.action { Button(action.title) { press(action.target) } } }
         .frame(height: openSize.scale(LiltletLayout.row))
         .background {
             RoundedRectangle(cornerRadius: openSize.scale(7), style: .continuous).fill(Color.white.opacity(hovering && (row.target != nil || row.action != nil) ? 0.09 : 0))
