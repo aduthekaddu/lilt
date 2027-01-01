@@ -63,6 +63,30 @@ struct BubblePointerTests {
         #expect(rig.controller.model.expansion == .expanded(page: .activity("nowplaying"), origin: .hover))
     }
 
+    /// The pointer is thrown over the bubble onto the notch and lies still there. By the time AppKit reports the
+    /// bubble, the pointer has gone on.
+    @Test(arguments: [true, false])
+    func aPointerThrownOverTheBubbleOpensTheIsland(reportsTheIslandToo: Bool) async throws {
+        let rig = try Self.rig()
+        defer { rig.close() }
+        let island = NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY)
+        try rig.reportEntering(at: try Self.centre(of: rig), now: island)
+        #expect(rig.controller.model.pointer == .inside)
+        if reportsTheIslandToo { try rig.reportEntering(at: island) }
+        #expect(await until { rig.controller.model.isExpanded })
+    }
+
+    /// The same throw with the key held is for what is under the island.
+    @Test func aPointerThrownOverTheBubbleWithTheKeyHeldLeavesTheIslandAlone() throws {
+        let rig = try Self.rig()
+        defer { rig.close() }
+        rig.controller.send(.setBehavior(IslandBehavior(haptics: false, stepAside: .option)))
+        rig.host.behaviorChanged()
+        rig.host.heldKeys = { .option }
+        try rig.reportEntering(at: try Self.centre(of: rig), now: NSPoint(x: rig.host.bounds.midX, y: rig.host.islandRect.midY))
+        #expect(rig.controller.state.presentation == .hidden)
+    }
+
     /// The bubble still grows and holds a peek when resting opens nothing.
     @Test func theBubbleIsFoundByItsClearCornerWithoutHoverToOpen() throws {
         let rig = try Self.rig()

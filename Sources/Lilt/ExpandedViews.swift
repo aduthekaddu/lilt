@@ -59,6 +59,8 @@ struct ExpandedView: View {
         let size = IslandLayout.expandedSize(for: shownPage, activity: shownActivity, notch: notch, openSize: openSize)
         let inset = openSize.scale(IslandLayout.pageInset)
         let width = size.width - 2 * inset
+        // Its words come and go below. What is above them must not move with the growing page.
+        let hangsFromTop = if case .nowPlaying? = shownActivity?.content { true } else { false }
         return Group {
             if case .duo = shownPage, let primary = shownActivity, let second = shown.secondary {
                 DuoExpandedView(primary: primary, secondary: second, send: send)
@@ -81,7 +83,7 @@ struct ExpandedView: View {
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
         // difference goes to the top, and the space under every page is the same.
-        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: shownPage, activity: shownActivity)), alignment: .bottom)
+        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: shownPage, activity: shownActivity)), alignment: hangsFromTop ? .top : .bottom)
         .padding(.horizontal, inset)
         .padding(.top, openSize.scale(IslandLayout.pageTop))
         .frame(width: size.width, height: max(0, size.height - notch.height), alignment: .top)
@@ -1312,6 +1314,9 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
+    /// Tiles on screen hold their own icon.
+    func trim() { cache.removeAllObjects() }
+
     /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
     /// shows another file.
     func icon(for path: String) async -> NSImage? {
@@ -1341,6 +1346,9 @@ final class ShelfThumbnails {
     /// The thumbnails' own gate for each disk. It allows 4 at once, the same limit as the shelf's
     /// file checks: a handful of stuck reads, never one per tile.
     private static var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
+
+    /// Tiles on screen hold their own thumbnail.
+    func trim() { cache.removeAll() }
 
     /// The last thumbnail made for this file at this size, whatever its date.
     func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }

@@ -20,6 +20,9 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     init(socketPath: String = AgentHookInstaller.socketPath()) { server = AgentHookServer(path: socketPath) }
 
+    /// Whether agents can reach Lilt.
+    var isListening: Bool { server.isListening }
+
     func start(_ host: ActivityHost) {
         self.host = host
         server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }

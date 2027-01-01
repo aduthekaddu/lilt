@@ -54,7 +54,7 @@ extension GalleryScene {
             state.page = .toolbox
             state.isOnScreen = true
             let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
-                                      hotKey: GlobalHotKey(), state: state, loginItems: .live(debugInterface: false))
+                                      mediaBridge: MediaBridgeStatus(health: .working), hotKey: GlobalHotKey(), state: state, loginItems: .live(debugInterface: false))
             group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-window.png")) }
             try await group.waitForAll()
         }

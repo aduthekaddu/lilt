@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct MediaSettings: View {
     @Bindable var preferences: Preferences
+    let bridge: MediaBridgeStatus
 
     var body: some View {
         Form {
@@ -31,6 +32,13 @@ struct MediaSettings: View {
                 .disabled(!preferences[.nowPlaying])
             }
             Section {
+                Toggle("Look up lyrics", isOn: $preferences.looksUpLyrics)
+                    .disabled(!preferences[.nowPlaying])
+            } footer: {
+                Text("The button beside play shows the words, and marks the line that is sung. Lilt asks \(preferences.lyricsServer.host() ?? "the server") about a song only while they show, and sends its title, artist, album and length. The answers stay on this Mac.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 ForEach(preferences.ignoredPlayers, id: \.self) { bundleID in
                     IgnoredPlayer(bundleID: bundleID) { preferences.ignoredPlayers.removeAll { $0 == bundleID } }
                 }
@@ -41,7 +49,21 @@ struct MediaSettings: View {
                 Text("What these apps play stays off the island. To add the one that is playing now, right-click the island.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                LabeledContent {
+                    Button("Restart", action: bridge.restart)
+                        .disabled(!preferences[.nowPlaying])
+                } label: {
+                    MediaBridgeLabel(health: preferences[.nowPlaying] ? bridge.health : nil)
+                }
+            } header: {
+                Text("Media helper")
+            } footer: {
+                Text("A small program inside Lilt that hears from macOS what plays. Restart it if a track that plays does not show.")
+                    .foregroundStyle(.secondary)
+            }
         }
+        .onAppear(perform: bridge.check)
     }
 
     private static func name(ofLinger seconds: TimeInterval) -> String {
@@ -61,6 +83,26 @@ struct MediaSettings: View {
         panel.prompt = "Never Show"
         guard panel.runModal() == .OK else { return }
         panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.forEach(preferences.ignorePlayer)
+    }
+}
+
+/// How the media helper is, in a word or a sentence. Without Now Playing there is none.
+private struct MediaBridgeLabel: View {
+    let health: MediaBridgeHealth?
+
+    var body: some View {
+        switch health {
+        case nil:
+            Text("Off").foregroundStyle(.secondary)
+        case .working?:
+            Label { Text(MediaBridgeHealth.working.explanation) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        case .starting?:
+            Label { Text(MediaBridgeHealth.starting.explanation) } icon: { ProgressView().controlSize(.small) }
+        case let health?:
+            Label(health.explanation, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
