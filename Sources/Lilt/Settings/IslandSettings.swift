@@ -53,6 +53,8 @@ struct IslandSettings: View {
                 Toggle("Tactile sounds", isOn: $preferences.soundsEnabled)
                 Toggle("Interface clicks and opens", isOn: $preferences.uiSoundsEnabled)
                     .disabled(!preferences.soundsEnabled)
+                Toggle("End an agent's turn with its own tune", isOn: $preferences.playsTurns)
+                    .disabled(!preferences.soundsEnabled || !preferences.agentHooksEnabled)
                 LabeledContent("Volume") {
                     Slider(value: $preferences.soundVolume, in: 0.05...0.80)
                         .frame(width: 180)

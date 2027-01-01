@@ -306,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
+        agents.music.goOn()
         clipboard.stop()
         keepAwake.stop()
         PartialArchiveLedger.shared.removeLive()
@@ -412,6 +413,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
         }
         agents.onSound = { SoundEngine.shared.play($0) }
+        agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
+        nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {
@@ -569,6 +572,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+        agents.tunes.volume = Float(preferences.soundVolume)
+        agents.tuneRules = AgentTuneRules(isOn: preferences.soundsEnabled, playsWhenDone: preferences.playsTurns)
     }
 
     private func syncCompanion() {

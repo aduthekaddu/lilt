@@ -22,6 +22,7 @@ struct GalleryTests {
             }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
             group.addTask { try await GalleryScene.draw(GalleryScene.cardTools, canvas: CGSize(width: 516, height: 272), to: Self.folder.appendingPathComponent("agent-card-tools.png")) }
+            group.addTask { try await GalleryScene.draw(GalleryScene.tuneStrip, canvas: CGSize(width: 990, height: 1430), to: Self.folder.appendingPathComponent("tune-strip.png")) }
             try await group.waitForAll()
         }
     }

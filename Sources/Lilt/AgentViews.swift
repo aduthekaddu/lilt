@@ -11,6 +11,7 @@ struct AgentCompactTrailing: View {
         let session = board.front
         ZStack(alignment: .trailing) {
             switch session.phase {
+            case _ where board.playback != nil: TuneWing(playback: board.playback)
             case .waiting, .calling:
                 AgentMark(symbol: board.waiting > 1 ? "\(min(board.waiting, 50)).circle.fill" : session.phase == .calling ? "bell.fill" : "hand.raised.fill",
                           color: LiltStyle.lowPower)
@@ -38,9 +39,14 @@ struct AgentPip: View {
     let session: AgentSession
     let size: CGFloat
     var isTiny = false
+    /// Its last turn plays as a tune, and Pip dances to it.
+    var playback: AgentPlayback?
 
     var body: some View {
-        PipView(mood: session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: session.steps.last?.id ?? 0)
+        TimelineView(.explicit(playback?.changes ?? [.distantPast])) { context in
+            let heard = playback?.heard(at: context.date)
+            PipView(mood: heard?.mood ?? session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: heard?.beat ?? session.steps.last?.id ?? 0)
+        }
     }
 }
 
@@ -131,6 +137,7 @@ private struct AgentCard: View {
                                scale: { openSize.scale($0) }, lines: 6, wordLines: 5)
                     .environment(\.agentLinePress, press(in: session))
                     .frame(maxHeight: .infinity)
+                    .modifier(TuneCurtain(playback: board.playback))
                 ZStack(alignment: .bottom) {
                     if isWriting {
                         AgentReplyBar(session: session, editing: editing).transition(.textReplace(motion ?? MotionSystem()))
@@ -190,6 +197,7 @@ private struct AgentHeader: View {
     let isFront: Bool, slides: Bool
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandActions) private var actions
+    @Environment(\.islandMotion) private var motion
 
     var body: some View {
         let session = board.front
@@ -227,6 +235,8 @@ private struct AgentHeader: View {
                     }
                 }
             }
+            .offset(x: board.isPipAway(motion) ? -pip.width - openSize.scale(10) : 0)
+            .animation(.snappy(duration: 0.32), value: board.isPipAway(motion))
             Spacer(minLength: 0)
             AgentVitals(session: session, limits: board.frontLimits)
             // Where the time stands while it works. A question keeps all of its own row, so the user's own answer starts up here.
@@ -312,12 +322,7 @@ private struct AgentFooter: View {
     var body: some View {
         let session = board.front
         HStack(spacing: openSize.scale(12)) {
-            GeometryReader { proxy in
-                let bar = openSize.scale(4), gap = openSize.scale(3)
-                AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
-                           height: proxy.size.height * 0.86)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            }
+            AgentScorePlayer(activity: activity.id, board: board)
             if session.request != nil {
                 if session.diff.hasChanges { AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12)) }
             } else {

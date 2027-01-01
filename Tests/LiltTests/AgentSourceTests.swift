@@ -292,6 +292,115 @@ struct AgentSourceTests {
         #expect(rig.board == nil)
     }
 
+    // MARK: - The tune of a turn
+
+    /// A turn of one call, over and ready to be heard.
+    private func finishTurn(_ rig: Rig) async throws -> AgentSessionKey {
+        let call: [String: Any] = ["session_id": "s", "tool_name": "Bash", "tool_use_id": "1", "tool_input": ["command": "ls"]]
+        for hook in [["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Hello"], call.merging(["hook_event_name": "PreToolUse"]) { $1 },
+                     call.merging(["hook_event_name": "PostToolUse"]) { $1 }, ["session_id": "s", "hook_event_name": "Stop"]] {
+            _ = try await answer(rig.hook(hook))
+        }
+        #expect(await until(looks: 200) { rig.board?.tuneAction != nil })
+        return try #require(rig.board?.focus)
+    }
+
+    @Test func eachScheduledNoteLightsUpOnBothIslands() throws {
+        let run = AgentRun(Array(repeating: AgentRun.Beat(.run, weight: 0.5, time: 1), count: 2))
+        let tune = try #require(AgentTune(run, ending: .done))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let playback = AgentPlayback(id: 1, agent: AgentSessionKey(agent: .claude, id: "s"), tune: tune, startedAt: start)
+        let second = start + tune.bars[1].start
+        #expect(playback.changes.contains(second))
+        #expect(playback.score(at: second - 0.001).count == 1)
+        #expect(playback.score(at: second).count == 2 && playback.heard(at: second).beat == 2)
+        #expect(playback.time(at: second) >= tune.bars[1].start)
+        #expect(playback.heard(at: start + tune.home).mood == nil)
+    }
+
+    @Test func anUnknownOrPlayingPlayerKeepsTheChime() async throws {
+        let playing = NowPlayingContent(title: "Spring", artist: "A", isPlaying: true, elapsedAnchor: .distantPast)
+        for report in [NowPlayingSession.Report.unknown, .restarting, .track(playing)] {
+            let rig = Rig()
+            defer { rig.close() }
+            var cues: [SoundCue] = []
+            rig.source.onSound = { cues.append($0) }
+            rig.source.tuneRules = AgentTuneRules(playsWhenDone: true)
+            rig.source.musicChanged(report)
+            _ = try await finishTurn(rig)
+            #expect(rig.board?.playback == nil && cues == [.agentDone])
+        }
+    }
+
+    @Test func musicStartingDuringAnEndingStopsOnlyTheAutomaticTune() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var bridge = Bridge()
+        let media = NowPlayingSource(artwork: ArtworkProvider(), helper: URL(fileURLWithPath: rig.path))
+        media.onReport = rig.source.musicChanged
+        media.start(rig.host)
+        defer { media.stop() }
+        media.receive(bridge.empty(), at: Date())
+        rig.source.tuneRules = AgentTuneRules(playsWhenDone: true)
+        let agent = try await finishTurn(rig)
+        let ending = try #require(rig.board?.playback)
+        #expect(!ending.isAsked)
+        media.receive(bridge.state(.springConstant, playing: true, elapsed: 0, at: Date()), at: Date())
+        rig.source.tunes.onStart(ending.id, Date())
+        #expect(rig.board?.playback == nil)
+        rig.act(.play(agent))
+        media.receive(bridge.state(.interruptible, playing: true, elapsed: 0, at: Date()), at: Date())
+        #expect(rig.board?.playback?.isAsked == true)
+    }
+
+    @Test func aRequestStopsTheTuneAndTheMusicGoesOn() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var commands: [MediaCommand] = []
+        rig.source.music.send = { commands.append($0) }
+        var track = NowPlayingContent(title: "Spring", artist: "A", isPlaying: true, elapsedAnchor: .distantPast)
+        rig.source.musicChanged(.track(track))
+        let agent = try await finishTurn(rig)
+        #expect(commands.isEmpty && rig.board?.playback == nil, "Nothing plays by itself.")
+        rig.act(.play(agent))
+        #expect(rig.board?.playback != nil && commands == [.pause])
+        track.isPlaying = false
+        rig.source.musicChanged(.track(track))
+        let waiting = try rig.hook(Self.asks)
+        defer { close(waiting) }
+        #expect(await until(looks: 200) { rig.board?.front.request != nil })
+        #expect(rig.board?.playback == nil)
+        #expect(await until { commands == [.pause, .play] })
+    }
+
+    @Test func aStoppedTuneStaysStopped() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let agent = try await finishTurn(rig)
+        rig.act(.play(agent))
+        rig.act(.hush(agent))
+        rig.act(.play(agent))
+        let second = try #require(rig.board?.playback?.id)
+        // The first one's sound was still being made. Its start and end mean nothing to the second.
+        rig.source.tunes.onStart(second - 1, .distantPast)
+        rig.source.tunes.onEnd(second - 1)
+        #expect(rig.board?.playback?.id == second && rig.board?.playback?.startedAt != .distantPast)
+        rig.act(.hush(agent))
+        #expect(rig.board?.playback == nil && rig.board?.tuneAction?.symbol == "play.fill")
+    }
+
+    @Test func withTheIslandsSoundsOffThereIsNoTune() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let agent = try await finishTurn(rig)
+        rig.source.tuneRules = AgentTuneRules(isOn: false)
+        #expect(rig.board?.tuneAction == nil)
+        rig.act(.play(agent))
+        #expect(rig.board?.playback == nil)
+    }
+
+    // MARK: - The end
+
     @Test func quittingLetsEveryAgentGoOn() async throws {
         let rig = Rig()
         let waiting = try rig.hook(Self.asks)

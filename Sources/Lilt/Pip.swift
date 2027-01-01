@@ -98,13 +98,14 @@ struct PipPose: Equatable, VectorArithmetic {
         return pose
     }
 
+    static func -= (a: inout PipPose, b: PipPose) { a = a - b }
     static func + (a: PipPose, b: PipPose) -> PipPose { fields.reduce(into: a) { $0[keyPath: $1] += b[keyPath: $1] } }
     static func - (a: PipPose, b: PipPose) -> PipPose { fields.reduce(into: a) { $0[keyPath: $1] -= b[keyPath: $1] } }
     mutating func scale(by factor: Double) { for field in Self.fields { self[keyPath: field] *= factor } }
     var magnitudeSquared: Double { Self.fields.reduce(0) { $0 + self[keyPath: $1] * self[keyPath: $1] } }
 }
 
-private struct PipDrawing: View, Animatable {
+struct PipDrawing: View, Animatable {
     /// How far an ear or a jump may reach out of Pip's own square, as a share of it.
     private static let margin = 0.24
 
@@ -129,7 +130,8 @@ private struct PipDrawing: View, Animatable {
         }
     }
 
-    private func draw(_ canvas: GraphicsContext) {
+    /// Draws it in a square of 100. It stands on (42, 92).
+    func draw(_ canvas: GraphicsContext) {
         var canvas = canvas
         // It leans and flattens around the point it stands on.
         canvas.translateBy(x: 42, y: 92 - pose.lift)

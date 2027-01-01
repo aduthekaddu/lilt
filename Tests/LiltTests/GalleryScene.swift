@@ -25,6 +25,8 @@ struct GalleryScene {
         let companion = CompanionModel()
         var ledger = AgentLedger()
         var clock = Date()
+        /// The tune that was asked for last.
+        var played = 0
 
         init(openSize: OpenSize) {
             controller = IslandController(notch: GalleryTests.notch, behavior: IslandBehavior(haptics: false), motion: MotionSystem(), openSize: openSize)
@@ -46,6 +48,7 @@ struct GalleryScene {
                 switch effect {
                 case .publish(let activity, let alert): host.upsert(activity, alert: alert)
                 case .end: host.end(AgentLedger.activityID)
+                case .play(let playback): played = playback.id
                 default: break
                 }
             }
@@ -209,6 +212,69 @@ extension GalleryScene {
 
     private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
         GalleryScene(name: "agent-" + name, look: look, feed: feed)
+    }
+
+    /// A whole turn: it looks around, changes, runs into trouble with a helper at its side, and gets there.
+    private static func turn(_ rig: Rig, isShort: Bool = false, rounds: Int = 1) {
+        rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
+        func call(_ name: String, lines: Int = 1, failed: Bool = false, isHelper: Bool = false, after seconds: Double = 5) {
+            let input: [String: Any] = name == "Write" ? ["file_path": model, "content": Array(repeating: "x", count: lines).joined(separator: "\n")] : ["command": "swift test"]
+            var hook: [String: Any] = ["session_id": session, "tool_name": name, "tool_use_id": UUID().uuidString, "tool_input": input]
+            if isHelper { hook["agent_id"] = "helper" }
+            rig.hook("claude", hook.merging(["hook_event_name": "PreToolUse"]) { $1 })
+            rig.hook("claude", hook.merging(failed ? ["hook_event_name": "PostToolUseFailure", "error": "Exit code 1"] : ["hook_event_name": "PostToolUse", "tool_response": [String: Any]()]) { $1 }, after: seconds)
+        }
+        for name in ["Read", "Read", "Grep", "Read"] { call(name) }
+        call("Write", lines: 40, after: 30)
+        call("Bash", failed: !isShort, after: 20)
+        if !isShort {
+            for _ in 0..<rounds {
+                call("Task", after: 8)
+                for (name, lines) in [("Read", 1), ("Write", 6), ("Bash", 1)] { call(name, lines: lines, isHelper: true) }
+                call("Write", lines: 90, after: 40)
+                call("Bash", failed: true, after: 20)
+                call("Read")
+                call("Write", lines: 4, isHelper: true)
+                call("Write", lines: 12, after: 90)
+                call("Bash", isHelper: true)
+                call("WebFetch")
+            }
+        }
+        call("Write", lines: 3)
+        call("Bash", after: 25)
+        rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call."], after: 9)
+        rig.send(.branch(AgentSessionKey(agent: .claude, id: session), "feat/remember-page"))
+        rig.send(.context(AgentSessionKey(agent: .claude, id: session), 0.42))
+    }
+
+    /// The turn plays, and is this far along when the picture is taken.
+    private static func playing(_ rig: Rig, at time: TimeInterval) {
+        turn(rig)
+        rig.send(.action(AgentAction.play(AgentSessionKey(agent: .claude, id: session)).id))
+        rig.send(.tuneStarted(rig.played, at: Date() + 2.1 - time))
+    }
+
+    /// The picture of a tune at one moment after another, each exactly at its time.
+    static var tuneStrip: some View {
+        let tunes = [(true, 1), (false, 1), (false, 6)].compactMap { isShort, rounds -> AgentTune? in
+            let rig = Rig(openSize: .standard)
+            turn(rig, isShort: isShort, rounds: rounds)
+            return rig.ledger.sessions.first.flatMap { AgentTune($0.run, ending: rounds > 1 ? .failed : .done) }
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(tunes.enumerated()), id: \.offset) { _, tune in
+                let moments = [-0.2, 0.05, 1.3, tune.home * 0.4, tune.home * 0.4 + 0.16, tune.home * 0.7, tune.home + 0.1, tune.home + 0.7]
+                LazyVGrid(columns: [GridItem(.fixed(476)), GridItem(.fixed(476))], spacing: 10) {
+                    ForEach(moments, id: \.self) { moment in
+                        Canvas { canvas, size in TunePicture(tune: tune, tint: AgentKind.claude.tint, time: moment, unit: 1).draw(in: canvas, size: size) }
+                            .frame(width: 476, height: 106)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.055)))
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(.black)
     }
 
     private static func ring(_ names: [String], in rig: Rig) {
@@ -474,6 +540,14 @@ extension GalleryScene {
             others(rig)
             rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. If that page has closed since, it goes home.\n\n41 tests pass, three of them new."], after: 134)
         },
+        agents("open-tune-ready") { turn($0) },
+        agents("open-tune") { playing($0, at: 6) },
+        agents("open-tune-home") { playing($0, at: 13.2) },
+        agents("open-tune-still") { rig in
+            rig.controller.updateMotion(MotionSystem(reduceMotion: true))
+            playing(rig, at: 6)
+        },
+        agents("compact-tune", .compact) { playing($0, at: 6) },
         agents("peek-command", .peek) { working($0); ask($0, "Bash", ["command": "npx prisma migrate deploy"]) },
         agents("peek-edit", .peek) { rig in
             working(rig)
