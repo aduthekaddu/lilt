@@ -111,6 +111,8 @@ public struct NowPlayingContent: Equatable, Sendable {
     public var rate: Double
     /// Identifies the current artwork; the image itself lives outside the model.
     public var artworkID: String?
+    /// The words below the buttons of the open page.
+    public var lyrics = LyricsDrawer.closed
 
     public init(title: String, artist: String, album: String = "", sourceBundleID: String? = nil, isPlaying: Bool,
                 duration: TimeInterval? = nil, elapsed: TimeInterval = 0, elapsedAnchor: Date, rate: Double = 1,

@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var host: ActivityHost!
     private var sources: [ActivitySource] = []
     private let timers = TimerSource()
-    private lazy var nowPlaying = NowPlayingSource(artwork: artwork)
+    private lazy var nowPlaying = NowPlayingSource(artwork: artwork, lyrics: LyricsSource(look: LyricsLibrary(server: preferences.lyricsServer).look))
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
     /// What the volume and brightness listeners observe, for the key tap's pending writes.
@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
+        window.onSeenChange = { [weak self] in if let self { self.lookAtPages(of: self.controller.model) } }
         window.show()
 
         host = ActivityHost(controller: controller)
@@ -270,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if model.isExpanded && !self.wasExpanded {
                     self.clipboard.refreshNow()
                 }
+                self.lookAtPages(of: model)
                 self.wasExpanded = model.isExpanded
                 self.memory.look(at: model)
                 self.updateCompanionContext(model: model)
@@ -282,6 +284,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         hudReplacement.setWanted(wantsHUDReplacement, mayAsk: false)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// What works only while somebody looks at its page: open, in front, and not covered or behind the lock screen.
+    private func lookAtPages(of model: IslandModel) {
+        let isSeen = window.isSeen
+        nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -339,6 +347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.renameTimer = { [weak self] id, name in self?.timers.rename(id, to: name) }
         actions.undoTimer = { [weak self] in self?.timers.undo() }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
+        actions.lyricsServer = preferences.lyricsServer.host() ?? "a server"
+        actions.lyrics = { [weak self] input in
+            // The permission is a setting, and comes back from there.
+            if case .allowed(let allowed) = input { self?.preferences.looksUpLyrics = allowed } else { self?.nowPlaying.lyrics?.handle(input) }
+        }
         actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
         actions.removeShelfItems = { [weak self] paths in self?.shelf.remove(paths) }
@@ -413,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setRunning(agents, preferences.agentHooksEnabled)
         setRunning(clipboard, preferences.clipboardHistory)
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
+        nowPlaying.lyrics?.handle(.allowed(preferences.looksUpLyrics))
         nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
         battery.isEnabled = preferences.batteryMoments
         timers.playsSound = preferences.timerSound

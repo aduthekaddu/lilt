@@ -829,6 +829,12 @@ public struct IslandModel: Equatable, Sendable {
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
 
+    /// Whether an activity's page is in the open island, in front or sliding in beside the one that is.
+    public func showsPage(of id: ActivityID) -> Bool {
+        guard case .expanded(let page, _, _) = presentation else { return false }
+        return page == .activity(id) || pageSlide?.beside.contains { $0.page == .activity(id) } == true
+    }
+
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {
         if activities[Self.shelfID] != nil { return .activity(Self.shelfID) }

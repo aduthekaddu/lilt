@@ -25,6 +25,12 @@ struct MediaSettings: View {
                 }
             }
             Section {
+                Toggle("Look up lyrics", isOn: $preferences.looksUpLyrics)
+            } footer: {
+                Text("The button beside play shows the words, and marks the line that is sung. Lilt asks \(preferences.lyricsServer.host() ?? "the server") about a song only while they show, and sends its title, artist, album and length. The answers stay on this Mac.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 ForEach(preferences.ignoredPlayers, id: \.self) { bundleID in
                     IgnoredPlayer(bundleID: bundleID) { preferences.ignoredPlayers.removeAll { $0 == bundleID } }
                 }
