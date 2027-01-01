@@ -156,10 +156,11 @@ public struct SyncedLyrics: Equatable, Sendable {
             let end = last.characters < line.text.count ? last.time + Double(line.text.count - last.characters) / Self.charactersPerSecond : last.time
             return min(first.time, line.time)...max(end, line.time)
         }
-        // An empty line after it says where the singer stops. Otherwise they take a breath before the next line.
+        // An empty line after it says where the singer stops, however short the words. Otherwise they take a breath before
+        // the next line.
         let next = index + 1 < lines.count ? lines[index + 1] : nil
         let room = next.map { max(0, $0.time - line.time) } ?? .infinity
-        let sung = min(room * (next?.text.isEmpty == true ? 1 : Self.sung), Double(line.text.count) / pace * Self.slack)
+        let sung = next?.text.isEmpty == true ? room : min(room * Self.sung, Double(line.text.count) / pace * Self.slack)
         let start = line.time - Self.lead
         return start...(start + max(sung, min(0.35, room * Self.sung)))
     }

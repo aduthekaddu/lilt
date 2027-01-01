@@ -84,10 +84,12 @@ struct SyncedLyricsTests {
         #expect(quick.lit(1, at: 10.4 - SyncedLyrics.lead) == 1)
     }
 
-    /// An empty line says where the singer stops, and the light takes all the time until it.
+    /// An empty line says where the singer stops, and the light takes all the time until it, also for a word or two.
     @Test func anEmptyLineSaysWhereTheLineEnds() throws {
-        let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]The kettle hums\n[00:07.00]\n[00:20.00]Next"))
-        #expect(abs(lyrics.light(of: 0).upperBound - (7 - SyncedLyrics.lead)) < 1e-9)
+        for words in ["The kettle hums", "Hi"] {
+            let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]\(words)\n[00:07.00]\n[00:20.00]Next"))
+            #expect(abs(lyrics.light(of: 0).upperBound - (7 - SyncedLyrics.lead)) < 1e-9, "\(words)")
+        }
     }
 
     /// Before a solo a line is not drawn out over all of it. It goes about as fast as the rest of the song.
