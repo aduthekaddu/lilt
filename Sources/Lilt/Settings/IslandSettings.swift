@@ -20,6 +20,23 @@ struct IslandSettings: View {
                 Toggle("Haptic feedback", isOn: $preferences.haptics).item(.haptics)
             }
             Section {
+                Picker("Step aside while I hold", selection: $preferences.stepAside) {
+                    Text("Nothing").tag(StepAsideKey.none.rawValue)
+                    Text("⌥ Option").tag(StepAsideKey.option.rawValue)
+                    Text("⌃ Control").tag(StepAsideKey.control.rawValue)
+                    Text("⌘ Command").tag(StepAsideKey.command.rawValue)
+                }
+                .item(.stepAside)
+                Toggle("Rest longer after the pointer hits the top of the screen", isOn: $preferences.guardsTopEdge).item(.guardsTopEdge)
+                    .disabled(!preferences.expandOnHover)
+            } header: {
+                Text("Staying out of your way")
+            } footer: {
+                Text("Hold the key and move onto the island: it hides until you let go, and clicks reach the menu bar under it. The longer rest is for people who aim for a browser's tabs and hit the notch.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
                 Toggle("Shake while dragging to open a tray", isOn: $preferences.shakeForTray).item(.shakeForTray)
                 Picker("Shake sensitivity", selection: $preferences.shakeSensitivity) {
                     Text("Low").tag(ShakeSensitivity.low.rawValue)

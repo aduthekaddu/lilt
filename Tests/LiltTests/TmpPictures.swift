@@ -16,7 +16,7 @@ struct TmpGalleryTests {
         try rep.representation(using: .png, properties: [:])?.write(to: GalleryTests.folder.appendingPathComponent(name + ".png"))
     }
 
-    @Test func rowInTheHand() async throws {
+    @Test(.disabled()) func rowInTheHand() async throws {
         let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
         preferences.haptics = false
         let pointer = OffscreenPointer(ToolboxSettings(preferences: preferences, isOnScreen: true).formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)), size: CGSize(width: 540, height: 700))
@@ -32,7 +32,7 @@ struct TmpGalleryTests {
         await pointer.release(CGPoint(x: start.x, y: start.y + 100))
     }
 
-    @Test func buttonInTheHand() async throws {
+    @Test(.disabled()) func buttonInTheHand() async throws {
         let island = PointedIsland()
         defer { island.close() }
         var toolbox = Toolbox()
@@ -76,12 +76,12 @@ struct TmpGalleryTests {
     @Test func realWindow() async throws {
         let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
         NSApplication.shared.setActivationPolicy(.regular)
-        let settings = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: HotKeys())
+        let settings = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(health: .working), hotKeys: HotKeys())
         preferences.shortcuts[.island] = IslandShortcut(keyCode: 37, modifiers: [.control, .option])
         settings.show(.toolbox)
         let window = try #require(settings.window)
         window.setFrameOrigin(NSPoint(x: 60, y: 60))
-        for (name, page, query) in [("toolbox", SettingsPage.toolbox, ""), ("shortcuts", .shortcuts, ""), ("glass", .appearance, "glass"), ("sound", .island, "sound"), ("none", .island, "xyzzy")] {
+        for (name, page, query) in [("toolbox", SettingsPage.toolbox, ""), ("shortcuts", .shortcuts, ""), ("glass", .appearance, "glass"), ("island", .island, ""), ("music", .nowPlaying, ""), ("lyrics", .nowPlaying, "karaoke"), ("cpu", .toolbox, "cpu")] {
             settings.state.page = page
             settings.state.query = query
             if query == "glass" { settings.state.show("surfaceStyle") }

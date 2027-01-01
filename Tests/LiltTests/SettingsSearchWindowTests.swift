@@ -25,8 +25,8 @@ struct EverySettingTests {
         let state = SettingsState()
         state.page = page
         let marked = Marked()
-        let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: HotKeys(), state: state,
-                                       loginItems: .live(debugInterface: false))
+        let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(),
+                                       hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
             .onPreferenceChange(SettingsItemsKey.self) { ids in MainActor.assumeIsolated { marked.ids = ids } }
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 540, height: 2400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -70,8 +70,10 @@ struct SettingsNavigationTests {
         // The light goes out, and the result stays chosen until another page comes.
         state.lit = nil
         #expect(state.found == "surfaceStyle")
+        // Its light goes out with the page, so that finding it again lights it up and scrolls to it once more.
+        state.show("surfaceStyle")
         state.page = .motion
-        #expect(state.found == nil)
+        #expect(state.found == nil && state.lit == nil)
         state.goBack()
         #expect(state.page == .appearance)
         state.goBack()

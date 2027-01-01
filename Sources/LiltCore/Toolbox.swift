@@ -8,8 +8,8 @@ import Foundation
 /// come with it (docs/architecture.md, "The toolbox").
 public enum LiltPart: String, CaseIterable, Sendable {
     // Those with a page of their own come first, in the order Settings lists them until the user moves one.
-    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard
-    case battery, drives, audioOutput, volume, brightness
+    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals
+    case battery, heat, drives, audioOutput, volume, brightness
 
     private struct Facts {
         var title: String
@@ -51,9 +51,15 @@ public enum LiltPart: String, CaseIterable, Sendable {
         case .clipboard:
             Facts(title: "Clipboard and notes", detail: "What you copied, and a page to write on", symbol: "doc.on.clipboard.fill",
                   sources: ["clipboard"], key: "clipboardHistory")
+        case .vitals:
+            Facts(title: "Vitals", detail: "How busy the Mac is, measured while you look", symbol: "waveform.path.ecg",
+                  sources: ["vitals"], key: "vitals")
         case .battery:
             Facts(title: "Battery", detail: "Plugged in, low and full", symbol: "battery.75percent",
                   sources: ["battery"], key: "batteryMoments", hasPage: false)
+        case .heat:
+            Facts(title: "Heat", detail: "When the Mac gets so hot that macOS slows it down", symbol: "thermometer.high",
+                  sources: ["heat"], key: "heatWarning", hasPage: false)
         case .drives:
             Facts(title: "Drives", detail: "Disks you connect, with an Eject button", symbol: "externaldrive.fill",
                   sources: ["drives"], key: "drives", hasPage: false)
@@ -285,11 +291,11 @@ public struct Toolbox: Equatable, Sendable {
     /// one for each timer: without an order of the user's own the others go around them.
     public mutating func move(_ page: PageKind, behind other: PageKind?, shown: [PageKind]) {
         guard page != other else { return }
-        let old = order.isEmpty ? Self.completed(Self.once(shown)) : pageList
-        var list = old.filter { $0 != page }
+        var list = order.isEmpty ? Self.completed(Self.once(shown)) : pageList
+        list.removeAll { $0 == page }
         list.insert(page, at: other.flatMap(list.firstIndex).map { $0 + 1 } ?? 0)
-        // One of several timers past another: nothing moves, so nothing is fixed in its place either.
-        guard list.filter(shown.contains) != old.filter(shown.contains) else { return }
+        // One of several timers past another: the header stays as it is, so nothing is fixed in its place either.
+        guard list.flatMap({ kind in shown.filter { $0 == kind } }) != shown else { return }
         order = list
     }
 
