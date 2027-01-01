@@ -134,6 +134,24 @@ struct AgentDeskTests {
         #expect(await until(looks: 200) { rig.field?.string == "later" })
     }
 
+    /// A pinned island is there again after the Mac slept. So are the words, but the keys may be for another app by then.
+    @Test func aSleepClosesTheFieldAndKeepsTheWords() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.open()
+        rig.controller.send(.command(.pin))
+        let agent = try #require(rig.controller.model.agentToTypeTo)
+        rig.desk.type("half a note", to: agent)
+        #expect(await until(looks: 200) { rig.field?.string == "half a note" && rig.controller.model.isEditing })
+        rig.controller.send(.suppress(.asleep, true))
+        #expect(await until(looks: 200) { rig.desk.writingTo == nil && !rig.controller.model.isEditing })
+        rig.controller.send(.suppress(.asleep, false))
+        #expect(rig.controller.model.agentToTypeTo?.key == agent.key)
+        #expect(!(await until(looks: 20) { rig.field != nil || rig.controller.model.isEditing }))
+        #expect(rig.desk.draft(for: agent.key).words == "half a note")
+    }
+
     /// A request that comes while the user types is not what the words are for.
     @Test func theWordsAnswerWhatWasThereWhenTheUserBegan() async throws {
         let rig = Rig()
