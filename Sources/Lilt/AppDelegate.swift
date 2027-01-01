@@ -806,8 +806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private var isHiddenByUser: Bool { controller.model.suppressions.contains(.userHidden) }
 
-    /// Hide Island is in two menus, and Welcome to Lilt shows a hidden island too, so its title
-    /// follows the island each time a menu opens.
+    /// Hide Island is in two menus, so its title follows the island each time one opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
         if item.action == #selector(floatActivity(_:)) {
@@ -828,13 +827,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.representedObject = page
         }
         return true
-    }
-
-    /// The welcome is on the closed island, so an open or hidden one makes way for it.
-    @objc func showWelcome() {
-        controller.send(.suppress(.userHidden, false))
-        controller.send(.command(.collapse))
-        welcome.show()
     }
 
     @objc func showAbout() {
