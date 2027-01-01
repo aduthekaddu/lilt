@@ -1,0 +1,206 @@
+import Foundation
+
+/// What to do with an agent's settings file.
+public enum AgentSettingsEdit: Equatable, Sendable {
+    case connect(cliPath: String)
+    case disconnect
+    /// Puts Lilt in front of Claude's status line, or takes it out again.
+    case readLimits(Bool, cliPath: String)
+    case restore(AgentSettingsCopy)
+
+    public var isRestore: Bool { reason == .restore }
+
+    var reason: AgentSettingsCopy.Reason {
+        switch self {
+        case .connect: .connect
+        case .disconnect: .disconnect
+        case .readLimits: .limits
+        case .restore: .restore
+        }
+    }
+}
+
+/// A change to an agent's settings file, worked out to the last byte before anything is written. It can be shown, and
+/// `AgentHookInstaller.apply` carries out exactly this or nothing.
+public struct AgentSettingsChange: Equatable, Sendable, Identifiable {
+    public let target: AgentHookTarget
+    public let edit: AgentSettingsEdit
+    /// The file itself, where a link leads.
+    public let file: URL
+    var isLinked = false
+    public let before: AgentSettingsFile
+    public let after: AgentSettingsFile
+
+    public var id: String { "\(target.rawValue) \(edit.reason.rawValue)" }
+    public var changesSomething: Bool { before != after }
+
+    /// A line of the preview.
+    public enum Row: Equatable, Sendable {
+        case changed(AgentDiffLine)
+        /// The start of the list or the object that the next change is in.
+        case around(String)
+        /// So many lines stay as they are. They are not shown, because these files can hold keys and passwords.
+        case same(Int)
+
+        var text: String? {
+            switch self {
+            case .changed(let line): line.text
+            case .around(let text): text
+            case .same: nil
+            }
+        }
+
+        func with(_ change: (String) -> String) -> Row {
+            switch self {
+            case .changed(let line): .changed(AgentDiffLine(line.kind, change(line.text), number: line.number))
+            case .around(let text): .around(change(text))
+            case .same: self
+            }
+        }
+    }
+
+    /// What the user sees before anything is written.
+    public struct Preview: Equatable, Sendable {
+        /// Every line that changes, and where it is. Empty when one of the files is not plain JSON, or when nothing changes.
+        public let rows: [Row]
+        /// What to know about `rows` when they are not simply the lines of the file.
+        public let note: String?
+
+        /// How many lines come and go.
+        public var counts: (added: Int, removed: Int) {
+            rows.reduce(into: (0, 0)) { counts, row in
+                guard case .changed(let line) = row else { return }
+                if line.kind == .added { counts.0 += 1 } else { counts.1 += 1 }
+            }
+        }
+    }
+
+    /// The lines of the file. When one of them would also show a value that stays, both files are taken apart first, one value to a line.
+    /// What stays and still is in a line, such as a key that only moved, is left out.
+    public var preview: Preview {
+        let old = Self.lines(before), new = Self.lines(after)
+        func shown(_ rows: [Row], _ note: String? = nil) -> Preview {
+            let all = Preview(rows: rows.map { $0.with(AgentText.visible) }, note: note)
+            return changesSomething && all.counts == (0, 0) ? Preview(rows: all.rows, note: "The same values, spaced or ordered in another way.") : all
+        }
+        guard target != .opencode else { return shown(Self.rows(from: old, to: new)) }
+        // Nobody can say where a value starts in a file that is broken, so there is no telling what stays.
+        guard [before, after].allSatisfy({ $0.data.map(JSONText.isPlain) ?? true }) else {
+            return Preview(rows: [], note: "Its lines are not shown, because the file is not plain JSON and one of them could hold a key.")
+        }
+        let plain = Self.rows(from: old, to: new), staying = StayingValues(old, new)
+        guard plain.contains(where: { $0.text.map(staying.isSeen) == true }) else { return shown(plain) }
+        func apart(_ file: AgentSettingsFile) -> [String] { file.data.flatMap(JSONText.value).map { Self.apart($0) } ?? [] }
+        let single = Self.rows(from: apart(before), to: apart(after)), hidden = single.map { $0.with(staying.hidden) }
+        return shown(hidden, "One value to a line here. " + (hidden == single ? "The file keeps its own lines." : "A value that stays is “…”."))
+    }
+
+    private static func rows(from before: [String], to after: [String]) -> [Row] {
+        // The comma that a line gets because another one follows it is no change to that line, and neither is its place in the row.
+        let all = AgentDiff.lines(from: before, to: after, firstLine: 1) { withoutComma($0).drop { $0 == " " || $0 == "\t" } }
+        var around = Set<Int>()
+        for index in all.indices where all[index].kind != .context && (index == 0 || all[index - 1].kind == .context) {
+            var depth = depth(all[index].text)
+            for outer in all[..<index].indices.reversed() where depth > 0 {
+                let own = Self.depth(all[outer].text)
+                guard all[outer].kind == .context, own < depth, !all[outer].text.isEmpty else { continue }
+                depth = own
+                if own > 0, all[outer].text.hasSuffix("{") || all[outer].text.hasSuffix("[") { around.insert(outer) }
+            }
+        }
+        var rows: [Row] = []
+        for (index, line) in all.enumerated() {
+            if line.kind != .context {
+                rows.append(.changed(line))
+            } else if around.contains(index) {
+                rows.append(.around(line.text))
+            } else if case .same(let count)? = rows.last {
+                rows[rows.count - 1] = .same(count + 1)
+            } else {
+                rows.append(.same(1))
+            }
+        }
+        return rows
+    }
+
+    /// The file with every value on a line of its own, and a hook of Lilt in one piece.
+    private static func apart(_ value: Any, name: String = "", indent: String = "") -> [String] {
+        func all(_ parts: [[String]], _ open: String, _ close: String) -> [String] {
+            [indent + name + open] + parts.enumerated().flatMap { index, part in index == parts.count - 1 ? part : part.dropLast() + [part[part.count - 1] + ","] } + [indent + close]
+        }
+        switch value {
+        case let object as [String: Any] where !object.isEmpty && !AgentHookInstaller.isOnlyLilt(object):
+            return all(object.keys.sorted().map { apart(object[$0]!, name: JSONText.quoted($0) + ": ", indent: indent + "  ") }, "{", "}")
+        case let list as [Any] where !list.isEmpty && !AgentHookInstaller.isOnlyLilt(list):
+            return all(list.map { apart($0, indent: indent + "  ") }, "[", "]")
+        default:
+            return [indent + name + JSONText.written(value, indent: "", unit: "", newline: nil)]
+        }
+    }
+
+    private static func lines(_ file: AgentSettingsFile) -> [String] {
+        file.data.map { AgentDiff.split(String(decoding: $0, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")) } ?? []
+    }
+    private static func withoutComma(_ line: String) -> Substring { line.hasSuffix(",") ? line.dropLast() : line[...] }
+    private static func depth(_ line: String) -> Int { line.prefix { $0 == " " || $0 == "\t" }.count }
+
+    // MARK: - In words
+
+    /// Lilt is in the file already, in another way.
+    private var isUpdate: Bool { before.data.map { target == .opencode || !AgentHookInstaller.hooks(target, in: $0).isEmpty } ?? false }
+
+    /// The question to the user.
+    public var title: String {
+        switch edit {
+        case .connect: isUpdate ? "Update Lilt in \(target.title)?" : "Connect \(target.title)?"
+        case .disconnect: "Disconnect \(target.title)?"
+        case .readLimits(let reads, _): reads ? "Show Claude's plan limits?" : "Stop showing Claude's plan limits?"
+        case .restore: "Put back \(target.title)'s settings?"
+        }
+    }
+
+    /// The button that does it.
+    public var verb: String {
+        switch edit {
+        case .connect: isUpdate ? "Update" : "Connect"
+        case .disconnect: "Disconnect"
+        case .readLimits(let reads, _): reads ? "Turn On" : "Turn Off"
+        case .restore: "Put Back"
+        }
+    }
+
+    /// What it does, in one or two sentences.
+    public var summary: String {
+        switch edit {
+        case .connect where target == .opencode: return "Lilt writes a plugin, which is a file of its own."
+        case .connect:
+            let events = after.data.map { AgentHookInstaller.hooks(target, in: $0) } ?? []
+            return "Lilt adds a hook to \(events.count) events, so the island shows what \(target.title) does\(target.canAnswer ? " and takes your answers" : "")."
+        case .disconnect: return after == .missing ? "Only Lilt is in this file, so the file goes." : "Lilt takes its own lines out again."
+        case .readLimits(true, _): return "Claude Code tells its limits only to its status line, so Lilt goes in front of it. A status line you have looks the same as before."
+        case .readLimits(false, _): return "Lilt takes itself out of the status line."
+        case .restore(let copy):
+            let date = copy.savedAt.formatted(date: .abbreviated, time: .shortened)
+            return after == .missing ? "There was no such file on \(date), so the file goes." : "The file becomes what it was on \(date)."
+        }
+    }
+
+    /// The file as a person writes it, and where it is when that is a link.
+    public var path: String {
+        let own = "~/" + target.configPath
+        return !isLinked ? own : own + ", a link to " + (file.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// The change as text, for `--dry-run`.
+    public var text: String {
+        let preview = preview, (added, removed) = preview.counts
+        let lines = preview.rows.map { row in
+            switch row {
+            case .changed(let line): (line.kind == .added ? "+ " : "- ") + line.text
+            case .around(let text): "  " + text
+            case .same(let count): "  … \(count) \(count == 1 ? "line stays as it is" : "lines stay as they are")"
+            }
+        }
+        return ([path] + (preview.note.map { ["(\($0))"] } ?? []) + lines + (lines.isEmpty ? [] : ["\(added) added, \(removed) removed"])).joined(separator: "\n")
+    }
+}

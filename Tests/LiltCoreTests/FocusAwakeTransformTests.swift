@@ -200,19 +200,19 @@ struct FocusAwakeTransformTests {
 
     /// Beside an open page only the title shows.
     @Test func theTitleSaysThatAFileIsAnimated() {
-        func title(_ names: [String], _ animated: Int) -> String { FileTransformPlan.refusal(.optimizeImage, of: names, animatedSkipped: animated).title }
-        #expect(title(["ball.gif"], 1) == "ball.gif is animated")
-        #expect(title(["a.gif", "b.gif"], 2) == "2 files are animated")
-        #expect(title(["a.gif", "torn.png"], 1) == "1 file is animated")
-        #expect(title(["torn.png"], 0) == "Couldn't optimize torn.png")
+        func title(_ names: [String], _ refusals: [FileTransformRefusal]) -> String { FileTransformPlan.refusal(.optimizeImage, of: names, because: refusals).title }
+        #expect(title(["ball.gif"], [.animated]) == "ball.gif is animated")
+        #expect(title(["a.gif", "b.gif"], [.animated, .animated]) == "2 files are animated")
+        #expect(title(["a.gif", "torn.png"], [.animated, .failed]) == "1 file is animated")
+        #expect(title(["torn.png"], [.failed]) == "Couldn't optimize torn.png")
     }
 
     @Test func fileTransformPlanSelectsActionsNamingAndSavings() {
-        #expect(FileTransformPlan.availableTransforms(for: ["photo.png"]) == [.optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["photo.png"]) == [.removeBackground, .copyText, .optimizeImage, .convertToJPEG, .convertToPNG, .stripMetadata, .mergePDF, .compress])
         // A GIF of one frame is a picture like any other.
         #expect(FileTransformPlan.availableTransforms(for: ["still.gif"]) == FileTransformPlan.availableTransforms(for: ["photo.png"]))
-        #expect(FileTransformPlan.availableTransforms(for: ["a.pdf", "b.pdf"]) == [.mergePDF, .compress])
-        #expect(FileTransformPlan.availableTransforms(for: ["cover.png", "doc.pdf"]) == [.mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["a.pdf", "b.pdf"]) == [.copyText, .mergePDF, .compress])
+        #expect(FileTransformPlan.availableTransforms(for: ["cover.png", "doc.pdf"]) == [.copyText, .mergePDF, .compress])
         #expect(FileTransformPlan.availableTransforms(for: ["bundle.zip"]) == [.extractArchive])
         #expect(FileTransformPlan.availableTransforms(for: ["notes.txt"]) == [.compress])
         #expect(FileTransformPlan.shouldExtractArchive(for: ["archive.ZIP"]))

@@ -148,6 +148,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: 58
         case .agents: 64
         case .clipboard, .vitals: 50
+        case .files: 50
         }
     }
 
@@ -257,6 +258,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .agents: (520, 188)
         // Mode/search bar and rich clipboard cards or inline scratchpad.
         case .clipboard: (460, 142)
+        // The picture, and beside it what is done with it and three buttons.
+        case .files: (480, 110)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.

@@ -145,7 +145,7 @@ public enum SoundSynthesizer {
         }
     }
 
-    private static func wrapWAV(pcm: Data, sampleRate: UInt32, channels: UInt16, bitsPerSample: UInt16) -> Data {
+    static func wrapWAV(pcm: Data, sampleRate: UInt32, channels: UInt16, bitsPerSample: UInt16) -> Data {
         let byteRate = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
         let blockAlign = channels * (bitsPerSample / 8)
         let dataSize = UInt32(pcm.count)

@@ -47,7 +47,7 @@ extension GalleryScene {
                         .background(Color(nsColor: .windowBackgroundColor))
                         .environment(\.colorScheme, isDark ? .dark : .light)
                     let file = folder.appendingPathComponent("settings-\(name)-\(isDark ? "dark" : "light").png")
-                    group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), isDark: isDark, to: file) }
+                    group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 1240), to: file, appearance: NSAppearance(named: isDark ? .darkAqua : .aqua)) }
                 }
             }
             let state = SettingsState()

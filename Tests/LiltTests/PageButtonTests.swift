@@ -104,10 +104,12 @@ extension PointerTests {
                 let first = try await middle(of: names[0], in: island), second = try await middle(of: names[1], in: island)
                 await island.pointer.press(second)
                 await island.pointer.settle(0.4)
+                // Newer versions of macOS count the way from the first movement after the hold.
+                await island.pointer.drag(to: second)
                 for step in 1...6 { await island.pointer.drag(to: CGPoint(x: second.x + (first.x - second.x) * Double(step) / 6, y: second.y)) }
                 await island.pointer.settle(0.6)
                 let held = try await middle(of: names[1], in: island), other = try await middle(of: names[0], in: island)
-                #expect(abs(held.x - first.x) < 2 && abs(other.x - second.x) < 2, "The held one is at \(held.x), the other at \(other.x).")
+                #expect(abs(held.x - first.x) < 2 && abs(other.x - second.x) < 2, "The held one is at \(held.x), not \(first.x), the other at \(other.x), not \(second.x).")
                 await island.pointer.release(first)
                 await island.pointer.settle(0.6)
                 let after = try await middle(of: names[1], in: island)

@@ -18,6 +18,7 @@ extension Activity {
         switch content {
         case .generic(let generic): return generic.shownActions
         case .agents(let board): return board.actions
+        case .files(let work): return work.actions
         default: return []
         }
     }
@@ -46,6 +47,8 @@ extension Activity {
         switch content {
         case .generic(let generic): return generic.peekAction
         case .agents: return closedActions.first
+        // Stopping one that has only just begun is for its page.
+        case .files(let work): return work.isWorking ? nil : work.actions.first
         default: return nil
         }
     }

@@ -92,15 +92,18 @@ final class OwnedArchiveJob {
     }
 
     /// Where the file is now: under the first numbered name that nothing had. Nil when it was not placed.
-    func publish(as name: String) -> URL? {
+    func publish(as name: String) -> MadeFile? {
         gate.lock()
         defer { gate.unlock() }
         guard !finished, PartialArchiveLedger.singleComponent(name) else { return nil }
+        var info = stat()
+        guard fstatat(jobFD, record.payloadName, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG, UInt64(info.st_ino) == record.payloadFileID else { return nil }
         for n in 1...10_000 {
             let candidate = FileNaming.numbered(name, n)
             guard PartialArchiveLedger.singleComponent(candidate) else { return nil }
             if renameatx_np(jobFD, record.payloadName, destinationFD, candidate, UInt32(RENAME_EXCL)) == 0 {
-                return URL(fileURLWithPath: record.parentPath, isDirectory: true).appendingPathComponent(candidate)
+                return MadeFile(URL(fileURLWithPath: record.parentPath, isDirectory: true).appendingPathComponent(candidate), info: info)
             }
             if errno != EEXIST { return nil }
         }
