@@ -16,6 +16,8 @@ public struct LiltletFolder: Equatable, Sendable, Identifiable {
     public var origin: Origin
     public var content: Content
 
+    public init(url: URL, origin: Origin, content: Content) { (self.url, self.origin, self.content) = (url, origin, content) }
+
     /// The manifest's, or the folder's name for one that cannot be read.
     public var id: String { manifest?.id ?? "folder:" + url.lastPathComponent }
     public var manifest: LiltletManifest? { if case .ready(let manifest, _) = content { manifest } else { nil } }
