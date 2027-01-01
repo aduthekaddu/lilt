@@ -840,7 +840,7 @@ final class Piece {
 }
 
 /// Holds one piece. It never takes the keyboard and never makes Lilt the active app.
-final class PiecePanel: NSPanel {
+final class PiecePanel: NSPanel, CapturedByRule {
     /// Under the island, which it comes out of and goes into, and over all else.
     static let moving = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 2)
 
@@ -856,7 +856,7 @@ final class PiecePanel: NSPanel {
 }
 
 /// Draws a neck, or the end of one, below the notch. Clicks go through it.
-final class NeckPanel: NSPanel {
+final class NeckPanel: NSPanel, CapturedByRule {
     private let shape = CAShapeLayer()
 
     init() {

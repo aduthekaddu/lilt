@@ -432,7 +432,7 @@ final class URLCollector {
 }
 
 /// Borderless, non-activating and above ordinary windows, like the island's panel.
-final class TrayPanel: NSPanel {
+final class TrayPanel: NSPanel, CapturedByRule {
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false

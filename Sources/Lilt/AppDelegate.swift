@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var upcomingEventsApplied = false
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
+    private let passingWindows = PassingWindows()
     private let hotKeys = HotKeys()
     /// What the quick line does.
     private var line: QuickLineSource!
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.onSeenChange = { [weak self] in if let self { self.lookAtPages(of: self.controller.model) } }
-        tray.captureHiding = preferences.captureHiding
+        hideFromCaptures()
         window.show()
         pieces = PieceController(controller: controller, actions: actions, artwork: artwork)
         wirePieces()
@@ -202,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// In the island, as a drive that did not eject says why.
-    private func warn(_ title: String, _ reason: String, source: String = "shelf.full") {
+    private func warn(_ title: String, _ reason: String, source: String = Activity.fullShelfSource) {
         let content = GenericContent(title: title, subtitle: reason, symbol: "exclamationmark.triangle.fill",
                                      accent: ActivityColor(red: 1.0, green: 0.62, blue: 0.04))
         host.upsert(Activity(id: ActivityID(source), source: source, priority: .active, content: .generic(content),
@@ -213,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func pressed(_ action: ShortcutAction) {
         guard !controller.model.isSuppressed else { return }
         if let part = action.part, !preferences[part] {
-            return warn("\(part.title) is off", "Turn it on in Settings › Toolbox.", source: Self.noticeSource)
+            return warn("\(part.title) is off", "Turn it on in Settings › Toolbox.", source: Activity.noticeSource)
         }
         switch action {
         case .island:
@@ -233,11 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// It belongs to no part, as it is about one that is off or has nothing to show.
-    private static let noticeSource = "notice"
-
     private func go(to activity: ActivityID, orSay title: String, _ reason: String) {
-        guard controller.model.activities[activity] != nil else { return warn(title, reason, source: Self.noticeSource) }
+        guard controller.model.activities[activity] != nil else { return warn(title, reason, source: Activity.noticeSource) }
         if !pieces.show(activity) { controller.send(.pageShortcut(.activity(activity))) }
     }
 
@@ -586,9 +584,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.host.popUp(menu, keeping: target)
     }
 
+    private func hideFromCaptures() {
+        tray.captureHiding = preferences.captureHiding
+        passingWindows.mode = preferences.captureHiding
+    }
+
     private func applyPreferences() {
         // Before the sources: a part that is turned on finds the island ready for it.
-        tray.captureHiding = preferences.captureHiding
+        hideFromCaptures()
         controller.send(.setBehavior(preferences.behavior))
         applySourcePreferences()
         window.host.behaviorChanged()

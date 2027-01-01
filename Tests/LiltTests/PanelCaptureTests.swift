@@ -36,7 +36,11 @@ struct PanelCaptureTests {
         island.send(.end(request.id))
         old.perform()
         #expect(panel.sharingType == .none)
-        let (_, last) = try #require(scheduled.last)
+        let (_, settled) = try #require(scheduled.last)
+        settled.perform()
+        #expect(panel.sharingType == .none, "On a busy Mac the fade may only begin now")
+        let (again, last) = try #require(scheduled.last)
+        #expect(again > island.state.motion.contentFade.exit)
         last.perform()
         if island.isShapeMoving { #expect(panel.sharingType == .none) }
         await until { panel.sharingType == .readOnly }
@@ -108,5 +112,42 @@ struct PanelCaptureTests {
         #expect(neck.sharingType == .readOnly)
         rig.letGo()
         rig.settle()
+    }
+
+    /// A tooltip names a file or a meeting, and the page menu too. Both are windows of AppKit's.
+    @Test func whatAppKitOpensForLiltIsHiddenBeforeItShows() {
+        func window(_ style: NSWindow.StyleMask) -> NSPanel {
+            let panel = NSPanel(contentRect: NSRect(x: -4000, y: -4000, width: 9, height: 9), styleMask: style, backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            return panel
+        }
+        let windows = PassingWindows(), before = window([.borderless]), settings = window([.titled])
+        let island = IslandPanel(frame: NSRect(x: 0, y: 0, width: 9, height: 9))
+        defer { windows.mode = .nothing }
+        windows.mode = .privateParts
+        let after = window([.borderless, .nonactivatingPanel])
+        for panel in [before, after, settings, island] { NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: panel) }
+        #expect(before.sharingType == .none)
+        #expect(after.sharingType == .none)
+        #expect(settings.sharingType == .readOnly)
+        #expect(island.sharingType == .readOnly, "It has a rule of its own")
+        windows.mode = .nothing
+        #expect(after.sharingType == .readOnly)
+        NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: after)
+        #expect(after.sharingType == .readOnly)
+    }
+
+    /// While a stream filmed the island, `sharingType` still read `.none` after the window was back in the picture.
+    /// A request that came then stayed visible.
+    @Test func aWindowThatMisreportsItselfIsHiddenAllTheSame() {
+        final class Filmed: NSPanel {
+            var asked: [NSWindow.SharingType] = []
+            override var sharingType: NSWindow.SharingType { get { .none } set { asked.append(newValue) } }
+        }
+        let panel = Filmed(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        panel.asked = []
+        panel.hideFromCapture(false)
+        panel.hideFromCapture(true)
+        #expect(panel.asked == [.readOnly, .none])
     }
 }

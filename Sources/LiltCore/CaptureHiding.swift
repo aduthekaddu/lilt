@@ -28,17 +28,20 @@ public enum CaptureHiding: String, Sendable, CaseIterable {
 }
 
 extension Activity {
+    /// Lilt's own notices, which belong to no part.
+    public static let noticeSource = "notice", fullShelfSource = "shelf.full"
+
     public var isPrivate: Bool {
         switch content {
-        case .agents, .clipboard, .shelf: true
-        case .nowPlaying, .timer, .battery, .files, .vitals: false
+        case .agents, .clipboard, .shelf, .files: true
+        case .nowPlaying, .timer, .battery, .vitals: false
         case .generic:
             switch part {
             case .calendar, .scripts, .agents, .clipboard: true
             case .nowPlaying, .timers, .battery, .shelf, .vitals, .heat, .drives, .audioOutput, .stayAwake, .volume, .brightness: false
             case nil:
-                // A command can show its output. The quick line's own receipt cannot.
-                source == LineAct.source && id != LineAct.receiptID
+                // A command can show its output. The quick line's own receipt cannot. What is of no known part is private.
+                id != LineAct.receiptID && ![WelcomeStep.source, Self.noticeSource, Self.fullShelfSource].contains(source)
             }
         }
     }

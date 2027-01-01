@@ -22,7 +22,8 @@ struct CaptureHidingTests {
         command.id = "line.run.1"
         for item in [activity("agents", .agents(board)), activity("clipboard", .clipboard(ClipboardContent())),
                      activity("shelf", .shelf(ShelfContent(items: []))), question, calendar, command,
-                     activity("external:cli"), activity("external:build")] {
+                     activity("external:cli"), activity("external:build"), activity("a source of tomorrow"),
+                     activity("transform", .files(FileWork(number: 1, kind: .copyText, files: ["a"])))] {
             #expect(item.isPrivate, "\(item.source)")
         }
     }
@@ -34,7 +35,6 @@ struct CaptureHidingTests {
         #expect(!activity("nowplaying", .nowPlaying(.init(title: "Song", artist: "Band", isPlaying: true, elapsedAnchor: now))).isPrivate)
         #expect(!activity("timer", .timer(.init(label: "Tea", duration: 60, endsAt: now + 60))).isPrivate)
         #expect(!activity("battery", .battery(.init(level: 1, isCharging: false, isPluggedIn: true, event: .full))).isPrivate)
-        #expect(!activity("transform", .files(FileWork(number: 1, kind: .copyText, files: ["a"]))).isPrivate)
         #expect(!activity("vitals", .vitals).isPrivate)
     }
 
