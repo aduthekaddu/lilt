@@ -9,17 +9,18 @@ import Observation
 final class Preferences {
     enum Key: String, CaseIterable {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
-        case dualBubbles, autoDuo
+        case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, ignoredPlayers, pausedLinger, timerSound
+        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case debugInterface = "LiltDebugInterface"
 
-        /// What Lilt remembers for itself on this Mac. It is no setting, so it is in no backup.
-        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface].contains(self) }
+        /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics.
+        /// A file must not give that for the person at the other Mac.
+        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer].contains(self) }
     }
 
     private let defaults: UserDefaults
@@ -54,6 +55,9 @@ final class Preferences {
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
     var autoDuo: Bool { didSet { save(.autoDuo, autoDuo) } }
+    /// A `StepAsideKey` raw value.
+    var stepAside: String { didSet { save(.stepAside, stepAside) } }
+    var guardsTopEdge: Bool { didSet { save(.guardsTopEdge, guardsTopEdge) } }
     var motionPresetName: String { didSet { save(.motionPreset, motionPresetName) } }
     var reduceMotion: Bool { didSet { save(.reduceMotion, reduceMotion) } }
     /// The Mac's own Reduce Motion setting, which the app keeps up to date here. Never stored.
@@ -70,6 +74,10 @@ final class Preferences {
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
+    /// Whether Lilt may ask the lyrics server about songs. Off until the user allows it.
+    var looksUpLyrics: Bool { didSet { save(.looksUpLyrics, looksUpLyrics) } }
+    /// Where the words come from. Any server with the API of lrclib.net will do.
+    let lyricsServer: URL
     /// Bundle identifiers of the apps whose tracks and videos never show, in the order they were added.
     var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
     /// One of `NowPlayingRules.pausedLingers`.
@@ -125,6 +133,8 @@ final class Preferences {
             Key.swipeBetweenPages.rawValue: true,
             Key.dualBubbles.rawValue: true,
             Key.autoDuo.rawValue: false,
+            Key.stepAside.rawValue: StepAsideKey.none.rawValue,
+            Key.guardsTopEdge.rawValue: false,
             Key.motionPreset.rawValue: MotionPreset.balanced.name,
             Key.reduceMotion.rawValue: false,
             Key.hideInFullscreen.rawValue: true,
@@ -136,6 +146,8 @@ final class Preferences {
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
+            Key.looksUpLyrics.rawValue: false,
+            Key.lyricsServer.rawValue: LyricsLibrary.defaultServer,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.timerSound.rawValue: true,
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
@@ -175,6 +187,8 @@ final class Preferences {
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
         autoDuo = defaults.bool(forKey: Key.autoDuo.rawValue)
+        stepAside = defaults.string(forKey: Key.stepAside.rawValue) ?? StepAsideKey.none.rawValue
+        guardsTopEdge = defaults.bool(forKey: Key.guardsTopEdge.rawValue)
         motionPresetName = defaults.string(forKey: Key.motionPreset.rawValue) ?? MotionPreset.balanced.name
         reduceMotion = defaults.bool(forKey: Key.reduceMotion.rawValue)
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
@@ -186,6 +200,8 @@ final class Preferences {
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
+        looksUpLyrics = defaults.bool(forKey: Key.looksUpLyrics.rawValue)
+        lyricsServer = defaults.string(forKey: Key.lyricsServer.rawValue).flatMap(URL.init(string:)) ?? URL(string: LyricsLibrary.defaultServer)!
         ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
@@ -228,7 +244,8 @@ final class Preferences {
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
                               swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
-                              dualBubbles: dualBubbles, autoDuo: autoDuo, toolbox: toolbox)
+                              dualBubbles: dualBubbles, autoDuo: autoDuo,
+                              stepAside: StepAsideKey(rawValue: stepAside) ?? .none, guardsTopEdge: guardsTopEdge, toolbox: toolbox)
     }
 
     /// Without the shelf there is nowhere to keep a file, so no drag is followed.

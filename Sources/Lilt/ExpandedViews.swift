@@ -59,6 +59,8 @@ struct ExpandedView: View {
         let size = IslandLayout.expandedSize(for: shownPage, activity: shownActivity, notch: notch, openSize: openSize)
         let inset = openSize.scale(IslandLayout.pageInset)
         let width = size.width - 2 * inset
+        // Its words come and go below. What is above them must not move with the growing page.
+        let hangsFromTop = if case .nowPlaying? = shownActivity?.content { true } else { false }
         return Group {
             if case .duo = shownPage, let primary = shownActivity, let second = shown.secondary {
                 DuoExpandedView(primary: primary, secondary: second, send: send)
@@ -74,6 +76,7 @@ struct ExpandedView: View {
                 case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
+                case .vitals: VitalsExpanded()
                 }
             } else {
                 HomeExpanded(width: width, send: send)
@@ -81,7 +84,7 @@ struct ExpandedView: View {
         }
         // Lines of text are not exactly as much taller as their letters are larger. The
         // difference goes to the top, and the space under every page is the same.
-        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: shownPage, activity: shownActivity)), alignment: .bottom)
+        .frame(height: openSize.scale(IslandLayout.bodyHeight(for: shownPage, activity: shownActivity)), alignment: hangsFromTop ? .top : .bottom)
         .padding(.horizontal, inset)
         .padding(.top, openSize.scale(IslandLayout.pageTop))
         .frame(width: size.width, height: max(0, size.height - notch.height), alignment: .top)
@@ -275,7 +278,8 @@ struct PageButtons: View {
             .frame(width: Double(split.direct + (split.overflow ? 1 : 0)) * width, alignment: .leading)
             .coordinateSpace(.named(Self.space))
             .jumpsWithReduceMotion()
-            .animation(slide == nil && held == nil ? slideAnimation : nil, value: slot)
+            // Also while a button is held: the others glide out of its way, and what is under the pointer turns this off itself.
+            .animation(slide == nil ? slideAnimation : nil, value: slot)
             .onChange(of: isHolding) { if !isHolding { letGo() } }
         }
     }
@@ -291,15 +295,21 @@ struct PageButtons: View {
             .accessibilityLabel(Text(label.title))
             .accessibilityAddTraits(label.page == current ? .isSelected : [])
             .accessibilityActions {
-                if label.kind != nil {
-                    if index > 0 { Button("Move Left") { move(label, from: index, to: index - 1, among: direct) } }
-                    if index < direct.count - 1 { Button("Move Right") { move(label, from: index, to: index + 1, among: direct) } }
+                // Past the next page of another part, as those of one part stay together.
+                if let kind = label.kind {
+                    if let left = direct[..<index].lastIndex(where: { $0.kind != nil && $0.kind != kind }) { Button("Move Left") { move(label, from: index, to: left, among: direct) } }
+                    if let right = direct[index...].firstIndex(where: { $0.kind != nil && $0.kind != kind }) { Button("Move Right") { move(label, from: index, to: right, among: direct) } }
                 }
             }
-            .simultaneousGesture(holding(label, at: index, among: direct), including: label.kind != nil && direct.count > 1 ? .all : .subviews)
+            .simultaneousGesture(holding(label, at: index, among: direct), including: canMove(label, among: direct) ? .all : .subviews)
             .offset(x: place(of: label.page, at: Double(index)))
             .transaction { if isHeld { $0.animation = nil } }
             .zIndex(isHeld ? 1 : 0)
+    }
+
+    /// Not without a page of another part to go past.
+    private func canMove(_ label: PageLabel, among direct: [PageLabel]) -> Bool {
+        label.kind != nil && direct.contains { $0.kind != nil && $0.kind != label.kind }
     }
 
     private func place(of page: ExpandedPage, at slot: Double) -> Double {
@@ -422,8 +432,9 @@ private struct PagePressStyle: PrimitiveButtonStyle {
 
         var body: some View {
             let micro = (motion ?? MotionSystem()).spring(.micro)
-            // Only the press's start and end matter, so it never becomes a long one.
-            look.look(configuration.label, isPressed: isPressed && !isLoose)
+            // Only the press's start and end matter, so it never becomes a long one. With Reduce Motion a loose one stays
+            // dimmed, as it does not grow.
+            look.look(configuration.label, isPressed: isPressed && (!isLoose || motion?.reduceMotion == true))
                 .scaleEffect(isLoose && motion?.reduceMotion != true ? 1.3 : 1)
                 .animation(.spring(response: micro.response, dampingFraction: micro.dampingRatio), value: isLoose)
                 .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity) {} onPressingChanged: { pressing in
@@ -1304,6 +1315,9 @@ final class FileIconCache {
         cache.object(forKey: path as NSString)
     }
 
+    /// Tiles on screen hold their own icon.
+    func trim() { cache.removeAllObjects() }
+
     /// The file's icon, or nil when there is no file, or the tile that asked has gone away or now
     /// shows another file.
     func icon(for path: String) async -> NSImage? {
@@ -1333,6 +1347,9 @@ final class ShelfThumbnails {
     /// The thumbnails' own gate for each disk. It allows 4 at once, the same limit as the shelf's
     /// file checks: a handful of stuck reads, never one per tile.
     private static var gates = DiskGates(limit: ShelfLedger.maximumChecksInFlight)
+
+    /// Tiles on screen hold their own thumbnail.
+    func trim() { cache.removeAll() }
 
     /// The last thumbnail made for this file at this size, whatever its date.
     func peek(_ key: ThumbnailKey) -> NSImage? { cache.peek(key) }

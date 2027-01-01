@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
@@ -20,9 +21,10 @@ struct SettingsView: View {
                 .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
         } detail: {
             ScrollViewReader { scroll in
-                SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, hotKeys: hotKeys, state: state, loginItems: loginItems)
-                    .environment(\.foundItem, state.found)
-                    .task(id: state.found) { await lead(to: state.found, in: scroll) }
+                SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge, hotKeys: hotKeys,
+                                    state: state, loginItems: loginItems)
+                    .environment(\.foundItem, state.lit)
+                    .task(id: state.lit) { await lead(to: state.lit, in: scroll) }
             }
             .navigationTitle(state.page.title)
         }
@@ -34,7 +36,7 @@ struct SettingsView: View {
         do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
         withAnimation(preferences.motion.reduceMotion ? nil : .easeInOut(duration: 0.25)) { scroll.scrollTo(found, anchor: .center) }
         do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-        state.found = nil
+        state.lit = nil
     }
 }
 
@@ -42,6 +44,7 @@ struct SettingsView: View {
 struct SettingsPageContent: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     let state: SettingsState
     let loginItems: LoginItemActions
@@ -58,7 +61,7 @@ struct SettingsPageContent: View {
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .agents: AgentSettings(preferences: preferences)
-        case .nowPlaying: MediaSettings(preferences: preferences)
+        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
         case .general: GeneralSettings(preferences: preferences, state: state, loginItems: loginItems)
@@ -81,6 +84,7 @@ final class SettingsState {
             visits.append(newValue)
             if visits.count > Self.mostVisits { visits.removeFirst() }
             place = visits.count - 1
+            (found, lit) = (nil, nil)
         }
     }
     private var visits = [SettingsPage.island]
@@ -88,8 +92,10 @@ final class SettingsState {
     private static let mostVisits = 50
     /// What is typed into the search.
     var query = ""
-    /// The control the user was just led to, by its id.
-    var found: String?
+    /// The control the user was led to on this page, by its id. The search keeps it chosen.
+    private(set) var found: String?
+    /// The same for as long as it shines.
+    var lit: String?
     /// Some part of the window can be seen: false while it is closed, minimised or covered.
     var isOnScreen = false
     /// The "Open Lilt at login" switch: the login item's last read, and why its last change failed.
@@ -97,14 +103,26 @@ final class SettingsState {
 
     var canGoBack: Bool { place > 0 }
     var canGoForward: Bool { place < visits.count - 1 }
-    func goBack() { if canGoBack { place -= 1 } }
-    func goForward() { if canGoForward { place += 1 } }
+    func goBack() { if canGoBack { go(to: place - 1) } }
+    func goForward() { if canGoForward { go(to: place + 1) } }
+
+    private func go(to place: Int) {
+        self.place = place
+        (found, lit) = (nil, nil)
+    }
 
     /// Goes to a control and lights it up.
     func show(_ item: String) {
         guard let page = SettingsItem.withID(item)?.page else { return }
         self.page = page
         found = item
+        lit = item
+    }
+
+    /// Return in the search: goes to the chosen result, or to the first.
+    func showResult() {
+        let results = SettingsItem.found(for: query)
+        if let result = results.first(where: { $0.id == found }) ?? results.first { show(result.id) }
     }
 }
 
@@ -145,7 +163,6 @@ private struct SettingsSidebar: View {
             if !state.query.isEmpty, found.isEmpty { Text("No settings for “\(state.query)”").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding() }
         }
         .searchable(text: $state.query, placement: .sidebar, prompt: "Search")
-        .onSubmit(of: .search) { if let first = found.first { state.show(first.id) } }
     }
 }
 

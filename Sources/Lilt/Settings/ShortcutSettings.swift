@@ -74,7 +74,7 @@ extension ShortcutAction {
         switch self {
         case .island: .indigo
         case .notes: .yellow
-        case .nowPlaying, .agents, .shelf, .clipboard, .stayAwake: part?.color ?? .gray
+        case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .stayAwake: part?.color ?? .gray
         }
     }
 }

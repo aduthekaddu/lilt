@@ -41,6 +41,50 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 - Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. In Low Power Mode the bars stand still.
 - Alcove's WindowServer cost is still lower per update, and why is an open question.
 
+## Behind the lock screen, while an agent works
+
+An agent at work has a slow pulse beside the notch, drawn about six times a second. Measured on 31 December 2026 on the same Mac (macOS 27.3) with `lilt-probe rusage` over 10 s, both apps at the same time:
+
+| | CPU | Energy | Idle wakeups |
+| --- | --- | --- | --- |
+| Lilt 1.2.0-rc.2 | 0.458 % | 0.368 mW | 6.70/s |
+| **Lilt**, clocks stop when nobody can see them | 0.018 % | 0.015 mW | 0.40/s |
+
+The bars and the pulse now stop whenever macOS says that the island's window cannot be seen (`SeenView`). On screen, the pulse costs 0.24 % CPU and 0.18 mW.
+
+## While lyrics are open
+
+Measured on 1 January 2027 on the same Mac (macOS 27.3) in a release build, with `proc_pid_rusage` over 4 to 12 s for each row. The island was in a window beyond the edge of the screen, in a process that runs the application's own loop. These are the figures of the app process alone. Five runs, and two of the first version:
+
+| | CPU | Energy | First version, in SwiftUI |
+| --- | --- | --- | --- |
+| Song plays, drawer closed | 0.3–0.4 % | 0.4 mW | the same |
+| Lines with one time each, a new one every 3 s | 1.4–1.6 % | 3.7–4.1 mW | 22 %, 38–49 mW |
+| Lines with a time for each word | 0.8–1.0 % | 1.3–1.7 mW | 19 %, 28–33 mW |
+| A pause, with the three dots | 0.3–0.4 % | 0.3–0.5 mW | 10 %, 11–12 mW |
+| Scrolling at 60 steps a second | 3.4–4.1 % | 4.6–6.2 mW | 20 %, 34–51 mW |
+| Song paused | 0.02 % | 0.02 mW | 0.05–0.08 % |
+
+The footprint grows from 26 MB to 44–53 MB while the drawer is open: the words of a song are kept as pictures.
+
+A window in a plain test process is no place to measure this. Without the application's loop SwiftUI does not wait for the display, and draws again as soon as it is done. The same scenes then took 50 to 100 times the energy.
+
+## Memory
+
+| | Footprint |
+| --- | --- |
+| Just started | 19–21 MB |
+| Open, glass surface | 96–121 MB, of which 54–66 MB are the glass, in graphics memory |
+| 8 s after closing | 36 MB; the system has taken the glass back |
+| After Settings was open once | 54–57 MB |
+
+- Ten minutes after the island closed, and when the Mac goes to sleep, Lilt lets go of covers, file icons and thumbnails that nothing on screen needs (`IdleTrim`). By their limits these are at most about 5 MB.
+- What Settings leaves behind is not data: 18.5 MB of the allocator's 36 MB were in use. `malloc_zone_pressure_relief` gave none of it back, so Lilt does not call it.
+
+## Frame rate
+
+Page and agent glides ask for 120 frames a second and allow 60 (`FramePace`). In Low Power Mode the system decides. The effect on a 120 Hz display is not measured: this Mac's display has 60 Hz.
+
 ## Motion on screen
 
 Springs are fitted to the island's width; ζ is the damping ratio.

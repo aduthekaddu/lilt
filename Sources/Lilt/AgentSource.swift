@@ -20,6 +20,9 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     init(socketPath: String = AgentHookInstaller.socketPath()) { server = AgentHookServer(path: socketPath) }
 
+    /// Whether agents can reach Lilt.
+    var isListening: Bool { server.isListening }
+
     func start(_ host: ActivityHost) {
         self.host = host
         server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }
@@ -50,6 +53,8 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     private func take(_ event: AgentHookEvent, request: String?) {
+        // Read before the server stopped, and handed over after.
+        guard host != nil else { return }
         send(.hook(event, requestID: request, isInFront: isInFront(event)))
         switch event.kind {
         case .started, .prompt, .finished: readBranch(event)

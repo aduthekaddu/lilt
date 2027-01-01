@@ -77,6 +77,30 @@ struct GlobalHotKeyTests {
         #expect(keys[.shelf].status == .active)
     }
 
+    /// As in an import: an action gets the keys that a later one in the list still had. macOS refuses keys that are taken.
+    @Test func keysCanGoFromOneActionToAnother() {
+        final class Token { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; deinit { end() } }
+        var taken: [IslandShortcut] = []
+        let keys = HotKeys { shortcut, _ throws(GlobalHotKey.Problem) in
+            guard !taken.contains(shortcut) else { throw .usedByAnotherApp }
+            taken.append(shortcut)
+            return Token { taken.removeAll { $0 == shortcut } }
+        } isTaken: { _ in false }
+        let other = IslandShortcut(keyCode: 1, modifiers: .option)!
+        var shortcuts = Shortcuts()
+        (shortcuts[.island], shortcuts[.nowPlaying]) = (other, controlOptionL)
+        keys.set(shortcuts)
+        (shortcuts[.island], shortcuts[.nowPlaying]) = (controlOptionL, other)
+        keys.set(shortcuts)
+        #expect(keys[.island].status == .active && keys[.nowPlaying].status == .active)
+        // Both want the same: the first in the list takes them over.
+        (shortcuts[.island], shortcuts[.nowPlaying]) = (other, other)
+        keys.set(shortcuts)
+        #expect(keys[.island].status == .active)
+        #expect(keys[.nowPlaying].status == .failed(.usedByLilt(.island)))
+        #expect(taken == [other])
+    }
+
     /// Recording the keys of another action has to see them, so nothing answers meanwhile.
     @Test func allKeysRestWhileOneIsRecorded() throws {
         final class Token { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; deinit { end() } }

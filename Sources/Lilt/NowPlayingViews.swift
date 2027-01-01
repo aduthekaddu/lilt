@@ -9,7 +9,10 @@ struct NowPlayingExpanded: View {
     @Environment(\.artwork) private var artwork
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandMotion) private var motion
     @Environment(\.renderMeter) private var meter
+    @Environment(\.islandGlows) private var glows
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
     private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
@@ -17,9 +20,34 @@ struct NowPlayingExpanded: View {
     /// The line under the title: the artist, or the album when there is none.
     private var byline: String { content.artist.isEmpty ? content.album : content.artist }
 
+    /// Players that do not say who sings, as a browser's video, have no words to look up.
+    private var canHaveLyrics: Bool { LyricsQuery(content) != nil }
+
     var body: some View {
         let _ = meter?.pageBody()
-        return VStack(spacing: openSize.scale(10)) {
+        return VStack(spacing: 0) {
+            player.frame(height: openSize.scale(IslandLayout.playerHeight), alignment: .bottom)
+            if content.lyrics.isOpen {
+                LyricsPane(content: content)
+                    .padding(.top, openSize.scale(10))
+                    .frame(height: openSize.scale(IslandLayout.lyricsRowHeight))
+                    .background { if glows, contrast != .increased, let light { light.modifier(FillsPageBottom()) } }
+                    .transition(.islandFade(motion ?? MotionSystem()))
+            }
+        }
+    }
+
+    /// The cover's colours behind the words, once there are some.
+    private var light: CoverLight? {
+        guard case .showing(let result) = content.lyrics, let artwork, let id = artwork.face.artworkID else { return nil }
+        switch result {
+        case .synced, .plain: return CoverLight(cover: artwork.image(id), id: id, isPlaying: content.isPlaying)
+        case .instrumental, .unknown, .failed: return nil
+        }
+    }
+
+    private var player: some View {
+        VStack(spacing: openSize.scale(10)) {
             HStack(spacing: openSize.scale(13)) {
                 SharedSlot(activity: activity, role: .artwork, stage: .expanded)
                     .overlay {
@@ -72,6 +100,17 @@ struct NowPlayingExpanded: View {
                     .buttonStyle(IslandButtonStyle(size: 28))
                     .help("Output")
                     .accessibilityLabel(Text("Audio output"))
+            }
+            .overlay(alignment: .leading) {
+                if canHaveLyrics || content.lyrics.isOpen {
+                    Button { actions?.lyrics(.toggled) } label: {
+                        Image(systemName: content.lyrics.isOpen ? "quote.bubble.fill" : "quote.bubble").modifier(SymbolChange())
+                    }
+                    .buttonStyle(IslandButtonStyle(size: 28, prominent: content.lyrics.isOpen))
+                    .help(content.lyrics.isOpen ? "Hide lyrics" : "Show lyrics")
+                    .accessibilityLabel(Text("Lyrics"))
+                    .accessibilityAddTraits(content.lyrics.isOpen ? .isSelected : [])
+                }
             }
         }
     }

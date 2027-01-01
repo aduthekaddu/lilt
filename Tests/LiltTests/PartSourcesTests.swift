@@ -52,6 +52,8 @@ struct PartSourcesTests {
         shelf.stop()
         #expect(controller.model.activities[IslandModel.shelfID] == nil)
         #expect(shelf.add([file]).isEmpty)
+        // A button of the page that is fading out.
+        shelf.clear()
         #expect(controller.model.activities[IslandModel.shelfID] == nil)
         shelf.start(host)
         #expect(await until { shelf.shelf.items.count == 1 && controller.model.activities[IslandModel.shelfID] != nil })
@@ -82,6 +84,24 @@ struct PartSourcesTests {
         #expect(controller.model.activities["ext:cli/build"] != nil)
         external.stop()
         #expect(controller.model.activities.isEmpty)
+    }
+
+    /// The first Undo's time runs out while a second one is offered, after Timers was off and on again.
+    @Test func anUndoFromBeforeTheSwitchEndsNoLaterOne() throws {
+        let timers = TimerSource(defaults: MemoryDefaults())
+        var deadlines: [@MainActor () -> Void] = []
+        timers.after = { deadlines.append($1) }
+        timers.start(host)
+        defer { timers.stop() }
+        #expect(timers.cancel(try #require(timers.startTimer(duration: 300, label: "Tea"))))
+        timers.stop()
+        timers.start(host)
+        let eggs = try #require(timers.startTimer(duration: 300, label: "Eggs"))
+        #expect(timers.cancel(eggs))
+        #expect(deadlines.count == 2)
+        deadlines[0]()
+        timers.undo()
+        #expect(controller.model.activities[eggs] != nil, "The earlier deadline took the Undo away.")
     }
 
     @Test func aCommandForAPartThatIsOffIsRefused() {
