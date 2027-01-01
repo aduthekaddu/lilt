@@ -1,1 +1,1 @@
-mixer|settings-
+mixer|settings-live|settings-toolbox|settings-window|settings-search-sound

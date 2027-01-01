@@ -41,6 +41,21 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 - Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. Since 1.2 that link asks for 24 fps (`FramePace.bars`, 15 to 30). Its cost at 24 fps has not been measured, so expect it to be above the row in the table. In Low Power Mode the bars stand still.
 - Alcove's WindowServer cost is still lower per update, and why is an open question.
 
+### Live bars
+
+Live bars ask for 30 steps a second and leave out those that would move no bar by half a pixel. Counted with the app's own `SoundBars` on an 18-second test song, at the size the bars have beside the notch:
+
+| The music | Steps drawn in a second |
+| --- | --- |
+| The whole band | 30 |
+| A voice alone | 28 |
+| One held chord | 15 |
+| Silence | 0, and the display link is gone |
+| For comparison, the bars that move by themselves | 24 |
+
+So with a full band they draw a quarter more often than the default bars, and cost WindowServer that much more.
+MEASURED
+
 ## Behind the lock screen, while an agent works
 
 An agent at work has a slow pulse beside the notch, drawn about six times a second. Measured on 31 December 2026 on the same Mac (macOS 27.3) with `lilt-probe rusage` over 10 s, both apps at the same time:

@@ -43,6 +43,9 @@ final class MixerDesk {
     @ObservationIgnored private var isWatching = false
     @ObservationIgnored private var programs: SoundProcessWatch?
     @ObservationIgnored private var volume: OutputWatch?
+    /// The programs of the last look, and what calls when an app quits.
+    @ObservationIgnored private var last: [SoundProcess] = []
+    @ObservationIgnored private var quits: NSObjectProtocol?
 
     /// Without `hands` nothing can be turned down, as before macOS 14.2. A test says itself what plays and turns `looks` off.
     init(hands: MixerHands?, leave: SoundLeave, runs: @escaping (String) -> Bool = MixerDesk.isRunning, looks: Bool = true) {
@@ -90,9 +93,15 @@ final class MixerDesk {
             let watch = SoundProcessWatch { [weak self] in self?.took($0) }
             programs = watch
             watch.start()
+            // Core Audio tells first that the sound of an app is closed, and macOS a moment later that the app is gone.
+            quits = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.appQuit() }
+            }
         } else if !needsPrograms, let watch = programs {
             watch.stop()
             programs = nil
+            if let quits { NSWorkspace.shared.notificationCenter.removeObserver(quits) }
+            quits = nil
         }
         if needsOutput, volume == nil {
             let watch = OutputWatch { [weak self] in
@@ -128,6 +137,7 @@ final class MixerDesk {
 
     /// The programs that have the sound open now.
     func took(_ processes: [SoundProcess]) {
+        last = processes
         guard isOn, isWatching || ledger.isNeeded else { return }
         var next = ledger
         next.took(processes, isRunning: runs)
@@ -136,6 +146,9 @@ final class MixerDesk {
         if !hasLooked { hasLooked = true }
         keepUp()
     }
+
+    /// The volume of an app goes with it. Opened again, it is as loud as ever.
+    func appQuit() { took(last) }
 
     nonisolated static func isRunning(_ app: String) -> Bool {
         guard let id = Bundle(path: app)?.bundleIdentifier else { return false }
