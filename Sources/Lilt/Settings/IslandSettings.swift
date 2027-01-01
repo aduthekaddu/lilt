@@ -103,12 +103,13 @@ struct IslandSettings: View {
         }
     }
 
-    /// Choosing a palette plays a cue in it, as choosing an alert sound does in System Settings.
+    /// Choosing a palette plays a cue in it, as choosing an alert sound does in System Settings. A name this
+    /// version does not know shows as the palette that plays, Lilt.
     private var palette: Binding<String> {
         Binding {
-            preferences.soundPaletteName
+            preferences.soundPalette.rawValue
         } set: { name in
-            guard name != preferences.soundPaletteName else { return }
+            guard name != preferences.soundPalette.rawValue else { return }
             preferences.soundPaletteName = name
             SoundEngine.shared.volume = Float(preferences.soundVolume)
             SoundEngine.shared.palette = preferences.soundPalette
