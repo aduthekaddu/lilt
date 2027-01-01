@@ -74,8 +74,10 @@ struct SizeSliderTests {
         }
         func title() async -> String? { await island.spoken().map(\.words).first { $0.hasPrefix("Fit in") } }
         try await stepUp()
+        try await stepUp()
         #expect(await title() != nil)
-        island.controller.send(.selectAction(forward: false))
+        // VoiceOver's step brought the keys along.
+        #expect(island.controller.state.selectedControl == .size(island.controller.model.wantedSize))
         island.controller.send(.stepSize(larger: false))
         #expect(await title() == "Fit in \(FileWork.size(try #require(island.controller.model.wantedSize)))")
         try await stepUp()

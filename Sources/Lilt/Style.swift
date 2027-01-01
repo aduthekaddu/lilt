@@ -114,6 +114,10 @@ private struct IslandActionsKey: EnvironmentKey {
     static let defaultValue: IslandActions? = nil
 }
 
+private struct WantedSizeKey: EnvironmentKey {
+    static let defaultValue: Int64? = nil
+}
+
 private struct SelectedControlKey: EnvironmentKey {
     static let defaultValue: PageControl? = nil
 }
@@ -181,6 +185,12 @@ extension EnvironmentValues {
     var selectedControl: PageControl? {
         get { self[SelectedControlKey.self] }
         set { self[SelectedControlKey.self] = newValue }
+    }
+
+    /// Where the keyboard or VoiceOver moved the size slider of the open page.
+    var wantedSize: Int64? {
+        get { self[WantedSizeKey.self] }
+        set { self[WantedSizeKey.self] = newValue }
     }
 
     var artwork: ArtworkProvider? {

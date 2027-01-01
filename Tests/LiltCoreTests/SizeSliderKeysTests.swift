@@ -140,6 +140,42 @@ struct SizeSliderKeysTests {
         #expect(island.model.selectedControl == nil && island.asked.isEmpty)
     }
 
+    /// VoiceOver moves it by its own action, which is never meant for the app in front. Return is.
+    @Test func voiceOverMovesItWithoutTheKeys() throws {
+        var behavior = IslandBehavior()
+        behavior.voiceOver = true
+        var island = Island(video(), now: now, behavior: behavior)
+        island.send(.command(.expand))
+        island.send(.moveSize(larger: false))
+        let first = try #require(island.model.wantedSize)
+        island.send(.moveSize(larger: false))
+        #expect(try #require(island.model.wantedSize) < first)
+        #expect(island.model.keyedControl == nil)
+        island.press(Self.enter, Self.tab)
+        #expect(island.asked.isEmpty && island.model.wantedSize != nil)
+    }
+
+    @Test func voiceOverAndTheKeysMoveOneSize() throws {
+        var island = opened()
+        island.send(.moveSize(larger: false))
+        let first = try #require(island.model.wantedSize)
+        #expect(island.model.keyedControl == .size(first))
+        island.press(Self.left)
+        let second = try #require(island.model.wantedSize)
+        #expect(second < first)
+        island.send(.moveSize(larger: false))
+        #expect(try #require(island.model.wantedSize) < second)
+        // VoiceOver is switched on while the keys are on the slider of an island that the keys did not open.
+        var hovered = Island(video(), now: now)
+        hovered.send(.command(.expand))
+        hovered.press(Self.up)
+        var behavior = IslandBehavior()
+        behavior.voiceOver = true
+        hovered.send(.setBehavior(behavior))
+        hovered.send(.moveSize(larger: false))
+        #expect(hovered.model.wantedSize != nil && hovered.model.keyedControl == nil)
+    }
+
     @Test func leftAndRightStillGoFromButtonToButton() {
         #expect(IslandKeyChord(code: Self.right).actionEvent(on: nil) == .selectAction(forward: true))
         #expect(IslandKeyChord(code: Self.left).actionEvent(on: .action("undo")) == .selectAction(forward: false))

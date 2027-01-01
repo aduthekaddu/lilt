@@ -34,6 +34,8 @@ final class IslandViewState {
     var canShowDuo = false
     /// What the keyboard is on, on the open page.
     var selectedControl: PageControl?
+    /// Where the keyboard or VoiceOver moved the size slider of the open page.
+    var wantedSize: Int64?
     var shelfSelection = ShelfSelection()
     var isPinned = false
     var isKeepAwakeActive = false
@@ -406,7 +408,8 @@ final class IslandController {
         let alert = model.headerAlert
         if state.headerAlert != alert { state.headerAlert = alert }
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
-        if state.selectedControl != model.selectedControl { state.selectedControl = model.selectedControl }
+        if state.selectedControl != model.keyedControl { state.selectedControl = model.keyedControl }
+        if state.wantedSize != model.wantedSize { state.wantedSize = model.wantedSize }
         if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
         arrange(pages, model.behavior.toolbox.homeTools)
         guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {

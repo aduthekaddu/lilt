@@ -189,6 +189,7 @@ final class DebugInterface: NSObject {
         case .shelfSelection: name = "shelfSelection"
         case .selectAction: name = "selectAction"
         case .stepSize: name = "stepSize"
+        case .moveSize: name = "moveSize"
         case .pressSelectedAction: name = "pressSelectedAction"
         case .pressAction: name = "pressAction"
         case .togglePin: name = "togglePin"

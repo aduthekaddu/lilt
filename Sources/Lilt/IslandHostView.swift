@@ -878,6 +878,7 @@ struct IslandEnvironment: View {
             .environment(\.vitals, state.vitals)
             .environment(\.islandPages, state.pages)
             .environment(\.selectedControl, state.selectedControl)
+            .environment(\.wantedSize, state.wantedSize)
             .environment(\.shelfSelection, state.shelfSelection)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)

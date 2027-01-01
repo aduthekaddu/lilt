@@ -282,6 +282,8 @@ public enum IslandEvent: Equatable, Sendable {
     case selectAction(forward: Bool)
     /// A key moved the size slider that `selectAction` reached.
     case stepSize(larger: Bool)
+    /// VoiceOver moved the size slider, which needs no keys. They go on from there.
+    case moveSize(larger: Bool)
     case shelfSelection(ShelfSelection.Action)
     /// A key pressed the action button that `selectAction` reached, or took the size of its slider.
     case pressSelectedAction
@@ -374,11 +376,13 @@ public struct IslandModel: Equatable, Sendable {
     private struct SeenAsk: Equatable, Sendable { var asks: String; var waiting: Int }
     /// An urgent alert that came while the pointer was on a peek that waits. It peeks when the pointer leaves.
     private var deferredPeek: ActivityID?
-    /// What the keyboard is on, on the open page.
+    /// What the keyboard is on, on the open page, or the slider that VoiceOver moved without it.
     public private(set) var selectedControl: PageControl?
+    /// What the next key is for. Nothing while the keys may be meant for the app in front.
+    public var keyedControl: PageControl? { keysMayBeForOthers ? nil : selectedControl }
     /// The action button it is on.
     public var selectedAction: String? { if case .action(let id) = selectedControl { id } else { nil } }
-    /// The size the keyboard moved the slider to, until Return makes it.
+    /// The size that the keyboard or VoiceOver moved the slider to, until it is made.
     public var wantedSize: Int64? { if case .size(let size) = selectedControl { size } else { nil } }
     public private(set) var shelfSelection = ShelfSelection()
     /// False after the island closes, or the user dismisses a peek, under the pointer, so resting
@@ -832,14 +836,15 @@ public struct IslandModel: Equatable, Sendable {
             selectControl(forward: forward)
 
         case .stepSize(let larger):
-            if case .size(let wanted) = selectedControl, keyedControls.contains(.size(nil)), let (sizes, size) = openWork?.slider {
-                // A copy outside the slider's sizes has nothing further on that side, and keeps the size it has.
-                let next = sizes.step(from: wanted ?? size, larger: larger)
-                selectedControl = .size(next == size ? nil : next)
+            if case .size = selectedControl, keyedControls.contains(.size(nil)) {
+                moveSize(larger: larger)
             } else {
                 // The slider is away while the video is made, and its keys go to the buttons as everywhere else.
                 selectControl(forward: larger)
             }
+
+        case .moveSize(let larger):
+            moveSize(larger: larger)
 
         case .pressSelectedAction:
             guard case .activity(let id)? = expansion.page else { break }
@@ -1079,6 +1084,13 @@ public struct IslandModel: Equatable, Sendable {
         let current = here.flatMap(controls.firstIndex(of:))
         let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
         selectedControl = controls[(next + controls.count) % controls.count]
+    }
+
+    private mutating func moveSize(larger: Bool) {
+        guard let (sizes, size) = openWork?.slider else { return }
+        // A copy outside the slider's sizes has nothing further on that side, and keeps the size it has.
+        let next = sizes.step(from: wantedSize ?? size, larger: larger)
+        selectedControl = .size(next == size ? nil : next)
     }
 
     /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver
