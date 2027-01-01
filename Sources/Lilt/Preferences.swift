@@ -70,7 +70,7 @@ final class Preferences {
     /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
-    /// "auto" (efficient on power, still in Low Power Mode), "smooth", "ticked" or "still".
+    /// "auto" (efficient on power, still in Low Power Mode), "live", "smooth", "ticked" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
     var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
     /// A `ShakeSensitivity` raw value.

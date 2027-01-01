@@ -54,6 +54,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
   <key>NSAppleEventsUsageDescription</key><string>Lilt shows the Terminal or iTerm tab a coding agent works in. Only asked when you press the button that goes there.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Lilt's bars follow the music you hear, and its mixer makes one app quieter than another. Lilt records nothing, and no sound leaves your Mac. Only asked when you turn one of them on.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lilt shows your next event in the island ten minutes before it starts, with a button to join its video call. Only asked when you turn on Upcoming events.</string>
 </dict>
 </plist>

@@ -68,6 +68,9 @@ public struct PageLabel: Equatable, Sendable {
         case .vitals:
             title = "Vitals"
             symbol = "waveform.path.ecg"
+        case .mixer:
+            title = "Mixer"
+            symbol = "slider.horizontal.3"
         }
     }
 

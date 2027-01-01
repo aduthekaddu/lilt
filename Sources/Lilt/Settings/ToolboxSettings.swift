@@ -168,6 +168,7 @@ extension LiltPart {
         case .shelf: .blue
         case .clipboard: .cyan
         case .vitals: .purple
+        case .mixer: .mint
         case .battery: .green
         case .heat: .red
         case .drives: .gray

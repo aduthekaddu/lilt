@@ -63,7 +63,7 @@ struct SettingsPageContent: View {
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .agents: AgentSettings(preferences: preferences)
-        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
+        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge, sound: state.soundLeave, listenAgain: state.listenAgain)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .quickLine: if let quickLine { QuickLineSettings(preferences: preferences, hotKeys: hotKeys, source: quickLine) }
         case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
@@ -95,6 +95,9 @@ final class SettingsState {
     private static let mostVisits = 50
     /// The settings file that is read or written. It goes on while another page is open.
     let files = BackupSettings.Files()
+    /// Whether Lilt may hear other apps, and how it tries once more.
+    @ObservationIgnored var soundLeave = SoundLeave()
+    @ObservationIgnored var listenAgain: () -> Void = {}
     /// What is typed into the search.
     var query = ""
     /// The control the user was led to on this page, by its id. The search keeps it chosen.

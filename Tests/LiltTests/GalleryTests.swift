@@ -20,7 +20,7 @@ struct GalleryTests {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for scene in GalleryScene.all + GalleryScene.homeTools { group.addTask { try await scene.draw(to: Self.folder) } }
             for size in OpenSize.allCases where size != .standard {
-                for scene in GalleryScene.all + GalleryScene.homeTools where ["agent-open", "home", "line-"].contains(where: scene.name.hasPrefix) { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
+                for scene in GalleryScene.all + GalleryScene.homeTools where ["agent-open", "home", "line-", "mixer-"].contains(where: scene.name.hasPrefix) { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
             }
             group.addTask { try await GalleryScene.drawSettings(to: Self.folder) }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }

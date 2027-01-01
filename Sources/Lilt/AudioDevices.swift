@@ -36,7 +36,7 @@ enum AudioDevices {
     /// The current default, when it is among them, is checked.
     static func outputs() -> [(device: Device, checked: Bool)] {
         let seen: [(device: Device, candidate: OutputMenu.Candidate)] = list(kAudioHardwarePropertyDevices).compactMap { id in
-            guard !isHidden(id), let device = device(id) else { return nil }
+            guard !isHidden(id), !isOwn(id), let device = device(id) else { return nil }
             return (device, OutputMenu.Candidate(id: id, canBeDefault: canBeDefaultOutput(id), hasOutputStreams: hasOutputStreams(id)))
         }
         let listed = OutputMenu.choosable(seen.map(\.candidate), current: defaultOutput())
@@ -57,14 +57,40 @@ enum AudioDevices {
     /// By name. Chrome Beta is `com.google.Chrome.beta`, so the start of the name alone would take it for Chrome.
     static func isHelper(_ process: String, of bundleID: String) -> Bool { process.hasPrefix(bundleID + ".helper") }
 
+    /// The programs that have the sound open, with who they belong to, and without Lilt itself.
+    static func processes() -> [SoundProcess] {
+        list(kAudioHardwarePropertyProcessObjectList).compactMap { id in
+            guard let pid = uint32(id, kAudioProcessPropertyPID).map(pid_t.init(bitPattern:)), pid != getpid(), let owner = ProcessOwner.of(pid) else { return nil }
+            return SoundProcess(id: id, owner: owner, isPlaying: uint32(id, kAudioProcessPropertyIsRunningOutput) == 1,
+                                device: objects(kAudioProcessPropertyDevices, of: id, scope: kAudioObjectPropertyScopeOutput).first)
+        }
+    }
+
+    /// The programs through which an app plays. Empty when it has none open, or nobody said which app it is.
+    static func programs(of player: String?, among processes: [SoundProcess]) -> [AudioObjectID] {
+        guard let player else { return [] }
+        let owners = Set(processes.map(\.owner)).filter { Bundle(path: $0)?.bundleIdentifier == player }
+        return processes.filter { owners.contains($0.owner) }.map(\.id).sorted()
+    }
+
+    /// What Core Audio calls Lilt itself. Nil until it played something.
+    static var ownProcess: AudioObjectID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var pid = getpid(), id = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &id) == noErr,
+              id != kAudioObjectUnknown else { return nil }
+        return id
+    }
+
     /// The objects of one kind that Core Audio knows.
-    private static func list(_ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private static func list(_ selector: AudioObjectPropertySelector) -> [AudioObjectID] { objects(selector, of: AudioObjectID(kAudioObjectSystemObject)) }
+
+    private static func objects(_ selector: AudioObjectPropertySelector, of id: AudioObjectID, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &ids) == noErr else { return [] }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
@@ -89,6 +115,43 @@ enum AudioDevices {
                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
         return AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr && size > 0
+    }
+
+    /// The channels a stereo sound belongs to, counted from 0. An interface for a studio can have its speakers anywhere.
+    static func stereoChannels(of id: AudioObjectID) -> (Int, Int) {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyPreferredChannelsForStereo, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var pair: (UInt32, UInt32) = (1, 2), size = UInt32(MemoryLayout<(UInt32, UInt32)>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &pair) == noErr, pair.0 > 0, pair.1 > 0 else { return (0, 1) }
+        return (Int(pair.0) - 1, Int(pair.1) - 1)
+    }
+
+    static func uid(of id: AudioObjectID) -> String? { string(id, kAudioDevicePropertyDeviceUID) }
+
+    /// One that Lilt made to read a tap. No other app sees it.
+    private static func isOwn(_ id: AudioObjectID) -> Bool {
+        if #available(macOS 14.2, *) { uid(of: id)?.hasPrefix(SoundTapDevice.prefix) == true } else { false }
+    }
+
+    @discardableResult
+    static func set(_ value: UInt32, for selector: AudioObjectPropertySelector, of id: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = value
+        return AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
+    }
+
+    /// Closes every input of a device but the last for what `reader` does there.
+    static func readOnlyLastInput(of id: AudioObjectID, by reader: AudioDeviceIOProcID) {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        let count = objects(kAudioDevicePropertyStreams, of: id, scope: kAudioDevicePropertyScopeInput).count
+        guard count > 1, let flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) else { return }
+        let size = flags + count * MemoryLayout<UInt32>.size
+        withUnsafeTemporaryAllocation(byteCount: size, alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment) { buffer in
+            let usage = buffer.baseAddress!
+            usage.storeBytes(of: unsafeBitCast(reader, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+            usage.storeBytes(of: UInt32(count), toByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self)
+            for index in 0..<count { usage.storeBytes(of: index == count - 1 ? 1 : 0, toByteOffset: flags + index * MemoryLayout<UInt32>.size, as: UInt32.self) }
+            AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(size), usage)
+        }
     }
 
     private static func isHidden(_ id: AudioObjectID) -> Bool {

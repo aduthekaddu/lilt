@@ -514,7 +514,7 @@ extension GalleryScene {
         },
     ]
 
-    static let all: [GalleryScene] = pages + lines + pieces + [
+    static let all: [GalleryScene] = pages + lines + pieces + mixers + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),
