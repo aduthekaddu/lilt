@@ -76,13 +76,29 @@ struct SigningTests {
         ])
     }
 
-    @Test func aReleaseSignedWithACertificatePasses() throws {
-        let bundle = try Bundle()
-        let codesign = try bundle.standIn(requirement: #"designated => identifier "dev.lilt.Lilt" and certificate leaf = H"0123""#)
+    /// What macOS remembers a permission for. Every Lilt that is released has to say the same.
+    private static let released = #"designated => identifier "dev.lilt.Lilt" and certificate leaf = H"389b7472cd4864d8ba1c8983d843fd6d321c90a1""#
+
+    @Test func aReleaseSignedWithTheReleaseCertificatePasses() throws {
+        let bundle = try Bundle(), codesign = try bundle.standIn(requirement: Self.released)
         let check = try run("check-release.sh", bundle.app, ["PATH": codesign.path])
         #expect(check.status == 0, "\(check.output)")
         // The helpers too: a part that is signed ad hoc is another program to macOS after an update.
         #expect(try codesign.calls().filter { $0.hasPrefix("-d|") } == bundle.parts.map { "-d|-r-|\($0.path)" })
+    }
+
+    /// It would be a new app to macOS, and the permissions would be gone as with an ad hoc signature.
+    @Test(arguments: [
+        #"designated => identifier "dev.lilt.Lilt" and certificate leaf = H"0123456789abcdef0123456789abcdef01234567""#,
+        released + #" or certificate leaf = H"0123456789abcdef0123456789abcdef01234567""#,
+        #"designated => identifier "389b7472cd4864d8ba1c8983d843fd6d321c90a1" and anchor apple generic"#,
+        "",
+    ])
+    func aReleaseSignedWithAnotherCertificateIsStopped(requirement: String) throws {
+        let bundle = try Bundle(), codesign = try bundle.standIn(requirement: requirement)
+        let check = try run("check-release.sh", bundle.app, ["PATH": codesign.path])
+        #expect(check.status == 1)
+        #expect(check.output.contains("389b7472cd4864d8ba1c8983d843fd6d321c90a1"), "\(check.output)")
     }
 
     /// Nobody gets a signature that is not the one that was asked for.
