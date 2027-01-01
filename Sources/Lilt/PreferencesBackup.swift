@@ -49,6 +49,7 @@ extension Preferences {
         text(.visualizer, \.visualizer) { ["auto", "smooth", "ticked", "still"].contains($0) },
         flag(.shakeForTray, \.shakeForTray),
         text(.shakeSensitivity, \.shakeSensitivity) { ShakeSensitivity(rawValue: $0) != nil },
+        text(.trayKey, \.trayKey) { TrayKey(rawValue: $0) != nil },
         flag(.openShelfOnApproach, \.openShelfOnApproach),
         flag(.nowPlayingPeeks, \.nowPlayingPeeks),
         list(Key.ignoredPlayers.rawValue) { $0.ignoredPlayers } set: { $0.ignoredPlayers = $1 },

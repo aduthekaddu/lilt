@@ -46,13 +46,22 @@ struct IslandSettings: View {
                 .pickerStyle(.segmented)
                 .disabled(!preferences.shakeForTray)
                 .item(.shakeSensitivity)
+                Picker("Hold while dragging to open a tray", selection: $preferences.trayKey) {
+                    Text("Nothing").tag(TrayKey.none.rawValue)
+                    Text("⌥ Option").tag(TrayKey.option.rawValue)
+                    Text("⌃ Control").tag(TrayKey.control.rawValue)
+                    Text("⇧ Shift").tag(TrayKey.shift.rawValue)
+                    Text("⌘ Command").tag(TrayKey.command.rawValue)
+                }
+                .item(.trayKey)
                 Toggle("Open the shelf when a drag comes near the notch", isOn: $preferences.openShelfOnApproach).item(.openShelfOnApproach)
             } header: {
                 Text("Dragging files")
             } footer: {
-                Text(preferences[.shelf] ? "Lilt follows only drags of files, and only while the mouse button is held."
+                Text(preferences[.shelf] ? "Lilt follows only drags of files, and only while the mouse button is held. A key opens the tray once it has been down for a moment. Held as you drop, Option makes Finder copy the files and Command makes it move them."
                     : "The shelf is off in Toolbox, so Lilt takes no files and follows no drags.")
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .disabled(!preferences[.shelf])
             Section {
