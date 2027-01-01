@@ -5,16 +5,15 @@ import Testing
 @Suite("Menu bar item")
 @MainActor
 struct MenuBarItemTests {
-    @Test func theMenuOffersTheWelcomeAndAbout() throws {
+    /// The welcome is for the first launch, so no menu brings it back.
+    @Test func theMenuOffersAboutAndNoWelcome() throws {
         let delegate = AppDelegate()
         let menu = MenuBarItem.menu(target: delegate)
         #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-            == ["Open Island", "Settings…", "Hide Island", "Welcome to Lilt", "About Lilt", "Quit Lilt"])
-        for title in ["Welcome to Lilt", "About Lilt"] {
-            let item = try #require(menu.item(withTitle: title))
-            #expect(item.target === delegate)
-            #expect(delegate.responds(to: item.action))
-        }
+            == ["Open Island", "Settings…", "Hide Island", "About Lilt", "Quit Lilt"])
+        let item = try #require(menu.item(withTitle: "About Lilt"))
+        #expect(item.target === delegate)
+        #expect(delegate.responds(to: item.action))
     }
 
     /// Only the shape counts in a template: the island is solid, and the display around it is empty.

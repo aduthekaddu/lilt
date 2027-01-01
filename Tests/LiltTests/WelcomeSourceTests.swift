@@ -185,19 +185,6 @@ struct WelcomeSourceTests {
         #expect(title == "Move Lilt to Applications")
     }
 
-    /// "Welcome to Lilt" in the menu takes the place of a note nobody has answered.
-    @Test func theNoteComesBackAfterAWelcomeThatReplacedIt() {
-        defer { welcome.stop() }
-        saveWhatIsSaid(in: MemoryDefaults())
-        welcome.showMoveNote()
-        #expect(title == "Move Lilt to Applications")
-        welcome.show()
-        #expect(title?.hasPrefix("Rest the pointer here") == true)
-        dropFile()
-        #expect(peeking == WelcomeStep.activityID)
-        #expect(title == "Move Lilt to Applications")
-    }
-
     @Test func theNoteComesBackAtTheNextLaunchIfLiltQuitsBeforeAnAnswer() {
         let defaults = MemoryDefaults()
         for _ in 1...2 {

@@ -20,8 +20,8 @@ final class WelcomeSource: ActivitySource, ActionHandling {
     var takesFiles: () -> Bool = { true }
     /// Whether Lilt should be moved to Applications and has not said so yet. Asked just before saying it.
     var asksToMove: () -> Bool = { false }
-    /// The note was answered with OK, or its time is over. One that the welcome replaced, or that Lilt
-    /// quit under, has not been said and comes again.
+    /// The note was answered with OK, or its time is over. One that Lilt quit under has not been said
+    /// and comes again.
     var saidToMove: () -> Void = {}
     /// Tests replace it.
     var timeLimit: (WelcomeStep) -> TimeInterval = { $0.timeLimit }
@@ -37,7 +37,7 @@ final class WelcomeSource: ActivitySource, ActionHandling {
         go(to: nil)
     }
 
-    /// Shows the welcome from its first step, also while it is on a later one.
+    /// Shows the welcome from its first step.
     func show() {
         begin(at: .open)
     }
