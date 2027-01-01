@@ -43,7 +43,7 @@ struct AgentPip: View {
     var playback: AgentPlayback?
 
     var body: some View {
-        TimelineView(.explicit(playback?.changes ?? [.distantPast])) { context in
+        TimelineView(.explicit((playback?.changes ?? [.distantPast]).thenNever)) { context in
             let heard = playback?.heard(at: context.date)
             PipView(mood: heard?.mood ?? session.phase.mood, tint: session.key.agent.tint, size: size, isTiny: isTiny, beat: heard?.beat ?? session.steps.last?.id ?? 0)
         }

@@ -40,8 +40,23 @@ struct ProgressDrawings: TimelineSchedule {
     let width: Double
     let pixel: Double
 
-    func entries(from start: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
-        sequence(first: start) { line.nextDrawing(after: $0, width: width, pixel: pixel) }
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        sequence(first: start) { line.nextDrawing(after: $0, width: width, pixel: pixel) }.thenNever
+    }
+}
+
+extension Sequence where Element == Date {
+    /// These moments, and then one that never comes. Once the last moment of a `TimelineView` is over while it is on
+    /// screen, it lays out at the display's rate, so every schedule that comes to an end goes through this.
+    var thenNever: AnySequence<Date> {
+        AnySequence {
+            var moments = makeIterator(), isOver = false
+            return AnyIterator {
+                if let moment = moments.next() { return moment }
+                defer { isOver = true }
+                return isOver ? nil : .distantFuture
+            }
+        }
     }
 }
 

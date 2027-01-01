@@ -201,7 +201,7 @@ struct TuneStage: View {
         let isStill = motion?.reduceMotion == true
         Group {
             if isStill {
-                TimelineView(.explicit(playback.changes)) { picture(at: $0.date, isStill: true) }
+                TimelineView(.explicit(playback.changes.thenNever)) { picture(at: $0.date, isStill: true) }
             } else {
                 TimelineView(.animation(minimumInterval: 1 / 60)) { picture(at: $0.date, isStill: false) }
             }
@@ -249,7 +249,7 @@ struct TuneWing: View {
 
     var body: some View {
         if let playback {
-            TimelineView(.explicit(playback.changes)) { AgentScore(steps: playback.score(at: $0.date), isLive: false, places: 8, height: 16) }
+            TimelineView(.explicit(playback.changes.thenNever)) { AgentScore(steps: playback.score(at: $0.date), isLive: false, places: 8, height: 16) }
         }
     }
 }
