@@ -1,0 +1,69 @@
+{
+ "name": "hover-jitter",
+ "capture": {
+  "rect": [
+   235,
+   0,
+   1000,
+   430
+  ],
+  "fps": 60,
+  "scale": 1,
+  "saveEvery": 3,
+  "threshold": 10
+ },
+ "steps": [
+  {
+   "at": 0.0,
+   "action": "move",
+   "x": 735,
+   "y": 560
+  },
+  {
+   "at": 0.5,
+   "action": "glide",
+   "x": 735,
+   "y": 14,
+   "duration": 0.12
+  },
+  {
+   "at": 0.8,
+   "action": "glide",
+   "x": 735,
+   "y": 200,
+   "duration": 0.08
+  },
+  {
+   "at": 1.05,
+   "action": "glide",
+   "x": 735,
+   "y": 14,
+   "duration": 0.08
+  },
+  {
+   "at": 1.6,
+   "action": "glide",
+   "x": 735,
+   "y": 200,
+   "duration": 0.08
+  },
+  {
+   "at": 1.85,
+   "action": "glide",
+   "x": 735,
+   "y": 14,
+   "duration": 0.08
+  },
+  {
+   "at": 3.6,
+   "action": "glide",
+   "x": 735,
+   "y": 620,
+   "duration": 0.15
+  },
+  {
+   "at": 7.5,
+   "action": "end"
+  }
+ ]
+}

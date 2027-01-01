@@ -1,4 +1,4 @@
-name: Fence probe (temporary)
+name: Liltlet build (temporary)
 on:
   push:
     branches: [probe/liltlet-fence]
@@ -9,13 +9,29 @@ concurrency:
   cancel-in-progress: true
 jobs:
   probe:
-    strategy:
-      matrix:
-        os: [macos-26, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash probe/probe.sh
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: liltlet-build-${{ github.run_id }}
+          restore-keys: liltlet-build-
+      - name: Build
+        run: |
+          mkdir -p results
+          set -o pipefail
+          swift build --build-tests 2>&1 | tee results/build.log | grep -E "error|warning:|Build" | sort -u | tail -60
+      - name: Tests
+        run: LILT_PROBE=$PWD/results perl -e 'alarm 420; exec @ARGV' swift test --skip-build --filter "$(cat probe-tests.txt)" 2>&1 | tee results/tests.log | grep -E "✘|Test run|error|PROBE" | tail -60 || true
+      - name: Gallery
+        run: if [ -n "$(cat probe-gallery.txt)" ]; then LILT_GALLERY=$PWD/results perl -e 'alarm 400; exec @ARGV' swift test --skip-build --filter "$(cat probe-gallery.txt)" 2>&1 | tee results/gallery.log | tail -5 || true; fi
+      - name: Show the results
+        if: always()
+        run: |
+          mkdir small && cp results/*.log small/ 2>/dev/null || true
+          for f in results/*.png; do sips -s format jpeg -s formatOptions 85 "$f" --out "small/$(basename "${f%.png}").jpg" >/dev/null 2>&1 || true; done
+          tar -czf small.tgz small && ls -la small.tgz && echo RESULTS-BEGIN && base64 -i small.tgz | fold -w 2000 && echo && echo RESULTS-END

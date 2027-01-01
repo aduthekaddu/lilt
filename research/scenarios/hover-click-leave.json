@@ -1,0 +1,52 @@
+{
+ "name": "hover-click-leave",
+ "capture": {
+  "rect": [
+   235,
+   0,
+   1000,
+   430
+  ],
+  "fps": 60,
+  "scale": 1,
+  "saveEvery": 3,
+  "threshold": 10
+ },
+ "steps": [
+  {
+   "at": 0.0,
+   "action": "move",
+   "x": 735,
+   "y": 560
+  },
+  {
+   "at": 0.6,
+   "action": "glide",
+   "x": 735,
+   "y": 14,
+   "duration": 0.18
+  },
+  {
+   "at": 2.6,
+   "action": "mark",
+   "note": "hover held 1.8s (the glide arrives at 0.78 s)"
+  },
+  {
+   "at": 2.7,
+   "action": "click",
+   "x": 735,
+   "y": 14
+  },
+  {
+   "at": 4.7,
+   "action": "glide",
+   "x": 735,
+   "y": 620,
+   "duration": 0.2
+  },
+  {
+   "at": 10.0,
+   "action": "end"
+  }
+ ]
+}
