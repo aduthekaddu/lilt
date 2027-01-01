@@ -364,7 +364,7 @@ final class ShelfSource: ActivitySource {
     /// What else is known about those files (`ShelfRecord`), as a property list.
     private static let recordsKey = "shelfRecords"
     private var stopped = true
-    /// Counts the starts, so that what an earlier one still had under way changes nothing in this one.
+    /// An earlier undo deadline must not end a new offer after a restart.
     private var run = 0
     private var watchdogs: [Int: Task<Void, Never>] = [:]
 
@@ -380,6 +380,9 @@ final class ShelfSource: ActivitySource {
         self.host = host
         stopped = false
         run += 1
+        for check in ledger.pendingTimeouts {
+            watch(check.path, generation: check.generation, after: max(0, check.deadline.timeIntervalSinceNow))
+        }
         if let captures {
             let files = try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)
             launchCaptures = Set((files ?? []).map(\.path))
@@ -394,7 +397,7 @@ final class ShelfSource: ActivitySource {
         for watchdog in watchdogs.values { watchdog.cancel() }
         watchdogs = [:]
         host?.end(IslandModel.shelfID)
-        ledger = ShelfLedger()
+        ledger.stop()
     }
 
     /// Keeps dropped files and returns the ones it kept. Not all of them when there is no room: what was pasted
@@ -406,8 +409,7 @@ final class ShelfSource: ActivitySource {
             ShelfItem(path: $0.path, name: $0.lastPathComponent, isDirectory: $0.hasDirectoryPath)
         }
         guard !stopped, !items.isEmpty else { return [] }
-        let pasted = shelf.items.filter { $0.isAvailable && URL(fileURLWithPath: $0.path).deletingLastPathComponent().path == captures?.path }
-        send(.drop(items, keeping: Set(pasted.map(\.path))))
+        send(.drop(items, keeping: pasted))
         // Each new file gets its bookmark now, so it can be followed even if it is renamed before
         // the shelf is opened.
         let shelved = Set(shelf.items.map(\.path))
@@ -423,9 +425,14 @@ final class ShelfSource: ActivitySource {
         send(.clear)
     }
 
+    /// What was pasted here, and is nowhere else.
+    private var pasted: Set<String> {
+        ledger.retainedPaths.filter { ($0 as NSString).deletingLastPathComponent == captures?.path }
+    }
+
     /// Puts back what was just removed, and checks where those files are now.
     func undo() {
-        send(.undo)
+        send(.undo(keeping: pasted))
         revalidate()
     }
 
@@ -437,7 +444,11 @@ final class ShelfSource: ActivitySource {
 
     private func send(_ event: ShelfEvent) {
         // Its page can still be fading out, with buttons that would clear what is saved.
-        guard !stopped else { return }
+        if stopped {
+            // A completed check frees its place even while the shelf is off.
+            if case .checkReturned = event { _ = ledger.reduce(event, now: Date()) }
+            return
+        }
         let before = ledger.retainedPaths
         let effects = ledger.reduce(event, now: Date())
         if let captures {
@@ -477,20 +488,24 @@ final class ShelfSource: ActivitySource {
         case .check(let path, let bookmark, let generation):
             // A hung file system call (a dead network volume) never returns; the watchdog lets
             // the ledger mark the path unreachable without waiting for it.
-            watchdogs[generation] = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(ShelfLedger.checkTimeout))
-                guard !Task.isCancelled, let self else { return }
-                self.watchdogs[generation] = nil
-                self.send(.checkTimedOut(path: path, generation: generation))
-            }
-            Task { [weak self, run] in
+            watch(path, generation: generation, after: ShelfLedger.checkTimeout)
+            Task { [weak self] in
                 let found = await ShelfFinder.find(path, bookmark: bookmark)
-                guard let self, self.run == run, !self.stopped else { return }
+                guard let self else { return }
                 self.watchdogs.removeValue(forKey: generation)?.cancel()
                 self.send(.checkReturned(path: path, generation: generation, found: found))
             }
         case .ignored:
             break
+        }
+    }
+
+    private func watch(_ path: String, generation: Int, after delay: TimeInterval) {
+        watchdogs[generation] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.watchdogs[generation] = nil
+            self.send(.checkTimedOut(path: path, generation: generation))
         }
     }
 }

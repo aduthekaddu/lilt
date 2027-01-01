@@ -236,9 +236,18 @@ struct PageButtons: View {
     @Environment(\.islandMotion) private var motion
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
-    @LocalState private var held: (page: ExpandedPage, drag: RowDrag)?
+    @LocalState private var hold = Hold.none
     /// Goes back to false also when the system takes the pointer away in the middle.
     @GestureState private var isHolding = false
+
+    private enum Hold {
+        case none
+        case loose(ExpandedPage, RowDrag, among: Set<ExpandedPage>)
+        /// A page came or went under the hand, so the places it was dragged between are others now. The rest of the drag does nothing.
+        case over
+    }
+
+    private var held: (page: ExpandedPage, drag: RowDrag)? { if case .loose(let page, let drag, _) = hold { (page, drag) } else { nil } }
 
     private static let space = "pageButtons"
     private var width: CGFloat { openSize.scale(IslandLayout.pageButtonWidth) }
@@ -283,6 +292,8 @@ struct PageButtons: View {
             // The others glide out of the way of the held one, which turns this off for itself.
             .animation(slideAnimation, value: held?.drag.slot)
             .onChange(of: isHolding) { if !isHolding { letGo() } }
+            .onDisappear { hold = .none }
+            .onChange(of: Set(direct.map(\.page))) { if held != nil { withAnimation(slideAnimation) { hold = .over } } }
         }
     }
 
@@ -328,13 +339,16 @@ struct PageButtons: View {
             .updating($isHolding) { value, isHolding, _ in if case .second(true, _) = value { isHolding = true } }
             .onChanged { value in
                 guard case .second(true, let pointer) = value else { return }
+                let row = Set(direct.map(\.page))
+                if case .over = hold { return }
+                if case .loose(_, _, let among) = hold, among != row { return }
                 var drag = held?.page == label.page ? held!.drag : RowDrag(row: index, of: direct.count, rowHeight: width)
                 if held == nil { actions?.tick() }
                 let slot = drag.slot
                 drag.move(by: Double(pointer?.translation.width ?? 0))
                 var change = Transaction()
                 change.tracksVelocity = true
-                withTransaction(change) { held = (label.page, drag) }
+                withTransaction(change) { hold = .loose(label.page, drag, among: row) }
                 if drag.slot != slot, let from = direct.firstIndex(where: { $0.page == label.page }) {
                     actions?.tick()
                     move(label, from: from, to: drag.slot, among: direct)
@@ -344,13 +358,14 @@ struct PageButtons: View {
     }
 
     private func letGo() {
-        guard held != nil else { return }
-        withAnimation(slideAnimation) { held = nil }
+        if case .none = hold { return }
+        withAnimation(slideAnimation) { hold = .none }
     }
 
     /// Pages of one part, such as several timers, move together.
     private func move(_ label: PageLabel, from index: Int, to target: Int, among direct: [PageLabel]) {
-        guard let kind = label.kind else { return }
+        guard let kind = label.kind, direct.indices.contains(index), direct.indices.contains(target),
+              direct[index].page == label.page else { return }
         var moved = direct
         moved.insert(moved.remove(at: index), at: target)
         let other = moved.prefix(target).last { $0.kind != nil && $0.kind != kind }?.kind

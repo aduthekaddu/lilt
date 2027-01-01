@@ -122,6 +122,14 @@ public enum Expansion: Equatable, Sendable {
 
 public enum HUDKind: String, Sendable, Codable, CaseIterable {
     case volume, brightness, keyboardBrightness
+
+    /// The Brightness switch covers both the display and the keyboard.
+    var part: LiltPart {
+        switch self {
+        case .volume: .volume
+        case .brightness, .keyboardBrightness: .brightness
+        }
+    }
 }
 
 public struct HUDState: Equatable, Sendable {
@@ -242,6 +250,9 @@ public enum IslandEvent: Equatable, Sendable {
     case command(IslandCommand)
     /// The optional keyboard shortcut. Opens and closes like a command, but opening takes the keyboard.
     case shortcut
+    /// The keyboard shortcut of one page. Goes there from anywhere, and closes the island that is already there, unless
+    /// the keys also changed what the page shows.
+    case pageShortcut(ExpandedPage, closes: Bool = true)
     /// An accessibility client pressed the closed island. Opens it and takes the keyboard.
     /// A second press does not close it, so a control inside the open island keeps its own action.
     case accessibilityPress
@@ -273,7 +284,7 @@ extension IslandEvent {
     /// The user chose the page or the agent to go to.
     public var isTurn: Bool {
         switch self {
-        case .selectPage, .stepPage, .showAgent: true
+        case .selectPage, .stepPage, .showAgent, .pageShortcut: true
         default: false
         }
     }
@@ -655,7 +666,7 @@ public struct IslandModel: Equatable, Sendable {
 
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
-            guard showsHUD else { break }
+            guard showsHUD, behavior.toolbox.isOn(state.kind.part) else { break }
             hud = state
             if !holdsTransients { schedule(.hud, after: behavior.hudDuration, &effects) }
             if !state.isMuted, state.level <= 0 || state.level >= 1 {
@@ -718,6 +729,22 @@ public struct IslandModel: Equatable, Sendable {
                 collapse(now: now, &effects)
             } else if !isSuppressed {
                 expand(origin: .shortcut, now: now, &effects)
+            }
+
+        case .pageShortcut(let page, let closes):
+            guard !isSuppressed, !isDragging, pageExists(page) else { break }
+            if !isExpanded {
+                expand(origin: .shortcut, now: now, showing: page, &effects)
+            } else if expansion.page == page, closes {
+                collapse(now: now, &effects)
+            } else {
+                if expansion.page != page { effects.append(.feedback(.pageTurn)) }
+                // The next keys are for this page now, also in an island that only a resting pointer had opened, or
+                // whose keyboard went to another app since. A note that was typed on makes way, and is not waited for.
+                if hadKeyboardFocus { effects.append(.claimKeyboardFocus) }
+                editedPage = nil
+                view(page, origin: .shortcut)
+                cancel(.collapse, &effects)
             }
 
         case .accessibilityPress:
@@ -796,6 +823,10 @@ public struct IslandModel: Equatable, Sendable {
             let isRearranged = newBehavior.toolbox != behavior.toolbox, brought = hiddenOpenPages
             behavior = newBehavior
             if isRearranged {
+                if let hud, !behavior.toolbox.isOn(hud.kind.part) {
+                    self.hud = nil
+                    cancel(.hud, &effects)
+                }
                 for activity in activities.ranked where !behavior.toolbox.shows(activity) { removeActivity(activity.id, &effects) }
                 // The pages take their new places at once. Those of an open island otherwise keep theirs until it closes.
                 openPages = isExpanded ? row(with: brought) : nil

@@ -76,11 +76,11 @@ extension HealthReport.Check {
         return Self("now playing", status, health == .working ? "The media helper answers." : "Media helper: \(health.explanation)")
     }
 
-    public static func accessibility(isWanted: Bool, isGranted: Bool) -> Self {
+    public static func accessibility(isWanted: Bool, isGranted: Bool, on system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Self {
         guard isWanted else { return Self("accessibility", .off, "Only needed to replace the system's volume and brightness display.") }
         return isGranted ? Self("accessibility", .ok, "Granted.")
             : Self("accessibility", .failed, "Not granted, so macOS shows its own volume and brightness display. "
-                + "Allow Lilt in System Settings > Privacy & Security > Accessibility.")
+                + "Allow Lilt in System Settings > Privacy & Security > \(PrivacyPane.answeringKeys(on: system)).")
     }
 
     public static func calendar(isOn: Bool, isGranted: Bool) -> Self {

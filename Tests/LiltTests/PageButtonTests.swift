@@ -77,6 +77,32 @@ extension PointerTests {
             }
         }
 
+        @Test func aHeldButtonStaysPutWhenAnotherPageEnds() async throws {
+            try await island(["Tea", "Eggs"]) { island, _ in
+                let labels = PageLabel.labels(for: island.controller.model)
+                try #require(labels.count == 3)
+                guard case .activity(let ending) = labels[1].page else {
+                    Issue.record("Expected a timer before Home.")
+                    return
+                }
+                let first = try await middle(of: labels[0].title, in: island)
+                let last = try await middle(of: "Home", in: island)
+                var ticks = 0, moves = 0
+                island.actions.tick = { ticks += 1 }
+                island.actions.movePage = { _, _, _ in moves += 1 }
+                await island.pointer.press(first)
+                await island.until { ticks > 0 }
+                #expect(ticks > 0)
+                island.controller.send(.end(ending))
+                await island.until { island.controller.pendingWork == 0 }
+                let home = try await middle(of: "Home", in: island)
+                await island.pointer.drag(to: home)
+                await island.pointer.drag(to: last)
+                await island.pointer.release(last)
+                #expect(moves == 0)
+            }
+        }
+
         @Test func aButtonThatIsHeldMovesItsPage() async throws {
             try await island(["Tea"]) { island, _ in
                 takesMoves(island)

@@ -59,6 +59,23 @@ struct ShelfSourceTests {
         for name in ["One.png", "Two.png"] { #expect(FileManager.default.fileExists(atPath: rig.path("Clipboard/\(name)"))) }
     }
 
+    @Test func aFullDropDuringTwoRestartsKeepsThePastedFile() async throws {
+        let rig = try ShelfRig()
+        defer { rig.close() }
+        let first = (0..<ShelfLedger.maximumChecksInFlight).map { "first\($0)" }
+        let note = "Clipboard/note.txt"
+        let fresh = (0..<ShelfContent.maximumItems).map { "fresh\($0)" }
+        for name in first + [note] + fresh { try rig.write(name) }
+        rig.shelf.add((first + [note]).map(rig.file))
+        // No check can report back to the main actor until the first await.
+        rig.restart()
+        #expect(rig.shelf.add(fresh.map(rig.file)) == Array(fresh.dropFirst()).map(rig.file))
+        #expect(rig.defaults.stringArray(forKey: "shelfPaths")?.first == rig.path(note))
+        rig.restart()
+        await rig.expect(["note.txt"] + fresh.dropFirst())
+        #expect(FileManager.default.fileExists(atPath: rig.path(note)))
+    }
+
     @Test func aShelfFullOfWhatWasPastedTakesNothingMore() async throws {
         let rig = try ShelfRig()
         defer { rig.close() }
@@ -231,6 +248,11 @@ private final class ShelfRig {
     func close() {
         shelf.stop()
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    func restart() {
+        shelf.stop()
+        shelf.start(host)
     }
 
     func relaunch() {

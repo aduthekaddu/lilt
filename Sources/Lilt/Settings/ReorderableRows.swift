@@ -15,6 +15,8 @@ struct ReorderableRows<Item: Hashable, Content: View>: View {
     /// The page the rows are on, so a row can be dragged to a place that is out of sight.
     let scroll: ScrollViewProxy
     let title: (Item) -> String
+    /// Its id in the search, if it has one.
+    var searchID: (Item) -> String? = { _ in nil }
     let move: (Item, Int) -> Void
     @ViewBuilder let content: (Item) -> Content
 
@@ -30,6 +32,7 @@ struct ReorderableRows<Item: Hashable, Content: View>: View {
     /// Goes back to false also when the system takes the pointer away in the middle of a drag.
     @GestureState private var isDragging = false
     @FocusState private var focus: Item?
+    @Environment(\.foundItem) private var found
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -40,9 +43,13 @@ struct ReorderableRows<Item: Hashable, Content: View>: View {
                         .frame(height: Self.rowHeight)
                         .overlay(alignment: .bottom) { if index < items.count - 1 { Divider().padding(.leading, 28) } }
                         .id(Place(index: index))
+                        .background {
+                            if let id = searchID(items[index]) { ItemLight(isLit: found == id).padding(.vertical, 5).id(id) }
+                        }
                 }
             }
             .accessibilityHidden(true)
+            .preference(key: SettingsItemsKey.self, value: Set(items.compactMap(searchID)))
             ForEach(Array(items.enumerated()), id: \.element) { index, item in row(item, at: index) }
         }
         .coordinateSpace(.named(Self.space))

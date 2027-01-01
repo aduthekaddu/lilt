@@ -14,8 +14,8 @@ struct CompanionSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show Pip in the island", isOn: $preferences.showCompanion)
-                Toggle("Follow the pointer with its eyes", isOn: $preferences.companionTracksPointer)
+                Toggle("Show Pip in the island", isOn: $preferences.showCompanion).item(.showCompanion)
+                Toggle("Follow the pointer with its eyes", isOn: $preferences.companionTracksPointer).item(.companionTracksPointer)
                     .disabled(!preferences.showCompanion)
             } footer: {
                 Text("Pip reacts to your music, your files and your coding agents. Its eyes move only while the pointer is on the island, so it costs nothing at rest.")
@@ -33,6 +33,7 @@ struct CompanionSettings: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .item(.companionSkin)
             }
 
             Section {

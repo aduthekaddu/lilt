@@ -22,7 +22,7 @@ struct AgentSettings: View {
                 if present.isEmpty { Text("Lilt found no coding agent on this Mac.").foregroundStyle(.secondary) }
                 notice
             } header: {
-                Text("Agents on this Mac")
+                Text("Agents on this Mac").item("agents")
             } footer: {
                 note("Connecting adds Lilt to the agent's own settings and leaves every other line as it is. You see the change first, and Lilt keeps a copy of the file. A session that is already open connects when you start it again.")
             }

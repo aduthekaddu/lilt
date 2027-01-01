@@ -10,7 +10,7 @@ struct MediaSettings: View {
         Form {
             Section {
                 Toggle("Show what is playing", isOn: $preferences[.nowPlaying])
-                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks)
+                Toggle("Show each new track as it starts", isOn: $preferences.nowPlayingPeeks).item(.nowPlayingPeeks)
                     .disabled(!preferences[.nowPlaying])
             }
             Section {
@@ -21,6 +21,7 @@ struct MediaSettings: View {
                     Text("Still").tag("still")
                 }
                 .disabled(!preferences[.nowPlaying])
+                .item(.visualizer)
             } footer: {
                 Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
@@ -30,9 +31,10 @@ struct MediaSettings: View {
                     ForEach(NowPlayingRules.pausedLingers, id: \.self) { Text(Self.name(ofLinger: $0)).tag($0) }
                 }
                 .disabled(!preferences[.nowPlaying])
+                .item(.pausedLinger)
             }
             Section {
-                Toggle("Look up lyrics", isOn: $preferences.looksUpLyrics)
+                Toggle("Look up lyrics", isOn: $preferences.looksUpLyrics).item(.looksUpLyrics)
                     .disabled(!preferences[.nowPlaying])
             } footer: {
                 Text("The button beside play shows the words, and marks the line that is sung. Lilt asks \(preferences.lyricsServer.host() ?? "the server") about a song only while they show, and sends its title, artist, album and length. The answers stay on this Mac.")
@@ -44,7 +46,7 @@ struct MediaSettings: View {
                 }
                 Button("Choose an App…", action: chooseApp)
             } header: {
-                Text("Apps that never show")
+                Text("Apps that never show").item(.ignoredPlayers)
             } footer: {
                 Text("What these apps play stays off the island. To add the one that is playing now, right-click the island.")
                     .foregroundStyle(.secondary)
@@ -57,7 +59,7 @@ struct MediaSettings: View {
                     MediaBridgeLabel(health: preferences[.nowPlaying] ? bridge.health : nil)
                 }
             } header: {
-                Text("Media helper")
+                Text("Media helper").item("mediaHelper")
             } footer: {
                 Text("A small program inside Lilt that hears from macOS what plays. Restart it if a track that plays does not show.")
                     .foregroundStyle(.secondary)
@@ -66,13 +68,21 @@ struct MediaSettings: View {
         .onAppear(perform: bridge.check)
     }
 
-    private static func name(ofLinger seconds: TimeInterval) -> String {
+    static func name(ofLinger seconds: TimeInterval) -> String {
         switch seconds {
         case 0: "Not at all"
         case ..<60: "\(Int(seconds)) seconds"
         case 60: "1 minute"
         default: "\(Int(seconds / 60)) minutes"
         }
+    }
+
+    /// The app's name without the ending, which Finder adds for a user who chose to see all of them. The identifier
+    /// of an app that is no longer on this Mac.
+    static func name(ofApp bundleID: String) -> String {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        let shown = FileManager.default.displayName(atPath: app.path)
+        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
     }
 
     private func chooseApp() {
@@ -114,7 +124,7 @@ private struct IgnoredPlayer: View {
 
     var body: some View {
         let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        let name = app.map(Self.name(of:)) ?? bundleID
+        let name = MediaSettings.name(ofApp: bundleID)
         LabeledContent {
             Button("Remove", action: remove).accessibilityLabel("Show \(name) again")
         } label: {
@@ -129,12 +139,6 @@ private struct IgnoredPlayer: View {
             }
         }
     }
-
-    /// The app's name without the ending, which Finder adds for a user who chose to see all of them.
-    private static func name(of app: URL) -> String {
-        let shown = FileManager.default.displayName(atPath: app.path)
-        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
-    }
 }
 
 struct ActivitySettings: View {
@@ -144,18 +148,18 @@ struct ActivitySettings: View {
     var body: some View {
         Form {
             Section("Timers") {
-                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound)
+                Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound).item(.timerSound)
                     .disabled(!preferences[.timers] && !preferences[.stayAwake])
             }
             Section {
-                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD)
+                Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD).item(.replaceSystemHUD)
                 if preferences.replaceSystemHUD {
                     HUDReplacementStatus(replacement: hudReplacement)
                 }
             } header: {
                 Text("Volume and brightness")
             } footer: {
-                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself, which needs the Accessibility permission. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
+                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself. macOS asks you to allow that, under “\(PrivacyPane.answeringKeys())” in Privacy & Security. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -199,9 +203,9 @@ private struct HUDReplacementStatus: View {
         switch replacement.status {
         case .needsAccessibility:
             LabeledContent {
-                Button("Open Accessibility Settings") { replacement.openAccessibilitySettings() }
+                Button("Open System Settings") { replacement.openAccessibilitySettings() }
             } label: {
-                Label("Needs Accessibility", systemImage: "exclamationmark.triangle.fill")
+                Label("Needs “\(PrivacyPane.answeringKeys())”", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
         case .unavailable:
