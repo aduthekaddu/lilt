@@ -118,6 +118,8 @@ struct LyricsLibrary: Sendable {
     private func keep(_ record: LyricsRecord, in file: URL) {
         let files = FileManager.default
         try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var record = record
+        if record.hasWordSync != true { record.lyricsfile = nil }
         try? JSONEncoder().encode(record).write(to: file, options: .atomic)
         guard let all = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]),
               all.count > Self.maximumFiles else { return }

@@ -3,17 +3,27 @@ import LiltCore
 import SwiftUI
 
 /// What a tile on the floating tray does with the files dropped on it.
-enum TrayAction: String, CaseIterable, Identifiable {
-    case keep, optimize, toPDF, compress, airDrop, mail
+enum TrayAction: Hashable, Identifiable {
+    case keep, transform(FileTransformKind), airDrop, mail
 
-    var id: String { rawValue }
+    /// What suits files of these names, or most files when they are not known.
+    static func fitting(_ names: [String]) -> [TrayAction] {
+        [.keep] + FileTransformPlan.trayTransforms(for: names).map(TrayAction.transform) + [.airDrop, .mail]
+    }
+
+    var id: String {
+        switch self {
+        case .keep: "keep"
+        case .transform(let kind): kind.id
+        case .airDrop: "airDrop"
+        case .mail: "mail"
+        }
+    }
 
     var title: String {
         switch self {
         case .keep: "Keep"
-        case .optimize: "Optimize"
-        case .toPDF: "To PDF"
-        case .compress: "Zip / Unzip"
+        case .transform(let kind): kind.shortTitle
         case .airDrop: "AirDrop"
         case .mail: "Mail"
         }
@@ -22,9 +32,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .keep: "tray.and.arrow.down.fill"
-        case .optimize: "wand.and.stars"
-        case .toPDF: "doc.richtext"
-        case .compress: "doc.zipper"
+        case .transform(let kind): kind.symbol
         case .airDrop: "antenna.radiowaves.left.and.right"
         case .mail: "envelope.fill"
         }
@@ -34,7 +42,7 @@ enum TrayAction: String, CaseIterable, Identifiable {
         switch self {
         case .airDrop: .sendViaAirDrop
         case .mail: .composeEmail
-        case .keep, .optimize, .toPDF, .compress: nil
+        case .keep, .transform: nil
         }
     }
 
@@ -44,11 +52,35 @@ enum TrayAction: String, CaseIterable, Identifiable {
 
     var isAvailable: Bool {
         switch self {
-        case .keep, .optimize, .toPDF: true
         case .airDrop, .mail: sharingService.flatMap(NSSharingService.init(named:)) != nil
-        case .compress: FileManager.default.isExecutableFile(atPath: FileCompressor.ditto)
+        case .transform(.compress), .transform(.extractArchive): FileManager.default.isExecutableFile(atPath: FileCompressor.ditto)
+        case .keep, .transform: true
         }
     }
+}
+
+/// The files that are being dragged, before they are dropped.
+enum DraggedFiles {
+    /// More of them would not change what the tray offers.
+    private static let most = 100
+
+    /// Their names, or none when those cannot be told in a frame or two. Finder names a file by a number that only its
+    /// disk can turn into a name, and a disk can be asleep or gone, so the main thread does not wait for longer.
+    @MainActor
+    static func names(on pasteboard: NSPasteboard = NSPasteboard(name: .drag), within patience: TimeInterval = 0.03) -> [String] {
+        let files = (pasteboard.pasteboardItems ?? []).prefix(most).compactMap { $0.string(forType: .fileURL).flatMap(NSURL.init(string:)) }
+        guard !files.isEmpty else { return [] }
+        let answer = Answer(), isDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async {
+            answer.names = files.compactMap { $0.filePathURL?.lastPathComponent }
+            isDone.signal()
+        }
+        guard isDone.wait(timeout: .now() + patience) == .success, answer.names.count == files.count else { return [] }
+        return answer.names
+    }
+
+    /// Written before the signal, and read only after it.
+    private final class Answer: @unchecked Sendable { var names: [String] = [] }
 }
 
 /// What the tray's view reads.
@@ -63,7 +95,10 @@ final class TrayState {
     }
 
     var isShown = false
-    var actions: [TrayAction] = TrayAction.allCases
+    var actions: [TrayAction] = TrayAction.fitting([])
+    /// Two rows. Of an odd number of tiles the first row has one less, so its tiles, which matter more, are wider.
+    var rows: [[TrayAction]] { [Array(actions.prefix(actions.count / 2)), Array(actions.dropFirst(actions.count / 2))] }
+    var columns: Int { rows[1].count }
     var status: [TrayAction: Status] = [:]
     /// Files kept from this tray; once there are any, the tray shows them instead of its tiles.
     var kept: [ShelfItem] = []
@@ -80,6 +115,8 @@ final class TrayState {
 @MainActor
 final class FloatingTray {
     static let cardSize = CGSize(width: 296, height: 214)
+    /// Four tiles beside each other are as wide as three are in the ordinary card.
+    static func cardSize(columns: Int) -> CGSize { columns > 3 ? CGSize(width: 380, height: cardSize.height) : cardSize }
     /// Room around the card for its shadow.
     static let margin: CGFloat = 30
 
@@ -92,6 +129,10 @@ final class FloatingTray {
 
     /// Adds files to the shelf; returns the ones it kept.
     var keep: ([URL]) -> [URL] = { _ in [] }
+    /// Starts a transform, which puts what it makes on the shelf itself, and tells how it ended.
+    var transform: (FileTransformKind, [URL], @escaping (FileTransformResult) -> Void) -> Void = { _, _, _ in }
+    /// The names of the files being dragged.
+    var names: () -> [String] = { DraggedFiles.names() }
     var motion: () -> MotionSystem = { MotionSystem() }
     var look: () -> Look = { Look() }
 
@@ -117,20 +158,21 @@ final class FloatingTray {
 
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
         let bounds = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.cardSize)
-        let card = FloatingPlacement.frame(size: Self.cardSize, centeredOn: point, within: bounds)
+        let fitting = TrayAction.fitting(names()).filter(\.isAvailable)
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { state.actions = fitting }
+        let card = FloatingPlacement.frame(size: Self.cardSize(columns: state.columns), centeredOn: point, within: bounds)
         let frame = card.insetBy(dx: -Self.margin, dy: -Self.margin)
         pointerInside = card.contains(NSEvent.mouseLocation)
 
         let currentLook = look()
-        var quiet = Transaction()
-        quiet.disablesAnimations = true
         withTransaction(quiet) {
             state.motion = motion()
             state.usesGlass = currentLook.usesGlass
             state.ambientGlow = currentLook.ambientGlow
             state.accent = currentLook.accent
             state.companionSkin = currentLook.companionSkin
-            state.actions = TrayAction.allCases.filter(\.isAvailable)
             state.status = [:]
             state.kept = []
             state.keptOverflow = 0
@@ -257,26 +299,27 @@ final class FloatingTray {
             if action == .airDrop { NSApp.activate(ignoringOtherApps: true) }
             service.perform(withItems: urls)
             finish(action, ticket, ok: true)
-        case .optimize:
-            transform(.optimizeImage, urls, for: action, ticket, refusal: "Images only")
-        case .toPDF:
-            transform(.mergePDF, urls, for: action, ticket, refusal: "PDFs or images")
-        case .compress:
-            let unzips = FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
-            transform(unzips ? .extractArchive : .compress, urls, for: action, ticket, refusal: nil)
+        case .transform(let kind):
+            // The files are known only now when their names were not.
+            let unzips = kind == .compress && FileTransformPlan.shouldExtractArchive(for: urls.map(\.lastPathComponent))
+            start(unzips ? .extractArchive : kind, urls, for: action, ticket)
         }
     }
 
-    private func transform(_ kind: FileTransformKind, _ urls: [URL], for action: TrayAction, _ ticket: TrayDrops.Ticket, refusal: String?) {
-        Task {
-            switch await FileTransformer.run(kind, on: urls) {
-            case .made(let outputs, let summary):
-                _ = self.keep(outputs)
-                SoundEngine.shared.play(.drop)
-                self.finish(action, ticket, ok: true, note: summary)
-            case .nothing(let animatedSkipped):
-                self.finish(action, ticket, ok: false, reason: animatedSkipped > 0 ? "Can't be animated" : refusal)
+    /// How long the tray stays for a transform. A longer one goes on in the island, which shows it by then.
+    static let transformPatience: TimeInterval = 1.5
+
+    private func start(_ kind: FileTransformKind, _ urls: [URL], for action: TrayAction, _ ticket: TrayDrops.Ticket) {
+        transform(kind, urls) { [weak self] result in
+            switch result {
+            case .made(_, let summary, _): self?.finish(action, ticket, ok: true, note: summary)
+            case .read(let reading): self?.finish(action, ticket, ok: true, note: reading.title)
+            case .nothing(let refusals): self?.finish(action, ticket, ok: false, reason: FileTransformPlan.shortRefusal(kind, because: refusals))
             }
+        }
+        // One with something to look at is in the island from the start.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (kind.hasPage ? 0.35 : Self.transformPatience)) { [weak self] in
+            self?.finish(action, ticket, ok: true, note: "In the notch")
         }
     }
 
@@ -457,22 +500,17 @@ enum FileCompressor {
         }
     }
 
-    /// Synchronous zip helper used by `FileTransformer` off the main thread; returns the published archive URL.
-    static func zipReturningURL(_ urls: [URL]) -> URL? {
-        run(urls)
-    }
-
     /// One file or folder becomes `Name.zip`. Several are cloned into an `Archive` folder first
     /// (`ditto` archives one source), each under a distinct name, which becomes `Archive.zip`.
     /// `--keepParent` keeps a folder's own name at the top of the archive; for a single file it
     /// would add the file's parent folder instead, so a file is archived without it.
-    private static func run(_ urls: [URL]) -> URL? {
+    static func run(_ urls: [URL], control: FileWorkControl = FileWorkControl(), or fallback: URL? = nil) -> MadeFile? {
         guard let first = urls.first else { return nil }
         let fileManager = FileManager.default
         let folder = first.deletingLastPathComponent()
         guard let work = privateDirectory(near: folder) else { return nil }
         // Staging, partial output and an archive that could not be placed all go with it.
-        defer { try? fileManager.removeItem(at: work) }
+        defer { StagingFolders.shared.remove(work) }
 
         let source: URL
         let base: String
@@ -487,6 +525,7 @@ enum FileCompressor {
             do {
                 try fileManager.createDirectory(at: source, withIntermediateDirectories: false)
                 for (url, name) in Swift.zip(urls, FileNaming.uniqueNames(urls.map(\.lastPathComponent))) {
+                    guard !control.isStopped else { return nil }
                     try fileManager.copyItem(at: url, to: source.appendingPathComponent(name))
                 }
             } catch {
@@ -495,28 +534,35 @@ enum FileCompressor {
         }
 
         let archive = work.appendingPathComponent("archive.zip")
+        guard runDitto(["-c", "-k", "--sequesterRsrc"] + (keepParent ? ["--keepParent"] : []) + [source.path, archive.path], control: control)
+        else { return nil }
+        return place(archive, in: folder, as: "\(base).zip", or: fallback)
+    }
+
+    /// Whether `ditto` finished its work. It does not when the work is stopped.
+    static func runDitto(_ arguments: [String], control: FileWorkControl) -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ditto)
-        process.arguments = ["-c", "-k", "--sequesterRsrc"] + (keepParent ? ["--keepParent"] : []) + [source.path, archive.path]
+        process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            return nil
+            return false
         }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return placeURL(archive, in: folder, as: "\(base).zip")
+        control.step(cancel: { process.terminate() }) { process.waitUntilExit() }
+        return process.terminationStatus == 0 && !control.isStopped
     }
 
     /// A folder only this user can read, on the destination's volume when possible so the
-    /// finished file can be renamed into place.
+    /// finished file can be renamed into place. `StagingFolders` removes it.
     static func privateDirectory(near folder: URL) -> URL? {
         let fileManager = FileManager.default
         if let url = try? fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) {
             do {
                 try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+                StagingFolders.shared.opened(url)
                 return url
             } catch {
                 try? fileManager.removeItem(at: url)
@@ -525,15 +571,34 @@ enum FileCompressor {
         var template = Array((NSTemporaryDirectory() as NSString).appendingPathComponent("lilt-zip-XXXXXX").utf8CString)
         // mkdtemp creates the folder with mode 0700.
         guard let path = mkdtemp(&template) else { return nil }
-        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        let url = URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        StagingFolders.shared.opened(url)
+        return url
     }
 
-    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, returning its final URL.
-    static func placeURL(_ staged: URL, in folder: URL, as name: String) -> URL? {
+    /// Whether a disk has no room for `bytes` more. Asked only after a file could not be written, to say why.
+    static func isFull(_ folder: URL, for bytes: Int64) -> Bool {
+        var info = statfs()
+        guard statfs(folder.path, &info) == 0 else { return false }
+        // Some servers name numbers that no whole number holds.
+        return Double(info.f_bavail) * Double(info.f_bsize) < Double(max(bytes, 1 << 20))
+    }
+
+    /// Moves a finished file or folder into `folder`, or into `fallback` when it finds no place there.
+    static func place(_ staged: URL, in folder: URL, as name: String, or fallback: URL?) -> MadeFile? {
+        if let url = place(staged, in: folder, as: name) { return url }
+        guard let fallback, FileManager.default.fileExists(atPath: staged.path),
+              (try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)) != nil else { return nil }
+        return place(staged, in: fallback, as: name)
+    }
+
+    /// Moves `staged` (file or folder) into `folder` under the first unused numbered `name`, keeping the identity it had before anyone could replace it.
+    static func place(_ staged: URL, in folder: URL, as name: String) -> MadeFile? {
+        guard let made = MadeFile(staged) else { return nil }
         for n in 1...10_000 {
             let destination = folder.appendingPathComponent(FileNaming.numbered(name, n))
             if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
-                return destination
+                return made.moved(to: destination)
             }
             switch errno {
             case EEXIST:
@@ -541,7 +606,7 @@ enum FileCompressor {
             case ENOTSUP:
                 // A stick in exFAT, among others, cannot promise to replace nothing. `moveItem` looks first.
                 guard !FileManager.default.fileExists(atPath: destination.path) else { continue }
-                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : destination
+                return (try? FileManager.default.moveItem(at: staged, to: destination)) == nil ? nil : made.moved(to: destination)
             case EXDEV:
                 guard (try? staged.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
                     guard let job = PartialArchiveLedger.shared.copy(staged, into: folder) else { return nil }
@@ -550,9 +615,10 @@ enum FileCompressor {
                 }
                 // Copied beside its place first: under its own name it is never seen half there.
                 let copy = folder.appendingPathComponent(".lilt-\(UUID().uuidString)", isDirectory: true)
-                defer { try? FileManager.default.removeItem(at: copy) }
+                StagingFolders.shared.opened(copy)
+                defer { StagingFolders.shared.remove(copy) }
                 guard (try? FileManager.default.copyItem(at: staged, to: copy)) != nil else { return nil }
-                return placeURL(copy, in: folder, as: name)
+                return place(copy, in: folder, as: name)
             default:
                 return nil
             }

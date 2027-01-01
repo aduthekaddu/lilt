@@ -62,7 +62,7 @@ public struct AgentPeek: Equatable, Sendable {
         }
         func rows(_ stage: AgentStage, most: Int) -> Int {
             switch stage {
-            case .diff(let diff): min(most, diff.lines.count)
+            case .diff(let diff): min(most, max(1, diff.lines.count))
             case .command(let command): rows("$ " + command.text, letter: Self.codeLetter, most: most)
             case .message(let words), .failure(let words), .prompt(let words): rows(words, most: most)
             case .tool(_, _, let subject): subject.isEmpty ? 0 : 1

@@ -101,6 +101,7 @@ struct PieceControllerTests {
                 }
             }
             hook(["hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "Tidy up"])
+            hook(["hook_event_name": "PostToolUse", "session_id": "s", "tool_name": "TodoWrite", "tool_use_id": "t", "tool_input": ["todos": ["Read the plan", "Write it"].map { ["content": $0, "status": "pending"] }]])
             if let command { hook(["hook_event_name": "PermissionRequest", "session_id": "s", "tool_name": "Bash", "tool_input": ["command": command]]) }
         }
     }
@@ -342,6 +343,30 @@ struct PieceControllerTests {
         rig.pieces.screensChanged()
         rig.settle()
         #expect(!rig.host.canAnswer(piece.id))
+    }
+
+    /// A piece never takes the keyboard, so a button for words would do nothing. Its lists open all the same.
+    @Test func theAgentsPageOfAPieceOpensItsListsAndOffersNoReply() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.ask(nil)
+        floating(rig, AgentLedger.activityID)
+        let piece = try #require(rig.pieces.pieces.first)
+        guard case .agents(let board) = piece.state.activity.content else {
+            Issue.record("It holds no agents.")
+            return
+        }
+        #expect(board.front.reach == .nextStep)
+        rig.pieces.setForm(piece, .full)
+        rig.settle()
+        let words = await SpokenElement.all(in: piece.host).map(\.words)
+        #expect(words.contains { $0.contains("lilt") }, "\(words)")
+        #expect(!words.contains { $0.contains("Tell Claude") }, "\(words)")
+        let toDo = try #require(await SpokenElement.all(in: piece.host).first { $0.words.contains("0 of 2") }, "\(words)")
+        _ = toDo.node.perform(NSSelectorFromString("accessibilityPerformPress"))
+        await until { piece.host.fittingSize.width > 0 }
+        let open = await SpokenElement.all(in: piece.host).map(\.words)
+        #expect(open.contains { $0.contains("Read the plan") }, "\(open)")
     }
 
     /// The music lies over the request for lack of room. Once it is gone the request comes into view, and a press just then was for the music.

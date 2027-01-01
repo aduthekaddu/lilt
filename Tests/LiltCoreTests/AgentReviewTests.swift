@@ -34,6 +34,17 @@ struct AgentReviewTests {
         #expect(popUp.buttons == 2)
     }
 
+    /// The page has room for six lines, and for fewer while the user writes a long note below.
+    @Test func aChangeShowsWhereItStartsAndTheLineTheUserWritesAbout() {
+        let lines = [(AgentDiffLine.Kind.context, "a"), (.context, "b"), (.removed, "c"), (.added, "d"), (.added, "e"), (.context, "f")].map { AgentDiffLine($0.0, $0.1) }
+        let diff = AgentDiff(path: "a.swift", added: 2, removed: 1, lines: lines)
+        func shown(_ count: Int, _ chosen: Int? = nil) -> String { diff.window(count, with: chosen).map(\.text).joined() }
+        #expect([shown(9), shown(6), shown(5), shown(3), shown(1), shown(0)] == ["abcdef", "abcdef", "bcdef", "bcd", "b", ""])
+        #expect([shown(3, 2), shown(3, 4), shown(3, 5), shown(3, 0), shown(1, 4), shown(6, 5), shown(3, 9)] == ["bcd", "cde", "def", "abc", "e", "abcdef", "bcd"])
+        #expect(diff.window(3, with: 5).indices == 3..<6)
+        #expect(AgentDiff(path: "a", added: 0, removed: 0, lines: Array(lines.prefix(2))).window(1).map(\.text) == ["a"])
+    }
+
     @Test func anIndentedChangeIsAnsweredInThePopUp() throws {
         let old = "        if used > 0, used + piece > room {\n            rows += 1\n        }"
         let popUp = try popUp(asked("Edit", ["file_path": "/work/site/a.swift", "old_string": old, "new_string": old + " // full"]))
@@ -91,6 +102,24 @@ struct AgentReviewTests {
             #expect(try call(kind).details == [line])
             #expect(try popUp(kind).lines == 1)
         }
+    }
+
+    @Test func aRequestKeepsTheContextBeforeTheLastLine() throws {
+        let start = "production\n" + String(repeating: "unchanged\n", count: 499)
+        let edit = ["old_string": start + "old", "new_string": start + "new"]
+        for input in [edit as [String: Any], ["edits": [edit]]] {
+            let kind = try asked("Edit", input.merging(["file_path": "a.js"]) { $1 })
+            let diff = try #require(try call(kind).diff)
+            #expect(diff.lines.first == AgentDiffLine(.context, "production"))
+            #expect(diff.lines.count == 502)
+            #expect(try popUp(kind).continuesOnPage)
+        }
+    }
+
+    @Test func theSizeLimitCountsBothCopiesOfTheUnchangedLines() throws {
+        let start = String(repeating: "same line\n", count: 3100)
+        let kind = try asked("Edit", ["file_path": "a.js", "old_string": start + "old", "new_string": start + "new"])
+        guard case .calling = kind else { Issue.record("A large edit offered Allow"); return }
     }
 
     @Test func aLargeReplacementShowsWhatItRemoves() throws {
@@ -177,6 +206,14 @@ struct AgentReviewTests {
         #expect((warning != nil) == isOutside)
         guard case .diff(let diff) = call.stage else { return #expect(call.details.contains { $0.contains(body) }) }
         #expect(diff.lines.map(\.text).joined(separator: "\n").contains(body))
+    }
+
+    /// A patch can name its files without git's `a/` and `b/`, and a few lines of one may come with the path beside them.
+    @Test(arguments: [(["diff": "--- a.js\n+++ ../other/a.js\n@@ -1 +1 @@\n-a\n+b"], true), (["diff": "--- /Users/x/.zshrc\n+++ /dev/null\n@@ -1 +0,0 @@\n-a"], true),
+                      (["file_path": "/Users/x/.zshrc", "patch": "@@ -1 +1 @@\n-a\n+b"], true), (["diff": "--- /dev/null\n+++ /work/site/a.js\n@@ -0,0 +1 @@\n+b"], false)])
+    func everyFormOfAPatchCounts(input: [String: String], isOutside: Bool) throws {
+        guard case .asked(.permission(_, let warning), _) = try asked("Edit", input) else { throw CancellationError() }
+        #expect((warning != nil) == isOutside)
     }
 
     /// The Mac writes `/private/tmp` both ways.

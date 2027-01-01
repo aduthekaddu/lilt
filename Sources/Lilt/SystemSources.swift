@@ -13,6 +13,20 @@ final class PowerMonitor {
     private var source: CFRunLoopSource?
     private var observer: NSObjectProtocol?
     private let battery: @MainActor () -> PowerSnapshot?
+    /// Whether macOS reports the battery's level and its charger. Each report wakes Lilt, so only while something shows
+    /// them. Low Power Mode is reported either way.
+    var watchesBattery = false {
+        didSet {
+            guard watchesBattery != oldValue else { return }
+            if watchesBattery {
+                // What changed while nobody watched is no news.
+                if snapshot != nil { snapshot = battery() ?? snapshot }
+                watchBattery()
+            } else {
+                stopWatchingBattery()
+            }
+        }
+    }
     private let lowPowerMode: () -> Bool
 
     init(battery: @escaping @MainActor () -> PowerSnapshot? = PowerMonitor.read,
@@ -25,13 +39,6 @@ final class PowerMonitor {
     var isLowPowerMode: Bool { snapshot?.isLowPowerMode ?? lowPowerMode() }
 
     func start() {
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        source = IOPSNotificationCreateRunLoopSource({ context in
-            guard let context else { return }
-            let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.refresh() }
-        }, context)?.takeRetainedValue()
-        if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
         observer = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refresh()
@@ -42,9 +49,24 @@ final class PowerMonitor {
     }
 
     func stop() {
+        watchesBattery = false
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    private func watchBattery() {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { monitor.refresh() }
+        }, context)?.takeRetainedValue()
+        if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
+    }
+
+    private func stopWatchingBattery() {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode) }
         source = nil
-        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     func refresh() {
@@ -93,17 +115,6 @@ final class BatterySource: ActivitySource {
     private var events = BatteryEvents()
     private var host: ActivityHost?
     private var peekDuration: TimeInterval
-    /// Off in Settings: no moments are announced, and one on screen leaves.
-    var isEnabled = true {
-        didSet {
-            if !isEnabled {
-                host?.end(Self.activityID)
-            } else if !oldValue {
-                // The level may have recovered unseen, so every warning is due again.
-                events = BatteryEvents()
-            }
-        }
-    }
 
     init(monitor: PowerMonitor, peekDuration: TimeInterval) {
         self.monitor = monitor
@@ -112,20 +123,24 @@ final class BatterySource: ActivitySource {
 
     func start(_ host: ActivityHost) {
         self.host = host
+        // The level may have recovered while this was off, so every warning is due again.
+        events = BatteryEvents()
     }
 
+    /// No moments are announced from here on, and one on screen leaves.
     func stop() {
         host?.end(Self.activityID)
+        host = nil
     }
 
     func powerChanged(from previous: PowerSnapshot?, to current: PowerSnapshot) {
-        guard isEnabled, let event = events.event(from: previous, to: current) else { return }
+        guard let host, let event = events.event(from: previous, to: current) else { return }
         let now = Date()
         // The announcement leaves just before its peek would end, so nothing lingers in the wings.
         let activity = Activity(id: Self.activityID, source: "battery", priority: BatteryEvents.priority(for: event),
                                 content: .battery(BatteryEvents.content(for: current, event: event)),
                                 startedAt: now, expiresAt: now.addingTimeInterval(max(1, peekDuration - 0.05)))
-        host?.upsert(activity, alert: true)
+        host.upsert(activity, alert: true)
     }
 }
 

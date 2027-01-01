@@ -12,6 +12,8 @@ enum FramePace {
     case breath
     /// The lines of the vitals page, which move a point and a half a second.
     case trace
+    /// The light that runs through the words of a song. Its edge is soft, and more pictures would show nothing more.
+    case light
 
     func range(isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) -> CAFrameRateRange {
         switch self {
@@ -20,6 +22,7 @@ enum FramePace {
         case .bars: CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
         case .breath: CAFrameRateRange(minimum: 5, maximum: 8, preferred: 6)
         case .trace: CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)
+        case .light: CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
         }
     }
 }

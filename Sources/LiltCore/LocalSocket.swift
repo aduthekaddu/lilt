@@ -79,9 +79,18 @@ public enum LocalSocket {
     }
 
     /// Everything until the other end closes.
-    public static func readToEnd(_ descriptor: Int32) -> Data {
+    /// - Parameter limit: How many seconds to wait at most. Nothing comes back when the other end takes longer.
+    public static func readToEnd(_ descriptor: Int32, within limit: Double? = nil) -> Data {
         var all = Data(), chunk = [UInt8](repeating: 0, count: 16_384)
+        let end = limit.map { DispatchTime.now() + $0 }
         while true {
+            if let end {
+                let now = DispatchTime.now()
+                var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+                let count = now < end ? poll(&ready, 1, Int32((end.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) + 1) : 0
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { return Data() }
+            }
             let count = Darwin.read(descriptor, &chunk, chunk.count)
             if count > 0 { all.append(contentsOf: chunk[0..<count]) } else if count == 0 || errno != EINTR { return all }
         }

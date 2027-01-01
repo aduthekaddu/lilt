@@ -31,6 +31,8 @@ final class CommandReceiver: NSObject {
     var openSettings: () -> Void = {}
     var openClipboard: () -> Void = {}
     var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
+    /// Whether a part is on. A command for one that is off is refused.
+    var isOn: (LiltPart) -> Bool = { _ in true }
     /// Looks at each part of Lilt and calls back with the report, within `NowPlayingSession.answerWithin`.
     var checkHealth: (_ answer: @escaping (HealthReport) -> Void) -> Void = { _ in }
 
@@ -52,8 +54,21 @@ final class CommandReceiver: NSObject {
         notification.answer(handle(command))
     }
 
+    /// The part a command needs.
+    private static func part(of command: String) -> LiltPart? {
+        switch command {
+        case "timer", "timers", "cancel-timer": .timers
+        case "clipboard": .clipboard
+        case "awake": .stayAwake
+        default: nil
+        }
+    }
+
     func handle(_ command: String) -> CommandReply.Outcome {
         let parts = command.split(separator: ":", maxSplits: 2).map(String.init)
+        if let part = Self.part(of: parts.first ?? ""), !isOn(part) {
+            return .refused(reason: "\(part.title) is off; turn it on in Lilt's Settings > Toolbox")
+        }
         switch parts.first {
         case "expand": controller.send(.command(.expand))
         case "collapse": controller.send(.command(.collapse))
@@ -165,6 +180,7 @@ final class DebugInterface: NSObject {
         case .suppress: name = "suppress"
         case .command: name = "command"
         case .shortcut: name = "shortcut"
+        case .pageShortcut: name = "pageShortcut"
         case .accessibilityPress: name = "accessibilityPress"
         case .selectPage: name = "selectPage"
         case .stepPage: name = "stepPage"

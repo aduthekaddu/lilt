@@ -28,6 +28,19 @@ struct AgentLedgerTests {
 
     // MARK: - Reported on the pull request
 
+    /// The card swaps when its identity changes. Work that goes on keeps its place.
+    @Test func otherWordsAndOtherWorkAreNewAndWorkThatGoesOnIsNot() {
+        func tool(_ name: String, _ subject: String) -> AgentStage { .tool(work: .read, name: name, subject: subject) }
+        #expect(tool("Read", "A.swift").identity != tool("Read", "B.swift").identity)
+        #expect(AgentStage.prompt("one").identity != AgentStage.prompt("two").identity)
+        #expect(AgentStage.message("one").identity != AgentStage.message("two").identity)
+        #expect(AgentStage.failure("one").identity != AgentStage.failure("two").identity)
+        #expect(AgentStage.message("one").identity != AgentStage.failure("one").identity)
+        #expect(AgentStage.command(AgentCommand("make")).identity == AgentStage.command(AgentCommand("make", output: ["done"], outcome: .succeeded)).identity)
+        let first = AgentDiff(path: "a.swift", old: "a", new: "b"), numbered = AgentDiff(path: "a.swift", old: "a", new: "b", firstLine: 40)
+        #expect(AgentStage.diff(first).identity == AgentStage.diff(numbered).identity)
+    }
+
     @Test func aNewTurnShowsNothingOfTheLastOne() {
         var ledger = AgentLedger()
         send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Edit", subject: "Old.swift", stage: .diff(AgentDiff(path: "Old.swift", old: "a", new: "b")))))
@@ -234,7 +247,16 @@ struct AgentLedgerTests {
         send(&ledger, one, .toolEnded(run, failed: true))
         send(&ledger, one, .toolEnded(edit, failed: false))
         #expect(ledger.sessions[0].steps.map(\.outcome) == [.done, .failed])
-        #expect(ledger.sessions[0].diff == AgentDiffStats(added: 2, removed: 1, files: ["a.swift"]))
+        #expect(ledger.sessions[0].diff == AgentDiffStats(added: 2, removed: 1, files: [AgentChangedFile("a.swift", added: 2, removed: 1)]))
+    }
+
+    @Test func aFileThatChangesTwiceIsListedOnceInItsPlace() {
+        var stats = AgentDiffStats()
+        for (path, new) in [("/p/a.swift", "1"), ("/p/Sources/b.swift", "2\n3"), ("/p/a.swift", "4\n5\n6")] { stats.record(AgentDiff(path: path, old: "", new: new)) }
+        #expect(stats.files == [AgentChangedFile("/p/a.swift", added: 4), AgentChangedFile("/p/Sources/b.swift", added: 2)])
+        #expect(stats.files.map { $0.place(in: "/p") } == ["", "Sources"])
+        #expect(AgentChangedFile.location(of: "Sources/b.swift", in: "/p") == "/p/Sources/b.swift")
+        #expect(AgentChangedFile.location(of: "Sources/b.swift", in: nil) == nil)
     }
 
     @Test func helpersPlayInTheScoreButKeepQuietOtherwise() {

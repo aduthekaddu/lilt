@@ -126,7 +126,7 @@ private struct PieceContent: View {
         case .timer(let timer): TimerPiece(piece: piece, timer: timer, commands: commands)
         case .agents(let board): AgentPiece(piece: piece, board: board, commands: commands, actions: actions)
         case .generic(let generic): GenericPiece(piece: piece, generic: generic, commands: commands)
-        case .battery, .shelf, .clipboard, .vitals: EmptyView()
+        case .battery, .shelf, .clipboard, .vitals, .files: EmptyView()
         }
     }
 }
@@ -480,6 +480,8 @@ private struct AgentPiece: View {
     let actions: IslandActions
     /// The agent picked on the page, which may not be the one in front while another waits. As on the open island.
     @LocalState private var viewed: AgentSessionKey?
+    /// Its lists open and close apart from those on the island.
+    @LocalState private var desk = AgentDesk(takesWords: false)
     @Environment(\.islandMotion) private var motion
 
     private var session: AgentSession { board.front }
@@ -555,6 +557,7 @@ private struct AgentPiece: View {
             viewed = key
             actions.performAction(piece.activity.id, AgentAction.focus(key).id)
         }
+        .environment(\.agentDesk, desk)
         .padding(EdgeInsets(top: PieceShape.agentInset.top, leading: PieceShape.agentInset.side, bottom: PieceShape.agentInset.bottom, trailing: PieceShape.agentInset.side))
         .overlay(alignment: .top) { PieceButtons(piece: piece, commands: commands).scaleEffect(0.72, anchor: .top).padding(.top, 3) }
     }

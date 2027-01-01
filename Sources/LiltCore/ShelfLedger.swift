@@ -44,8 +44,8 @@ public enum ShelfEvent: Equatable, Sendable {
     case drop([ShelfItem], keeping: Set<String> = [])
     case remove(paths: Set<String>)
     case clear
-    /// Puts back what was removed or cleared, while it is offered.
-    case undo
+    /// Puts back what was removed or cleared, while it is offered. Files at the paths `keeping` do not leave to make room.
+    case undo(keeping: Set<String> = [])
     /// The time to take back offer `number` is up (`ShelfEffect.expireUndo`).
     case undoExpired(number: Int)
     /// A request to check where shelved files are.
@@ -105,9 +105,8 @@ public enum ShelfEffect: Equatable, Sendable {
 /// - Launch restore: the saved paths are checked one by one; each joins the shelf at its place
 ///   when its check returns, or times out (not available until it returns). A file dropped
 ///   meanwhile no longer waits, and a later restore result for it changes nothing. Edits always
-///   save. The saved list includes the saved paths still waiting for their check, capped to the
-///   newest `ShelfContent.maximumItems`; so it does not depend on when the restore's checks
-///   return. Removing a path, or Clear, takes it out.
+///   save. Waiting files share the same places as visible ones, so a pasted file keeps its place
+///   even before its check starts. Removing a path, or Clear, takes it out.
 public struct ShelfLedger: Sendable {
     public static let checkTimeout: TimeInterval = 2
     public static let maximumChecksInFlight = 4
@@ -152,6 +151,24 @@ public struct ShelfLedger: Sendable {
 
     public init() {}
 
+    /// Turning the shelf off ends the undo offer and queued work. Checks already under way
+    /// still occupy their places until they return, even if the shelf opens again first.
+    public mutating func stop() {
+        var stopped = ShelfLedger()
+        stopped.flights = flights
+        stopped.tick = tick
+        stopped.generation = generation
+        self = stopped
+    }
+
+    /// A check still running when the shelf comes back on keeps its original deadline.
+    public var pendingTimeouts: [(path: String, generation: Int, deadline: Date)] {
+        flights.compactMap { path, flight in
+            guard !flight.unreachable else { return nil }
+            return (path, flight.generation, flight.startedAt.addingTimeInterval(Self.checkTimeout))
+        }
+    }
+
     /// Applies `event`. Saving and publishing are decided here, once for every event: `.save`
     /// whenever `savedRecords` changed, even if the shelf did not; `.publish` or `.end` only when
     /// the shelf changed. An event that changes neither emits only its other work, if any.
@@ -188,20 +205,25 @@ public struct ShelfLedger: Sendable {
                 ShelfItem(path: $0.path, name: ($0.path as NSString).lastPathComponent,
                           isDirectory: $0.isDirectory, isAvailable: false)
             }
+            for path in unreachable { endRestore(of: path) }
             // A path already in flight is answered by that check; the rest wait for a slot.
             return startQueued(now: now)
 
         case .drop(let items, let kept):
             guard !items.isEmpty else { return [] }
-            shelf = shelf.adding(items, keeping: kept)
+            // Make room once, before separating the files that still need a check.
+            let all = ShelfContent(items: orderedItems).adding(items, keeping: kept)
             let incoming = Set(items.lazy.map(\.path))
+            let admitted = Set(all.items.map(\.path))
+            waiting.removeAll { !admitted.contains($0.path) || incoming.contains($0.path) }
+            let pending = Set(waiting.map(\.path))
+            shelf.items = all.items.filter { !pending.contains($0.path) }
             // Even a drop that changes nothing confirms its files exist.
             tick += 1
             for item in shelf.items where incoming.contains(item.path) {
                 confirmedAt[item.path] = tick
                 newestPlace += 1
                 places[item.path] = newestPlace
-                waiting.removeAll { $0.path == item.path }
             }
             return []
 
@@ -211,8 +233,8 @@ public struct ShelfLedger: Sendable {
         case .clear:
             return takeOff { _ in true }
 
-        case .undo:
-            putBack(undoable)
+        case .undo(let kept):
+            putBack(undoable, keeping: kept)
             _ = undo.take()
             return []
 
@@ -333,18 +355,24 @@ public struct ShelfLedger: Sendable {
     /// available until a check finds it. Does nothing for any other path.
     private mutating func endRestore(of path: String) {
         guard let index = waiting.firstIndex(where: { $0.path == path }) else { return }
-        putBack([waiting.remove(at: index)])
+        shelf.items = (shelf.items + [waiting.remove(at: index)]).sorted(by: isOlder)
     }
 
-    /// Puts files on the shelf at their places, and keeps the newest `ShelfContent.maximumItems`.
-    private mutating func putBack(_ items: [ShelfItem]) {
-        shelf.items = Array((shelf.items + items).sorted(by: isOlder).suffix(ShelfContent.maximumItems))
+    /// Puts files back at their places. Only the newest that fit stay, and those still waiting for
+    /// their checks count too. Those at the paths `kept` do not make room for the others.
+    private mutating func putBack(_ items: [ShelfItem], keeping kept: Set<String>) {
+        let all = (orderedItems + items).sorted(by: isOlder).map(\.path)
+        let staying = all.filter(kept.contains).suffix(ShelfContent.maximumItems)
+        let admitted = Set(staying + all.filter { !kept.contains($0) }.suffix(ShelfContent.maximumItems - staying.count))
+        shelf.items = (shelf.items + items).filter { admitted.contains($0.path) }.sorted(by: isOlder)
+        waiting.removeAll { !admitted.contains($0.path) }
     }
 
-    /// The files to save, oldest first: the shelf with the saved files still waiting for their
-    /// check at their places, then the newest `ShelfContent.maximumItems` of them.
+    private var orderedItems: [ShelfItem] { (shelf.items + waiting).sorted(by: isOlder) }
+
+    /// The same files that fit on the shelf, including those still waiting for their checks.
     public var savedRecords: [ShelfRecord] {
-        (shelf.items + waiting).sorted(by: isOlder).suffix(ShelfContent.maximumItems).map {
+        orderedItems.map {
             ShelfRecord(path: $0.path, isDirectory: $0.isDirectory, bookmark: bookmarks[$0.path])
         }
     }

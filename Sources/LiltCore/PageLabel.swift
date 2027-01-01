@@ -11,9 +11,16 @@ public struct PageLabel: Equatable, Sendable {
     public let page: ExpandedPage
     public let title: String
     public let symbol: String
+    /// Its place in the user's order. Nil for one that has none: a drive's page, or Duo, which shows two.
+    public let kind: PageKind?
 
     public init(page: ExpandedPage, activity: Activity?) {
         self.page = page
+        kind = switch page {
+        case .home: .home
+        case .duo: nil
+        default: activity?.part.flatMap { $0.hasPage ? .part($0) : nil }
+        }
         if case .duo = page {
             title = "Duo"
             symbol = "rectangle.split.2x1"
@@ -50,6 +57,9 @@ public struct PageLabel: Equatable, Sendable {
         case .clipboard(let clip):
             title = clip.mode == .scratchpad ? "Notes" : "Clipboard"
             symbol = clip.mode == .scratchpad ? "note.text" : "doc.on.clipboard.fill"
+        case .files(let work):
+            title = work.kind.shortTitle
+            symbol = work.symbol
         case .vitals:
             title = "Vitals"
             symbol = "waveform.path.ecg"
