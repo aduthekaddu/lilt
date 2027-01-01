@@ -81,6 +81,20 @@ struct LyricsLookupTests {
         }
     }
 
+    /// Every record comes with a second file that says the same again. Only one with word times is worth its room.
+    @Test(arguments: [true, false]) func theFileWithWordTimesIsKept(hasWordSync: Bool) async throws {
+        let file = #"version: '1.0'\nlines:\n- text: The kettle\n  start_ms: 1000\n  words:\n  - text: 'The '\n    start_ms: 1000\n  - text: kettle\n    start_ms: 1500\n    end_ms: 2000\n"#
+        let record = Self.synced.dropLast() + #","hasWordSync":\#(hasWordSync),"lyricsfile":"\#(file)"}"#
+        try await withLibrary(["get": (200, String(record))]) { library, server in
+            let first = await library.look(song), kept = try #require(FileManager.default.contentsOfDirectory(at: library.folder, includingPropertiesForKeys: nil).first)
+            #expect(await library.look(song) == first)
+            #expect(await server.asked == ["get"])
+            guard case .synced(let lyrics) = first else { Issue.record("no words"); return }
+            #expect(lyrics.lines[0].cues.count == (hasWordSync ? 3 : 0))
+            #expect(try String(contentsOf: kept, encoding: .utf8).contains("lyricsfile") == hasWordSync)
+        }
+    }
+
     /// Twenty records of a song with many words are more than a megabyte, since each has them three times over.
     @Test func aLongAnswerIsRead() async throws {
         let other = #"{"trackName":"Another","artistName":"Somebody","duration":200,"plainLyrics":"\#(String(repeating: "la ", count: 40_000))"}"#
