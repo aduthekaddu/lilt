@@ -229,4 +229,22 @@ struct CommandAnswerTests {
         }
         withExtendedLifetime(debug) {}
     }
+
+    /// A `lilt://` address does what the same words of the `lilt` command do, and a part that is off refuses it too.
+    @Test func anAddressDoesWhatTheCommandDoes() throws {
+        let before = timerCount
+        #expect(commands.open(try #require(URL(string: "lilt://timer/3m/Tea"))) == .accepted())
+        #expect(timerCount == before + 1)
+        if case .refused = commands.open(try #require(URL(string: "lilt://activity/start/build"))) {} else {
+            Issue.record("An address started a live activity.")
+        }
+        commands.isOn = { $0 != .timers }
+        defer { commands.isOn = { _ in true } }
+        if case .refused(let reason) = commands.open(try #require(URL(string: "lilt://timer/3m"))) {
+            #expect(reason.contains("off"))
+        } else {
+            Issue.record("A timer started with the timers off.")
+        }
+        #expect(timerCount == before + 1)
+    }
 }

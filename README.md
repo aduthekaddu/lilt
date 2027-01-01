@@ -154,6 +154,18 @@ Lilt answers each request, so the exit status can be trusted. `lilt ask` and `li
 
 If no answer comes within a second, because Lilt is busy or older than the command, the command exits 0: the request was sent, but nothing confirms it. `lilt timer list`, `lilt timer cancel`, `lilt doctor` and `lilt state` need the answer and fail without one. A command for a part that is off in Settings > Toolbox, such as `lilt timer` without the timers, is refused; with Scripts off Lilt does not listen to scripts at all, so `lilt activity` does nothing and `lilt ask` fails. Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones until one ends. The command finds Lilt by its executable name, `Lilt`.
 
+#### `lilt://` addresses
+
+Raycast, a Stream Deck, a Shortcut or a link in your notes can open an address that does what the same words of `lilt` do, one part of the path for each word:
+
+```text
+lilt://open    lilt://close    lilt://toggle    lilt://pin/on
+lilt://timer/25m/Focus    lilt://timer/cancel/timer.1
+lilt://awake/1h    lilt://awake/off    lilt://clipboard    lilt://settings
+```
+
+Since any app, and any web page you let open it, can open such an address, it reaches only these commands. Lilt beeps at an address it cannot carry out. A test copy built with `LILT_BUNDLE_ID` does not take them, so the Lilt you use keeps them.
+
 #### `lilt doctor`: what works and what does not
 
 `lilt doctor` asks Lilt about each of its parts and prints one line for each. It exits with 1 when something that is turned on does not work, and `--json` prints the same for scripts.

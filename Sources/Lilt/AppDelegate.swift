@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var line: QuickLineSource!
     private let sleep = SleepWatcher()
     private var commands: CommandReceiver?
+    /// `lilt://` addresses that came before the island was there, such as the one that launched Lilt.
+    private var waitingAddresses: [URL] = []
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
     private var placement: IslandPlacement?
@@ -137,6 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.keepAwake.startAwake(duration: seconds)
             }
             return .accepted()
+        }
+        // What came with the launch runs once the rest of the launch is done.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.waitingAddresses.isEmpty else { return }
+            let waiting = self.waitingAddresses
+            self.waitingAddresses = []
+            self.application(NSApp, open: waiting)
         }
         window.host.contextMenu = makeIslandMenu()
         fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
@@ -344,6 +353,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func applicationActivated() {
         hudReplacement.refresh()
         settings.refreshLoginStatus()
+    }
+
+    /// A `lilt://` address from another app or a web page (`CommandURL`). One that Lilt cannot carry out gets the beep a
+    /// wrong key gets, since nobody reads a reason there.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let commands else { return waitingAddresses += urls }
+        for url in urls {
+            if case .refused = commands.open(url) { NSSound.beep() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

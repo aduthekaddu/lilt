@@ -22,7 +22,7 @@ extension CommandReply {
     }
 }
 
-/// User-level commands from the `lilt` CLI: open, close, toggle, and start, list and cancel timers.
+/// User-level commands from the `lilt` CLI and `lilt://` addresses: open, close, toggle, and start, list and cancel timers.
 /// These are harmless, so they are always on.
 @MainActor
 final class CommandReceiver: NSObject {
@@ -61,6 +61,15 @@ final class CommandReceiver: NSObject {
         case "clipboard": .clipboard
         case "awake": .stayAwake
         default: nil
+        }
+    }
+
+    /// A `lilt://` address, which does what the `lilt` command of the same words does, for the commands it may name.
+    func open(_ url: URL) -> CommandReply.Outcome {
+        do {
+            return handle(try CommandURL.command(for: url))
+        } catch {
+            return .refused(reason: String(describing: error))
         }
     }
 
