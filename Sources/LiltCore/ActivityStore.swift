@@ -68,9 +68,10 @@ public struct ActivityStore: Equatable, Sendable {
         let eligible = housed.filter { activity in
             switch activity.content {
             case .shelf(let shelf): return !shelf.isEmpty
+            case .devices: return false
             case .timer(let timer): return !timer.isStopped
             // They are there for as long as their setting is on, so they would make a pair with anything.
-            case .clipboard, .vitals, .devices: return false
+            case .clipboard, .vitals: return false
             case .nowPlaying, .battery, .generic, .agents, .files: return true
             }
         }

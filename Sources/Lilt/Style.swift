@@ -67,12 +67,12 @@ final class IslandActions {
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
     /// A press on one of an activity's actions; the source that owns the activity handles it.
     var performAction: (ActivityID, String) -> Void = { _, _ in }
-    /// Pops up the audio output devices at the pointer.
-    var showOutputMenu: () -> Void = {}
     /// Takes the sound to a device, by Core Audio's number.
     var playThrough: (UInt32) -> Void = { _ in }
     /// Sets how much of the outside the headphones let in.
     var listen: (ListeningMode) -> Void = { _ in }
+    /// Pops up the audio output devices at the pointer.
+    var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
     /// What the user typed for an agent, and what it asked when they began.

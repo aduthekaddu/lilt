@@ -28,10 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let clipboard = ClipboardSource()
     private let vitals = VitalsMonitor()
     private let vitalsPage = VitalsSource()
-    private lazy var devices = DeviceSource(peekDuration: preferences.behavior.peekDuration)
     private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
+    private lazy var devices = DeviceSource(peekDuration: preferences.behavior.peekDuration)
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
@@ -236,7 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .shelf: go(to: IslandModel.shelfID, orSay: "The shelf is empty", "Drag a file to the island to keep it there.")
         case .clipboard: showClipboard(.history)
         case .notes: showClipboard(.scratchpad)
-        case .devices: go(to: IslandModel.devicesID, orSay: "No device is connected", "Its battery shows here when one is.")
         case .vitals: controller.send(.pageShortcut(.activity(IslandModel.vitalsID)))
         case .stayAwake: keepAwake.toggle()
         }
@@ -346,9 +345,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// What works only while somebody looks at its page: open, in front, and not covered or behind the lock screen.
     private func lookAtPages(of model: IslandModel) {
         let isSeen = window.isSeen
+        showsBatteries = isSeen && model.showsPage(of: IslandModel.devicesID)
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
-        showsBatteries = isSeen && model.showsPage(of: IslandModel.devicesID)
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -536,9 +535,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .stayAwake: [keepAwake]
         case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]
-        case .devices: [devices]
         case .vitals: [vitalsPage]
         case .battery: [battery]
+        case .devices: [devices]
         case .heat: [heat]
         case .drives: [drives]
         case .audioOutput: [audioOutput]

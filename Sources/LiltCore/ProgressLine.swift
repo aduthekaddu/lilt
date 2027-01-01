@@ -47,11 +47,13 @@ extension ActivityContent {
             case .paused(let remaining): return ProgressLine(share: 1 - remaining / timer.duration)
             case .finished, .stopped: return nil
             }
+        case .devices:
+            return nil
         case .generic(let generic):
             return generic.progress.map { ProgressLine(share: $0) }
         case .files(let work):
             return work.progress.map { ProgressLine(share: $0) }
-        case .battery, .agents, .shelf, .clipboard, .vitals, .devices:
+        case .battery, .agents, .shelf, .clipboard, .vitals:
             return nil
         }
     }

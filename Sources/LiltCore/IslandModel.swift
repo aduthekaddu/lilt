@@ -974,10 +974,10 @@ public struct IslandModel: Equatable, Sendable {
         return shelf
     }
 
+    public static let devicesID: ActivityID = "devices"
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
     public static let vitalsID: ActivityID = "vitals"
-    public static let devicesID: ActivityID = "devices"
 
     /// Whether files can be dropped on the island.
     public var takesFiles: Bool { behavior.toolbox.isOn(.shelf) }

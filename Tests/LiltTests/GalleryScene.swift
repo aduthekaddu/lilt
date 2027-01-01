@@ -514,23 +514,6 @@ extension GalleryScene {
         },
     ]
 
-    // The devices of somebody who does not exist.
-    private static let pods = ConnectedDevice(id: "pods", name: "Alex’s AirPods Pro", kind: .airPodsPro,
-                                              batteries: [DeviceBattery(.left, 0.81), DeviceBattery(.right, 0.78), DeviceBattery(.case, 0.4, isCharging: true)], output: 5)
-    private static let mouse = ConnectedDevice(id: "mouse", name: "Alex’s Magic Mouse", kind: .mouse, batteries: [DeviceBattery(.whole, 0.17)])
-    private static let keyboard = ConnectedDevice(id: "keyboard", name: "Alex’s Magic Keyboard with Touch ID", kind: .keyboard, batteries: [DeviceBattery(.whole, 0.93, isCharging: true)])
-    private static func headset(_ level: Double?) -> ConnectedDevice {
-        ConnectedDevice(id: "headset", name: "WH-1000XM5", kind: .headphones, batteries: level.map { [DeviceBattery(.whole, $0)] } ?? [], output: 6)
-    }
-    private static let more = [("trackpad", "Magic Trackpad", DeviceKind.trackpad, 0.55), ("pad", "DualSense Wireless Controller", .gamepad, 0.3), ("speaker", "Kitchen Speaker", .speaker, 0.71), ("other", "Thing", .other, 1)]
-        .map { ConnectedDevice(id: $0.0, name: $0.1, kind: $0.2, batteries: [DeviceBattery(.whole, $0.3)]) }
-
-    private static func devices(_ name: String, _ look: Look, _ board: DeviceBoard) -> GalleryScene {
-        GalleryScene(name: name, look: look) { rig in
-            rig.host.upsert(Activity(id: IslandModel.devicesID, source: DeviceSource.source, priority: board.news == nil ? .background : .ambient, content: .devices(board), startedAt: rig.clock), alert: board.news != nil)
-        }
-    }
-
     static let all: [GalleryScene] = pages + lines + pieces + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
@@ -671,6 +654,23 @@ extension GalleryScene {
             rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
         },
     ]
+
+    // The devices of somebody who does not exist.
+    private static let pods = ConnectedDevice(id: "pods", name: "Alex’s AirPods Pro", kind: .airPodsPro,
+                                              batteries: [DeviceBattery(.left, 0.81), DeviceBattery(.right, 0.78), DeviceBattery(.case, 0.4, isCharging: true)], output: 5)
+    private static let mouse = ConnectedDevice(id: "mouse", name: "Alex’s Magic Mouse", kind: .mouse, batteries: [DeviceBattery(.whole, 0.17)])
+    private static let keyboard = ConnectedDevice(id: "keyboard", name: "Alex’s Magic Keyboard with Touch ID", kind: .keyboard, batteries: [DeviceBattery(.whole, 0.93, isCharging: true)])
+    private static func headset(_ level: Double?) -> ConnectedDevice {
+        ConnectedDevice(id: "headset", name: "WH-1000XM5", kind: .headphones, batteries: level.map { [DeviceBattery(.whole, $0)] } ?? [], output: 6)
+    }
+    private static let more = [("trackpad", "Magic Trackpad", DeviceKind.trackpad, 0.55), ("pad", "DualSense Wireless Controller", .gamepad, 0.3), ("speaker", "Kitchen Speaker", .speaker, 0.71), ("other", "Thing", .other, 1)]
+        .map { ConnectedDevice(id: $0.0, name: $0.1, kind: $0.2, batteries: [DeviceBattery(.whole, $0.3)]) }
+
+    private static func devices(_ name: String, _ look: Look, _ board: DeviceBoard) -> GalleryScene {
+        GalleryScene(name: name, look: look) { rig in
+            rig.host.upsert(Activity(id: IslandModel.devicesID, source: DeviceSource.source, priority: board.news == nil ? .background : .ambient, content: .devices(board), startedAt: rig.clock), alert: board.news != nil)
+        }
+    }
 
     /// Every face of Pip at the size of a page, and in the closed island.
     static var faces: some View {
