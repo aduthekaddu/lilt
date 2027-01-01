@@ -211,7 +211,7 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 
 ### The toolbox
 
-`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: sixteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
+`LiltPart` (LiltCore) lists every part of Lilt that can be turned off, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
 
 `Toolbox` is what the user made of them: the parts that are off, the order of the pages, the pages without a button in the header, and the tools in Home's row. `Preferences` stores it and `IslandBehavior.toolbox` brings it to the reducer. It is edited in Settings > Toolbox.
 
