@@ -418,6 +418,18 @@ struct AgentTalkTests {
         }
     }
 
+    /// A deleted file has its name only in the line above `/dev/null`, and two files can end with the same name.
+    @Test func aDeletedFileAndANamesakeKeepTheirLines() throws {
+        let patch = "--- a/src/two.txt\n+++ b/src/two.txt\n@@ -1 +1 @@\n-a\n+b\n--- a/two.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-c\n-d\n--- old/three.txt\n+++ new/three.txt\n@@ -1 +1 @@\n-e\n+f"
+        var diff = try #require(AgentHookProtocol.patch(patch, path: nil))
+        diff.files = diff.files.map { AgentChangedFile("/p/lilt/" + $0.path) }
+        diff.lines = patch.components(separatedBy: "\n").map { AgentDiffLine(.context, $0) }
+        let owners = Dictionary(uniqueKeysWithValues: zip(diff.lines.map(\.text), diff.owners).filter { !$0.0.hasPrefix("@@") })
+        for (line, file) in [("+b", nil), ("--- a/two.txt", "/p/lilt/two.txt"), ("-c", "/p/lilt/two.txt"), ("-d", "/p/lilt/two.txt"), ("+f", "/p/lilt/new/three.txt")] as [(String, String?)] {
+            #expect(owners[line] == .some(file), "\(line)")
+        }
+    }
+
     @Test func nothingIsNotSent() {
         var talk = working(claude)
         for words in ["", "  \n "] { talk.send(.say(claude, AgentRemark(words), answering: nil), at: t0) }

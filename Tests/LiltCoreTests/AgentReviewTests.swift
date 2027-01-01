@@ -190,6 +190,14 @@ struct AgentReviewTests {
         #expect(diff.lines.map(\.text).joined(separator: "\n").contains(body))
     }
 
+    /// A patch can name its files without git's `a/` and `b/`, and a few lines of one may come with the path beside them.
+    @Test(arguments: [(["diff": "--- a.js\n+++ ../other/a.js\n@@ -1 +1 @@\n-a\n+b"], true), (["diff": "--- /Users/x/.zshrc\n+++ /dev/null\n@@ -1 +0,0 @@\n-a"], true),
+                      (["file_path": "/Users/x/.zshrc", "patch": "@@ -1 +1 @@\n-a\n+b"], true), (["diff": "--- /dev/null\n+++ /work/site/a.js\n@@ -0,0 +1 @@\n+b"], false)])
+    func everyFormOfAPatchCounts(input: [String: String], isOutside: Bool) throws {
+        guard case .asked(.permission(_, let warning), _) = try asked("Edit", input) else { throw CancellationError() }
+        #expect((warning != nil) == isOutside)
+    }
+
     /// The Mac writes `/private/tmp` both ways.
     @Test(arguments: ["/tmp", "/private/tmp"], ["/tmp", "/private/tmp"])
     func aProjectInATemporaryFolderIsNotOutsideItself(folder: String, start: String) throws {

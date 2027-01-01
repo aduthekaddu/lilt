@@ -490,10 +490,10 @@ public enum AgentHookProtocol {
     /// Every file a change writes, moves or deletes.
     private static func changedFiles(_ payload: AgentFields) -> [String] {
         let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
-        guard let text = patchText(input) else { return input.string(pathKeys).map { [$0] } ?? [] }
-        return text.components(separatedBy: "\n").compactMap { line in
-            (fileMarks + ["--- a/", "rename to "]).first(where: line.hasPrefix)
-                .map { line.dropFirst($0.count).trimmingCharacters(in: .whitespaces) }
+        let given = input.string(pathKeys).map { [$0] } ?? [], lines = patchText(input)?.components(separatedBy: "\n") ?? []
+        return given + lines.indices.flatMap { index -> [String] in
+            if let names = header(lines[index], lines.dropFirst(index + 1).first) { return [names.old, names.new].filter { $0 != noFile } }
+            return (fileMarks + ["+++ b/", "--- a/", "rename to "]).first(where: lines[index].hasPrefix).map { [rest(of: lines[index], after: $0)] } ?? []
         }
     }
 
@@ -533,8 +533,19 @@ public enum AgentHookProtocol {
         return response?.string("patch").flatMap { (path.contains("/") ? nil : patch($0, path: nil)) ?? patch($0, path: path) }
     }
 
-    /// What stands before the name of a file in a patch.
-    static let fileMarks = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/"]
+    /// What stands before the name of a file in the form that Codex writes.
+    static let fileMarks = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "]
+    /// The name a unified diff gives to a file that is not there before or after the change.
+    static let noFile = "/dev/null"
+
+    /// The names of a file before and after the change, from the two lines of a unified diff that name it. Each of them alone could be
+    /// a line of the change.
+    static func header(_ line: String, _ next: String?) -> (old: String, new: String)? {
+        guard line.hasPrefix("--- "), let next, next.hasPrefix("+++ ") else { return nil }
+        return (rest(of: line, after: line.hasPrefix("--- a/") ? "--- a/" : "--- "), rest(of: next, after: next.hasPrefix("+++ b/") ? "+++ b/" : "+++ "))
+    }
+
+    static func rest(of line: String, after mark: String) -> String { line.dropFirst(mark.count).trimmingCharacters(in: .whitespaces) }
 
     /// Reads a unified diff, or the `*** Begin Patch` form Codex writes. Several files count together, and the first one is shown.
     static func patch(_ text: String, path: String?) -> AgentDiff? {

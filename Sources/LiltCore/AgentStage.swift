@@ -92,14 +92,16 @@ public struct AgentDiff: Equatable, Sendable {
     /// The file of each line in a request that shows the patch of several files as it came. Nil for a line of the first one.
     public var owners: [String?] {
         guard files.count > 1 else { return Array(repeating: nil, count: lines.count) }
-        var owner: String?, before = ""
-        return lines.map { line in
-            defer { before = line.text }
-            // `+++ b/` could be a line that was added, unless it stands under the old name.
-            if let mark = AgentHookProtocol.fileMarks.first(where: line.text.hasPrefix), mark.hasPrefix("*") || before.hasPrefix("--- ") {
-                let name = String(line.text.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
-                let index = files.firstIndex { [$0.path, $0.oldPath].contains { $0 == name || $0?.hasSuffix("/" + name) == true } }
-                owner = index == 0 ? nil : index.map { files[$0].path } ?? name
+        var owner: String?
+        return lines.indices.map { index in
+            let line = lines[index].text
+            var name = AgentHookProtocol.fileMarks.first(where: line.hasPrefix).map { AgentHookProtocol.rest(of: line, after: $0) }
+            if let names = AgentHookProtocol.header(line, lines.dropFirst(index + 1).first?.text) { name = names.new == AgentHookProtocol.noFile ? names.old : names.new }
+            if let name {
+                // The names in the patch start at the project's folder, so of `two.txt` and `src/two.txt` the shorter one is meant.
+                let places = files.indices.flatMap { file in [files[file].path, files[file].oldPath].compactMap { $0 }.map { (file: file, path: $0) } }
+                let place = places.filter { $0.path == name || $0.path.hasSuffix("/" + name) }.min { $0.path.count < $1.path.count }
+                owner = place?.file == 0 ? nil : place.map { files[$0.file].path } ?? name
             }
             return owner
         }
