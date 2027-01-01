@@ -27,6 +27,7 @@ private final class FakeDisplays {
     var displays: BrightnessDisplays {
         BrightnessDisplays(builtIn: { self.lidIsOpen ? Self.builtInID : nil },
                            main: { self.lidIsOpen ? Self.builtInID : Self.externalID },
+                           name: { _ in nil },
                            register: { display, observer, callback in
                                self.registrations.append(Registration(display: display, observer: observer, callback: callback))
                                return true
@@ -169,7 +170,7 @@ struct BrightnessSourceTests {
         source.start(ActivityHost(controller: controller))
         defer { source.stop() }
 
-        displays.change(FakeDisplays.externalID, to: 0.6)
-        #expect(await shows(HUDState(kind: .brightness, level: 0.6, target: "Studio Display")))
+        displays.change(FakeDisplays.externalID, to: 0.5)
+        #expect(await shows(HUDState(kind: .brightness, level: 0.5, target: "Studio Display")))
     }
 }
