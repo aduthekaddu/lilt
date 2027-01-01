@@ -27,6 +27,8 @@ final class IslandViewState {
     var slide: PageSlide?
     /// The same for the agents on their page.
     var agentSlide: AgentSlide?
+    /// What the user has open on the agents' page.
+    @ObservationIgnored let agentDesk = AgentDesk()
     var pages: [PageLabel] = []
     /// Whether the header has the split button (`IslandModel.canShowDuo`).
     var canShowDuo = false
@@ -35,7 +37,7 @@ final class IslandViewState {
     var shelfSelection = ShelfSelection()
     var isPinned = false
     var isKeepAwakeActive = false
-    var visualizerMode: VisualizerMode = .smooth
+    var visualizerMode: VisualizerMode = .ticked
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var surface = SurfaceStyle.black
@@ -128,6 +130,7 @@ final class IslandController {
         state = IslandViewState(notch: notch)
         state.motion = motion
         state.openSize = openSize
+        state.agentDesk.onWritingChange = { [weak self] in self?.updateOffer() }
     }
 
     /// Events sent while another is being handled (rendering moves the tracking area, which
@@ -136,15 +139,19 @@ final class IslandController {
     private var isSending = false
     /// The activity whose buttons can be pressed, and what they answer: drawn in its peek or on its
     /// page, or only offered to VoiceOver by the wings.
-    private enum Offer: Equatable { case none, files(ActivityID, [String]), drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
+    /// The reply field stands in place of one agent's buttons, so they come back as new when it closes or goes to another agent.
+    private enum Offer: Equatable { case none, files(ActivityID, [String]), drawn(ActivityID, asks: String?, writingTo: AgentSessionKey? = nil), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _, _), .expanded(_, let activity?, _):
-            if case .files(let work) = activity.content { return .files(activity.id, work.actions.map(\.id)) }
+        case .peek(let activity, _, _):
+            if let work = work(activity) { return work }
+            guard layout.agentPeek(activity)?.continuesOnPage != true else { return .none }
             return .drawn(activity.id, asks: activity.content.asks)
-        case .compact(let activity, _, _):
-            if case .files(let work) = activity.content { return .files(activity.id, work.actions.map(\.id)) }
-            return .spoken(activity.id, asks: activity.content.asks)
+        case .expanded(_, let activity?, _):
+            if let work = work(activity) { return work }
+            guard case .agents(let board) = activity.content, let writingTo = state.agentDesk.writingTo else { return .drawn(activity.id, asks: activity.content.asks) }
+            return writingTo == board.front.key ? .none : .drawn(activity.id, asks: activity.content.asks, writingTo: writingTo)
+        case .compact(let activity, _, _): return work(activity) ?? .spoken(activity.id, asks: activity.content.asks)
         case .hidden, .dormant, .hud, .expanded: return .none
         }
     }
@@ -152,6 +159,22 @@ final class IslandController {
     private(set) var offeredSince = -TimeInterval.infinity
     /// A press meant for the old buttons must not reach one that just took its place.
     var buttonsAreNew: Bool { uptime() - offeredSince < 0.5 }
+    private var lastOffer: Offer = .none
+
+    /// The buttons of work on files change as it goes on, wherever it is shown.
+    private func work(_ activity: Activity) -> Offer? {
+        guard case .files(let work) = activity.content else { return nil }
+        return .files(activity.id, work.actions.map(\.id))
+    }
+
+    /// The half second starts when the answers appear, even if the question was visible earlier.
+    private func updateOffer() {
+        let next = offer
+        guard next != lastOffer else { return }
+        lastOffer = next
+        offeredSince = uptime()
+    }
+
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.
@@ -169,10 +192,10 @@ final class IslandController {
         while !queued.isEmpty {
             let next = queued.removeFirst()
             onEvent?(next)
-            let wasExpanded = model.isExpanded, oldOffer = offer
+            let wasExpanded = model.isExpanded
             let effects = model.reduce(next, now: Date())
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
-            if offer != oldOffer { offeredSince = uptime() }
+            updateOffer()
             perform(effects)
             render()
             onModelChange?(model)
@@ -183,6 +206,7 @@ final class IslandController {
     func updateNotch(_ notch: NotchMetrics) {
         guard notch != layout.notch else { return }
         layout.notch = notch
+        updateOffer()
         state.notch = notch
         render(force: true)
     }

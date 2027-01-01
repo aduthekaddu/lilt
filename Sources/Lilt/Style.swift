@@ -67,6 +67,13 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    /// What the user typed for an agent, and what it asked when they began.
+    var tellAgent: (AgentRemark, AgentSessionKey, String?) -> Void = { _, _, _ in }
+    var takeBackWords: (AgentSessionKey) -> Void = { _ in }
+    /// Opens a file in the user's editor, at a line when it is known, for an agent that runs in this place.
+    var openFile: (String, Int?, AgentPlace?) -> Void = { _, _, _ in }
+    var showFile: (String) -> Void = { _ in }
+    var copyText: (String) -> Void = { _ in }
     /// Goes to an app of the vitals page, or to Activity Monitor for what has no window to show.
     var showUse: (AppUse) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
@@ -95,7 +102,7 @@ final class IslandActions {
 }
 
 enum MediaCommand: Equatable {
-    case togglePlayPause, next, previous, seek(TimeInterval)
+    case play, pause, togglePlayPause, next, previous, seek(TimeInterval)
 }
 
 private struct IslandActionsKey: EnvironmentKey {
@@ -105,6 +112,8 @@ private struct IslandActionsKey: EnvironmentKey {
 private struct SelectedActionKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
+
+private struct IslandGlowsKey: EnvironmentKey { static let defaultValue = true }
 
 private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
@@ -145,6 +154,12 @@ extension EnvironmentValues {
     var islandActions: IslandActions? {
         get { self[IslandActionsKey.self] }
         set { self[IslandActionsKey.self] = newValue }
+    }
+
+    /// Whether the island may take colour from what it shows (a setting).
+    var islandGlows: Bool {
+        get { self[IslandGlowsKey.self] }
+        set { self[IslandGlowsKey.self] = newValue }
     }
 
     /// The id of the action button the keyboard is on.

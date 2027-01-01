@@ -34,11 +34,13 @@ final class NowPlayingSource: ActivitySource {
         set {
             guard newValue != session.rules else { return }
             let shown = session.current
-            perform(session.handle(.rules(newValue), at: Date()))
+            handle(.rules(newValue))
             // The track of an app that was taken back. Its cover came while nobody wanted it.
             if shown == nil, let current = session.current { artwork.want(current.artworkID, holdPrevious: false) }
         }
     }
+    /// A change of track or helper reaches the tune even when the island hides the player.
+    var onReport: (NowPlayingSession.Report) -> Void = { _ in }
     /// The app whose track is on the island.
     var player: (bundleID: String, name: String)? {
         session.current?.sourceBundleID.flatMap { id in appName(id).map { (id, $0) } }
@@ -59,20 +61,20 @@ final class NowPlayingSource: ActivitySource {
         self.lyrics = lyrics
         self.helper = helper
         lyrics?.onChange = { [weak self] _ in self?.showCurrent() }
-        status.restart = { [weak self] in self.map { $0.perform($0.session.handle(.restart, at: Date())) } }
+        status.restart = { [weak self] in self?.handle(.restart) }
         status.check = { [weak self] in self?.check {} }
     }
 
     func start(_ host: ActivityHost) {
         self.host = host
-        perform(session.handle(.start, at: Date()))
+        handle(.start)
     }
 
     func stop() {
         let process = self.process
         retireHelper()
         process?.terminate()
-        perform(session.handle(.stop, at: Date()))
+        handle(.stop)
     }
 
     /// Asks the helper to read the player again. News during a sleep can have been lost.
@@ -102,6 +104,8 @@ final class NowPlayingSource: ActivitySource {
     func send(_ command: MediaCommand) {
         let object: [String: Any]
         switch command {
+        case .play: object = ["cmd": "play"]
+        case .pause: object = ["cmd": "pause"]
         case .togglePlayPause: object = ["cmd": "toggle"]
         case .next: object = ["cmd": "next"]
         case .previous: object = ["cmd": "previous"]
@@ -115,7 +119,7 @@ final class NowPlayingSource: ActivitySource {
     private func ask(_ object: [String: Any]?) {
         object.map(write)
         write(["cmd": "ping"])
-        perform(session.handle(.asked, at: Date()))
+        handle(.asked)
     }
 
     private func write(_ object: [String: Any]) {
@@ -130,7 +134,10 @@ final class NowPlayingSource: ActivitySource {
 
     // MARK: - Session actions
 
-    private func perform(_ actions: [NowPlayingSession.Action]) {
+    private func handle(_ input: NowPlayingSession.Input, at now: Date = Date()) {
+        let before = session.report
+        let actions = session.handle(input, at: now)
+        if before != session.report { onReport(session.report) }
         defer {
             if status.health != session.health { status.health = session.health }
             if session.deadlines[.answer] == nil { tell { _ in true } }
@@ -188,7 +195,7 @@ final class NowPlayingSource: ActivitySource {
     func timerFired(_ deadline: NowPlayingSession.Deadline, at now: Date) {
         guard session.isRunning, let timer = timers.removeValue(forKey: deadline) else { return }
         timer.work.cancel()
-        perform(session.handle(.timerFired(deadline), at: now))
+        handle(.timerFired(deadline), at: now)
     }
 
     // MARK: - Helper process
@@ -201,7 +208,7 @@ final class NowPlayingSource: ActivitySource {
         guard session.isRunning else { return }
         endHelper()
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
-            return perform(session.handle(.helperMissing, at: Date()))
+            return handle(.helperMissing)
         }
         let generation = self.generation
         let process = Process()
@@ -228,13 +235,13 @@ final class NowPlayingSource: ActivitySource {
             self.process = process
             input = stdin.fileHandleForWriting
             output = stdout.fileHandleForReading
-            perform(session.handle(.launched, at: Date()))
+            handle(.launched)
             // One that starts and then says nothing would otherwise never be noticed.
             ask(nil)
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             retireHelper()
-            perform(session.handle(.launchFailed, at: Date()))
+            handle(.launchFailed)
         }
     }
 
@@ -257,7 +264,7 @@ final class NowPlayingSource: ActivitySource {
     private func bridgeEnded(_ generation: UInt64) {
         guard generation == self.generation, session.isRunning else { return }
         endHelper()
-        perform(session.handle(.helperDied, at: Date()))
+        handle(.helperDied)
     }
 
     private func consume(_ data: Data, from generation: UInt64) {
@@ -280,16 +287,16 @@ final class NowPlayingSource: ActivitySource {
         case "pong": .helperAnswered
         default: .helperSpoke
         }
-        perform(session.handle(word, at: now))
+        handle(word, at: now)
         switch type {
         case "empty":
-            perform(session.handle(.empty, at: now))
+            handle(.empty, at: now)
         case "state":
             if let content = content(from: message, at: now) {
                 reportingHelper = process?.processIdentifier
-                perform(session.handle(.state(content), at: now))
+                handle(.state(content), at: now)
             } else {
-                perform(session.handle(.empty, at: now))
+                handle(.empty, at: now)
             }
         default:
             break

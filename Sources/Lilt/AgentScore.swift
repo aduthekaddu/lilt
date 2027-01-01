@@ -77,6 +77,45 @@ struct AgentScore: View {
     }
 }
 
+/// The score on the open page. Once the turn is over it can be heard, and while it is, words about it take the score's place.
+struct AgentScorePlayer: View {
+    let activity: ActivityID
+    let board: AgentBoard
+    @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.islandActions) private var actions
+    @Environment(\.islandMotion) private var motion
+
+    var body: some View {
+        let session = board.front
+        HStack(spacing: openSize.scale(10)) {
+            if let tune = board.tuneAction {
+                Button { actions?.performAction(activity, tune.id) } label: {
+                    Image(systemName: tune.symbol ?? "play.fill").font(.system(size: openSize.scale(11), weight: .bold))
+                        .contentTransition(motion?.reduceMotion == true ? .identity : .symbolEffect(.replace))
+                        .animation(.snappy(duration: 0.25), value: tune.symbol)
+                }
+                .buttonStyle(AgentButtonStyle(isMain: false, isDanger: false, height: openSize.scale(28), size: openSize.scale(12), fills: false, isRound: true))
+                .help(tune.title)
+                .accessibilityLabel(Text(tune.title))
+            }
+            GeometryReader { proxy in
+                let bar = openSize.scale(4), gap = openSize.scale(3)
+                Group {
+                    if let playback = board.playback {
+                        Text(playback.words(for: session.turnLength(at: Date()), calls: session.run.calls)).font(.system(size: openSize.scale(12), weight: .medium))
+                            .foregroundStyle(LiltStyle.secondary).lineLimit(1)
+                    } else {
+                        AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,
+                                   height: proxy.size.height * 0.86)
+                    }
+                }
+                .transition(.textReplace(motion ?? MotionSystem()))
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            }
+        }
+    }
+}
+
 /// A slow pulse on whatever is going on right now, or nothing when the music bars are set to rest.
 struct Breath: ViewModifier {
     let isLive: Bool

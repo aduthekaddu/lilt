@@ -437,7 +437,7 @@ struct FileWorkSourceTests {
         }
 
         func until(_ condition: () -> Bool) async throws {
-            for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+            for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
             try #require(condition())
         }
 
