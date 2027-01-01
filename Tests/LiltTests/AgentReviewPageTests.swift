@@ -130,7 +130,7 @@ struct AgentReviewPageTests {
         #expect(await !island.pointer.spoken().contains { $0.words == "Allow" }, "the closed island reads one phrase and not the command")
         await island.open()
         // On the page, as a hand that scrolls it is.
-        island.controller.send(.pointerEntered)
+        island.arrive()
         await island.pointer.settle(0.4)
         #expect(await island.pointer.spoken().contains { $0.words.contains("Scroll to read all of it") })
         let host = try #require(island.pointer.panel.contentView as? IslandHostView)
