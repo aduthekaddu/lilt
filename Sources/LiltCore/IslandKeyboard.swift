@@ -51,6 +51,12 @@ public struct IslandKeyChord: Equatable, Sendable {
         }
     }
 
+    /// The same where the keys are on `control`: left and right move a slider, and up and down go on from it.
+    public func actionEvent(on control: PageControl?) -> IslandEvent? {
+        guard case .size = control, forwardsToControls, code == 123 || code == 124 else { return actionEvent }
+        return .stepSize(larger: code == 124)
+    }
+
     /// A held key walks on, but it presses a button only once: the next question may be there by then.
     public var isHeldPress: Bool {
         switch actionEvent {

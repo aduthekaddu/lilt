@@ -814,7 +814,7 @@ struct ActionButton: View {
     let action: ActivityAction
     var compact = false
     @Environment(\.islandActions) private var actions
-    @Environment(\.selectedAction) private var selected
+    @Environment(\.selectedControl) private var selected
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
@@ -829,7 +829,7 @@ struct ActionButton: View {
         }
         .buttonStyle(ActionPillStyle(destructive: action.role == .destructive, compact: compact))
         .overlay {
-            if selected == action.id { Capsule(style: .circular).strokeBorder(LiltStyle.primary, lineWidth: 2) }
+            if selected == .action(action.id) { Capsule(style: .circular).strokeBorder(LiltStyle.primary, lineWidth: 2) }
         }
         .fixedSize(horizontal: false, vertical: true)
         // Before the space beside the row, so words are cut only when the row is full.

@@ -32,6 +32,8 @@ extension GalleryScene {
         scene(125, "files-split", .open(nil), .splitPDF, "letter.pdf", .made(["/tmp/gallery/letter pages"], summary: "12 pages"), FilePicture.letter),
         scene(126, "files-sound", .open(nil), .makeSmaller, "Interview.wav", .working(0.7), nil),
         scene(127, "files-video-too-long", .open(nil), .fit8MB, "Holiday film.mov", refused(.fit8MB, "Holiday film.mov", .tooLong), FilePicture.screen),
+        videoWithKeys(129, "files-video-keys", []),
+        videoWithKeys(130, "files-video-keys-moved", [.stepSize(larger: true), .stepSize(larger: true), .stepSize(larger: true)]),
         GalleryScene(name: "files-duo", look: .duo) { rig in
             timer(rig, TimerContent(label: "Tea", duration: 240, endsAt: rig.clock + 97))
             show(rig, 116, .copyText, "letter.pdf", .working(0.4), FilePicture.letter)
@@ -44,6 +46,15 @@ extension GalleryScene {
             show(rig, 128, .copyText, "letter.pdf", .working(0.5), FilePicture.letter, isPreparing: true)
         },
     ]
+
+    /// The keys are on the slider, and have moved it.
+    private static func videoWithKeys(_ number: Int, _ name: String, _ keys: [IslandEvent]) -> GalleryScene {
+        // Its own events open the page, so there is no peek to wait for.
+        GalleryScene(name: name, look: .peek) { rig in
+            show(rig, number, .makeSmaller, "Screen Recording at 9.41.mov", smaller, FilePicture.screen, saving: FileSaving(before: 72_400_000, after: 7_600_000))
+            for event in [.dismissPeek, .command(.expand), .selectPage(.activity(FileWork.activityID(number))), .selectAction(forward: false)] + keys { rig.controller.send(event) }
+        }
+    }
 
     private static let cutout = FileWork.Phase.made(["/tmp/gallery/plant-cutout.png"], summary: "1.2 MB")
 

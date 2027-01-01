@@ -948,7 +948,7 @@ struct AgentOption: View {
     let isPicked: Bool
     let scale: (Double) -> Double
     @Environment(\.islandActions) private var actions
-    @Environment(\.selectedAction) private var selected
+    @Environment(\.selectedControl) private var selected
 
     var body: some View {
         Button { actions?.performAction(activity, action.id) } label: {
@@ -963,7 +963,7 @@ struct AgentOption: View {
             }
             .padding(.horizontal, scale(10))
         }
-        .buttonStyle(AgentOptionStyle(isPicked: isPicked, isSelected: selected == action.id, radius: scale(9)))
+        .buttonStyle(AgentOptionStyle(isPicked: isPicked, isSelected: selected == .action(action.id), radius: scale(9)))
         .help(detail)
         .accessibilityLabel(Text(detail.isEmpty ? action.title : "\(action.title). \(detail)"))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
@@ -997,7 +997,7 @@ struct AgentButton: View {
     let height: CGFloat, size: CGFloat
     var fills = false
     @Environment(\.islandActions) private var actions
-    @Environment(\.selectedAction) private var selected
+    @Environment(\.selectedControl) private var selected
 
     var body: some View {
         Button { actions?.performAction(activity, action.id) } label: {
@@ -1007,7 +1007,7 @@ struct AgentButton: View {
             }
         }
         .buttonStyle(AgentButtonStyle(isMain: isMain, isDanger: action.role == .destructive, height: height, size: size, fills: fills))
-        .overlay { if selected == action.id { Capsule().strokeBorder(isMain ? AgentWork.search.color : LiltStyle.primary, lineWidth: 2) } }
+        .overlay { if selected == .action(action.id) { Capsule().strokeBorder(isMain ? AgentWork.search.color : LiltStyle.primary, lineWidth: 2) } }
         .accessibilityLabel(Text(action.title))
     }
 }

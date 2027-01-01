@@ -200,6 +200,14 @@ public enum HapticKind: String, Sendable {
     case voicedAlert
 }
 
+/// A control of the open page that the keys can be on.
+public enum PageControl: Equatable, Sendable {
+    /// The action button with this id.
+    case action(String)
+    /// The slider for the size of a video, moved to the size that Return makes. Nil while it is at the size the video has.
+    case size(Int64?)
+}
+
 public enum IslandEvent: Equatable, Sendable {
     case pointerEntered
     /// The pointer came onto the bubble beside the right wing.
@@ -270,10 +278,12 @@ public enum IslandEvent: Equatable, Sendable {
     case selectPage(ExpandedPage)
     /// A key stepped to the next or previous open page.
     case stepPage(forward: Bool)
-    /// A key moved to the next or the previous of the open page's action buttons.
+    /// A key moved to the next or the previous of the open page's controls.
     case selectAction(forward: Bool)
+    /// A key moved the size slider that `selectAction` reached.
+    case stepSize(larger: Bool)
     case shelfSelection(ShelfSelection.Action)
-    /// A key pressed the action button that `selectAction` reached.
+    /// A key pressed the action button that `selectAction` reached, or took the size of its slider.
     case pressSelectedAction
     /// A number key pressed the open page's action button at this zero-based index.
     case pressAction(index: Int)
@@ -317,6 +327,8 @@ public enum IslandEffect: Equatable, Sendable {
     case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
+    /// The keyboard chose this size, in bytes, for the video of this activity.
+    case resizeFile(ActivityID, Int64)
     /// An activity that floats has news, which its piece shows instead of a peek, and what is felt and heard of it if
     /// the piece is not hidden.
     case alertPiece(ActivityID, HapticKind?)
@@ -362,8 +374,12 @@ public struct IslandModel: Equatable, Sendable {
     private struct SeenAsk: Equatable, Sendable { var asks: String; var waiting: Int }
     /// An urgent alert that came while the pointer was on a peek that waits. It peeks when the pointer leaves.
     private var deferredPeek: ActivityID?
-    /// The action button the keyboard is on, on the open page.
-    public private(set) var selectedAction: String?
+    /// What the keyboard is on, on the open page.
+    public private(set) var selectedControl: PageControl?
+    /// The action button it is on.
+    public var selectedAction: String? { if case .action(let id) = selectedControl { id } else { nil } }
+    /// The size the keyboard moved the slider to, until Return makes it.
+    public var wantedSize: Int64? { if case .size(let size) = selectedControl { size } else { nil } }
     public private(set) var shelfSelection = ShelfSelection()
     /// False after the island closes, or the user dismisses a peek, under the pointer, so resting
     /// there cannot open it until the pointer leaves and comes back.
@@ -581,6 +597,9 @@ public struct IslandModel: Equatable, Sendable {
 
         case .escape where !shelfSelection.paths.isEmpty:
             shelfSelection.apply(.clear, to: [])
+
+        case .escape where wantedSize != nil:
+            selectedControl = .size(nil)
 
         case .clickedOutside:
             if isExpanded, !isMenuOpen, !isPinned { collapse(now: now, &effects) }
@@ -810,15 +829,23 @@ public struct IslandModel: Equatable, Sendable {
             effects.append(.feedback(.pageTurn))
 
         case .selectAction(let forward):
-            let actions = keyedActions
-            guard !actions.isEmpty else { break }
-            let current = actions.firstIndex { $0.id == selectedAction }
-            let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
-            selectedAction = actions[(next + actions.count) % actions.count].id
+            selectControl(forward: forward)
+
+        case .stepSize(let larger):
+            if case .size(let wanted) = selectedControl, keyedControls.contains(.size(nil)), let (sizes, size) = openWork?.slider {
+                selectedControl = .size(sizes.step(from: wanted ?? size, larger: larger))
+            } else {
+                // The slider is away while the video is made, and its keys go to the buttons as everywhere else.
+                selectControl(forward: larger)
+            }
 
         case .pressSelectedAction:
-            if case .activity(let id)? = expansion.page, let action = keyedActions.first(where: { $0.id == selectedAction }) {
+            guard case .activity(let id)? = expansion.page else { break }
+            if let action = keyedActions.first(where: { $0.id == selectedAction }) {
                 effects.append(.performAction(id, action.id))
+            } else if let size = wantedSize, keyedControls.contains(.size(nil)) {
+                effects.append(.resizeFile(id, size))
+                selectedControl = .size(nil)
             }
 
         case .pressAction(let index):
@@ -899,9 +926,11 @@ public struct IslandModel: Equatable, Sendable {
             pull = 0
             cancel(.pull, &effects)
         }
-        if expansion.page == page, openAgents?.focus != oldAgent { selectedAction = nil }
+        if expansion.page == page, openAgents?.focus != oldAgent { selectedControl = nil }
+        // The slider goes while the video is made again, and the size that was not taken with it.
+        if wantedSize != nil, openWork?.slider == nil { selectedControl = .size(nil) }
         if expansion.page != page {
-            selectedAction = nil
+            selectedControl = nil
             shelfSelection = ShelfSelection()
             // Only a swipe leaves a foothold. The host now measures whether the pointer is on what is there instead.
             if case .onFoothold = pointer, pageSwipe == .idle { pointer = .inside }
@@ -1026,6 +1055,28 @@ public struct IslandModel: Equatable, Sendable {
     public var pageActions: [ActivityAction] {
         guard case .activity(let id)? = expansion.page else { return [] }
         return shown(id)?.actions ?? []
+    }
+
+    /// The transform on the open page.
+    private var openWork: FileWork? {
+        guard case .activity(let id)? = expansion.page, case .files(let work)? = shown(id)?.content else { return nil }
+        return work
+    }
+
+    /// What the keys go to on the open page, one after the other: its buttons, and the slider after them.
+    public var pageControls: [PageControl] {
+        pageActions.map { .action($0.id) } + (openWork?.slider == nil ? [] : [.size(nil)])
+    }
+
+    private var keyedControls: [PageControl] { keysMayBeForOthers ? [] : pageControls }
+
+    private mutating func selectControl(forward: Bool) {
+        let controls = keyedControls
+        guard !controls.isEmpty else { return }
+        let here: PageControl? = wantedSize == nil ? selectedControl : .size(nil)
+        let current = here.flatMap(controls.firstIndex(of:))
+        let next = current.map { $0 + (forward ? 1 : -1) } ?? (forward ? 0 : -1)
+        selectedControl = controls[(next + controls.count) % controls.count]
     }
 
     /// The action buttons that keys press. None while the island has the keyboard only because VoiceOver

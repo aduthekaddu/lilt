@@ -40,6 +40,18 @@ public struct SizeChoice: Equatable, Sendable {
         return min(largest, max(smallest, Self.round(Double(smallest) * pow(Double(largest) / Double(smallest), position), .toNearestOrEven)))
     }
 
+    /// The size one key press further along the slider, or the same one at its end. Where the sizes are close
+    /// together a short way can round back to where it started, so it goes on until there is another one.
+    public func step(from bytes: Int64, larger: Bool) -> Int64 {
+        let start = position(of: bytes)
+        for way in 1...20 {
+            let next = self.bytes(at: start + (larger ? 0.05 : -0.05) * Double(way))
+            if larger ? next > bytes : next < bytes { return next }
+        }
+        // A landmark close to the end catches all that is left of the way.
+        return larger ? max(bytes, largest) : min(bytes, smallest)
+    }
+
     public func isLandmark(_ bytes: Int64) -> Bool { Self.landmarks.contains(bytes) }
 
     /// "Up to 1280 × 720", and how many frames when those are few. Where so much moves that it does not fit, it gets less.

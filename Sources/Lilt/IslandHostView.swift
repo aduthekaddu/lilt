@@ -877,7 +877,7 @@ struct IslandEnvironment: View {
             .environment(\.homeTools, state.homeTools)
             .environment(\.vitals, state.vitals)
             .environment(\.islandPages, state.pages)
-            .environment(\.selectedAction, state.selectedAction)
+            .environment(\.selectedControl, state.selectedControl)
             .environment(\.shelfSelection, state.shelfSelection)
             .environment(\.islandMotion, state.motion)
             .environment(\.visualizerMode, state.visualizerMode)
