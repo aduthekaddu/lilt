@@ -13,20 +13,24 @@ concurrency:
   group: macos-${{ github.ref }}
   cancel-in-progress: true
 
+# Test IDs. The job "other-app-tests" runs every test that no other job names, so a suite that gets
+# a new name or a new test target is never left out.
+env:
+  CORE: '^LiltCoreTests\.'
+  SIDE_BY_SIDE: '^LiltTests\.OpenSizePageTests/'
+  LONG: '^LiltTests\.(PointerTests|FootholdTests|PageSwipeViewTests|AgentSwipeViewTests|OpenPageEnergyTests)/'
+
 jobs:
-  build:
+  core-and-release:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
       - name: Run LiltCore tests
-        run: swift test --no-parallel --filter LiltCoreTests
-
-      - name: Run Lilt app tests serially
-        run: swift test --no-parallel --filter LiltTests
+        run: swift test --no-parallel --filter "$CORE"
 
       - name: Build release app bundle
         env:
@@ -53,3 +57,43 @@ jobs:
           name: Lilt-macOS-arm64-preview-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/Lilt.zip
           if-no-files-found: error
+
+  long-app-tests:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Each page waits for its own animations most of the time, so the pages can wait together.
+      - name: Measure the open pages side by side
+        run: swift test --filter "$SIDE_BY_SIDE"
+
+      - name: Run the long app suites serially
+        run: swift test --no-parallel --filter "$LONG"
+
+  other-app-tests:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run all other tests serially
+        run: swift test --no-parallel --skip "$CORE" --skip "$SIDE_BY_SIDE" --skip "$LONG"
+
+  # The one check to look at: it passes only when every job above has passed.
+  build:
+    if: always()
+    needs: [core-and-release, long-app-tests, other-app-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

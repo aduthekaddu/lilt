@@ -6,7 +6,7 @@ build:
 test:
 	swift test
 
-# What CI runs: the unit tests, then a release build of every product.
+# All tests, then a release build of every product. What CI runs is in docs/testing.md.
 check: test
 	swift build -c release
 

@@ -115,6 +115,8 @@ Lilt lives in the menu bar. Right-click the island for settings.
 
 macOS ties a permission such as Accessibility to an app's signature, and an ad hoc signature changes with every build. To keep the permissions from build to build, set `LILT_SIGN_IDENTITY` to the name of a code signing certificate of yours, and `LILT_SIGN_KEYCHAIN` if it is in a keychain of its own. `make release` stops when the app is not signed with a certificate.
 
+What the tests cover, on your Mac and on GitHub, and what needs a person: [docs/testing.md](docs/testing.md).
+
 For the drive scripts, build a test copy with `LILT_BUNDLE_ID=dev.lilt.drive make app`. Pass its path before the output directory. The scripts read the bundle ID from the app and refuse the installed ID, `dev.lilt.Lilt`. Enable `LiltDebugInterface` in the test copy's domain for drives that need it.
 
 ### The `lilt` command
