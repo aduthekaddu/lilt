@@ -2,11 +2,12 @@
 ///
 /// To add one, add a case here and what a press does in `AppDelegate.press(_:)`.
 public enum ShortcutAction: String, CaseIterable, Sendable {
-    case island, nowPlaying, agents, shelf, clipboard, notes, vitals, stayAwake
+    case island, line, nowPlaying, agents, shelf, clipboard, notes, vitals, stayAwake
 
     public var title: String {
         switch self {
         case .island: "Open and close the island"
+        case .line: "Open the quick line"
         case .nowPlaying: "Now Playing"
         case .agents: "Coding agents"
         case .shelf: "Shelf"
@@ -20,6 +21,7 @@ public enum ShortcutAction: String, CaseIterable, Sendable {
     public var symbol: String {
         switch self {
         case .island: "capsule.fill"
+        case .line: "character.cursor.ibeam"
         case .notes: "note.text"
         case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .stayAwake: part?.symbol ?? ""
         }
@@ -28,7 +30,7 @@ public enum ShortcutAction: String, CaseIterable, Sendable {
     /// It does nothing while this part is off.
     public var part: LiltPart? {
         switch self {
-        case .island: nil
+        case .island, .line: nil
         case .nowPlaying: .nowPlaying
         case .agents: .agents
         case .shelf: .shelf

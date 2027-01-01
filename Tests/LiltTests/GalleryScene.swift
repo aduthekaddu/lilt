@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 struct GalleryScene {
     enum Look {
-        case compact, peek, open(ActivityID?), duo
+        case compact, peek, open(ActivityID?), duo, line
         /// The agents' page while two fingers hold the card so many points from its place.
         case swiping(Double)
         /// An activity outside the island, with the pointer on it or not.
@@ -24,6 +24,7 @@ struct GalleryScene {
         let controller: IslandController
         let host: ActivityHost
         let artwork = ArtworkProvider()
+        let actions = IslandActions()
         let companion = CompanionModel()
         var ledger = AgentLedger()
         var clock = Date()
@@ -71,6 +72,8 @@ struct GalleryScene {
             if let id { rig.controller.send(.selectPage(.activity(id))) } else { rig.controller.send(.selectPage(.home)) }
         case .duo:
             for event: IslandEvent in [.dismissPeek, .command(.expand), .toggleDuo] { rig.controller.send(event) }
+        case .line:
+            rig.controller.send(.openLine)
         case .swiping(let points):
             // Fingers that say nothing for a while let go. These hold on.
             rig.controller.after = { _, _ in }
@@ -90,7 +93,7 @@ struct GalleryScene {
             return try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + ".png"))
         }
         let canvas = rig.controller.canvasSize
-        let view = IslandEnvironment(state: rig.controller.state, actions: IslandActions(), artwork: rig.artwork, companion: rig.companion) { _ in }
+        let view = IslandEnvironment(state: rig.controller.state, actions: rig.actions, artwork: rig.artwork, companion: rig.companion) { _ in }
             .frame(width: canvas.width, height: canvas.height)
             .background(Self.wallpaper)
         try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
@@ -511,7 +514,7 @@ extension GalleryScene {
         },
     ]
 
-    static let all: [GalleryScene] = pages + pieces + [
+    static let all: [GalleryScene] = pages + lines + pieces + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),

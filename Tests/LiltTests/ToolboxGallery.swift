@@ -58,9 +58,14 @@ extension GalleryScene {
                 preferences.shortcuts[.shelf] = IslandShortcut(keyCode: 37, modifiers: [.control, .option])
                 preferences.shortcuts[.notes] = IslandShortcut(keyCode: 49, modifiers: .command)
                 preferences.shortcuts[.agents] = IslandShortcut(keyCode: 0, modifiers: [.option, .command])
+                preferences.shortcuts[.line] = IslandShortcut(keyCode: 40, modifiers: [.control, .option])
                 keys.set(preferences.shortcuts)
+                let quickLine = QuickLineSource.quiet { book in
+                    book.snippets = [LineSnippet(name: "sig", text: "Best, Ada"), LineSnippet(name: "addr", text: "12 Byron Street, London")]
+                    book.commands = [LineCommand(name: "deploy", script: "make deploy", showsOutput: true)]
+                }
                 let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(health: .working),
-                                               hotKeys: keys, state: state, loginItems: .live(debugInterface: false))
+                                               hotKeys: keys, quickLine: quickLine, state: state, loginItems: .live(debugInterface: false))
                     .environment(\.foundItem, page == .island ? "haptics" : nil)
                     .background(Color(nsColor: .windowBackgroundColor))
                 group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), to: folder.appendingPathComponent("settings-page-\(page).png"), appearance: NSAppearance(named: .aqua)) }

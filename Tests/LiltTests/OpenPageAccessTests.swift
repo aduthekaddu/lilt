@@ -50,6 +50,7 @@ enum OpenPage: CaseIterable, Sendable {
 final class OpenIsland {
     let controller: IslandController
     let pointer: OffscreenPointer
+    let actions = IslandActions()
     private(set) var media: [MediaCommand] = []
 
     init(_ page: OpenPage, reduceMotion: Bool = false, openSize: OpenSize = .standard) {
@@ -60,7 +61,6 @@ final class OpenIsland {
         // A click anywhere else on the Mac would close the island.
         controller.watchClicks = { _ in nil }
         self.controller = controller
-        let actions = IslandActions()
         let canvas = controller.canvasSize
         pointer = OffscreenPointer(IslandEnvironment(state: controller.state, actions: actions, artwork: ArtworkProvider()) {
             controller.send($0)
@@ -198,7 +198,7 @@ struct OpenPageVoiceOverTests {
         defer { island.close() }
         let spoken = await island.spoken()
         let expected = switch page {
-        case .home: ["Keep island open", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Another timer"]
+        case .home: ["Keep island open", "Quick line", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Another timer"]
         case .nowPlaying: ["Keep island open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output", "Lyrics"]
         case .timer: ["Keep island open", "Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
         case .battery: ["Keep island open", "Battery", "Home"]

@@ -230,6 +230,7 @@ private final class SettingsRig {
         _ = NSApplication.shared
         controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(),
                                               mediaBridge: MediaBridgeStatus(), hotKeys: hotKeys)
+        controller.quickLine = .quiet()
     }
 
     func close() {

@@ -8,6 +8,7 @@ struct SettingsView: View {
     let hudReplacement: SystemHUDReplacement
     let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
+    var quickLine: QuickLineSource?
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
 
@@ -22,7 +23,7 @@ struct SettingsView: View {
         } detail: {
             ScrollViewReader { scroll in
                 SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge, hotKeys: hotKeys,
-                                    state: state, loginItems: loginItems)
+                                    quickLine: quickLine, state: state, loginItems: loginItems)
                     .environment(\.foundItem, state.lit)
                     .task(id: state.lit) { await lead(to: state.lit, in: scroll) }
             }
@@ -46,6 +47,7 @@ struct SettingsPageContent: View {
     let hudReplacement: SystemHUDReplacement
     let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
+    var quickLine: QuickLineSource?
     let state: SettingsState
     let loginItems: LoginItemActions
 
@@ -63,6 +65,7 @@ struct SettingsPageContent: View {
         case .agents: AgentSettings(preferences: preferences)
         case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
+        case .quickLine: if let quickLine { QuickLineSettings(preferences: preferences, hotKeys: hotKeys, source: quickLine) }
         case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
         case .general: GeneralSettings(preferences: preferences, state: state, loginItems: loginItems)
         case .backup: BackupSettings(preferences: preferences, state: state)
@@ -170,7 +173,7 @@ private struct SettingsSidebar: View {
 
 /// The settings pages, in the sidebar's order.
 enum SettingsPage: CaseIterable {
-    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, shortcuts, general, backup, automation
+    case island, toolbox, motion, appearance, companion, agents, nowPlaying, activities, quickLine, shortcuts, general, backup, automation
 
     var title: String {
         switch self {
@@ -182,6 +185,7 @@ enum SettingsPage: CaseIterable {
         case .agents: "AI Agents"
         case .nowPlaying: "Now Playing"
         case .activities: "Activities"
+        case .quickLine: "Quick Line"
         case .shortcuts: "Shortcuts"
         case .general: "General"
         case .backup: "Backup"
@@ -199,6 +203,7 @@ enum SettingsPage: CaseIterable {
         case .agents: "sparkles"
         case .nowPlaying: "music.note"
         case .activities: "square.stack.3d.up.fill"
+        case .quickLine: "character.cursor.ibeam"
         case .shortcuts: "command"
         case .general: "gearshape.fill"
         case .backup: "arrow.up.arrow.down"
@@ -216,6 +221,7 @@ enum SettingsPage: CaseIterable {
         case .agents: .orange
         case .nowPlaying: .pink
         case .activities: .yellow
+        case .quickLine: .mint
         case .shortcuts: .brown
         case .general: .gray
         case .backup: .cyan

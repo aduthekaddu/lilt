@@ -154,12 +154,17 @@ final class ClipboardSource: ActivitySource {
     func undoScratchpad() { send(.undoScratchpad) }
 
     func copyScratchpad() {
-        let text = ledger.scratchpad
-        guard !text.isEmpty else { return }
+        if !ledger.scratchpad.isEmpty { copyOwn(ledger.scratchpad) }
+    }
+
+    /// Text that Lilt itself hands over. It is no new clip, and stays out of the history.
+    @discardableResult
+    func copyOwn(_ text: String) -> Bool {
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard pasteboard.setString(text, forType: .string) else { return false }
         lastChangeCount = pasteboard.changeCount
         SoundEngine.shared.play(.drop)
+        return true
     }
 
     // MARK: - Capture & Effects
@@ -294,7 +299,7 @@ final class ClipboardSource: ActivitySource {
     }
 
     /// Only the owner can read the file.
-    private nonisolated static func write(_ data: Data, to file: URL) -> Bool {
+    nonisolated static func write(_ data: Data, to file: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

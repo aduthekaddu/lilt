@@ -222,6 +222,9 @@ final class PointedIsland {
         pointer.panel.keyContent = host.focusTarget
         pointer.panel.isTyping = { [controller] in controller.model.isEditing }
         controller.onEditingEnded = { [weak panel = pointer.panel] in panel?.endTyping() }
+        controller.onKeyboardFocus = { [controller, actions] claim in
+            if !claim { actions.line.settleKeys() } else if controller.model.isEditing, controller.model.expansion.page == .line { actions.line.takeKeys() }
+        }
         let activities = ActivityHost(controller: controller)
         shelf.start(activities)
         timers.start(activities)

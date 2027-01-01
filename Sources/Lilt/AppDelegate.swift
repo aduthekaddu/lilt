@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKeys = HotKeys()
+    /// What the quick line does.
+    private var line: QuickLineSource!
     private let sleep = SleepWatcher()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
@@ -174,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wireDragWatcher()
         hotKeys.onPress = { [weak self] in self?.pressed($0) }
         hotKeys.set(preferences.shortcuts)
+        settings.quickLine = line
         if preferences.isFirstLaunch {
             preferences.welcomeStarted()
             welcome.show()
@@ -214,6 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .island:
             controller.send(.shortcut)
             welcome.send(.shortcutPressed)
+        case .line:
+            controller.send(.lineShortcut)
+            // The first letter may follow at once, so the field is there before the next key.
+            window.host.layoutSubtreeIfNeeded()
         case .nowPlaying: go(to: NowPlayingSource.activityID, orSay: "Nothing is playing", "Its page is there as soon as something does.")
         case .agents: go(to: AgentLedger.activityID, orSay: "No agent is at work", "Its page is there as soon as one starts.")
         case .shelf: go(to: IslandModel.shelfID, orSay: "The shelf is empty", "Drag a file to the island to keep it there.")
@@ -340,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        line?.shutdown()
         agents.stop()
         agents.music.goOn()
         clipboard.stop()
@@ -350,6 +358,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func wireActions() {
+        line = QuickLineSource(line: actions.line, host: host, reach: .init(
+            timers: timers, keepAwake: keepAwake, clipboard: clipboard,
+            send: { [weak self] in self?.controller.send($0) },
+            model: { [weak self] in self?.controller.model ?? IslandModel() },
+            media: { [weak self] in self?.nowPlaying.send($0) },
+            openSettings: { [weak self] in self?.settings.show() }))
         // A timer started from the open island takes the user to its page at once, as its page
         // button would; the island is open, so it does not peek. `lilt timer` still peeks.
         actions.startTimer = { [weak self] seconds, label in
@@ -488,6 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             QuestionRequest.source: questions,
             AgentSource.source: agents,
             WelcomeStep.source: welcome,
+            QuickLineSource.source: line,
             FileWork.source: fileWork,
         ]
     }

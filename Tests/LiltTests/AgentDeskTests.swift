@@ -155,6 +155,10 @@ struct AgentDeskTests {
         rig.desk.type("s", to: rig.session)
         rig.controller.send(.stepPage(forward: true))
         #expect(rig.controller.model.expansion.page == .home && !rig.desk.isMidWord(besides: nil))
+        rig.controller.send(.selectPage(.activity(AgentLedger.activityID)))
+        rig.desk.type("s", to: rig.session)
+        rig.controller.send(.openLine)
+        #expect(rig.controller.model.expansion.page == .line && !rig.desk.isMidWord(besides: nil))
     }
 
     @Test func escapeRevealsNewButtonsEvenWhenTheRequestCameEarlier() async throws {

@@ -99,6 +99,7 @@ final class IslandActions {
     var toggleKeepAwake: () -> Void = {}
     var startKeepAwake: (TimeInterval?) -> Void = { _ in }
     var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
+    let line = QuickLine()
     /// The page of a transform came on screen, or left it.
     var viewFileWork: (ActivityID, Bool) -> Void = { _, _ in }
     /// Makes a finished video once more, in so many bytes.

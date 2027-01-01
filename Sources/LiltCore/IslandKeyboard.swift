@@ -90,6 +90,11 @@ public struct IslandKeyChord: Equatable, Sendable {
         code == 2 && command && !shift && !control && !option
     }
 
+    /// Command-K opens the quick line on the open island.
+    public var isOpenLine: Bool {
+        code == 40 && command && !shift && !control && !option
+    }
+
     /// Command-T tears the open page's activity off the island, so that it floats.
     public var isFloat: Bool {
         code == 17 && command && !shift && !control && !option

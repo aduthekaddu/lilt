@@ -10,11 +10,12 @@ struct ShortcutSettings: View {
         Form {
             Section {
                 row(.island)
+                row(.line)
             } footer: {
-                note("Works in every app. It does nothing after you choose Hide Island, or in a fullscreen app if you hide activities there.")
+                note("They work in every app. They do nothing after you choose Hide Island, or in a fullscreen app if you hide activities there.")
             }
             Section {
-                ForEach(ShortcutAction.allCases.filter { $0 != .island }, id: \.self) { row($0) }
+                ForEach(ShortcutAction.allCases.filter { ![.island, .line].contains($0) }, id: \.self) { row($0) }
             } header: {
                 Text("Straight to a page")
             } footer: {
@@ -24,16 +25,27 @@ struct ShortcutSettings: View {
         .onDisappear { hotKeys.stopRecording() }
     }
 
-    private func row(_ action: ShortcutAction) -> some View {
+    private func row(_ action: ShortcutAction) -> some View { ShortcutRow(preferences: preferences, hotKeys: hotKeys, action: action).item(action.key) }
+
+    private func note(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+}
+
+/// What a shortcut does, its keys, and what there is to say about them.
+struct ShortcutRow: View {
+    @Bindable var preferences: Preferences
+    let hotKeys: HotKeys
+    let action: ShortcutAction
+
+    var body: some View {
         let key = hotKeys[action], isOn = action.part.map { preferences[$0] } ?? true
-        return VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 SettingsIcon(symbol: action.symbol, color: action.color, size: 24).saturation(isOn ? 1 : 0).opacity(isOn ? 1 : 0.55)
                 Text(action.title).foregroundStyle(isOn ? .primary : .secondary)
                 Spacer(minLength: 8)
                 ShortcutRecorder(purpose: action.title, shortcut: $preferences.shortcuts[action], hotKey: key)
             }
-            if let words = words(for: action, isOn: isOn) {
+            if let words = words(isOn: isOn) {
                 Label(words.text, systemImage: words.isProblem ? "exclamationmark.triangle.fill" : "info.circle")
                     .font(.system(size: 11))
                     .foregroundStyle(words.isProblem ? .orange : .secondary)
@@ -42,7 +54,6 @@ struct ShortcutSettings: View {
             }
         }
         .padding(.vertical, 1)
-        .item(action.key)
     }
 
     private struct Words {
@@ -53,7 +64,7 @@ struct ShortcutSettings: View {
     }
 
     /// What to say below a shortcut, and whether something is wrong with it.
-    private func words(for action: ShortcutAction, isOn: Bool) -> Words? {
+    private func words(isOn: Bool) -> Words? {
         switch hotKeys[action].status {
         case .off: nil
         case .active: isOn ? nil : Words(false, "Off in Toolbox. Until it is on again, these keys only say so.")
@@ -65,14 +76,13 @@ struct ShortcutSettings: View {
         case .failed(.refused): Words(true, "macOS did not accept these keys. Record them again, or choose others.")
         }
     }
-
-    private func note(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 
 extension ShortcutAction {
     var color: Color {
         switch self {
         case .island: .indigo
+        case .line: .mint
         case .notes: .yellow
         case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .stayAwake: part?.color ?? .gray
         }

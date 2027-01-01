@@ -16,6 +16,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let mediaBridge: MediaBridgeStatus
     private let hotKeys: HotKeys
     private let loginItems: LoginItemActions
+    /// Set once the island is there.
+    var quickLine: QuickLineSource?
     let state = SettingsState()
 
     /// One width for every page; the height is the user's within these limits.
@@ -53,7 +55,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// The window, off screen until it is ordered front.
     func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge,
-                                                                 hotKeys: hotKeys, state: state, loginItems: loginItems))
+                                                                 hotKeys: hotKeys, quickLine: quickLine, state: state, loginItems: loginItems))
         hosting.sizingOptions = []
         // The page's `navigationTitle` becomes the window's title.
         hosting.sceneBridgingOptions = .title
