@@ -30,8 +30,17 @@ struct SyncedLyricsTests {
         #expect(try #require(SyncedLyrics(lrc: "[00:01.00]a\n[offset:-500]")).lines.map(\.time) == [1.5])
     }
 
-    @Test func timesOfSingleWordsAreLeftOut() throws {
-        #expect(try #require(SyncedLyrics(lrc: "[00:01.00] <00:01.00> The <00:01.40> kettle")).lines[0].text.split(separator: " ") == ["The", "kettle"])
+    @Test func aFileCanTimeEachWord() throws {
+        let line = try #require(SyncedLyrics(lrc: "[offset:+500]\n[00:01.50] <00:01.50> The <00:01.90> kettle <00:02.60>")).lines[0]
+        #expect(line.text == "The kettle")
+        #expect(line.cues.map(\.characters) == [0, 4, 10])
+        #expect(zip(line.cues.map(\.time), [1, 1.4, 2.1]).allSatisfy { abs($0 - $1) < 1e-9 })
+        // The line's own moment again, moments that go back, and a chorus that is timed once.
+        for row in ["[00:01.00]<00:01.00>The kettle", "[00:01.00]<00:03.00>The <00:02.00>kettle", "[00:01.00][00:09.00]<00:01.00>The <00:01.40>kettle"] {
+            let line = try #require(SyncedLyrics(lrc: row)).lines[0]
+            #expect(line.text == "The kettle")
+            #expect(line.cues.isEmpty)
+        }
     }
 
     @Test(arguments: ["", "Just words\nwithout times", "[ar:Somebody]", "[00:10.00]\n[00:12.00]  ", "[00:99.00] no such second", "[a:b", "]["])
@@ -49,6 +58,53 @@ struct SyncedLyricsTests {
     @Test func theLineAtAMoment() throws {
         let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]a\n[00:10.00]b\n[00:10.00]c"))
         #expect([0, 4.9, 5, 9.9, 10, 500].map { lyrics.index(at: $0) } == [nil, nil, 0, 0, 2, 2])
+    }
+
+    @Test func theLightRunsThroughALineAheadOfTheVoice() throws {
+        let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]Seventeen letters\n[00:10.00]So quick\n[00:10.40]b"))
+        #expect(lyrics.light(of: 0) == (5 - SyncedLyrics.lead)...(6 - SyncedLyrics.lead))
+        #expect(lyrics.lit(0, at: 4) == 0)
+        #expect(abs(lyrics.lit(0, at: 5.5 - SyncedLyrics.lead) - 0.5) < 1e-9)
+        #expect(lyrics.lit(0, at: 6) == 1)
+        // It has arrived before the next line begins.
+        #expect(lyrics.light(of: 1).upperBound < 10.4 - SyncedLyrics.lead)
+        #expect(lyrics.lit(1, at: 10.4 - SyncedLyrics.lead) == 1)
+    }
+
+    @Test func theLightFollowsTheWordsThatHaveMoments() throws {
+        let lyrics = try #require(SyncedLyrics(lrc: "[00:05.00]<00:05.00>One <00:06.00>two <00:09.00>six\n[00:20.00]<00:20.00>One <00:21.00>two<00:21.50>"))
+        #expect([5, 5.5, 6, 7.5, 9].map { lyrics.lit(0, at: $0) * 11 } == [0, 2, 4, 6, 8])
+        // The end of the last word is not told.
+        #expect(lyrics.lit(0, at: 9.05) * 11 > 8 && lyrics.lit(0, at: 9.05) < 1)
+        #expect(lyrics.lit(0, at: 9.5) == 1)
+        #expect(lyrics.lit(1, at: 21.25) * 7 == 5.5)
+        #expect(lyrics.lit(1, at: 21.5) == 1)
+    }
+
+    @Test func theDotsFillWhileNobodySingsAndAreGoneWhenTheSingerIsBack() {
+        let rest = 10.0...20.0
+        func dots(_ position: TimeInterval) -> RestDots { RestDots(at: position, in: rest) }
+        #expect(dots(10).fills == [0, 0, 0] && dots(10).opacity == 0)
+        #expect(dots(15).fills[0] == 1 && dots(15).fills[2] == 0 && dots(15).opacity == 1)
+        #expect(dots(19.4).fills == [1, 1, 1])
+        #expect(dots(20 - SyncedLyrics.lead).opacity < 0.01)
+        // They fill in order and never empty, breathe a little, and never jump.
+        let looks = stride(from: 10.0, through: 20, by: 1.0 / 30).map(dots)
+        for (before, after) in zip(looks, looks.dropFirst()) {
+            #expect(zip(before.fills, after.fills).allSatisfy { $0 <= $1 })
+            #expect(after.fills[0] >= after.fills[1] && after.fills[1] >= after.fills[2])
+            #expect(abs(after.scale - before.scale) < 0.1 && abs(after.opacity - before.opacity) < 0.2)
+        }
+    }
+
+    @Test func aLongPauseIsARestAndAShortOneABreath() throws {
+        let lyrics = try #require(SyncedLyrics(lrc: "[00:09.00]a\n[00:12.00]\n[00:13.00]b\n[00:20.00]\n[00:22.00]\n[00:31.00]c\n[00:40.00]"))
+        #expect(lyrics.rest(at: nil) == 0...9)
+        #expect(lyrics.rest(at: 0) == nil)
+        #expect(lyrics.rest(at: 1) == nil, "a breath")
+        #expect(lyrics.rest(at: 3) == 20...31)
+        #expect(lyrics.rest(at: 6) == nil, "nothing comes any more")
+        #expect(try #require(SyncedLyrics(lrc: "[00:02.00]a")).rest(at: nil) == nil)
     }
 
     private func song(at elapsed: TimeInterval, rate: Double = 1, playing: Bool = true) -> NowPlayingContent {
@@ -306,5 +362,35 @@ struct ShownPageTests {
         _ = model.reduce(.togglePin, now: now)
         _ = model.reduce(.suppress(.asleep, true), now: now)
         #expect(!model.showsPage(of: timer))
+    }
+}
+
+@Suite("Where the lines stand")
+struct LyricsStageTests {
+    /// Two lines, a rest, a line of two rows, and an empty line at the end.
+    private let stage = LyricsStage(heights: [20, 20, 0, 40, 0], gap: 10, dots: 16)
+
+    @Test func theDotsHaveRoomOnlyWhileTheRestLasts() {
+        let singing = LyricsStage.Moment(line: 1, isResting: false), resting = LyricsStage.Moment(line: 2, isResting: true)
+        #expect([0, 1, 3].map { stage.top(of: $0, at: singing) } == [0, 30, 60])
+        #expect([0, 1, 3].map { stage.top(of: $0, at: resting) } == [0, 30, 86])
+        #expect(stage.dotsTop(at: resting) == 60)
+        #expect(stage.top(of: 0, at: .init(line: nil, isResting: true)) == 26, "the song begins without words")
+    }
+
+    @Test func whatIsSungStandsWhereOneReads() {
+        #expect(stage.focus(at: .init(line: nil, isResting: true)) == 0)
+        #expect(stage.focus(at: .init(line: 1, isResting: false)) == 30)
+        #expect(stage.focus(at: .init(line: 2, isResting: true)) == 60)
+        #expect(stage.focus(at: .init(line: 2, isResting: false)) == stage.top(of: 3, at: .init(line: 2, isResting: false)), "a breath: the next line")
+        #expect(stage.focus(at: .init(line: 4, isResting: false)) == 60, "the last words stay")
+        #expect(stage.end == 60)
+    }
+
+    @Test func onlyLinesThatCanBeSeenAreDrawn() {
+        let moment = LyricsStage.Moment(line: 0, isResting: false)
+        #expect(stage.lines(from: 0, to: 60, at: moment) == [0, 1])
+        #expect(stage.lines(from: 25, to: 61, at: moment) == [1, 3])
+        #expect(stage.lines(from: -500, to: 500, at: moment) == [0, 1, 3])
     }
 }
