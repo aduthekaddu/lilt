@@ -79,6 +79,13 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track.map { [$0.title, $0.artist, $0.album] } == shown)
     }
 
+    /// Chrome Beta is an app of its own, although its name starts with Chrome's.
+    @Test(arguments: [("com.google.Chrome.helper", true), ("com.google.Chrome.helper.plugin", true), ("com.google.Chrome.beta.helper", false),
+                      ("com.google.Chrome.beta", false), ("com.google.Chrome", false)])
+    func onlyAnAppsOwnHelperSpeaksForIt(process: String, isItsHelper: Bool) {
+        #expect(AudioDevices.isHelper(process, of: "com.google.Chrome") == isItsHelper)
+    }
+
     /// A song goes on in one tab of a browser, and a video in another is paused.
     @Test func aPausedTrackStaysOnTheIslandWhileItsAppIsHeard() {
         let island = Island()

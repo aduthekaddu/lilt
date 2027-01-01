@@ -49,9 +49,13 @@ enum AudioDevices {
     /// 10 s after the last tab stops. An app that plays by itself says nothing here: VLC keeps its sound open while it is paused.
     static func helperPlays(_ bundleID: String) -> Bool {
         list(kAudioHardwarePropertyProcessObjectList).contains { process in
-            string(process, kAudioProcessPropertyBundleID)?.hasPrefix(bundleID + ".") == true && uint32(process, kAudioProcessPropertyIsRunningOutput) == 1
+            string(process, kAudioProcessPropertyBundleID).map { isHelper($0, of: bundleID) } == true
+                && uint32(process, kAudioProcessPropertyIsRunningOutput) == 1
         }
     }
+
+    /// By name. Chrome Beta is `com.google.Chrome.beta`, so the start of the name alone would take it for Chrome.
+    static func isHelper(_ process: String, of bundleID: String) -> Bool { process.hasPrefix(bundleID + ".helper") }
 
     /// The objects of one kind that Core Audio knows.
     private static func list(_ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
