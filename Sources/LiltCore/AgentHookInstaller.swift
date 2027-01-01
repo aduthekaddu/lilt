@@ -165,10 +165,11 @@ public enum AgentHookInstaller {
         copies(target, home: home).first { $0.reason != .restore }
     }
 
-    /// Whether the file is still what Lilt last wrote. If not, putting a copy back also undoes what someone else changed since.
-    public static func isUntouched(_ target: AgentHookTarget, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        guard let last = copies(target, home: home).first, let file = try? place(target, home: home), let now = try? look(at: file) else { return false }
-        return last.about.wrote == now.mark
+    /// Whether the file that `change` starts from is still what Lilt last wrote. If not, putting a copy back also undoes what someone
+    /// else changed since. It does not look at the file again: a save after this look is for `apply` to find.
+    public static func isUntouched(_ change: AgentSettingsChange, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        guard let last = copies(change.target, home: home).first else { return false }
+        return last.about.wrote == change.before.mark
     }
 
     public static func status(_ target: AgentHookTarget, cliPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Status {

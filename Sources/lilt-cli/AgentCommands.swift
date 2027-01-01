@@ -107,7 +107,7 @@ enum AgentCommands {
         let change = try AgentHookInstaller.change(target, edit, home: home)
         guard change.changesSomething else { return "nothing to change in \(change.path)" }
         if options["dry-run"] != nil { return "this would change, and nothing has yet.\n\(change.text)" }
-        if verb == .restore, options["force"] == nil, !AgentHookInstaller.isUntouched(target, home: home) {
+        if verb == .restore, options["force"] == nil, !AgentHookInstaller.isUntouched(change, home: home) {
             throw Refusal(errorDescription: """
                 its settings have changed since Lilt wrote them, and putting the copy back undoes that too.
                 \(change.text)

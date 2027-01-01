@@ -51,11 +51,13 @@ final class AgentConnections {
     /// Shows what a copy would change. The newest one goes back at once when nobody else has changed the file since: then
     /// nothing is lost, and what Lilt wrote is kept as a copy too.
     func putBack(_ copy: AgentSettingsCopy, of target: AgentHookTarget) {
-        let isUntouched = AgentHookInstaller.isUntouched(target, home: home)
-        if isUntouched, copy == AgentHookInstaller.copies(target, home: home).first {
-            attempt { try carryOut(AgentHookInstaller.change(target, .restore(copy), home: home)) }
-        } else {
-            look(at: target, .restore(copy), undoesMore: !isUntouched)
+        attempt {
+            let change = try AgentHookInstaller.change(target, .restore(copy), home: home), isUntouched = AgentHookInstaller.isUntouched(change, home: home)
+            guard isUntouched, copy == AgentHookInstaller.copies(target, home: home).first else { return show(change, undoesMore: !isUntouched) }
+            do { try carryOut(change) } catch AgentHookInstaller.InstallError.changedMeanwhile {
+                // Someone saved the file in this very moment.
+                look(at: target, .restore(copy), undoesMore: true)
+            }
         }
     }
 
@@ -81,14 +83,15 @@ final class AgentConnections {
     }
 
     private func look(at target: AgentHookTarget, _ edit: AgentSettingsEdit, undoesMore: Bool = false, isNew: Bool = false) {
-        attempt {
-            let change = try AgentHookInstaller.change(target, edit, home: home)
-            if change.changesSomething {
-                review = Review(change: change, undoesMore: undoesMore, isNew: isNew)
-                notice = nil
-            } else {
-                notice = .done("Nothing to change in \(change.path).", undo: nil)
-            }
+        attempt { show(try AgentHookInstaller.change(target, edit, home: home), undoesMore: undoesMore, isNew: isNew) }
+    }
+
+    private func show(_ change: AgentSettingsChange, undoesMore: Bool, isNew: Bool = false) {
+        if change.changesSomething {
+            review = Review(change: change, undoesMore: undoesMore, isNew: isNew)
+            notice = nil
+        } else {
+            notice = .done("Nothing to change in \(change.path).", undo: nil)
         }
     }
 
