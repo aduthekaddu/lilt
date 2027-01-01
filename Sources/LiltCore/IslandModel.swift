@@ -602,7 +602,7 @@ public struct IslandModel: Equatable, Sendable {
         case .escape where !shelfSelection.paths.isEmpty:
             shelfSelection.apply(.clear, to: [])
 
-        case .escape where wantedSize != nil:
+        case .escape where wantedSize != nil && !keysMayBeForOthers:
             selectedControl = .size(nil)
 
         case .clickedOutside:

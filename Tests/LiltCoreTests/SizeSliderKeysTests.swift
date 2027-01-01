@@ -153,6 +153,9 @@ struct SizeSliderKeysTests {
         #expect(island.model.keyedControl == nil)
         island.press(Self.enter, Self.tab)
         #expect(island.asked.isEmpty && island.model.wantedSize != nil)
+        // Escape is not for the slider either, and closes the island at once.
+        island.send(.escape)
+        #expect(!island.model.isExpanded && island.model.wantedSize == nil)
     }
 
     @Test func voiceOverAndTheKeysMoveOneSize() throws {
