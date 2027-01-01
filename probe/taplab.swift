@@ -44,14 +44,14 @@ func format(_ tap: AudioObjectID) -> String {
 
 final class Meter { var calls = 0, peak: Float = 0, buffers = "", frames = 0 }
 
-func aggregate(tap uuid: UUID?, output: AudioObjectID?, autoStart: Bool) -> AudioObjectID {
+func aggregate(tap uuid: UUID?, output: AudioObjectID?, autoStart: Bool, noInput: Bool = false) -> AudioObjectID {
     var d: [String: Any] = [kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString,
                             kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
                             kAudioAggregateDeviceTapAutoStartKey: autoStart]
     if let output {
         let uid = str(output, kAudioDevicePropertyDeviceUID)
         d[kAudioAggregateDeviceMainSubDeviceKey] = uid
-        d[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: uid]]
+        d[kAudioAggregateDeviceSubDeviceListKey] = [noInput ? [kAudioSubDeviceUIDKey: uid, kAudioSubDeviceInputChannelsKey: 0] : [kAudioSubDeviceUIDKey: uid]]
     }
     if let uuid { d[kAudioAggregateDeviceTapListKey] = [[kAudioSubTapUIDKey: uuid.uuidString, kAudioSubTapDriftCompensationKey: true]] }
     var id: AudioObjectID = 0
@@ -140,13 +140,16 @@ case "listen":   // listen <pid|global> <seconds> <mute> <tapOnly|withOutput> [a
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
     say(String(format: "torn down in %.1f ms", (CFAbsoluteTimeGetCurrent() - end) * 1000))
 case "hold":     // hold <pid> <seconds> <mute>: a tap nobody reads
-    let (tap, _) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[3]))
+    let (tap, uuid) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[3]))
+    var agg: AudioObjectID = 0
+    if args.count > 4 { agg = aggregate(tap: uuid, output: nil, autoStart: false) }
     RunLoop.current.run(until: Date() + Double(args[2])!)
+    if agg != 0 { say("aggregate gone \(AudioHardwareDestroyAggregateDevice(agg))"); RunLoop.current.run(until: Date() + 0.5) }
     say("destroy \(AudioHardwareDestroyProcessTap(tap))")
 case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
     let (tap, uuid) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[4]))
     let out = defaultOutput(), gain = Float(args[2])!
-    let agg = aggregate(tap: uuid, output: out, autoStart: false)
+    let agg = aggregate(tap: uuid, output: out, autoStart: false, noInput: args.count > 6)
     if args.count > 5 { var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(args[5])!; say("buffer \(AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v))") }
     let meter = Meter(); var outText = ""
     var proc: AudioDeviceIOProcID?
@@ -158,6 +161,7 @@ case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
         let n = min(Int(ins.last!.mDataByteSize), Int(to.mDataByteSize)) / 4
         for i in 0..<n { dest[i] = from[i] * gain }
     }
+    say("proc made")
     // Only the tap's stream: the device's own microphone stays closed.
     let streams = ids(agg, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).count
     let size = MemoryLayout<AudioHardwareIOProcStreamUsage>.size + 4 * max(0, streams - 1)
@@ -172,6 +176,27 @@ case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
     report(meter, seconds: Double(args[3])!, step: 0.5)
     say("output buffers \(outText)")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+case "out":      // out <device> <seconds>: plays through a device with a proc of its own, as the HAL has it
+    let d = ids(system, kAudioHardwarePropertyDevices).first { str($0, kAudioObjectPropertyName).contains(args[1]) }!
+    var proc: AudioDeviceIOProcID?, phase = 0.0
+    AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil) { _, _, _, output, _ in
+        for b in UnsafeMutableAudioBufferListPointer(output) { let p = b.mData!.assumingMemoryBound(to: Float.self); for i in 0..<Int(b.mDataByteSize) / 8 { phase += 0.05; p[2 * i] = Float(0.2 * sin(phase)); p[2 * i + 1] = p[2 * i] } }
+    }
+    say("proc made"); say("start \(AudioDeviceStart(d, proc))")
+    RunLoop.current.run(until: Date() + Double(args[2])!)
+case "unit":     // unit <device> <seconds>: the same through an audio unit whose input is off
+    let d = ids(system, kAudioHardwarePropertyDevices).first { str($0, kAudioObjectPropertyName).contains(args[1]) }!
+    var what = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+    var unit: AudioUnit?
+    AudioComponentInstanceNew(AudioComponentFindNext(nil, &what)!, &unit)
+    var id = d; say("device \(AudioUnitSetProperty(unit!, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, 4))")
+    var callback = AURenderCallbackStruct(inputProc: { _, _, _, _, frames, data in
+        for b in UnsafeMutableAudioBufferListPointer(data!) { let p = b.mData!.assumingMemoryBound(to: Float.self); for i in 0..<Int(b.mDataByteSize) / 4 { p[i] = 0.2 * sin(Float(i) * 0.05) } }
+        return noErr
+    }, inputProcRefCon: nil)
+    say("callback \(AudioUnitSetProperty(unit!, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)))")
+    say("init \(AudioUnitInitialize(unit!)) start \(AudioOutputUnitStart(unit!))")
+    RunLoop.current.run(until: Date() + Double(args[2])!)
 case "play":     // play <file> <step,step,…>: seconds of sound and of pause by turns, the sound closed in the pauses
     let engine = AVAudioEngine(), node = AVAudioPlayerNode(), file = try! AVAudioFile(forReading: URL(fileURLWithPath: args[1]))
     engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)

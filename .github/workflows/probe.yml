@@ -16,4 +16,4 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc -O probe/taplab.swift -o taplab 2>&1 | grep -E "error" || true
-      - run: bash probe/try3.sh
+      - run: bash probe/try4.sh
