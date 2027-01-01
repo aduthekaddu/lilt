@@ -32,18 +32,22 @@ struct FootholdTests {
         #expect(rig.controller.model.expansion.page == .activity("tea"))
     }
 
-    /// A busy Mac can draw nothing for a moment. By the clock the swipe is over then, but its outline has yet to come.
+    /// A busy Mac draws its frames late. By the clock the swipe is over then, but its outline has yet to come back.
     @Test(arguments: LowPointer.Place.allCases, [false, true])
     func theNextSwipeReachesTheIslandWhenTheFramesComeLate(place: LowPointer.Place, reduceMotion: Bool) async throws {
         let rig = try await LowPointer(at: place, reduceMotion: reduceMotion)
         defer { rig.close() }
         try #require(await rig.swipe(x: -20))
         await rig.settle()
-        // Back to the page that reaches the pointer.
+        // Back to the page that reaches the pointer, with the swipe's time up before its first frame.
+        var timers: [DispatchWorkItem] = []
+        rig.controller.after = { _, work in timers.append(work) }
         try #require(await rig.swipe(x: 20))
-        rig.stall(0.7)
-        for look in 0..<20 { #expect(try await rig.hasPixel, "look \(look) after the stall") }
-        #expect(rig.controller.model.pageSwipe == .idle && rig.controller.model.expansion.page == .activity("music"))
+        timers.forEach { $0.perform() }
+        try #require(rig.controller.model.pageSwipe == .idle && rig.controller.model.expansion.page == .activity("music"))
+        for look in 0..<20 { #expect(try await rig.hasPixel, "look \(look)") }
+        #expect(await until { !rig.controller.isShapeMoving })
+        #expect(try await rig.hasPixel)
     }
 
     /// A page thrown back takes a moment to reach the pointer again.
@@ -335,9 +339,6 @@ final class LowPointer {
         for event in try trackpad.gesture(x: -x, y: -y, steps: back).dropFirst(2) { host.scrolled(event) }
         return true
     }
-
-    /// Holds the main thread, so that nothing is drawn and timers wait.
-    func stall(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 
     /// Waits until the page is in its place and drawn there.
     func settle() async { await until { controller.model.pageSwipe == .idle && controller.pendingWork == 0 } }

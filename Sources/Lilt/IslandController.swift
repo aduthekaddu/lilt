@@ -270,9 +270,10 @@ final class IslandController {
     /// Bumped only when the silhouette springs. The settle callback captured with a value
     /// still runs after a content update, and a later spring replaces it.
     private var shapeGeneration: UInt64 = 0
-    /// Whether SwiftUI still draws the silhouette on its way to `state.geometry`. Its spring begins with the first
-    /// frame it draws, which on a busy Mac can be later than the timers of a swipe allow for.
-    private(set) var isShapeMoving = false
+    /// The silhouette's springs that SwiftUI still draws. One begins with its first frame, which on a busy Mac can be
+    /// later than the timers of a swipe allow for.
+    private var shapeSprings = 0
+    var isShapeMoving: Bool { shapeSprings > 0 }
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -456,8 +457,7 @@ final class IslandController {
             // The glass goes in before the silhouette moves; its parent's clip follows the spring.
             if presentation.kind == .expanded, state.usesGlass, !state.glassMounted { state.glassMounted = true }
         }
-        isShapeMoving = true
-        let generation = shapeGeneration &+ 1
+        shapeSprings += 1
         withAnimation(state.animation(token), completionCriteria: .removed) {
             state.presentation = presentation
             state.hover = hover
@@ -467,9 +467,9 @@ final class IslandController {
             state.geometry = target
             if presentationChanged { state.revision += 1 }
         } completion: { [weak self] in
-            guard let self, self.shapeGeneration == generation else { return }
-            self.isShapeMoving = false
-            self.onGeometryTarget?(self.layout.restingGeometry(for: self.model))
+            guard let self else { return }
+            self.shapeSprings -= 1
+            if !self.isShapeMoving { self.onGeometryTarget?(self.layout.restingGeometry(for: self.model)) }
         }
         if state.pages != pages { state.pages = pages }
         shapeSettles(after: state.motion.spring(token).settlingTime())
