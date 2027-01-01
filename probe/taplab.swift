@@ -146,7 +146,7 @@ case "hold":     // hold <pid> <seconds> <mute>: a tap nobody reads
 case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
     let (tap, uuid) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[4]))
     let out = defaultOutput(), gain = Float(args[2])!
-    let agg = aggregate(tap: uuid, output: out, autoStart: true)
+    let agg = aggregate(tap: uuid, output: out, autoStart: false)
     if args.count > 5 { var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(args[5])!; say("buffer \(AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v))") }
     let meter = Meter(); var outText = ""
     var proc: AudioDeviceIOProcID?
@@ -158,8 +158,18 @@ case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
         let n = min(Int(ins.last!.mDataByteSize), Int(to.mDataByteSize)) / 4
         for i in 0..<n { dest[i] = from[i] * gain }
     }
+    // Only the tap's stream: the device's own microphone stays closed.
+    let streams = ids(agg, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).count
+    let size = MemoryLayout<AudioHardwareIOProcStreamUsage>.size + 4 * max(0, streams - 1)
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
+    let usage = raw.assumingMemoryBound(to: AudioHardwareIOProcStreamUsage.self)
+    usage.pointee.mIOProc = unsafeBitCast(proc, to: UnsafeMutableRawPointer.self); usage.pointee.mNumberStreams = UInt32(streams)
+    let flags = raw.advanced(by: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!).assumingMemoryBound(to: UInt32.self)
+    for i in 0..<streams { flags[i] = i == streams - 1 ? 1 : 0 }
+    var ua = addr(kAudioDevicePropertyIOProcStreamUsage, kAudioDevicePropertyScopeInput)
+    say("usage \(AudioObjectSetPropertyData(agg, &ua, 0, nil, UInt32(size), raw)) of \(streams) streams")
     say("start \(AudioDeviceStart(agg, proc))")
-    report(meter, seconds: Double(args[3])!)
+    report(meter, seconds: Double(args[3])!, step: 0.5)
     say("output buffers \(outText)")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
 case "play":     // play <file> <step,step,…>: seconds of sound and of pause by turns, the sound closed in the pauses
