@@ -11,6 +11,8 @@ struct NowPlayingExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
     @Environment(\.renderMeter) private var meter
+    @Environment(\.islandGlows) private var glows
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// The fixed accent, or the tint of the cover on screen, which can lag the track briefly while its artwork loads.
     private var tint: Color { accent ?? artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent }
@@ -26,11 +28,21 @@ struct NowPlayingExpanded: View {
         return VStack(spacing: 0) {
             player.frame(height: openSize.scale(IslandLayout.playerHeight), alignment: .bottom)
             if content.lyrics.isOpen {
-                LyricsPane(content: content, tint: tint)
+                LyricsPane(content: content)
                     .padding(.top, openSize.scale(10))
                     .frame(height: openSize.scale(IslandLayout.lyricsRowHeight))
+                    .background { if glows, contrast != .increased, let light { light.modifier(FillsPageBottom()) } }
                     .transition(.islandFade(motion ?? MotionSystem()))
             }
+        }
+    }
+
+    /// The cover's colours behind the words, once there are some.
+    private var light: CoverLight? {
+        guard case .showing(let result) = content.lyrics, let artwork, let id = artwork.face.artworkID else { return nil }
+        switch result {
+        case .synced, .plain: return CoverLight(cover: artwork.image(id), id: id, isPlaying: content.isPlaying)
+        case .instrumental, .unknown, .failed: return nil
         }
     }
 
