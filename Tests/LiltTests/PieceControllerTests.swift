@@ -436,6 +436,31 @@ struct PieceControllerTests {
         #expect(rig.isIdle)
     }
 
+    /// Its page is not in the island, so the page's shortcut opens the piece.
+    @Test func theKeysOfItsPageOpenThePieceForAWhile() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        #expect(!rig.pieces.show("nowplaying"))
+        floating(rig, "nowplaying")
+        let piece = try #require(rig.pieces.pieces.first)
+        rig.pieces.setForm(piece, .drop)
+        rig.settle()
+        #expect(rig.pieces.show("nowplaying"))
+        #expect(piece.state.form == .full && piece.form == .drop)
+        // News that comes now does not make it smaller.
+        rig.pieces.alert("nowplaying", nil)
+        #expect(piece.state.form == .full)
+        rig.runWaiting()
+        #expect(piece.state.form == .drop)
+        _ = rig.pieces.show("nowplaying")
+        _ = rig.pieces.show("nowplaying")
+        #expect(piece.state.form == .drop)
+        rig.runWaiting()
+        rig.settle()
+        #expect(piece.state.form == .drop && rig.isIdle)
+    }
+
     @Test func theButtonsAppearUnderTheHandThatLetGo() throws {
         let rig = Rig()
         defer { rig.close() }

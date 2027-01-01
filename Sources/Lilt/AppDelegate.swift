@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func go(to activity: ActivityID, orSay title: String, _ reason: String) {
         guard controller.model.activities[activity] != nil else { return warn(title, reason, source: Self.noticeSource) }
-        controller.send(.pageShortcut(.activity(activity)))
+        if !pieces.show(activity) { controller.send(.pageShortcut(.activity(activity))) }
     }
 
     /// The history and the notes share a page. The keys of the one lead there from the other.
