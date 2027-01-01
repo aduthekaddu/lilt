@@ -77,7 +77,7 @@ struct ExpandedView: View {
                 case .agents(let board): AgentExpanded(activity: shownActivity, board: board, send: send)
                 case .shelf(let shelf): ShelfExpanded(shelf: shelf, dropping: false, width: width, send: send)
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
-                case .files(let work): FileWorkExpanded(activity: shownActivity, work: work)
+                case .files(let work): FileWorkExpanded(activity: shownActivity, work: work, send: send)
                 case .vitals: VitalsExpanded()
                 }
             } else if shownPage == .line, let line = actions?.line {
@@ -814,7 +814,7 @@ struct ActionButton: View {
     let action: ActivityAction
     var compact = false
     @Environment(\.islandActions) private var actions
-    @Environment(\.selectedAction) private var selected
+    @Environment(\.selectedControl) private var selected
     @Environment(\.islandOpenSize) private var openSize
 
     var body: some View {
@@ -829,7 +829,7 @@ struct ActionButton: View {
         }
         .buttonStyle(ActionPillStyle(destructive: action.role == .destructive, compact: compact))
         .overlay {
-            if selected == action.id { Capsule(style: .circular).strokeBorder(LiltStyle.primary, lineWidth: 2) }
+            if selected == .action(action.id) { Capsule(style: .circular).strokeBorder(LiltStyle.primary, lineWidth: 2) }
         }
         .fixedSize(horizontal: false, vertical: true)
         // Before the space beside the row, so words are cut only when the row is full.

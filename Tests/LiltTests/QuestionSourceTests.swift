@@ -335,7 +335,7 @@ struct QuestionSourceTests {
         #expect(window.panel.onKey?(enter) == true)
         #expect(replies.sent.isEmpty)
         #expect(window.panel.onKey?(tab) == true)
-        #expect(controller.state.selectedAction == "0")
+        #expect(controller.state.selectedControl == .action("0"))
         #expect(window.panel.onKey?(tab) == true)
         #expect(window.panel.onKey?(IslandKeyChord(code: IslandKeyChord.escapeCode)) == false)
         #expect(window.panel.onKey?(enter) == true)

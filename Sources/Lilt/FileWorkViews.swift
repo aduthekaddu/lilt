@@ -329,15 +329,19 @@ struct FileWorkMark: View {
 struct FileWorkExpanded: View {
     let activity: Activity
     let work: FileWork
+    let send: (IslandEvent) -> Void
     @Environment(\.islandActions) private var actions
     @Environment(\.islandAccent) private var accent
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.wantedSize) private var chosen
     /// The size under the finger, while the bar is dragged.
     @LocalState private var wanted: Int64?
 
-    private var title: String { wanted.map { "Fit in \(FileWork.size($0))" } ?? work.title }
-    private var detail: String { wanted.flatMap { work.sizes?.words(for: $0) } ?? work.detail }
-    private var saving: FileSaving? { work.saving.map { FileSaving(before: $0.before, after: wanted ?? $0.after) } }
+    /// Where the finger, the keys or VoiceOver have moved the slider, and nil while it is at the size the copy has.
+    private var moved: Int64? { wanted ?? chosen }
+    private var title: String { moved.map { "Fit in \(FileWork.size($0))" } ?? work.title }
+    private var detail: String { moved.flatMap { work.sizes?.words(for: $0) } ?? work.detail }
+    private var saving: FileSaving? { work.saving.map { FileSaving(before: $0.before, after: moved ?? $0.after) } }
 
     var body: some View {
         HStack(spacing: openSize.scale(16)) {
@@ -351,7 +355,7 @@ struct FileWorkExpanded: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: openSize.scale(8)) {
                     // One size gives way to the next at once, as the finger moves.
-                    InPlaceSwap(key: wanted == nil ? work.title : "") {
+                    InPlaceSwap(key: moved == nil ? work.title : "") {
                         Text(title).font(.system(size: openSize.scale(15), weight: .semibold)).foregroundStyle(LiltStyle.primary)
                     }
                     .lineLimit(2)
@@ -362,7 +366,7 @@ struct FileWorkExpanded: View {
                         .help(work.isWorking ? "Stop" : "Dismiss")
                         .accessibilityLabel(work.isWorking ? "Stop \(work.title)" : "Dismiss \(work.title)")
                 }
-                InPlaceSwap(key: wanted == nil ? work.detail : "") {
+                InPlaceSwap(key: moved == nil ? work.detail : "") {
                     Text(detail).font(.system(size: openSize.scale(12), weight: .medium)).foregroundStyle(LiltStyle.secondary)
                 }
                 .lineLimit(work.actions.isEmpty ? 4 : work.reading == nil ? 2 : 1)
@@ -375,7 +379,7 @@ struct FileWorkExpanded: View {
                 // Once a file is smaller, the bar that was full goes back to what is left of it.
                 if let share = work.progress ?? saving?.share {
                     HStack(spacing: openSize.scale(8)) {
-                        SizeBar(share: share, sizes: work.isWorking ? nil : work.sizes, size: work.saving?.after ?? 0, color: accent ?? LiltStyle.defaultAccent, wanted: $wanted) {
+                        SizeBar(share: share, sizes: work.slider?.sizes, size: moved ?? work.slider?.size ?? 0, color: accent ?? LiltStyle.defaultAccent, wanted: $wanted, send: send) {
                             actions?.resizeFile(activity.id, $0)
                         }
                         Text(saving.map { "−\($0.percent)%" } ?? "\(Int((share * 100).rounded()))%")
@@ -405,17 +409,21 @@ struct FileWorkExpanded: View {
 private struct SizeBar: View {
     let share: Double
     let sizes: SizeChoice?
-    /// Of the copy that is there.
+    /// Where the knob is.
     let size: Int64
     let color: Color
     @Binding var wanted: Int64?
+    let send: (IslandEvent) -> Void
     let choose: (Int64) -> Void
     @LocalState private var isNear = false
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
+    @Environment(\.selectedControl) private var selected
+    @Environment(\.wantedSize) private var chosen
 
     private var knob: CGFloat { openSize.scale(12) }
+    private var hasKeys: Bool { if case .size = selected { true } else { false } }
 
     var body: some View {
         let place = sizes?.position(of: wanted ?? size) ?? share, spring = (motion ?? MotionSystem()).spring(.micro)
@@ -427,6 +435,7 @@ private struct SizeBar: View {
                         Circle().fill(LiltStyle.primary)
                             .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                             .frame(width: knob, height: knob)
+                            .overlay { if hasKeys { Circle().strokeBorder(LiltStyle.primary, lineWidth: 2).padding(-openSize.scale(4)) } }
                             .scaleEffect(wanted != nil ? 1.25 : isNear ? 1.12 : 1)
                             .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: wanted != nil || isNear)
                             .offset(x: room * place)
@@ -458,11 +467,12 @@ private struct SizeBar: View {
         .help(sizes == nil ? "" : "Drag for another size")
         .accessibilityRepresentation {
             if let sizes {
-                Slider(value: Binding(get: { sizes.position(of: wanted ?? size) }, set: { wanted = sizes.bytes(at: $0) }), in: 0...1, step: 0.05) { Text("Size") }
+                let place = sizes.position(of: wanted ?? size)
+                // VoiceOver goes one step up or down. Where that is, the keys know too.
+                Slider(value: Binding(get: { place }, set: { if $0 != place { send(.moveSize(larger: $0 > place)) } }), in: 0...1, step: 0.05) { Text("Size") }
                     .accessibilityValue(FileWork.size(wanted ?? size))
                     .accessibilityAction(named: "Make it this size") {
-                        if let wanted { choose(wanted) }
-                        wanted = nil
+                        if let chosen { choose(chosen) }
                     }
             } else {
                 ProgressView(value: share)

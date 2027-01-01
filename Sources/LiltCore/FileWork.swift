@@ -59,6 +59,12 @@ public struct FileWork: Equatable, Sendable {
     public var reading: FileReading? { if case .read(let reading) = phase { reading } else { nil } }
     public var made: [String] { if case .made(let files, _) = phase { files } else { [] } }
 
+    /// The sizes its slider offers and the one the copy has. Nil while there is no slider on its page.
+    public var slider: (sizes: SizeChoice, size: Int64)? {
+        guard !isWorking, let sizes, let saving else { return nil }
+        return (sizes, saving.after)
+    }
+
     /// "portrait.jpg", or "4 files".
     public var subject: String { files.count == 1 ? Self.name(files[0]) : "\(files.count) files" }
 

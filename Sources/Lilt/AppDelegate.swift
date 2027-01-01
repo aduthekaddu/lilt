@@ -463,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
         controller.onAction = { [weak self] id, action in self?.actions.performAction(id, action) }
+        controller.onResize = { [weak self] id, bytes in self?.actions.resizeFile(id, bytes) }
         controller.onMediaSkip = { [weak self] next in self?.nowPlaying.send(next ? .next : .previous) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
         actions.openApp = { bundleID in

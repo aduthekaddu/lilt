@@ -66,7 +66,7 @@ final class IslandWindow {
                 return true
             }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
-            if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
+            if !controller.model.pageControls.isEmpty, let event = chord.actionEvent(on: controller.model.selectedControl) {
                 if !chord.isHeldPress { controller.send(event) }
                 return true
             }

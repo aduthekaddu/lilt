@@ -32,8 +32,10 @@ final class IslandViewState {
     var pages: [PageLabel] = []
     /// Whether the header has the split button (`IslandModel.canShowDuo`).
     var canShowDuo = false
-    /// The action button the keyboard is on.
-    var selectedAction: String?
+    /// What the keyboard is on, on the open page.
+    var selectedControl: PageControl?
+    /// Where the keyboard or VoiceOver moved the size slider of the open page.
+    var wantedSize: Int64?
     var shelfSelection = ShelfSelection()
     var isPinned = false
     var isKeepAwakeActive = false
@@ -121,6 +123,8 @@ final class IslandController {
     var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
+    /// The keyboard chose a size, in bytes, on a video's slider.
+    var onResize: ((ActivityID, Int64) -> Void)?
     /// An activity that floats has news.
     var onPieceAlert: ((ActivityID, HapticKind?) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
@@ -404,7 +408,8 @@ final class IslandController {
         let alert = model.headerAlert
         if state.headerAlert != alert { state.headerAlert = alert }
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
-        if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
+        if state.selectedControl != model.keyedControl { state.selectedControl = model.keyedControl }
+        if state.wantedSize != model.wantedSize { state.wantedSize = model.wantedSize }
         if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
         arrange(pages, model.behavior.toolbox.homeTools)
         guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {
@@ -548,6 +553,8 @@ final class IslandController {
                 onEditingEnded?()
             case .performAction(let id, let action):
                 onAction?(id, action)
+            case .resizeFile(let id, let bytes):
+                onResize?(id, bytes)
             case .mediaSkip(let next):
                 onMediaSkip?(next)
             }
