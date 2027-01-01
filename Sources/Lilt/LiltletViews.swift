@@ -593,7 +593,7 @@ private struct LiltletInputView: View {
         .onChange(of: page.cards) { if isSent { (typed, isSent) = ("", false) } }
         .onChange(of: page.refusal) { isSent = false }
         .accessibilityElement(children: isTyping ? .contain : .ignore)
-        .accessibilityLabel(Text("\(input.placeholder), \(text)"))
+        .accessibilityLabel(Text(text.isEmpty ? input.placeholder : "\(input.placeholder), \(text)"))
         .accessibilityHint(Text("Goes to \(page.manifest.name)"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { begin() }
