@@ -54,6 +54,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
   <key>NSAppleEventsUsageDescription</key><string>Lilt shows the Terminal or iTerm tab a coding agent works in. Only asked when you press the button that goes there.</string>
+  <key>NSCameraUsageDescription</key><string>Lilt shows you as in a mirror, to look at before a call. Only asked when you first open the mirror. Nothing is recorded.</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lilt shows your next event in the island ten minutes before it starts, with a button to join its video call. Only asked when you turn on Upcoming events.</string>
 </dict>
 </plist>

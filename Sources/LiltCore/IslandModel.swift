@@ -365,6 +365,11 @@ public struct IslandModel: Equatable, Sendable {
     /// The page the open island was opened on, or that the user chose or dropped files on since.
     /// It becomes `lastPage`. A page the island falls back to by itself is not put here.
     private var viewedPage: ExpandedPage?
+    /// The press that led to the page in front, on its button or its shortcut. Each has a number of its own. Nil if the
+    /// user slid or stepped to the page, or the island opened on it. A page that turns something on waits for a press
+    /// (`MirrorLens`).
+    public private(set) var pagePress: Int?
+    private var presses = 0
     /// Activities that started or alerted while the island was closed and have not been opened since.
     private var newActivities: Set<ActivityID> = []
     /// Activities whose peek stays (`Activity.holdsPeek`) and that the user has neither dismissed
@@ -936,6 +941,13 @@ public struct IslandModel: Equatable, Sendable {
         if expansion.page == page, openAgents?.focus != oldAgent { selectedControl = nil }
         // The slider goes while the video is made again, and the size that was not taken with it.
         if wantedSize != nil, openWork?.slider == nil { selectedControl = .size(nil) }
+        switch event {
+        case .selectPage(let asked) where expansion.page == asked, .pageShortcut(let asked, _) where expansion.page == asked:
+            presses += 1
+            pagePress = presses
+        default:
+            if expansion.page != page { pagePress = nil }
+        }
         if expansion.page != page {
             selectedControl = nil
             shelfSelection = ShelfSelection()
@@ -975,6 +987,7 @@ public struct IslandModel: Equatable, Sendable {
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
     public static let vitalsID: ActivityID = "vitals"
+    public static let mirrorID: ActivityID = "mirror"
 
     /// Whether files can be dropped on the island.
     public var takesFiles: Bool { behavior.toolbox.isOn(.shelf) }
@@ -983,6 +996,11 @@ public struct IslandModel: Equatable, Sendable {
     public func showsPage(of id: ActivityID) -> Bool {
         guard case .expanded(let page, _, _) = presentation else { return false }
         return page == .activity(id) || pageSlide?.beside.contains { $0.page == .activity(id) } == true
+    }
+
+    /// Whether an activity's page is the one in front, and the island is not hidden.
+    public func isInFront(_ id: ActivityID) -> Bool {
+        if case .expanded(.activity(id), _, _) = presentation { true } else { false }
     }
 
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
@@ -1320,8 +1338,8 @@ public struct IslandModel: Equatable, Sendable {
     private mutating func view(_ page: ExpandedPage, origin: ExpansionOrigin) {
         if page != expansion.page { editedPage = nil }
         expansion = .expanded(page: page, origin: origin)
-        // The line is no page to come back to. The one before it still is.
-        if page != .line { viewedPage = page }
+        // The line and the mirror are no pages to come back to. The one before them still is.
+        if page != .line, page != .activity(Self.mirrorID) { viewedPage = page }
         newActivities = []
         switch page {
         case .activity(let id): see(id, on: page)

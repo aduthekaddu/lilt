@@ -70,7 +70,7 @@ public struct ActivityStore: Equatable, Sendable {
             case .shelf(let shelf): return !shelf.isEmpty
             case .timer(let timer): return !timer.isStopped
             // They are there for as long as their setting is on, so they would make a pair with anything.
-            case .clipboard, .vitals: return false
+            case .clipboard, .vitals, .mirror: return false
             case .nowPlaying, .battery, .generic, .agents, .files: return true
             }
         }

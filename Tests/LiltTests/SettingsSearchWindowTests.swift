@@ -243,7 +243,7 @@ struct SettingsFileTests {
         changeEverything(preferences)
         preferences.reset(preferences.changedEntries)
         #expect(preferences.changedEntries.isEmpty, "\(preferences.changedEntries.map(\.key))")
-        #expect(preferences.toolbox == Toolbox(off: [.calendar]))
+        #expect(preferences.toolbox == Toolbox(off: [.calendar, .mirror]))
         #expect(preferences.shortcuts == Shortcuts())
     }
 }

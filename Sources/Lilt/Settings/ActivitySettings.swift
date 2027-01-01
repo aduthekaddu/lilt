@@ -183,6 +183,14 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Camera mirror", isOn: $preferences[.mirror])
+            } header: {
+                Text("Mirror")
+            } footer: {
+                Text("A page that shows you as in a mirror, to look at before a call. The camera turns on when you press something to open it, and off as soon as the page closes. macOS asks you the first time. Nothing is recorded, and no picture leaves the camera.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Vitals page", isOn: $preferences[.vitals])
                 Toggle("Warn when the Mac gets hot", isOn: $preferences[.heat])
             } header: {

@@ -167,6 +167,7 @@ extension LiltPart {
         case .stayAwake: .brown
         case .shelf: .blue
         case .clipboard: .cyan
+        case .mirror: .teal
         case .vitals: .purple
         case .battery: .green
         case .heat: .red
@@ -192,7 +193,7 @@ extension HomeTool {
         switch self {
         case .focus: .orange
         case .notes: .yellow
-        case .stayAwake, .timers, .clipboard, .settings: part?.color ?? .gray
+        case .stayAwake, .timers, .clipboard, .mirror, .settings: part?.color ?? .gray
         }
     }
 }

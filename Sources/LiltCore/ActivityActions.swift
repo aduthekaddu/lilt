@@ -19,6 +19,7 @@ extension Activity {
         case .generic(let generic): return generic.shownActions
         case .agents(let board): return board.actions
         case .files(let work): return work.actions
+        case .mirror(let mirror): return mirror.actions
         default: return []
         }
     }

@@ -50,7 +50,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
         case .shelf(let shelf): !shelf.items.isEmpty
         case .timer(let timer): !timer.isStopped
         case .agents(let board): board.showsWhenClosed
-        case .clipboard, .vitals: false
+        case .clipboard, .vitals, .mirror: false
         case .nowPlaying, .battery, .generic, .files: true
         }
     }
@@ -65,6 +65,8 @@ public enum ActivityContent: Equatable, Sendable {
     case agents(AgentBoard)
     case clipboard(ClipboardContent)
     case files(FileWork)
+    /// The camera mirror. Its picture never comes here.
+    case mirror(MirrorContent)
     /// How the Mac is doing. The figures change every second and are no news to the island, so they are not here.
     case vitals
 
@@ -78,6 +80,7 @@ public enum ActivityContent: Equatable, Sendable {
         case .agents: .agents
         case .clipboard: .clipboard
         case .files: .files
+        case .mirror: .mirror
         case .vitals: .vitals
         }
     }
@@ -86,7 +89,7 @@ public enum ActivityContent: Equatable, Sendable {
     var hasOwnSound: Bool {
         switch self {
         case .agents, .timer: true
-        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .files, .vitals: false
+        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .files, .vitals, .mirror: false
         }
     }
 
@@ -100,6 +103,7 @@ public enum ActivityContent: Equatable, Sendable {
 
     public enum Template: String, Sendable, CaseIterable {
         case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals
+        case mirror
     }
 }
 

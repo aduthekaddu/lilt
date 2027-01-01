@@ -151,14 +151,15 @@ struct StoredToolboxTests {
         defaults.set(false, forKey: "clipboardHistory")
         defaults.set(true, forKey: "upcomingEvents")
         let toolbox = Preferences(defaults: defaults).toolbox
-        #expect(toolbox.off == [.battery, .clipboard])
+        // What came with this version and asks for a permission is off until the user wants it.
+        #expect(toolbox.off == [.battery, .clipboard, .mirror])
         #expect(toolbox.order.isEmpty && toolbox.hidden.isEmpty)
         #expect(toolbox.homeTools == HomeTool.atFirst)
         #expect(stored.count == 3, "Reading the settings stored some.")
     }
 
-    @Test func aNewLiltHasEverythingButTheCalendar() {
-        #expect(Preferences(defaults: defaults).toolbox == Toolbox(off: [.calendar]))
+    @Test func aNewLiltHasEverythingButWhatAsksForAPermission() {
+        #expect(Preferences(defaults: defaults).toolbox == Toolbox(off: [.calendar, .mirror]))
     }
 
     @Test func theArrangementIsThereAfterARelaunch() {

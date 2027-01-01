@@ -147,7 +147,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: 54
         case .generic: 58
         case .agents: 64
-        case .clipboard, .vitals: 50
+        case .clipboard, .vitals, .mirror: 50
         case .files: 50
         }
     }
@@ -237,6 +237,8 @@ public struct IslandLayout: Equatable, Sendable {
     public static let progressRowHeight = 17.0
     /// A generic activity's row of action buttons with the gap above it.
     public static let actionRowHeight = 38.0
+    /// Space around the mirror's picture, less than beside other pages, so its corners follow the island's.
+    public static let mirrorInset = 10.0
     /// The cover, the position and the buttons of the Now Playing page.
     public static let playerHeight = 130.0
     /// The words of a song, five or six lines of them, with the gap above.
@@ -263,6 +265,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .clipboard: (460, 142)
         // The picture, and beside it what is done with it and three buttons.
         case .files: (480, 110)
+        // A picture of 16 to 9 that reaches almost to the sides and the bottom (`mirrorInset`).
+        case .mirror: (420, (420 - 2 * mirrorInset) * 9 / 16 + mirrorInset - pageBottom)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.

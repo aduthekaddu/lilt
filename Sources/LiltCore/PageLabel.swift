@@ -65,6 +65,9 @@ public struct PageLabel: Equatable, Sendable {
         case .files(let work):
             title = work.kind.shortTitle
             symbol = work.symbol
+        case .mirror:
+            title = "Mirror"
+            symbol = "person.crop.square"
         case .vitals:
             title = "Vitals"
             symbol = "waveform.path.ecg"

@@ -212,6 +212,66 @@ extension GalleryScene {
         "options": [["label": "Keep a copy beside it", "description": "settings.old.json"], ["label": "Drop them", "description": "Only a line in the log"], ["label": "Ask for each key", "description": "Slower, and nothing is lost"], ["label": "Stop the update", "description": "Nothing changes"]],
     ]]]
 
+    // MARK: The mirror
+
+    private static let desk = MirrorCamera(id: "desk", name: "Desk Camera", kind: .external), lid = MirrorCamera(id: "lid", name: "FaceTime HD Camera", kind: .builtIn)
+
+    private static func mirror(_ name: String, _ content: MirrorContent, picture: Bool = false, isTurned: Bool = false) -> GalleryScene {
+        GalleryScene(name: "mirror-" + name, look: .open(IslandModel.mirrorID)) { rig in
+            rig.controller.state.mirror = stage(picture: picture, isTurned: isTurned)
+            rig.host.upsert(Activity(id: IslandModel.mirrorID, source: MirrorSource.source, priority: .background, content: .mirror(content), startedAt: .distantPast))
+        }
+    }
+
+    private static func stage(picture: Bool, isTurned: Bool = false) -> MirrorStage {
+        let layer = CALayer()
+        layer.contents = sitter
+        layer.contentsGravity = .resizeAspectFill
+        let stage = MirrorStage(picture: picture ? layer : nil)
+        stage.showsAsOthersSee = isTurned
+        return stage
+    }
+
+    /// Somebody who sits still: a drawing, the way a mirror would show it.
+    private static let sitter: CGImage? = {
+        let view = ZStack {
+            LinearGradient(colors: [Color(red: 0.80, green: 0.74, blue: 0.66), Color(red: 0.47, green: 0.44, blue: 0.46)], startPoint: .topTrailing, endPoint: .bottomLeading)
+            RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.93, green: 0.95, blue: 0.98)).frame(width: 150, height: 210).offset(x: 235, y: -60)
+            Ellipse().fill(Color(red: 0.16, green: 0.24, blue: 0.36)).frame(width: 420, height: 330).offset(y: 245)
+            Capsule().fill(Color(red: 0.74, green: 0.55, blue: 0.44)).frame(width: 74, height: 150).offset(y: 70)
+            Ellipse().fill(Color(red: 0.24, green: 0.17, blue: 0.14)).frame(width: 168, height: 190).offset(y: -52)
+            Ellipse().fill(Color(red: 0.84, green: 0.65, blue: 0.53)).frame(width: 136, height: 172).offset(y: -22)
+            Text("LILT").font(.system(size: 34, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.85)).offset(y: 168)
+        }
+        .frame(width: 800, height: 450).clipped().scaleEffect(x: -1)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        return renderer.cgImage
+    }()
+
+    private static let mirrors: [GalleryScene] = [
+        mirror("shut", MirrorContent()),
+        mirror("opening", MirrorContent(sight: .opening)),
+        mirror("open", MirrorContent(sight: .open(lid), cameras: [lid]), picture: true),
+        mirror("turned", MirrorContent(sight: .open(lid), cameras: [lid]), picture: true, isTurned: true),
+        mirror("shared", MirrorContent(sight: .open(lid), cameras: [lid, desk], isShared: true), picture: true),
+        mirror("asking", MirrorContent(sight: .asking)),
+    ] + [("refused", MirrorFault.refused), ("restricted", .restricted), ("none", .noCamera), ("silent", .silent)].map { mirror($0.0, MirrorContent(sight: .fault($0.1))) }
+
+    /// The page with the pointer on it.
+    static var mirrorControls: some View {
+        func page(_ content: MirrorContent, isTurned: Bool = false) -> some View {
+            MirrorExpanded(activity: Activity(id: IslandModel.mirrorID, source: MirrorSource.source, priority: .background, content: .mirror(content), startedAt: .distantPast), content: content, isUnderPointer: true)
+                .environment(\.mirror, stage(picture: true, isTurned: isTurned)).frame(width: 376, height: 221).padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        return HStack(spacing: 0) {
+            page(MirrorContent(sight: .open(lid), cameras: [lid]))
+            page(MirrorContent(sight: .open(desk), cameras: [lid, MirrorCamera(id: "long", name: "A Camera With a Name That Goes On and On and On", kind: .external)]))
+            page(MirrorContent(sight: .open(desk), cameras: [lid, desk], isShared: true), isTurned: true)
+        }
+        .background(Color.black)
+    }
+
     /// The buttons that come with the pointer, over a change and over a command.
     static var cardTools: some View {
         func card(_ stage: AgentStage, _ tools: [AgentCardTools.Tool]) -> some View {
@@ -514,7 +574,7 @@ extension GalleryScene {
         },
     ]
 
-    static let all: [GalleryScene] = pages + lines + pieces + [
+    static let all: [GalleryScene] = pages + lines + pieces + mirrors + [
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),

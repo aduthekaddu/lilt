@@ -27,6 +27,9 @@ struct HomeToolRow: View {
                     case .timers: TimerTools(isTyping: $isTyping, send: send)
                     case .clipboard: GoingTool(tool: tool, hasWord: words.contains(tool), help: "Go to what you copied") { $0?.showClipboard(.history) }
                     case .notes: GoingTool(tool: tool, hasWord: words.contains(tool), help: "Go to your notes") { $0?.showClipboard(.scratchpad) }
+                    case .mirror: GoingTool(tool: tool, hasWord: words.contains(tool), help: "Turn on the camera and see how you look") { _ in
+                        send(.selectPage(.activity(IslandModel.mirrorID)))
+                    }
                     case .settings: GoingTool(tool: tool, hasWord: words.contains(tool), help: "Open Lilt's settings") { $0?.openSettings() }
                     }
                 }

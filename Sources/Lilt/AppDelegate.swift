@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let clipboard = ClipboardSource()
     private let vitals = VitalsMonitor()
     private let vitalsPage = VitalsSource()
+    private let mirror = MirrorSource()
     private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
@@ -81,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         host = ActivityHost(controller: controller)
         controller.state.vitals = vitals
+        wireMirror()
         wireActions()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcuts[.island]?.title }
@@ -226,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .shelf: go(to: IslandModel.shelfID, orSay: "The shelf is empty", "Drag a file to the island to keep it there.")
         case .clipboard: showClipboard(.history)
         case .notes: showClipboard(.scratchpad)
+        case .mirror: controller.send(.pageShortcut(.activity(IslandModel.mirrorID)))
         case .vitals: controller.send(.pageShortcut(.activity(IslandModel.vitalsID)))
         case .stayAwake: keepAwake.toggle()
         }
@@ -337,6 +340,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let isSeen = window.isSeen
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
+        mirror.pageIsThere(isSeen && model.isInFront(IslandModel.mirrorID), press: model.pagePress)
+    }
+
+    private func wireMirror() {
+        controller.state.mirror = mirror.stage
+        mirror.isPageThere = { [weak self] in self.map { $0.window.isSeen && $0.controller.model.isInFront(IslandModel.mirrorID) } ?? false }
+        // macOS's question is a window of its own. The island waits below it as it does for a menu.
+        mirror.onAsking = { [weak self] in self?.controller.send(.menuTracking($0)) }
+        actions.showCameraMenu = { [weak self] in
+            guard let self else { return }
+            let (menu, target) = self.mirror.menu()
+            self.window.host.popUp(menu, keeping: target)
+        }
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -348,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         line?.shutdown()
+        mirror.stop()
         agents.stop()
         agents.music.goOn()
         clipboard.stop()
@@ -505,6 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             WelcomeStep.source: welcome,
             QuickLineSource.source: line,
             FileWork.source: fileWork,
+            MirrorSource.source: mirror,
         ]
     }
 
@@ -520,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .stayAwake: [keepAwake]
         case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]
+        case .mirror: [mirror]
         case .vitals: [vitalsPage]
         case .battery: [battery]
         case .heat: [heat]
@@ -744,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .nowPlaying(isOn: preferences[.nowPlaying], nowPlaying.status.health),
             .accessibility(isWanted: wantsHUDReplacement, isGranted: hudReplacement.status != .needsAccessibility),
             .calendar(isOn: preferences[.calendar], isGranted: CalendarSource.access == .granted),
+            .mirror(isOn: preferences[.mirror], fault: MacCameras().access().fault, hasCameraOn: mirror.heldCamera != nil, tookToStop: mirror.lastTurnedOffIn),
             .agents(isOn: preferences[.agents], isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
                     connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
         ])
