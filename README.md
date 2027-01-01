@@ -20,7 +20,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **VoiceOver.** While VoiceOver is on, the island takes the keyboard however you open it, so the VoiceOver cursor can go into it. Closing it gives the keyboard back. Record a keyboard shortcut in Settings > Shortcuts to open and close the island from any app without the pointer.
 - **Out of your way.** Choose a key in Settings > Island, and the closed notch hides while you hold it, so you can click what is under it. A second setting makes the island wait longer when the pointer was thrown to the top of the screen, on its way to a browser tab. Dragging a tab or a link past the notch opens nothing; dragging a file opens the shelf.
 - **Now Playing.** Artwork and 24 fps bars in the wings; a full player with hover-expanding scrubber and live timestamp preview, play, pause, skip, and click-artwork-to-open-app when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on. Right-click the island to never show the app that is playing, such as a browser. In Settings > Now Playing you can take it back, and choose how long a paused track stays. It stays longer while another tab of the same Chrome-like browser still plays.
-- **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. A light runs through the line that is sung, word by word where the file has the words' own times. The other lines are out of focus and move up one after the other, three dots fill while nobody sings, and the colours of the cover drift behind it all. Scroll to read ahead, and click a line to go there. With Reduce Motion nothing moves, blurs or drifts. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
+- **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. A light runs through the line that is sung, in the time the singer takes for it, and word by word where the file has the words' own times. The other lines are out of focus and move up one after the other, three dots fill while nobody sings, and the colours of the cover drift behind it all. Scroll to read ahead, and click a line to go there. With Reduce Motion nothing moves, blurs or drifts. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
 - **Coding agents.** See what Claude Code, Codex, OpenCode, Copilot CLI, Gemini CLI, Antigravity and Cursor do, and answer Claude Code, Codex and OpenCode from the notch.
   - Every tool call draws one bar beside the notch. The colour is the kind of work, the height is how much it did, and red is a call that failed.
   - The open page shows the last thing that happened: a change with its line numbers in the colours of an editor, a command with the end of its output, or the agent's words. Below it are the lines and files it changed and how far its to-do list is; press either one to see all of it. The page also names the model, and shows how full its memory is and what is left of your plan.
@@ -75,7 +75,7 @@ Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designe
 
 Lilt ships as a zip on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
-Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
+Lilt is signed with a certificate of its own and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
 
 Open System Settings > Privacy & Security. Find the message about Lilt. Click Open Anyway, then confirm.
 
@@ -100,7 +100,9 @@ Deleting the app leaves its files on your Mac, and with them what you copied and
 - `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
 - The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
 
-There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
+There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. Releases from 1.2.0-rc.5 on are all signed with the same certificate, so macOS should keep the permissions you gave Lilt.
+
+Coming from 1.2.0-rc.4 or older, macOS treats the new version as a new app, one last time. If you use them, allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again.
 
 ## Build and run
 
