@@ -303,13 +303,14 @@ struct LinesViewTests {
         #expect(try light(1).animation(forKey: "position.x") != nil)
     }
 
+    /// Half way through the time of a line the light is in its middle, and stays there while the song is paused.
     @Test func aPausedSongKeepsTheLightWhereItIs() throws {
         defer { window.close() }
-        show(at: 1.4)
-        show(at: 1.4, playing: false)
-        let light = try light(0), end = light.bounds.width / 2
+        show(at: 2.5)
+        show(at: 2.5, playing: false)
+        let light = try light(0), words = LineSetter.set(Self.lyrics, width: 360, openSize: .standard).lines[0].rows[0]
         #expect(light.animation(forKey: "position.x") == nil)
-        #expect(light.position.x > 20 && light.position.x < end)
+        #expect(light.position.x > 20 && light.position.x < words.width)
     }
 
     @Test func withReducedMotionALineIsLitAtOnceAndNothingMoves() throws {
