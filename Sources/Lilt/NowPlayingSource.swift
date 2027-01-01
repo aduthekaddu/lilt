@@ -26,6 +26,8 @@ final class NowPlayingSource: ActivitySource {
     var appName: (_ bundleID: String) -> String? = {
         NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.localizedName
     }
+    /// Whether an app is still heard while its track is paused. Tests replace it.
+    var playsSound: (_ bundleID: String) -> Bool = AudioDevices.helperPlays
     /// A new track peeks with its cover (a setting). Off, the wings still update.
     var peeksOnTrackChange = true
     /// Which apps to leave out, and how long a paused track stays (settings).
@@ -195,7 +197,7 @@ final class NowPlayingSource: ActivitySource {
     func timerFired(_ deadline: NowPlayingSession.Deadline, at now: Date) {
         guard session.isRunning, let timer = timers.removeValue(forKey: deadline) else { return }
         timer.work.cancel()
-        handle(.timerFired(deadline), at: now)
+        handle(.timerFired(deadline, playerSounds: deadline == .presence && session.current?.sourceBundleID.map(playsSound) == true), at: now)
     }
 
     // MARK: - Helper process

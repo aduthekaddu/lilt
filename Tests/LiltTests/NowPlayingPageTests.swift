@@ -79,6 +79,28 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track.map { [$0.title, $0.artist, $0.album] } == shown)
     }
 
+    /// Chrome Beta is an app of its own, although its name starts with Chrome's.
+    @Test(arguments: [("com.google.Chrome.helper", true), ("com.google.Chrome.helper.plugin", true), ("com.google.Chrome.beta.helper", false),
+                      ("com.google.Chrome.beta", false), ("com.google.Chrome", false)])
+    func onlyAnAppsOwnHelperSpeaksForIt(process: String, isItsHelper: Bool) {
+        #expect(AudioDevices.isHelper(process, of: "com.google.Chrome") == isItsHelper)
+    }
+
+    /// A song goes on in one tab of a browser, and a video in another is paused.
+    @Test func aPausedTrackStaysOnTheIslandWhileItsAppIsHeard() {
+        let island = Island()
+        var heard = true, asked: [String] = []
+        island.source.playsSound = { asked.append($0); return heard }
+        island.play(.springConstant)
+        island.play(.springConstant, playing: false, after: 5)
+        island.wait(25)
+        #expect(island.model.activities[NowPlayingSource.activityID] != nil)
+        #expect(asked == ["dev.lilt.testplayer"])
+        heard = false
+        island.wait(25)
+        #expect(island.model.activities[NowPlayingSource.activityID] == nil)
+    }
+
     /// Nothing names it: an app that is not running, or none at all. The track before it goes, as
     /// when the player reports nothing.
     @Test(arguments: ["com.example.gone", nil] as [String?])
