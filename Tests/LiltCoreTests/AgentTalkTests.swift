@@ -180,6 +180,24 @@ struct AgentTalkTests {
         #expect(talk.session.phase != .finished)
     }
 
+    /// The user typed in the terminal in the moment the words from the notch got lost. That turn goes on, and hears them with its next step.
+    @Test(arguments: [true, false]) func aNewPromptStaysWhenTheWordsBeforeItGotLost(wakes: Bool) {
+        var talk = working(claude)
+        if wakes {
+            hook(&talk, claude, .finished("All done"))
+            hook(&talk, claude, .listens, "lost")
+        }
+        talk.send(.say(claude, AgentRemark("Now the docs"), answering: nil), at: t0)
+        if !wakes { hook(&talk, claude, .finished("All done"), "lost") }
+        #expect(talk.replies["lost"] == .say("Now the docs"))
+        hook(&talk, claude, .prompt("In the terminal"))
+        talk.alerts = 0
+        talk.send(.requestGone("lost"), at: t0 + 1)
+        #expect(talk.session.phase == .thinking && talk.session.stage == .prompt("In the terminal") && talk.alerts == 0)
+        hook(&talk, claude, .toolEnded(read, failed: false), "next")
+        #expect(talk.replies["next"] == .say("Now the docs"))
+    }
+
     @Test func theListeningHookIsLetGoWhenItIsNotNeeded() {
         let ends: [(String, (inout Talk) -> Void)] = [
             ("a new prompt", { self.hook(&$0, self.claude, .prompt("In the terminal")) }),

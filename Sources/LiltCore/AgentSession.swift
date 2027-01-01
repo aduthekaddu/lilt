@@ -87,6 +87,12 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         /// The session before the words were to start a turn. An array, because a session cannot hold one of its own kind.
         var before: [AgentSession] = []
 
+        /// The agent has gone on since. Should nobody have taken the words, only they come back, and nothing from before them.
+        mutating func outlive() {
+            before = []
+            end = nil
+        }
+
         struct End: Equatable, Sendable {
             var words: String?
             var isInFront: Bool

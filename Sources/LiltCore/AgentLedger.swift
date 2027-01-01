@@ -165,6 +165,10 @@ public struct AgentLedger: Equatable, Sendable {
         }
 
         switch hook.kind {
+        case .started, .helpers, .listens, .calling, .vitals, .ended: break
+        default: if !hook.isHelper { session.handed?.outlive() }
+        }
+        switch hook.kind {
         case .started:
             // Agents also report this in the middle of a turn, when they shorten their memory or take the next step.
             if !session.phase.isBusy {
