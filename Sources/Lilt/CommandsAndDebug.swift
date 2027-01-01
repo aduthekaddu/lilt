@@ -103,6 +103,7 @@ final class DebugInterface: NSObject {
     private(set) var eventCounts: [String: Int] = [:]
     var simulatePower: ((PowerSnapshot) -> Void)?
     var sendMedia: ((MediaCommand) -> Void)?
+    var trim: (() -> Void)?
     /// The pid of the media helper whose report the Now Playing activity shows.
     var mediaHelper: (() -> pid_t?)?
     /// The HUD replacement's status and, while its tap runs, who owns each control.
@@ -211,6 +212,7 @@ final class DebugInterface: NSObject {
                 simulatePower?(PowerSnapshot(level: level, isCharging: parts[3] == "1", isPluggedIn: parts[2] == "1",
                                              isLowPowerMode: parts.count > 4 && parts[4] == "1", minutesToFull: 42))
             }
+        case "trim": trim?()
         case "suppress":
             if parts.count >= 3, let reason = Suppression(rawValue: parts[1]) { controller.send(.suppress(reason, parts[2] == "1")) }
         default:

@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
+    private lazy var memory = MemoryTrimmer(caches: [artwork.trim, FileIconCache.shared.trim, ShelfThumbnails.shared.trim])
     private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
@@ -145,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             controller.state.reportsMorphFrames = true
             let debug = DebugInterface(controller: controller, window: window)
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
+            debug.trim = { [weak self] in self?.memory.trim() }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }
             debug.mediaHelper = { [weak self] in self?.nowPlaying.reportingHelper }
             debug.hudReplacement = { [weak self] in
@@ -265,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     self.clipboard.refreshNow()
                 }
                 self.wasExpanded = model.isExpanded
+                self.memory.look(at: model)
                 self.updateCompanionContext(model: model)
             }
         }
@@ -585,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dragWatcher.stop()
         tray.hide()
         clipboard.setResting(true)
+        memory.trim()
     }
 
     /// Everything that a sleep can have moved or broken, looked at once.

@@ -180,6 +180,9 @@ final class ArtworkProvider {
         evict(retention.trim(protecting: protected))
     }
 
+    /// Lets go of every cover but the ones on screen and the one that is wanted.
+    func trim() { evict(retention.clear(protecting: protected)) }
+
     private var protected: Set<String> {
         var ids = pins.values.reduce(into: Set<String>()) { $0.formUnion($1) }
         if let shown = face.artworkID { ids.insert(shown) }
