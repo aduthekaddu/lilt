@@ -45,6 +45,11 @@ struct TextTurnTests {
         #expect(TextTurn.fitting(#"{"a": 1}"#) == [.formatJSON, .minifyJSON, .sha256])
         // Space inside a string is no space to lose.
         #expect(TextTurn.fitting(#"{"a":"b c"}"#) == [.formatJSON, .sha256])
+        // An empty object or list looks the same laid out.
+        #expect(TextTurn.fitting("{}") == [.sha256])
+        #expect(TextTurn.fitting("[ ]") == [.minifyJSON, .sha256])
+        #expect(TextTurn.fitting("[[]]") == [.formatJSON, .sha256])
+        #expect(TextTurn.formatJSON.turned("{}") == nil)
     }
 
     /// Some parsers take a comma before a closing bracket. The copy would keep it, and it would be no JSON.
@@ -69,6 +74,8 @@ struct TextTurnTests {
         let deeper = String(repeating: "[", count: 400) + Array(repeating: "0", count: 20_000).joined(separator: ",") + String(repeating: "]", count: 400)
         #expect(TextTurn.formatJSON.turned(deeper) == nil)
         #expect(TextTurn.minifyJSON.turned(deeper) == nil)
+        // So the menu does not offer it: a press would copy nothing.
+        #expect(TextTurn.fitting(deeper) == [.sha256])
     }
 
     // MARK: JWT

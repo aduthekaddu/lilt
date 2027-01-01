@@ -26,13 +26,16 @@ public enum TextTurn: String, CaseIterable, Sendable {
     static let indent = "  "
 
     /// The turns that give something for `text`, in the order above. The menu asks this for every clip it shows, so it
-    /// looks and does not write: JSON is offered to lay out when it is on one line, and to put on one line when it has
-    /// space to lose, and the hash fits every text.
+    /// measures and does not write: JSON is offered to lay out when it is on one line, holds something and fits in
+    /// `longestResult` laid out, and to put on one line when it has space to lose. The hash fits every text.
     public static func fitting(_ text: String, timeZone: TimeZone = .current) -> [TextTurn] {
         guard let trimmed = usable(text) else { return [] }
         var turns: [TextTurn] = []
         if let shape = jsonShape(trimmed) {
-            if !shape.hasLineBreak { turns.append(.formatJSON) }
+            var size = ByteCount()
+            if !shape.hasLineBreak, !shape.isEmpty, layOut(Array(trimmed.utf8), indent: Array(indent.utf8), into: &size) {
+                turns.append(.formatJSON)
+            }
             if shape.hasSpace { turns.append(.minifyJSON) }
         }
         turns += [TextTurn.decodeJWT, .decodeBase64, .decodeURL, .readTimestamp].filter { $0.turned(text, timeZone: timeZone) != nil }
@@ -69,6 +72,8 @@ public enum TextTurn: String, CaseIterable, Sendable {
     struct JSONShape: Equatable {
         var hasSpace = false
         var hasLineBreak = false
+        /// `{}` or `[]` with nothing in it, which looks the same laid out.
+        var isEmpty = false
     }
 
     private static let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\"), comma = UInt8(ascii: ",")
@@ -80,7 +85,9 @@ public enum TextTurn: String, CaseIterable, Sendable {
         var shape = JSONShape()
         var inString = false, escaped = false
         var last: UInt8 = 0
+        var signs = 0
         for c in text.utf8 {
+            if !isJSONSpace(c) || inString { signs += 1 }
             if inString {
                 if escaped { escaped = false } else if c == backslash { escaped = true } else if c == quote { inString = false }
                 continue
@@ -95,6 +102,7 @@ public enum TextTurn: String, CaseIterable, Sendable {
             last = c
         }
         guard (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil else { return nil }
+        shape.isEmpty = signs == 2
         return shape
     }
 
@@ -102,16 +110,40 @@ public enum TextTurn: String, CaseIterable, Sendable {
     /// keys and every number and string stay as they were written, which parsing and writing it again would not keep.
     /// Nil when the result would be longer than `longestResult`.
     static func reindented(_ json: String, indent: String?) -> String? {
-        let bytes = Array(json.utf8)
-        let unit = Array((indent ?? "").utf8)
-        var out: [UInt8] = []
-        out.reserveCapacity(min(bytes.count * 2, longestResult))
+        var out = ByteBuffer()
+        out.bytes.reserveCapacity(min(json.utf8.count * 2, longestResult))
+        guard layOut(Array(json.utf8), indent: indent.map { Array($0.utf8) }, into: &out) else { return nil }
+        return String(decoding: out.bytes, as: UTF8.self)
+    }
+
+    /// Where a layout goes: bytes, or only their count, so the menu can measure one without making it.
+    protocol ByteSink {
+        var count: Int { get }
+        mutating func append(_ byte: UInt8)
+        mutating func append(bytes: [UInt8])
+    }
+
+    struct ByteBuffer: ByteSink {
+        var bytes: [UInt8] = []
+        var count: Int { bytes.count }
+        mutating func append(_ byte: UInt8) { bytes.append(byte) }
+        mutating func append(bytes more: [UInt8]) { bytes.append(contentsOf: more) }
+    }
+
+    struct ByteCount: ByteSink {
+        var count = 0
+        mutating func append(_ byte: UInt8) { count += 1 }
+        mutating func append(bytes more: [UInt8]) { count += more.count }
+    }
+
+    /// Lays `json` out into `out`, and returns false as soon as it is longer than `longestResult`.
+    static func layOut<Sink: ByteSink>(_ bytes: [UInt8], indent: [UInt8]?, into out: inout Sink) -> Bool {
         var depth = 0
         var inString = false, escaped = false
-        func newline() {
-            guard indent != nil else { return }
+        func newline(_ out: inout Sink) {
+            guard let indent else { return }
             out.append(UInt8(ascii: "\n"))
-            for _ in 0..<max(0, depth) { out.append(contentsOf: unit) }
+            for _ in 0..<max(0, depth) { out.append(bytes: indent) }
         }
         var i = 0
         while i < bytes.count {
@@ -137,15 +169,15 @@ public enum TextTurn: String, CaseIterable, Sendable {
                     i = next + 1
                 } else {
                     depth += 1
-                    newline()
+                    newline(&out)
                 }
             case UInt8(ascii: "}"), UInt8(ascii: "]"):
                 depth -= 1
-                newline()
+                newline(&out)
                 out.append(c)
             case comma:
                 out.append(c)
-                newline()
+                newline(&out)
             case UInt8(ascii: ":"):
                 out.append(c)
                 if indent != nil { out.append(UInt8(ascii: " ")) }
@@ -154,9 +186,9 @@ public enum TextTurn: String, CaseIterable, Sendable {
             default:
                 out.append(c)
             }
-            if out.count > longestResult { return nil }
+            if out.count > longestResult { return false }
         }
-        return String(decoding: out, as: UTF8.self)
+        return true
     }
 
     private static func isJSONSpace(_ c: UInt8) -> Bool {
