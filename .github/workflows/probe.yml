@@ -1,0 +1,21 @@
+name: Fence probe (temporary)
+on:
+  push:
+    branches: [probe/liltlet-fence]
+permissions:
+  contents: read
+concurrency:
+  group: liltlet-fence
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash probe/probe.sh
