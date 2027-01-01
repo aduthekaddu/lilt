@@ -22,6 +22,15 @@ public struct HoverIntent: Equatable, Sendable {
 
     public var restDuration: TimeInterval
 
+    /// The height of the screen's top edge, while a pointer that is thrown against it has to rest for `overshootRest`
+    /// longer. Someone who aims for a browser's tabs from below often ends up there, and goes down again after a
+    /// moment. Nil without that guard.
+    public var topEdge: Double?
+    /// A pointer that takes no longer than this from the island's lower edge to the screen's was thrown.
+    static let throwTime: TimeInterval = 0.08
+    /// Added to `restDuration`.
+    static let overshootRest: TimeInterval = 0.45
+
     private struct Sample: Equatable, Sendable {
         var x: Double
         var y: Double
@@ -33,6 +42,9 @@ public struct HoverIntent: Equatable, Sendable {
     private var segmentLength = 0.0
     private var restingSince: TimeInterval?
     private var hasFired = false
+    private var enteredAt = -TimeInterval.infinity
+    /// The pointer was thrown against the top edge and is still there.
+    private var overshot = false
 
     public init(restDuration: TimeInterval) {
         self.restDuration = restDuration
@@ -45,8 +57,10 @@ public struct HoverIntent: Equatable, Sendable {
     /// when it has not moved yet or has already rested.
     public var deadline: TimeInterval? {
         guard !hasFired, let restingSince else { return nil }
-        return restingSince + restDuration
+        return restingSince + restDuration + (overshot ? Self.overshootRest : 0)
     }
+
+    private func isAtTopEdge(_ y: Double) -> Bool { topEdge.map { y >= $0 - 2 } ?? false }
 
     /// The pointer entered the island at this point. Entering is not movement.
     public mutating func enter(x: Double, y: Double, at time: TimeInterval) {
@@ -56,6 +70,8 @@ public struct HoverIntent: Equatable, Sendable {
         segmentLength = 0
         restingSince = nil
         hasFired = false
+        enteredAt = time
+        overshot = isAtTopEdge(y)
     }
 
     public mutating func exit() {
@@ -78,6 +94,11 @@ public struct HoverIntent: Equatable, Sendable {
         // A sample that goes nowhere is no movement, so a pause still counts from the last one that did.
         guard step > 0 else { return check(at: time) }
         last = sample
+        if !isAtTopEdge(y) {
+            overshot = false
+        } else if !isAtTopEdge(previous.y), time - enteredAt <= Self.throwTime {
+            overshot = true
+        }
 
         if time - previous.time > Self.idleGap, hasFired || step > Self.speedLimit * Self.window {
             // A long gap would make any jump read as slow, and a pointer that already rested

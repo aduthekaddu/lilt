@@ -37,6 +37,14 @@ final class IslandHostView: NSView {
     var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
     private var tracker = PointerTracker(restDuration: IslandBehavior().hoverDelay)
     private var restCheck: DispatchWorkItem?
+    private(set) var restCheckTime = TimeInterval.infinity
+    private var stepAsideCheck: Timer?
+    /// Looks for the key while the pointer lies still on the closed island, until `keyWatchEnd`.
+    private var keyWatch: Timer?
+    private var keyWatchEnd = 0.0
+    private static let keyWatchTime: TimeInterval = 8
+    /// The keys held down. Tests replace it.
+    var heldKeys: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
     /// Whether the tracking areas currently ask for mouse-moved events.
     private var tracksMoves = false
     /// Set while the panel hides and shows itself to give up key status. Enter, exit and
@@ -247,6 +255,8 @@ final class IslandHostView: NSView {
 
     deinit {
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        stepAsideCheck?.invalidate()
+        keyWatch?.invalidate()
     }
 
     func setTarget(_ geometry: IslandGeometry) {
@@ -279,7 +289,7 @@ final class IslandHostView: NSView {
     /// and a new hover delay applies to a rest already in progress.
     func behaviorChanged() {
         if wantsMoves != tracksMoves { updateTrackingAreas() }
-        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        readHoverRules()
         // The pending check was timed for the old deadline; if the new one has already
         // passed, this fires it now.
         restCheck?.cancel()
@@ -287,10 +297,18 @@ final class IslandHostView: NSView {
         deliver(tracker.check(at: ProcessInfo.processInfo.systemUptime))
     }
 
-    /// Mouse-moved samples matter while resting could open the island, and next to a bubble: its
-    /// tracking area is a square, so only moves tell when the pointer crosses the circle's edge.
+    private func readHoverRules() {
+        let behavior = controller.model.behavior
+        tracker.setRestDuration(behavior.hoverDelay)
+        tracker.setTopEdge(behavior.guardsTopEdge ? bounds.maxY : nil)
+    }
+
+    /// Mouse-moved samples matter while resting could open the island, while a key held on it makes it step
+    /// aside, and next to a bubble: its tracking area is a square, so only moves tell when the pointer crosses
+    /// the circle's edge.
     private var wantsMoves: Bool {
-        (controller.model.behavior.expandOnHover || target.bubble != nil || target.leftBubble != nil)
+        let behavior = controller.model.behavior
+        return (behavior.expandOnHover || behavior.stepAside != .none || target.bubble != nil || target.leftBubble != nil)
             && controller.state.presentation.kind != .expanded
     }
 
@@ -386,7 +404,7 @@ final class IslandHostView: NSView {
         // so a move made between the two reads is not dropped as stale.
         let time = ProcessInfo.processInfo.systemUptime
         guard let point = pointerLocation else { return }
-        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        readHoverRules()
         deliver(tracker.reconcile(on: part(at: point), x: point.x, y: point.y, at: time, reducer: controller.model.pointer))
     }
 
@@ -468,7 +486,71 @@ final class IslandHostView: NSView {
         return frames.map { NSRect(x: bounds.midX + $0.x, y: bounds.maxY - $0.y - $0.height, width: $0.width, height: $0.height) }
     }
 
+    /// Hides the closed island while the user holds the key for it, so that what is under it gets the pointer and
+    /// the clicks. A hidden island hears of nothing, so a slow look at the key says when it is back.
+    private func stepsAside() -> Bool {
+        guard controller.state.presentation.kind != .expanded, holdsStepAsideKey else { return false }
+        controller.send(.suppress(.steppedAside, true))
+        guard stepAsideCheck == nil else { return true }
+        let check = Timer(timeInterval: 0.08, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                self.lookAtStepAsideKey()
+            }
+        }
+        RunLoop.main.add(check, forMode: .common)
+        stepAsideCheck = check
+        return true
+    }
+
+    private var holdsStepAsideKey: Bool {
+        switch controller.model.behavior.stepAside {
+        case .none: false
+        case .option: heldKeys().contains(.option)
+        case .control: heldKeys().contains(.control)
+        case .command: heldKeys().contains(.command)
+        }
+    }
+
+    /// The key can go down after the pointer came to rest. No event says so without a permission, and a click
+    /// would then reach the island. So the key is looked at for a while after each move, and not for a pointer
+    /// that was left there.
+    private func watchKey() {
+        guard controller.model.behavior.stepAside != .none, controller.state.presentation.kind != .expanded else { return }
+        keyWatchEnd = ProcessInfo.processInfo.systemUptime + Self.keyWatchTime
+        guard keyWatch == nil else { return }
+        let watch = Timer(timeInterval: 0.08, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                self.lookForKey(at: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        RunLoop.main.add(watch, forMode: .common)
+        keyWatch = watch
+    }
+
+    var isWatchingKey: Bool { keyWatch != nil }
+
+    func lookForKey(at time: TimeInterval) {
+        guard keyWatch != nil else { return }
+        let isOnIsland = pointerLocation.map { part(at: $0) != .outside } ?? false
+        guard isOnIsland, time < keyWatchEnd, controller.state.presentation.kind != .expanded, !stepsAside() else {
+            keyWatch?.invalidate()
+            keyWatch = nil
+            return
+        }
+    }
+
+    /// Brings the island back once the key is up.
+    func lookAtStepAsideKey() {
+        guard stepAsideCheck != nil, !holdsStepAsideKey else { return }
+        stepAsideCheck?.invalidate()
+        stepAsideCheck = nil
+        controller.send(.suppress(.steppedAside, false))
+    }
+
     override func mouseDown(with event: NSEvent) {
+        guard !stepsAside() else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard !isBesidePage(point) else { return controller.send(.clickedOutside) }
         // A click beside a text field finishes it, as anywhere on the Mac, and does not close the island.
@@ -508,11 +590,12 @@ final class IslandHostView: NSView {
     var onDrop: (([URL]) -> Bool)?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingPasteboard.carriesFiles else { return [] }
         controller.send(.dragEntered)
         return .copy
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { controller.model.isDragging ? .copy : [] }
 
     /// True while the drag watcher follows the current drag; it then decides when the drag has left.
     var dragExitIsWatched: () -> Bool = { false }
@@ -547,9 +630,11 @@ final class IslandHostView: NSView {
         // A corner of the bubble's square is not the bubble. And after the areas are replaced, AppKit can report the
         // pointer on one of them when it is not: it took the pointer's place in the window underneath for one in this.
         guard target.foothold == nil, pointerLocation.map(part(at:)) == entered else { return reconcilePointer() }
-        tracker.setRestDuration(controller.model.behavior.hoverDelay)
+        guard !stepsAside() else { return }
+        readHoverRules()
         let point = convert(event.locationInWindow, from: nil)
         deliver(tracker.entered(area: id, on: entered, x: point.x, y: point.y, at: event.timestamp))
+        watchKey()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -565,8 +650,9 @@ final class IslandHostView: NSView {
         let part = part(at: point)
         guard part == tracker.part else { return reconcilePointer() }
         // Over a clear corner of the bubble's square, which is no place to rest.
-        guard part != .outside else { return }
+        guard part != .outside, !stepsAside() else { return }
         deliver(tracker.moved(x: point.x, y: point.y, at: event.timestamp))
+        watchKey()
     }
 
     /// The page buttons' overflow menu. Popping it up here, rather than with a SwiftUI menu,
@@ -642,9 +728,12 @@ final class IslandHostView: NSView {
     }
 
     /// Moves stop arriving when the pointer stops, so a timer looks again at the deadline.
-    /// One check is pending at a time; if the deadline moved later, it re-arms itself.
+    /// One check is pending at a time. If the deadline moved later, it re-arms itself; if it moved sooner, as when
+    /// a pointer leaves the top edge, another check takes its place.
     private func scheduleRestCheck() {
-        guard restCheck == nil, let deadline = tracker.deadline else { return }
+        guard let deadline = tracker.deadline, restCheck == nil || deadline < restCheckTime else { return }
+        restCheck?.cancel()
+        restCheckTime = deadline
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
