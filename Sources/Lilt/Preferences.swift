@@ -13,7 +13,7 @@ final class Preferences {
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, menuBarBackdrop, menuBarRoundedCorners
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case playsTurns
@@ -99,6 +99,10 @@ final class Preferences {
     var progressLine: Bool { didSet { save(.progressLine, progressLine) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
+    /// A `MenuBarBackdropStyle` raw value. Off by default.
+    var menuBarBackdrop: String { didSet { save(.menuBarBackdrop, menuBarBackdrop) } }
+    /// Draws continuous-curvature rounded top viewport corners below the menu bar backdrop.
+    var menuBarRoundedCorners: Bool { didSet { save(.menuBarRoundedCorners, menuBarRoundedCorners) } }
     /// What the user can do with the keyboard from any app.
     var shortcuts: Shortcuts {
         didSet {
@@ -160,6 +164,8 @@ final class Preferences {
             Key.ambientGlow.rawValue: true,
             Key.progressLine.rawValue: false,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
+            Key.menuBarBackdrop.rawValue: MenuBarBackdropStyle.off.rawValue,
+            Key.menuBarRoundedCorners.rawValue: true,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
@@ -217,6 +223,8 @@ final class Preferences {
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
+        menuBarBackdrop = defaults.string(forKey: Key.menuBarBackdrop.rawValue) ?? MenuBarBackdropStyle.off.rawValue
+        menuBarRoundedCorners = defaults.bool(forKey: Key.menuBarRoundedCorners.rawValue)
         var recorded = Shortcuts()
         for action in ShortcutAction.allCases { recorded[action] = defaults.string(forKey: action.key).flatMap(IslandShortcut.init(stored:)) }
         shortcuts = recorded
@@ -241,6 +249,8 @@ final class Preferences {
     }
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
+
+    var menuBarBackdropStyle: MenuBarBackdropStyle { MenuBarBackdropStyle(rawValue: menuBarBackdrop) ?? .off }
 
     /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {

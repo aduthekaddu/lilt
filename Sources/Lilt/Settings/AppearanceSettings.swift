@@ -45,9 +45,31 @@ struct AppearanceSettings: View {
                 Text("The accent colors the music bars, the progress bars, the timer ring, and the subtle edge glow. The progress line shows how far a song or a timer has come. It rests in Low Power Mode.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Menu bar backdrop", selection: $preferences.menuBarBackdrop) {
+                    Text("Off").tag(MenuBarBackdropStyle.off.rawValue)
+                    Text("Black").tag(MenuBarBackdropStyle.black.rawValue)
+                    Text("Tinted").tag(MenuBarBackdropStyle.tinted.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .item(.menuBarBackdrop)
+                Toggle("Round top screen corners", isOn: $preferences.menuBarRoundedCorners)
+                    .disabled(!preferences.menuBarBackdropStyle.isEnabled)
+                    .item(.menuBarRoundedCorners)
+            } footer: {
+                Text("Fills the strip behind the menu bar so the hardware notch blends into the top edge. Stays below menu bar icons and hides in fullscreen apps.")
+                    .foregroundStyle(.secondary)
+            }
             Section("Preview") {
-                AppearancePreview(surface: preferences.surface, accent: preferences.fixedAccent.map { LiltStyle.accent($0) },
-                                  ambientGlow: preferences.ambientGlow, openSize: preferences.openSize)
+                AppearancePreview(
+                    surface: preferences.surface,
+                    accent: preferences.fixedAccent.map { LiltStyle.accent($0) },
+                    ambientGlow: preferences.ambientGlow,
+                    openSize: preferences.openSize,
+                    backdropStyle: preferences.menuBarBackdropStyle,
+                    backdropRoundedCorners: preferences.menuBarRoundedCorners,
+                    backdropAccent: preferences.fixedAccent
+                )
                     .frame(height: 124)
                     .padding(.vertical, 4)
             }
@@ -74,9 +96,13 @@ private struct AppearancePreview: View {
     let accent: Color?
     let ambientGlow: Bool
     let openSize: OpenSize
+    let backdropStyle: MenuBarBackdropStyle
+    let backdropRoundedCorners: Bool
+    let backdropAccent: ActivityColor?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private static let coverTint = Color(red: 0.98, green: 0.45, blue: 0.56)
+    private static let coverAccent = ActivityColor(red: 0.98, green: 0.45, blue: 0.56)
 
     var body: some View {
         let notch = NotchMetrics(width: 64, height: 12, hasNotch: true)
@@ -84,6 +110,17 @@ private struct AppearancePreview: View {
         let tint = accent ?? Self.coverTint
         ZStack(alignment: .top) {
             PreviewWallpaper()
+            if backdropStyle.isEnabled {
+                let rgb = MenuBarBackdropPlan.fillColor(style: backdropStyle, accent: backdropAccent ?? Self.coverAccent)
+                GeometryReader { proxy in
+                    MenuBarBackdropPath.swiftUIPath(
+                        width: proxy.size.width,
+                        barHeight: notch.height,
+                        cornerRadius: backdropRoundedCorners ? 7 : 0
+                    )
+                    .fill(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
+                }
+            }
             IslandSurface(geometry: geometry, notchHeight: notch.height, glass: surface == .glass && !reduceTransparency,
                           glassMounted: true, open: true, dormant: false, highContrast: false,
                           ambientTint: ambientGlow ? tint : nil)

@@ -65,6 +65,8 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .accentColor, .appearance, "Color", "colour accent tint"),
         SettingsItem(key: .ambientGlow, .appearance, "Ambient rim glow", "light edge shine"),
         SettingsItem(key: .progressLine, .appearance, "Progress line on the closed island", "song timer bar"),
+        SettingsItem(key: .menuBarBackdrop, .appearance, "Menu bar backdrop", "topnotch hide physical notch black tint bar"),
+        SettingsItem(key: .menuBarRoundedCorners, .appearance, "Round top screen corners", "topnotch bezel rounded corners notch"),
         SettingsItem(key: .showCompanion, .companion, "Show Pip in the island", "mascot face character pet"),
         SettingsItem(key: .companionTracksPointer, .companion, "Follow the pointer with its eyes", "pip look mouse gaze"),
         SettingsItem(key: .companionSkin, .companion, "Skin", "pip color colour mascot"),

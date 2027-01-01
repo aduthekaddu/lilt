@@ -56,7 +56,7 @@ struct SettingsNavigationTests {
     @Test func whatPeopleTypeLeadsToTheControl() {
         for (query, id) in [("glass", "surfaceStyle"), ("vibration", "haptics"), ("airpods", LiltPart.audioOutput.key), ("caffeine", LiltPart.stayAwake.key),
                             ("start at login", "login"), ("export", "backup"), ("codex", "agents"), ("shelf shortcut", ShortcutAction.shelf.key), ("fullscren", "hideInFullscreen"),
-                            ("plan limits", "agents"), ("Reload Custom Sounds", "customSounds")] {
+                            ("plan limits", "agents"), ("Reload Custom Sounds", "customSounds"), ("topnotch", "menuBarBackdrop")] {
             #expect(SettingsItem.found(for: query).prefix(3).contains { $0.id == id }, "\(query) finds \(SettingsItem.found(for: query).prefix(3).map(\.id))")
         }
         #expect(SettingsItem.found(for: "xyzzy").isEmpty)
@@ -101,7 +101,7 @@ struct SettingsFileTests {
             case .flag(let isOn): .flag(!isOn)
             case .number: .number(["hoverDelay": 0.6, "collapseDelay": 1.1, "soundVolume": 0.5, "pausedLinger": 0][entry.key]!)
             case .text: .text(["motionPreset": MotionPreset.all.last!.name, "visualizer": "still", "shakeSensitivity": "high", "surfaceStyle": "glass", "accentMode": "fixed",
-                               "accentColor": "#FF8800", "openSize": "large", "stepAside": "control", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
+                               "accentColor": "#FF8800", "openSize": "large", "menuBarBackdrop": "black", "stepAside": "control", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
             case .list: .list(["pageOrder": PageKind.all.reversed().map { $0 == .home ? "home" : "\($0)".components(separatedBy: ".").last!.replacingOccurrences(of: ")", with: "") },
                                "hiddenPages": ["shelf"], "homeTools": ["notes", "focus"], "ignoredPlayers": ["com.example.player"]][entry.key]!)
             }

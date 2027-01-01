@@ -59,6 +59,8 @@ extension Preferences {
         flag(.ambientGlow, \.ambientGlow),
         flag(.progressLine, \.progressLine),
         text(.openSize, \.openSizeName) { OpenSize(rawValue: $0) != nil },
+        text(.menuBarBackdrop, \.menuBarBackdrop) { MenuBarBackdropStyle(rawValue: $0) != nil },
+        flag(.menuBarRoundedCorners, \.menuBarRoundedCorners),
         flag(.showCompanion, \.showCompanion),
         text(.companionSkin, \.companionSkin) { CompanionSkin(rawValue: $0) != nil },
         flag(.companionTracksPointer, \.companionTracksPointer),
