@@ -11,12 +11,14 @@ struct MusicPauseTests {
     private final class Player {
         let pause = MusicPause(breath: 0.02)
         /// What it says. Its word that it paused can come late.
-        var said: NowPlayingContent?
+        var said: NowPlayingContent? {
+            didSet { pause.report = said.map(NowPlayingSession.Report.track) ?? .empty }
+        }
         var told: [MediaCommand] = []
 
         init(_ first: NowPlayingContent?) {
             said = first
-            pause.player = { [unowned self] in said }
+            pause.report = first.map(NowPlayingSession.Report.track) ?? .unknown
             pause.send = { [unowned self] in told.append($0) }
         }
     }
@@ -72,6 +74,73 @@ struct MusicPauseTests {
         player.said = said
         player.pause.listen(false)
         await settle()
+        #expect(player.told == [.pause])
+    }
+
+    @Test func anotherTrackInTheSameAppStaysPaused() {
+        let player = Player(Self.track(playing: true))
+        player.pause.listen(true)
+        var other = Self.track(playing: false)
+        other.title = "Summer"
+        player.said = other
+        player.pause.goOn()
+        #expect(player.told == [.pause])
+    }
+
+    @Test func returningToThePausedTrackDoesNotUndoAChoice() {
+        var other = Self.track(playing: false)
+        other.album = "Another album"
+        for choice in [other, Self.track(playing: false, app: "another"), Self.track(playing: true)] {
+            let player = Player(Self.track(playing: true))
+            player.pause.listen(true)
+            player.said = Self.track(playing: false)
+            player.said = choice
+            player.said = Self.track(playing: false)
+            player.pause.goOn()
+            #expect(player.told == [.pause])
+        }
+    }
+
+    @Test func aRestartResumesOnlyTheSamePausedTrackOnce() {
+        let paused = Self.track(playing: false)
+        for back in [paused, Self.track(playing: true), Self.track(playing: false, app: "another")] {
+            let player = Player(Self.track(playing: true))
+            player.pause.listen(true)
+            player.said = paused
+            player.pause.report = .restarting
+            player.pause.listen(false)
+            player.pause.goOn()
+            #expect(player.told == [.pause])
+            player.said = back
+            player.said = paused
+            player.pause.goOn()
+            let expected: [MediaCommand] = back == paused ? [.pause, .play] : [.pause]
+            #expect(player.told == expected)
+        }
+    }
+
+    /// The helper went before it could pause the player. The music never stopped, so there is nothing to go on with, and a
+    /// pause much later is the user's own.
+    @Test func musicThatNeverPausedIsLeftAloneAfterARestart() {
+        let player = Player(Self.track(playing: true))
+        player.pause.listen(true)
+        player.pause.report = .restarting
+        player.pause.goOn()
+        player.said = Self.track(playing: true)
+        player.said = Self.track(playing: false)
+        #expect(player.told == [.pause])
+        player.said = Self.track(playing: true)
+        player.pause.listen(true)
+        #expect(player.told == [.pause, .pause])
+    }
+
+    @Test func aLongOutageGivesUpTheResume() {
+        let player = Player(Self.track(playing: true))
+        player.pause.listen(true)
+        player.pause.report = .restarting
+        player.pause.goOn()
+        player.pause.report = .unknown
+        player.said = Self.track(playing: false)
         #expect(player.told == [.pause])
     }
 

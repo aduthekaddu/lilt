@@ -1,6 +1,6 @@
 import Foundation
 
-/// A turn as a short piece of music. Every call is one note, in the order it happened: a taller bar is a
+/// A turn as a short piece of music. Each kept call is one note, in the order it happened: a taller bar is a
 /// higher note, a long wait is a held breath, a failure leans on the next note until something works again,
 /// and a turn that ends well comes home. Under them a soft bed keeps time, so three calls are music too.
 /// The same turn always gives the same tune.
@@ -43,6 +43,8 @@ public struct AgentTune: Equatable, Sendable {
     public let beat: TimeInterval
     /// When the last chord comes, and when it has faded.
     public let home: TimeInterval, length: TimeInterval
+    /// The last two measures can begin in the gap between calls.
+    private let lastPhrase: TimeInterval
     public let ending: AgentRun.Ending
     /// The tonic, 0...11 from C.
     public let key: Int
@@ -53,19 +55,18 @@ public struct AgentTune: Equatable, Sendable {
         self = writer.write()
     }
 
-    init(notes: [Note], bars: [Bar], beat: TimeInterval, home: TimeInterval, length: TimeInterval, ending: AgentRun.Ending, key: Int) {
+    init(notes: [Note], bars: [Bar], beat: TimeInterval, home: TimeInterval, length: TimeInterval, ending: AgentRun.Ending, key: Int, lastPhrase: TimeInterval = 0) {
         (self.notes, self.bars, self.beat, self.home, self.length, self.ending, self.key) = (notes, bars, beat, home, length, ending, key)
+        self.lastPhrase = lastPhrase
     }
 
     /// Its last two measures and the chord they lead to. The bars before them count as played.
     public var lastBars: AgentTune {
-        let from = home - 8 * beat - 0.35, start = max(0, from)
-        guard start > 0 else { return self }
-        // The last beats before home are a little longer, so this finds the first note of the phrase.
-        let first = bars.last { $0.start <= start + 0.4 }?.start ?? start
-        return AgentTune(notes: notes.filter { $0.start >= first - 0.02 }.map { var note = $0; note.start = max(0, note.start - first); return note },
-                         bars: bars.map { var bar = $0; bar.start -= first; return bar },
-                         beat: beat, home: home - first, length: length - first, ending: ending, key: key)
+        guard lastPhrase > 0 else { return self }
+        // A player can strike the first note a little early.
+        return AgentTune(notes: notes.filter { $0.start >= lastPhrase - 0.02 }.map { var note = $0; note.start = max(0, note.start - lastPhrase); return note },
+                         bars: bars.map { var bar = $0; bar.start -= lastPhrase; return bar },
+                         beat: beat, home: home - lastPhrase, length: length - lastPhrase, ending: ending, key: key)
     }
 
     /// The bar that sounds at this time, or sounded last.
@@ -125,6 +126,8 @@ private struct TuneChord {
 private struct TuneWriter {
     /// Sixteenths in half a measure, in a measure of four beats, and in a phrase of two measures.
     static let half = 8, measure = 16, phrase = 32
+    /// The last chord has time to fade within the twenty seconds of the tune.
+    static let fade: TimeInterval = 4.2
     /// The most calls in one phrase. A turn has at most 64 of them, in four.
     static let fullest = 20
     static let leadRange = 64...84, harpRange = 57...79
@@ -167,8 +170,10 @@ private struct TuneWriter {
         measures = switch beats.count { case ...8: 2; case ...22: 4; case ...40: 6; default: 8 }
         // Quick work is a quicker tune.
         let pace = beats.map(\.time).sorted()[beats.count / 2]
-        // A long tune keeps moving, however slow the work was.
-        tempo = min(108, max(80 + 2.2 * Double(measures), 108 - 6 * log2(max(1, pace) / 3))).rounded()
+        let natural = min(108, max(80 + 2.2 * Double(measures), 108 - 6 * log2(max(1, pace) / 3))).rounded()
+        let end = measures * Self.measure
+        let minimum = Self.beatCount(to: end, end: end) * 60 / (20 - Self.fade)
+        tempo = max(natural, minimum.rounded(.up))
         // From G below middle C up to F sharp, so every key lies well for the same instruments.
         tonic = 55 + dice.pick([0, 1, 3, 5, 7, 8, 10])
         trouble = Double(beats.count(where: \.isFailed)) / Double(beats.count)
@@ -194,16 +199,20 @@ private struct TuneWriter {
                                  height: Double(pitches[index] - low) / span, start: start, length: end - start)
         }
         return AgentTune(notes: notes.sorted { ($0.start, $0.voice.rawValue, $0.pitch) < ($1.start, $1.voice.rawValue, $1.pitch) }, bars: bars,
-                         beat: 60 / tempo, home: home, length: home + 4.2, ending: ending, key: tonic % 12)
+                         beat: 60 / tempo, home: home, length: home + Self.fade, ending: ending, key: tonic % 12,
+                         lastPhrase: time(measures * Self.measure - Self.phrase))
     }
 
     // MARK: - Time
 
-    /// The seconds at which a sixteenth starts. The last beats before home take a little longer, as a player would.
-    private func time(_ slot: Int) -> TimeInterval {
-        let sixteenth = 60 / tempo / 4, end = measures * Self.measure
+    /// The last beats before the final chord take a little longer.
+    private static func beatCount(to slot: Int, end: Int) -> Double {
         let slow = Double(max(0, slot - (end - 6)))
-        return (Double(slot) + slow * (slow + 1) / 2 * 0.05) * sixteenth
+        return (Double(slot) + slow * (slow + 1) / 2 * 0.05) / 4
+    }
+
+    private func time(_ slot: Int) -> TimeInterval {
+        Self.beatCount(to: slot, end: measures * Self.measure) * (60 / tempo)
     }
 
     /// Finds each call its place in the measure. The longer it took, the longer the breath before it.

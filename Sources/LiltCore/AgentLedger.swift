@@ -204,7 +204,7 @@ public struct AgentLedger: Equatable, Sendable {
 
         case .calling(let words):
             // Agents also notify about what they already asked through a request, here or in their own window.
-            guard session.requests.isEmpty, session.state != .finished, !(hook.isReminder && session.state == .calling) else { return false }
+            guard session.requests.isEmpty, !(hook.isReminder && (session.state == .finished || session.state == .calling)) else { return false }
             session.state = .calling
             session.headline = words
             session.stage = .message(words)

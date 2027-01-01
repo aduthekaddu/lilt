@@ -90,10 +90,30 @@ public struct NowPlayingSession: Equatable, Sendable {
     /// The first answer of a new helper takes longer: macOS checks the program before it runs.
     public static let startWithin: TimeInterval = 15
 
+    /// An empty player is quiet. While the helper restarts, music may still be playing.
+    public enum Report: Equatable, Sendable {
+        case unknown, restarting, empty
+        case track(NowPlayingContent)
+
+        /// An automatic ending can replace the chime only when the player is quiet.
+        public var isQuiet: Bool {
+            switch self {
+            case .unknown, .restarting: false
+            case .empty: true
+            case .track(let content): !content.isPlaying
+            }
+        }
+    }
+
     public private(set) var presence: NowPlayingPresence
     public private(set) var current: NowPlayingContent?
+    /// The helper's last report includes players that the island hides.
+    public private(set) var report = Report.unknown
     /// What the player said last, also when it does not show: an ignored app's track, or one that is paused for long.
-    public private(set) var reported: NowPlayingContent?
+    public var reported: NowPlayingContent? {
+        if case .track(let content) = report { return content }
+        return nil
+    }
     public private(set) var rules = NowPlayingRules()
     /// What an ignored app plays. It shows if the user takes the app back.
     private var ignored: NowPlayingContent?
@@ -169,6 +189,7 @@ public struct NowPlayingSession: Equatable, Sendable {
 
         case .helperRefused:
             (health, isRefused) = (.refused, true)
+            report = .unknown
 
         case .asked:
             guard launchedAt != nil else { break }
@@ -195,7 +216,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             }
 
         case .state(let content):
-            reported = content
+            report = .track(content)
             reportedEmpty = false
             set(.stale, nil, &actions)
             ignored = rules.ignores(content) ? content : nil
@@ -215,7 +236,7 @@ public struct NowPlayingSession: Equatable, Sendable {
         case .empty:
             // Players report no item for a moment between tracks; only a lasting gap ends the activity.
             set(.stale, nil, &actions)
-            (ignored, reported) = (nil, nil)
+            (ignored, report) = (nil, .empty)
             if current != nil { reportedEmpty = true }
             actions.append(.endArtworkHold)
             presence.receivedEmpty(at: now)
@@ -225,7 +246,6 @@ public struct NowPlayingSession: Equatable, Sendable {
             // Only a helper that worked for a while earns a fast restart; one that keeps dying backs off.
             if hasSpoken, let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { (failures, restartDelay) = (0, 1) }
             launchedAt = nil
-            (ignored, reported) = (nil, nil)
             set(.answer, nil, &actions)
             letGoUnlessReported(at: now, &actions)
             failed(at: now, &actions)
@@ -242,6 +262,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             case .presence:
                 if presence.tick(at: now) { end(&actions) }
             case .stale:
+                report = .unknown
                 end(&actions)
             case .restart:
                 actions.append(.launchHelper)
@@ -255,7 +276,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             for deadline in Deadline.allCases { set(deadline, nil, &actions) }
             isRunning = false
             launchedAt = nil
-            (ignored, reported) = (nil, nil)
+            (ignored, report) = (nil, .unknown)
         }
         return actions
     }
@@ -272,6 +293,7 @@ public struct NowPlayingSession: Equatable, Sendable {
     /// The helper is gone. What it reported last stays for a moment, so that a restart does not show. The first
     /// death sets the deadline; later ones must not push it back.
     private mutating func letGoUnlessReported(at now: Date, _ actions: inout [Action]) {
+        (ignored, report) = (nil, .restarting)
         if deadlines[.stale] == nil { set(.stale, now.addingTimeInterval(Self.staleAfter), &actions) }
     }
 

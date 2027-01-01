@@ -26,7 +26,7 @@ struct AgentTuneTests {
     @Test func aTurnOfAnyLengthIsAShortTuneWithEveryCallInOrder() throws {
         for (run, ending) in Self.turns {
             let tune = try #require(AgentTune(run, ending: ending))
-            #expect(tune.bars.count == run.beats.count && (4...21).contains(tune.home) && tune.length > tune.home)
+            #expect(tune.bars.count == run.beats.count && tune.home >= 4 && tune.length > tune.home && tune.length <= 20)
             #expect(zip(tune.bars, tune.bars.dropFirst()).allSatisfy { $0.start < $1.start }, "\(run.calls) calls")
             #expect(tune.bars.allSatisfy { $0.start >= 0 && $0.start + $0.length <= tune.home + 0.001 && (0...1).contains($0.height) })
             #expect(tune.notes.allSatisfy { $0.start >= 0 && $0.length > 0 && $0.start < tune.length && (28...105).contains($0.pitch) && $0.velocity > 0 && $0.velocity <= 1 })
@@ -86,11 +86,28 @@ struct AgentTuneTests {
         #expect(held.bars[4].start - held.bars[3].start > 1.8 * (even.bars[4].start - even.bars[3].start))
     }
 
+    @Test(arguments: [1.0, 10.0])
+    func theLastChordFitsInTwentySeconds(gap: TimeInterval) throws {
+        let run = AgentRun(Array(repeating: AgentRun.Beat(.run, weight: 0.5, time: gap), count: 41))
+        let tune = try #require(AgentTune(run, ending: .done))
+        #expect(tune.length <= 20)
+        #expect(tune.notes.allSatisfy { $0.start + $0.length <= tune.length })
+    }
+
+    @Test func theLastTwoMeasuresCanStartBetweenCalls() throws {
+        let gaps: [TimeInterval] = [1, 1, 1, 1, 60, 1, 1, 1, 1]
+        let run = AgentRun(gaps.map { AgentRun.Beat(.run, weight: 0.5, time: $0) })
+        let tune = try #require(AgentTune(run, ending: .done)), end = tune.lastBars
+        #expect(abs(tune.length - end.length - 8 * tune.beat) < 0.001)
+        #expect(end.bars[3].start < 0 && end.bars[4].start > 0)
+        #expect(end.notes.first?.start == 0)
+    }
+
     @Test func itsLastBarsAreShortAndEndTheSameWay() throws {
         for (run, _) in Self.turns where run.calls > 8 {
             let tune = try #require(AgentTune(run, ending: .done)), end = tune.lastBars
-            #expect(end.home <= 9 * tune.beat + 1.5 && end.home < tune.home)
-            #expect(end.bars.count == tune.bars.count && end.bars.contains { $0.start == 0 } && end.notes.allSatisfy { $0.start >= 0 })
+            #expect(end.home < 9 * tune.beat && end.home < tune.home)
+            #expect(end.bars.count == tune.bars.count && end.bars.contains { $0.start >= 0 } && end.notes.allSatisfy { $0.start >= 0 })
             #expect(end.notes.last?.pitch == tune.notes.last?.pitch)
         }
         let short = try #require(AgentTune(Self.turn(3), ending: .done))
@@ -103,6 +120,14 @@ struct AgentTuneTests {
         let run = Self.turn(5000, failing: 0.1, seconds: 3)
         #expect(run.calls == 5000 && (32...AgentRun.maximumBeats).contains(run.beats.count))
         #expect((0.02...0.25).contains(Double(run.beats.count(where: \.isFailed)) / Double(run.beats.count)))
+    }
+
+    @Test func aWaitOnTheLastSkippedCallReachesTheNextBeat() {
+        var beats = Array(repeating: AgentRun.Beat(.run, weight: 0.5, time: 1), count: 65)
+        beats[63].time = 600
+        let run = AgentRun(beats)
+        #expect(run.beats.last?.time == 601)
+        #expect(run.beats.reduce(0) { $0 + $1.time } == 664)
     }
 
     @Test func theOnlyFailureOfALongTurnIsHeard() {
@@ -211,6 +236,26 @@ struct AgentPlaybackTests {
         #expect(press(&ledger, .hush(one)).contains(.hush) && ledger.board?.playback == nil)
     }
 
+    @Test func theFooterIncludesTheLastChord() throws {
+        var ledger = finished()
+        let playback = try #require(played(press(&ledger, .play(one))))
+        let seconds = Int(playback.tune.length.rounded())
+        #expect(playback.words(for: 30, calls: 5) == "30s of work in \(seconds) seconds")
+        #expect(playback.words(for: playback.tune.home + 1, calls: 5) == "5 calls")
+    }
+
+    @Test func theFooterCountsEveryCallInAShortTurn() throws {
+        var ledger = AgentLedger()
+        send(&ledger, one, .prompt("Go"))
+        for index in 0..<65 {
+            send(&ledger, one, .toolEnded(AgentToolCall(id: "\(index)", name: "Bash"), failed: false), after: Double(index) / 10)
+        }
+        send(&ledger, one, .finished("Done"), after: 10)
+        let playback = try #require(played(press(&ledger, .play(one))))
+        let session = try #require(ledger.board?.front)
+        #expect(playback.words(for: session.turnLength(at: t0 + 40), calls: session.run.calls) == "65 calls")
+    }
+
     @Test func itIsOverWhenItsOwnSoundIs() throws {
         var ledger = finished()
         let first = try #require(played(press(&ledger, .play(one))))
@@ -244,6 +289,21 @@ struct AgentPlaybackTests {
         var ledger = finished()
         _ = press(&ledger, .play(one))
         #expect(send(&ledger, two, .calling("Sign in"), after: 45).contains(.hush))
+    }
+
+    @Test func aFreshNoticeAfterTheTurnStopsItsTune() throws {
+        var ledger = finished()
+        _ = press(&ledger, .play(one))
+        func notify(_ type: String) throws -> [AgentLedgerEffect] {
+            let payload = ["hook_event_name": "Notification", "session_id": one.id, "notification_type": type, "message": "Sign in"]
+            let event = try #require(AgentHookProtocol.parse(data: try JSONSerialization.data(withJSONObject: payload)))
+            return ledger.reduce(.hook(event, requestID: nil, isInFront: false), now: t0 + 45)
+        }
+        let reminder = try notify("permission_prompt")
+        #expect(!reminder.contains(.hush) && !reminder.contains(.sound(.approval)) && ledger.playback != nil)
+        let request = try notify("agent_needs_input")
+        #expect(request.contains(.hush) && request.contains(.sound(.approval)))
+        #expect(ledger.playback == nil && ledger.board?.front.phase == .calling && ledger.board?.front.headline == "Sign in")
     }
 
     @Test func aNewTurnAnotherAgentInViewAndTheEndOfTheSessionStopIt() {

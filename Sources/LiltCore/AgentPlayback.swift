@@ -25,15 +25,21 @@ public struct AgentPlayback: Equatable, Sendable {
         (self.id, self.agent, self.tune, self.isAsked, self.startedAt) = (id, agent, tune, isAsked, startedAt)
     }
 
-    /// "38m 12s of work in 14 seconds"
-    public func words(for turn: TimeInterval) -> String {
-        let sound = Int(tune.home.rounded())
-        guard turn > tune.home else { return tune.bars.count == 1 ? "One call" : "\(tune.bars.count) calls" }
+    /// The footer compares the work with the whole tune or counts every call in a shorter turn.
+    public func words(for turn: TimeInterval, calls: Int) -> String {
+        let sound = Int(tune.length.rounded())
+        guard turn > tune.length else { return calls == 1 ? "One call" : "\(calls) calls" }
         return "\(AgentLedger.length(turn)) of work in \(sound) seconds"
     }
 
-    /// Seconds into the tune, less than 0 before its first note.
-    public func time(at date: Date) -> TimeInterval { startedAt.map(date.timeIntervalSince) ?? -1 }
+    /// A note lights up on its scheduled date even when subtracting the start rounds down.
+    public func time(at date: Date) -> TimeInterval {
+        guard let startedAt else { return -1 }
+        let elapsed = date.timeIntervalSince(startedAt)
+        if date == startedAt + tune.home { return tune.home }
+        if let next = tune.bars.first(where: { $0.start > elapsed }), date == startedAt + next.start { return next.start }
+        return elapsed
+    }
 }
 
 extension AgentSession {

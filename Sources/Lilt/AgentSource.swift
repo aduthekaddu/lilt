@@ -16,10 +16,8 @@ final class AgentSource: ActivitySource, ActionHandling {
     var onCompanionEvent: ((CompanionEvent) -> Void)?
     var onJump: (AgentPlace, String?) -> Void = AppJump.go
     let tunes = TunePlayer()
-    /// A tune begins, or is over.
-    var onTune: (Bool) -> Void = { _ in }
-    /// The user's music plays. The end of a turn then has its chime, and no tune over the music.
-    var isMusicPlaying: () -> Bool = { false }
+    /// The user's own music, which waits while a tune plays.
+    let music = MusicPause()
     var tuneRules = AgentTuneRules() { didSet { if tuneRules != oldValue { send(.tuneRules(tuneRules)) } } }
     /// The app the user looks at.
     var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
@@ -60,8 +58,17 @@ final class AgentSource: ActivitySource, ActionHandling {
         if let board = ledger.board { send(.action(AgentAction.dismiss(board.focus).id)) }
     }
 
+    /// An ending that began by itself makes way for music. One the user asked for plays on.
+    func musicChanged(_ report: NowPlayingSession.Report) {
+        music.report = report
+        if let playback = ledger.playback, !playback.isAsked, case .track(let track) = report, track.isPlaying {
+            send(.action(AgentAction.hush(playback.agent).id))
+        }
+    }
+
+    /// The end of a turn has its chime, and no tune, while the user's music plays or may be playing.
     private func take(_ event: AgentHookEvent, request: String?) {
-        if case .finished = event.kind, tuneRules.playsWhenDone { send(.tuneRules(AgentTuneRules(isOn: tuneRules.isOn, playsWhenDone: !isMusicPlaying()))) }
+        if case .finished = event.kind, tuneRules.playsWhenDone { send(.tuneRules(AgentTuneRules(isOn: tuneRules.isOn, playsWhenDone: music.report.isQuiet))) }
         send(.hook(event, requestID: request, isInFront: isInFront(event)))
         switch event.kind {
         case .started, .prompt, .finished: readBranch(event)
@@ -102,7 +109,7 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     private func send(_ event: AgentLedgerEvent) {
         let wasPlaying = ledger.playback != nil
-        defer { if (ledger.playback != nil) != wasPlaying { onTune(!wasPlaying) } }
+        defer { if (ledger.playback != nil) != wasPlaying { music.listen(!wasPlaying) } }
         for effect in ledger.reduce(event, now: Date()) {
             switch effect {
             case .publish(let activity, let alert): host?.upsert(activity, alert: alert)

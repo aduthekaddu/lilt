@@ -102,7 +102,7 @@ struct AgentScorePlayer: View {
                 let bar = openSize.scale(4), gap = openSize.scale(3)
                 Group {
                     if let playback = board.playback {
-                        Text(playback.words(for: session.turnLength(at: Date()))).font(.system(size: openSize.scale(12), weight: .medium))
+                        Text(playback.words(for: session.turnLength(at: Date()), calls: session.run.calls)).font(.system(size: openSize.scale(12), weight: .medium))
                             .foregroundStyle(LiltStyle.secondary).lineLimit(1)
                     } else {
                         AgentScore(steps: session.steps, isLive: session.phase.isBusy, places: max(1, Int((proxy.size.width + gap) / (bar + gap))), bar: bar, gap: gap,

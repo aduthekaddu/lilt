@@ -33,7 +33,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
     private let agents = AgentSource()
-    private let musicPause = MusicPause()
     private let welcome = WelcomeSource()
     /// Sources a setting can turn off, and which of them are running.
     private var running: Set<ObjectIdentifier> = []
@@ -307,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents.stop()
-        musicPause.goOn()
+        agents.music.goOn()
         clipboard.stop()
         keepAwake.stop()
         PartialArchiveLedger.shared.removeLive()
@@ -406,10 +405,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
         }
         agents.onSound = { SoundEngine.shared.play($0) }
-        musicPause.player = { [weak self] in self?.nowPlaying.reported }
-        musicPause.send = { [weak self] in self?.nowPlaying.send($0) }
-        agents.isMusicPlaying = { [weak self] in self?.nowPlaying.reported?.isPlaying == true }
-        agents.onTune = { [weak self] in self?.musicPause.listen($0) }
+        agents.music.send = { [weak self] in self?.nowPlaying.send($0) }
+        nowPlaying.onReport = { [weak self] in self?.agents.musicChanged($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {

@@ -54,12 +54,13 @@ public struct AgentRun: Equatable, Sendable {
         // A turn with failures never sounds as if it had none.
         let isFirstFailure = beat.isFailed && !beats.contains { $0.isFailed }
         guard (calls - 1) % stride == 0 || isFirstFailure else { skipped = beat.time; return }
-        if beats.count >= Self.maximumBeats { thin() }
+        if beats.count >= Self.maximumBeats { beat.time += thin() }
         beats.append(beat)
         skipped = 0
     }
 
-    private mutating func thin() {
+    /// A wait after the last kept call belongs to the incoming call.
+    private mutating func thin() -> TimeInterval {
         stride *= 2
         var kept: [Beat] = [], rest: TimeInterval = 0
         for index in beats.indices {
@@ -70,5 +71,6 @@ public struct AgentRun: Equatable, Sendable {
             rest = 0
         }
         beats = kept
+        return rest
     }
 }
