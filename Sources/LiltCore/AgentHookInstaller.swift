@@ -331,8 +331,12 @@ public enum AgentHookInstaller {
     /// What it reports counts for the agent it names, and for Claude when it names none, as `lilt hook` takes it.
     static func isLilt(_ entry: [String: Any], for target: AgentHookTarget) -> Bool {
         guard let command = entry["command"] as? String ?? entry["bash"] as? String else { return false }
-        let calls = command.matches(of: /(?:^|[;&|\n])\s*(?:'.*\/lilt'|"[^"]*\/lilt"|(?:[^\s'"]*\/)?lilt)\s+hook(?=[\s;&|<>]|$)(?:\s+--agent\s+([^\s;&|<>]+))?/)
-        return calls.contains { AgentHookTarget(argument: String($0.1 ?? "claude")) == target }
+        // The rest of each call, up to the next command. A single quote in a path is written as '\''.
+        let calls = command.matches(of: /(?:^|[;&|\n])\s*(?:'(?:[^']|'\\'')*\/lilt'|"[^"]*\/lilt"|(?:[^\s'"]*\/)?lilt)\s+hook(?=[\s;&|<>]|$)([^;&|\n]*)/)
+        return calls.contains { call in
+            let name = call.1.firstMatch(of: /\s--agent\s+['"]?([^\s'"<>]+)/)?.1 ?? "claude"
+            return AgentHookTarget(argument: String(name)) == target
+        }
     }
 
     private static func hookTarget(_ entry: [String: Any]) -> AgentHookTarget? {

@@ -161,9 +161,14 @@ struct AgentHookInstallerTests {
         }
     }
 
-    @Test(arguments: [("'/A B/lilt' hook --agent claude", true), ("/x/lilt hook", true), ("lilt hook --agent x", false), ("date; lilt hook --agent codex; lilt hook --agent claude", true), ("say lilt hook done", false), ("mylilt hook", false), ("lilt push x", false)])
-    func liltsEntryIsFoundWithOrWithoutQuotes(command: String, isLilt: Bool) {
-        #expect(AgentHookInstaller.isLilt(["command": command], for: .claude) == isLilt)
+    @Test(arguments: [
+        ("'/A B/lilt' hook --agent claude", [.claude]), ("/x/lilt hook", [.claude]), ("lilt hook --agent claude-code", [.claude]), ("lilt hook --agent x", []),
+        ("say lilt hook done", []), ("mylilt hook", []), ("lilt push x", []),
+        ("date; lilt hook --socket /tmp/a --agent codex", [.codex]), ("lilt hook --agent 'codex' 2>/dev/null", [.codex]), (#"lilt hook --agent "agy""#, [.antigravity]),
+        ("'/A B/lilt' hook --agent claude; '/A B/lilt' hook --agent codex", [.claude, .codex]), (#"'/It'\''s/lilt' hook --agent codex | cat"#, [.codex]),
+    ] as [(String, [AgentHookTarget])])
+    func aHookCountsForTheAgentItNames(command: String, agents: [AgentHookTarget]) {
+        #expect(AgentHookTarget.allCases.filter { AgentHookInstaller.isLilt(["command": command], for: $0) } == agents)
     }
 
     /// Claude's settings can hold a hook that speaks for Codex. What Claude does is then not reported as Claude's.
