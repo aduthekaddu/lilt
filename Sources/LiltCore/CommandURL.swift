@@ -39,10 +39,13 @@ public enum CommandURL {
             }
             words.append(word)
         }
-        if command == "timer", words.first?.lowercased() == "list" {
+        // The first word is a duration or a word the command knows (cancel, list, on, off, indefinite), in any case, as
+        // the command itself is. What comes after it, a timer's id or name, keeps its letters.
+        if !words.isEmpty { words[0] = words[0].lowercased() }
+        if command == "timer", words.first == "list" {
             throw refusal("an address cannot show the list of timers; lilt timer list does")
         }
-        if command == "timer", words.count > 1, words.first?.lowercased() != "cancel" {
+        if command == "timer", words.count > 1, words.first != "cancel" {
             let label = words.dropFirst().joined(separator: " ")
             guard label.count <= longestLabel else { throw refusal("a timer's name has \(longestLabel) letters at most") }
         }

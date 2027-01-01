@@ -39,6 +39,9 @@ struct CommandURLTests {
 
     @Test func lettersOfAnyCaseAndEncodedWordsAreRead() throws {
         #expect(try command("LILT://Open") == "expand")
+        #expect(try command("lilt://Pin/ON") == "pin:on")
+        #expect(try command("lilt://timer/Cancel/Timer.1") == "cancel-timer:Timer.1")
+        #expect(try command("lilt://timer/5M/Tea") == "timer:300:Tea")
         #expect(try command("lilt://timer/10m/Tea%20break") == "timer:600:Tea break")
         // A slash in a name is one part of the address, not two.
         #expect(try command("lilt://timer/10m/In%2FOut") == "timer:600:In/Out")
