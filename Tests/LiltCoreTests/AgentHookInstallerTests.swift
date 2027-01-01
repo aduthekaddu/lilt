@@ -161,9 +161,28 @@ struct AgentHookInstallerTests {
         }
     }
 
-    @Test(arguments: [("'/A B/lilt' hook --agent claude", true), ("/x/lilt hook", true), ("lilt hook --agent x", true), ("say lilt hook done", false), ("mylilt hook", false), ("lilt push x", false)])
-    func liltsEntryIsFoundWithOrWithoutQuotes(command: String, isLilt: Bool) {
-        #expect(AgentHookInstaller.isLilt(["command": command]) == isLilt)
+    @Test(arguments: [
+        ("'/A B/lilt' hook --agent claude", [.claude]), ("/x/lilt hook", [.claude]), ("lilt hook --agent claude-code", [.claude]), ("lilt hook --agent x", []),
+        ("say lilt hook done", []), ("mylilt hook", []), ("lilt push x", []),
+        ("date; lilt hook --socket /tmp/a --agent codex", [.codex]), ("lilt hook --agent 'codex' 2>/dev/null", [.codex]), (#"lilt hook --agent "agy""#, [.antigravity]),
+        ("lilt hook 2>&1 --agent codex", [.codex]), ("lilt hook &>/dev/null --agent codex & date", [.codex]), ("lilt hook & date --agent codex", [.claude]),
+        ("'/A B/lilt' hook --agent claude; '/A B/lilt' hook --agent codex", [.claude, .codex]), (#"'/It'\''s/lilt' hook --agent codex | cat"#, [.codex]),
+    ] as [(String, [AgentHookTarget])])
+    func aHookCountsForTheAgentItNames(command: String, agents: [AgentHookTarget]) {
+        #expect(AgentHookTarget.allCases.filter { AgentHookInstaller.isLilt(["command": command], for: $0) } == agents)
+    }
+
+    /// Claude's settings can hold a hook that speaks for Codex. What Claude does is then not reported as Claude's.
+    @Test func aHookForAnotherAgentDoesNotCount() throws {
+        try withHome { home in
+            let hooks = AgentHookInstaller.events(.claude).map { #""\#($0)":[{"hooks":[{"type":"command","command":"date; /x/lilt hook --agent codex"}]}]"# }
+            let file = try write("{\"hooks\":{\(hooks.joined(separator: ","))}}", .claude, home)
+            #expect(AgentHookInstaller.status(.claude, cliPath: cli, home: home) == .absent)
+            try apply(.connect(cliPath: cli), to: .claude, home)
+            #expect(AgentHookInstaller.status(.claude, cliPath: cli, home: home) == .current)
+            let commands = try #require((root(file)["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]]).compactMap { ($0["hooks"] as? [[String: Any]])?.first?["command"] as? String }
+            #expect(commands == ["date; /x/lilt hook --agent codex", AgentHookInstaller.command(.claude, cliPath: cli)])
+        }
     }
 
     /// Anyone can create a file in /tmp, so the socket must never be there.
