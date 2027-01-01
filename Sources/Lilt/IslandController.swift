@@ -262,14 +262,19 @@ final class IslandController {
         state.motion = motion
     }
 
-    /// Reducer timers, render-settling callbacks and a glide's frames still pending, for leak checks in the debug state.
-    var pendingWork: Int { timers.count + pendingSettles + glides.values.count { $0.stop != nil } }
+    /// Reducer timers, render-settling callbacks, a glide's frames and the silhouette's springs still pending, for leak
+    /// checks in the debug state.
+    var pendingWork: Int { timers.count + pendingSettles + glides.values.count { $0.stop != nil } + shapeSprings }
 
     /// Render-settling callbacks scheduled and not yet run.
     private var pendingSettles = 0
     /// Bumped only when the silhouette springs. The settle callback captured with a value
     /// still runs after a content update, and a later spring replaces it.
     private var shapeGeneration: UInt64 = 0
+    /// The silhouette's springs that SwiftUI still draws. One begins with its first frame, which on a busy Mac can be
+    /// later than the timers of a swipe allow for.
+    private var shapeSprings = 0
+    var isShapeMoving: Bool { shapeSprings > 0 }
 
     var canvasSize: CGSize {
         let size = layout.canvasSize
@@ -453,7 +458,8 @@ final class IslandController {
             // The glass goes in before the silhouette moves; its parent's clip follows the spring.
             if presentation.kind == .expanded, state.usesGlass, !state.glassMounted { state.glassMounted = true }
         }
-        withAnimation(state.animation(token)) {
+        shapeSprings += 1
+        withAnimation(state.animation(token), completionCriteria: .removed) {
             state.presentation = presentation
             state.hover = hover
             state.pull = pull
@@ -461,6 +467,10 @@ final class IslandController {
             state.agentSlide = agentSlide
             state.geometry = target
             if presentationChanged { state.revision += 1 }
+        } completion: { [weak self] in
+            guard let self else { return }
+            self.shapeSprings -= 1
+            if !self.isShapeMoving { self.onGeometryTarget?(self.layout.restingGeometry(for: self.model)) }
         }
         if state.pages != pages { state.pages = pages }
         shapeSettles(after: state.motion.spring(token).settlingTime())

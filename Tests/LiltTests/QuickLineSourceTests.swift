@@ -791,8 +791,7 @@ extension PointerTests {
             island.controller.send(.command(.collapse))
             var claims = 0
             island.controller.onKeyboardFocus = { if $0 { claims += 1 } }
-            island.controller.send(.pointerEntered)
-            island.controller.send(.pointerRested)
+            island.hover()
             #expect(island.controller.model.expansion.page == .home)
             await island.pointer.settle(0.3)
             #expect(claims == 0)

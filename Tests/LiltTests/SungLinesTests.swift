@@ -24,7 +24,7 @@ extension PointerTests {
             island.actions.media = { sent.append($0) }
             show(position, of: lyrics, on: island)
             await island.open()
-            island.controller.send(.pointerEntered)
+            island.arrive()
             island.controller.send(.selectPage(.activity(NowPlayingSource.activityID)))
             await island.pointer.settle(0.8)
             return (island, { sent })
