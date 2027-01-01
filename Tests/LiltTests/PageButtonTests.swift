@@ -95,6 +95,27 @@ extension PointerTests {
             }
         }
 
+        /// The timers keep their order, so the held one goes back. Until then it covers none of them.
+        @Test func aTimerHeldOverAnotherDoesNotCoverIt() async throws {
+            try await island(["Tea", "Eggs"]) { island, _ in
+                takesMoves(island)
+                let pages = island.controller.model.pages
+                let names = PageLabel.labels(for: island.controller.model).map(\.title)
+                let first = try await middle(of: names[0], in: island), second = try await middle(of: names[1], in: island)
+                await island.pointer.press(second)
+                await island.pointer.settle(0.4)
+                for step in 1...6 { await island.pointer.drag(to: CGPoint(x: second.x + (first.x - second.x) * Double(step) / 6, y: second.y)) }
+                await island.pointer.settle(0.6)
+                let held = try await middle(of: names[1], in: island), other = try await middle(of: names[0], in: island)
+                #expect(abs(held.x - first.x) < 2 && abs(other.x - second.x) < 2, "The held one is at \(held.x), the other at \(other.x).")
+                await island.pointer.release(first)
+                await island.pointer.settle(0.6)
+                let after = try await middle(of: names[1], in: island)
+                #expect(abs(after.x - second.x) < 1)
+                #expect(island.controller.model.pages == pages)
+            }
+        }
+
         @Test(arguments: [false, true])
         func aButtonThatCameLooseLooksIt(reduceMotion: Bool) async throws {
             try await island(["Tea"]) { island, _ in
