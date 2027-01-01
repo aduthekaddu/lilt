@@ -44,6 +44,10 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var show: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     var trash = ClipboardShelf.putInTrash
+    /// Waits for a length of time on screen, so it pauses while the Mac sleeps. Tests replace it.
+    var after: (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+    }
 
     init(pasteboard: NSPasteboard = .general, run: @escaping Run = { await FileTransformer.run($0.kind, on: $1, limit: $0.limit, control: $2) }) {
         self.pasteboard = pasteboard
@@ -214,18 +218,13 @@ final class FileWorkSource: ActivitySource, ActionHandling {
             host?.end(id)
             FilePictures.shared.forget(id)
             if let number = FileWork.number(of: id) { jobs[number] = nil }
-        case .tellIfLong(let number, let delay): after(delay, .tookLong(number))
-        case .tellIfStill(let number, let share, let delay): after(delay, .stoodStill(number, at: share))
-        case .expire(let number, let deadline, let delay): after(delay, .expired(number, deadline: deadline))
+        case .tellIfLong(let number, let delay): send(.tookLong(number), after: delay)
+        case .tellIfStill(let number, let share, let delay): send(.stoodStill(number, at: share), after: delay)
+        case .expire(let number, let deadline, let delay): send(.expired(number, deadline: deadline), after: delay)
         }
     }
 
-    /// A length of time on screen, so it pauses while the Mac sleeps.
-    private func after(_ delay: TimeInterval, _ event: FileWorkEvent) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.send(event) }
-        }
-    }
+    private func send(_ event: FileWorkEvent, after delay: TimeInterval) { after(delay) { [weak self] in self?.send(event) } }
 
     private func start(_ work: FileWork) {
         let number = work.number
