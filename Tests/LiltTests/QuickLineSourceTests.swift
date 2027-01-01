@@ -278,6 +278,19 @@ struct QuickLineSourceTests {
         #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).tape.count == 1)
     }
 
+    /// It would be put aside at the next launch, and every snippet would seem lost.
+    @Test func aBookThatWouldBeTooLargeToReadIsNotSaved() throws {
+        let desk = Desk()
+        defer { desk.close() }
+        let isSaved = desk.source.change { $0.snippets.append(LineSnippet(name: "sig", text: "Best, Ada")) }
+        #expect(isSaved)
+        let long = String(repeating: "a", count: QuickLineSource.maximumBookSize)
+        let isLongSaved = desk.source.change { $0.snippets.append(LineSnippet(name: "log", text: long)) }
+        #expect(!isLongSaved)
+        #expect(desk.source.book.snippets.map(\.name) == ["sig"])
+        #expect(try JSONDecoder().decode(LineBook.self, from: Data(contentsOf: desk.file)).snippets.map(\.name) == ["sig"])
+    }
+
     @Test func aFileThatIsGoneIsNotOpened() throws {
         let desk = Desk()
         defer { desk.close() }

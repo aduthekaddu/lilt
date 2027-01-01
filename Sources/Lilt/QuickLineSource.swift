@@ -70,23 +70,27 @@ final class QuickLineSource: ActionHandling {
 
     // MARK: The book
 
+    /// The most that is saved, and so the most that is read.
+    static let maximumBookSize = 10_000_000
+
     /// Nil for anything but a file of a size that snippets have. A pipe or a disk image in its place would hold up the launch.
     private static func read(_ file: URL) -> Data? {
         let file = file.resolvingSymlinksInPath()
-        guard let found = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), found.isRegularFile == true, found.fileSize ?? 0 < 10_000_000 else { return nil }
+        guard let found = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), found.isRegularFile == true, found.fileSize ?? 0 <= maximumBookSize else { return nil }
         // A copy that came back from somewhere else can be open to others.
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return try? Data(contentsOf: file)
     }
 
     /// Changes what is kept, and saves it. False when it could not be saved; it is then kept until Lilt quits.
+    /// What would make the book too large to read again changes nothing.
     @discardableResult
     func change(_ edit: (inout LineBook) -> Void) -> Bool {
         var book = book
         edit(&book)
         guard book != self.book else { return true }
+        guard let data = try? JSONEncoder().encode(book), data.count <= Self.maximumBookSize else { return false }
         line.show(book)
-        guard let data = try? JSONEncoder().encode(book) else { return false }
         if isUnreadable {
             let aside = file.deletingPathExtension().appendingPathExtension("unreadable.json")
             guard rename(file.path, aside.path) == 0 || errno == ENOENT else { return false }
