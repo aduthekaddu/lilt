@@ -51,4 +51,4 @@ A hosted Mac has no notch, no permissions and nobody at the mouse. Check these b
 | Smoothness and energy | `tools/`, as in [performance.md](performance.md) |
 | The tools' own tests | `cd tools/probe && swift test`, `python3 tools/tests/test_swiftmeta.py` |
 
-The drive scripts move the real pointer and need the Accessibility and Screen Recording permissions for the terminal they run in. They use a test copy of Lilt, see [Build and run](../README.md#build-and-run).
+The drive scripts move the real pointer and need the Accessibility and Screen Recording permissions for the terminal they run in. They use a test copy of Lilt, see [Build and run](../README.md#build-and-run). Build their helper apps first with `make fixtures`.
