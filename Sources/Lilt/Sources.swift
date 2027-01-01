@@ -58,8 +58,6 @@ final class ActivityHost {
     /// The buttons on the island came so recently that a press was aimed at what was there before: the
     /// second half of a double click must not answer the next question.
     var buttonsAreNew: Bool { uptime() - controller.offeredSince < 0.5 }
-    /// Something else stood where the buttons are now.
-    func renewButtons() { controller.renewOffer() }
 
     /// Tells one source, after every event, what the island holds. Nil ends it.
     func follow(_ onChange: ((IslandModel) -> Void)?) { controller.onFollow = onChange }

@@ -90,31 +90,33 @@ private struct AgentFileRow: View {
         let around = file.place(in: folder)
         Button { open() } label: {
             HStack(spacing: scale(7)) {
-                Text(file.name).font(.system(size: scale(12), weight: .semibold)).foregroundStyle(LiltStyle.primary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                Text(file.name).font(.system(size: scale(12), weight: .semibold)).strikethrough(file.isDeleted)
+                    .foregroundStyle(file.isDeleted ? LiltStyle.secondary : LiltStyle.primary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Text(around).font(.system(size: scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary).lineLimit(1).truncationMode(.head)
                 Spacer(minLength: 0)
-                if isHovered { Image(systemName: "arrow.up.forward").font(.system(size: scale(9), weight: .bold)).foregroundStyle(LiltStyle.secondary) }
+                if isHovered, !file.isDeleted { Image(systemName: "arrow.up.forward").font(.system(size: scale(9), weight: .bold)).foregroundStyle(LiltStyle.secondary) }
+                if file.isDeleted { Text("Deleted").font(.system(size: scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary) }
                 AgentDiffCount(added: file.added, removed: file.removed, size: scale(11))
             }
             .padding(.horizontal, scale(AgentPeek.cardPadding + 1))
             .frame(height: scale(AgentListingView.row))
-            .background { if isHovered { Rectangle().fill(Color.white.opacity(0.08)) } }
+            .background { if isHovered, !file.isDeleted { Rectangle().fill(Color.white.opacity(0.08)) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Open \(file.name)")
+        .help(file.isDeleted ? "\(file.name) is deleted" : "Open \(file.name)")
         .contextMenu {
-            Button("Open \(file.name)", systemImage: "arrow.up.forward") { open() }
-            if let location { Button("Show in Finder", systemImage: "folder") { actions?.showFile(location) } }
+            if !file.isDeleted { Button("Open \(file.name)", systemImage: "arrow.up.forward") { open() } }
+            if let location, !file.isDeleted { Button("Show in Finder", systemImage: "folder") { actions?.showFile(location) } }
             Button("Copy Path", systemImage: "doc.on.doc") { actions?.copyText(location ?? file.path) }
         }
-        .accessibilityLabel(Text("\(file.name), \(file.added) lines added, \(file.removed) removed"))
-        .accessibilityHint(Text("Opens it in your editor"))
+        .accessibilityLabel(Text("\(file.name), \(file.isDeleted ? "deleted, " : "")\(file.added) lines added, \(file.removed) removed"))
+        .accessibilityHint(Text(file.isDeleted ? "" : "Opens it in your editor"))
     }
 
     private var location: String? { AgentChangedFile.location(of: file.path, in: folder) }
-    private func open() { if let location { actions?.openFile(location, nil, place) } }
+    private func open() { if let location, !file.isDeleted { actions?.openFile(location, nil, place) } }
 }
 
 /// The small buttons at the corner of the card: what can be done with what it shows. They come with the pointer.

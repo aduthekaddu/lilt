@@ -49,9 +49,17 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     /// Calls the user allowed on the island that have not ended yet.
     var allowed: [AgentToolCall] = []
     /// What the user typed that the agent has not heard yet, oldest first.
-    public internal(set) var remarks: [AgentRemark] = []
-    /// What was just sent, and on which connection. It comes back when nobody was there any more.
-    var handed: Handed?
+    public var remarks: [AgentRemark] { notes.compactMap { $0.request == nil ? $0.remark : nil } }
+
+    /// Each note keeps its place until its connection takes it. A failed write makes it available again.
+    struct Note: Equatable, Sendable {
+        let remark: AgentRemark
+        var request: String?
+    }
+    var notes: [Note] = []
+    /// The agent's last words as it wrote them. `stage` has what the card shows of them. Nil when they did not come whole.
+    public internal(set) var answer: String?
+    var pendingTurn: PendingTurn?
     /// The connection of a hook that stays after the end of a turn, to wake the agent with the user's words.
     var ear: String?
     /// Whether its own turn is over. What its helpers do after that does not start another.
@@ -64,7 +72,7 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
 
     /// How words typed now get to the agent, or nil when only its own window takes them.
     public var reach: AgentReach? {
-        guard AgentHookProtocol.hears(key.agent) else { return nil }
+        guard key.hearsWords else { return nil }
         if let request { return .answer(request.asks) }
         // Its own turn can be over while a helper still works.
         if ear != nil, isResting || !state.isBusy { return .wake }
@@ -72,31 +80,25 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     }
 
     /// As many of the words that wait as one hook can carry.
-    mutating func takeRemarks() -> [AgentRemark] {
-        var count = 1
-        while count < remarks.count, AgentRemark.told(Array(remarks.prefix(count + 1))).count <= AgentRemark.mostInOneHook { count += 1 }
-        defer { remarks.removeFirst(min(count, remarks.count)) }
-        return Array(remarks.prefix(count))
+    mutating func takeRemarks(for request: String) -> [AgentRemark] {
+        var heard: [AgentRemark] = []
+        for index in notes.indices where notes[index].request == nil {
+            let remark = notes[index].remark
+            if !heard.isEmpty, AgentRemark.told(heard + [remark]).count > AgentRemark.mostInOneHook { break }
+            notes[index].request = request
+            heard.append(remark)
+        }
+        return heard
     }
 
-    struct Handed: Equatable, Sendable {
-        var request: String
-        var remarks: [AgentRemark]
-        /// The turn was to go on with them instead of ending. Without them it ended.
-        var end: End?
-        /// The session before the words were to start a turn. An array, because a session cannot hold one of its own kind.
-        var before: [AgentSession] = []
-
-        /// The agent has gone on since. Should nobody have taken the words, only they come back, and nothing from before them.
-        mutating func outlive() {
-            before = []
-            end = nil
+    /// Only the latest turn can change back if the agent misses the words that kept it going or woke it.
+    struct PendingTurn: Equatable, Sendable {
+        let request: String
+        indirect enum Recovery: Equatable, Sendable {
+            case finish(AgentStage?, isInFront: Bool)
+            case restore(AgentSession)
         }
-
-        struct End: Equatable, Sendable {
-            var words: String?
-            var isInFront: Bool
-        }
+        let recovery: Recovery
     }
 
     public init(key: AgentSessionKey, project: String, folder: String? = nil, startedAt: Date) {

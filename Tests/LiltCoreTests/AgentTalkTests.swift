@@ -63,6 +63,53 @@ struct AgentTalkTests {
         }
     }
 
+    /// The card shows a few plain lines of what the agent said. Copy Answer gives all of it.
+    @Test func theAnswerIsKeptAsTheAgentWroteIt() throws {
+        func stop(_ words: String, _ more: [String: Any] = [:]) throws -> AgentHookEvent {
+            let payload = ["hook_event_name": "Stop", "session_id": "s", "last_assistant_message": words].merging(more) { $1 }
+            return try #require(AgentHookProtocol.parse(data: JSONSerialization.data(withJSONObject: ["agent": "claude", "payload": payload] as [String: Any])))
+        }
+        let code = "```swift\nlet a = 1\n```", long = String(repeating: "word ", count: 400)
+        for words in [code, long] {
+            var talk = Talk()
+            talk.send(.hook(try stop(words), requestID: nil, isInFront: false), at: t0)
+            #expect(talk.ledger.sessions.first?.answer == words)
+            talk.send(.hook(AgentHookEvent(key: try stop(words).key, kind: .prompt("Next")), requestID: nil, isInFront: false), at: t0)
+            #expect(talk.ledger.sessions.first?.answer == nil)
+        }
+        // It went on with a note instead of stopping, and then the card shows other words.
+        var talk = working(AgentSessionKey(agent: .claude, id: "s"))
+        talk.send(.say(talk.session.key, AgentRemark("And the tests"), answering: nil), at: t0)
+        talk.send(.hook(try stop("Done"), requestID: "end", isInFront: false), at: t0)
+        hook(&talk, talk.session.key, .calling("Sign in"))
+        #expect(talk.session.stage == .message("Sign in") && talk.session.answer == nil)
+        #expect(try stop(String(repeating: "a", count: 60_000)).answer == nil)
+        #expect(try stop(code, ["shortened": true]).answer == nil)
+    }
+
+    @Test func aNoteStaysWithItsProcessInASharedFolder() throws {
+        func step(_ process: Int32?) throws -> AgentHookEvent {
+            let data = Data(#"{"hook_event_name":"PostToolUse","tool_name":"Read"}"#.utf8)
+            let message = try #require(AgentHookProtocol.message(agent: .claude, payload: data, folder: "/p", place: [:], process: process))
+            return try #require(AgentHookProtocol.parse(data: message))
+        }
+        var talk = Talk()
+        let first = try step(101), second = try step(102)
+        talk.send(.hook(first, requestID: nil, isInFront: false), at: t0)
+        talk.send(.say(first.key, AgentRemark("Only for you"), answering: nil), at: t0)
+        talk.send(.hook(second, requestID: "other", isInFront: false), at: t0)
+        #expect(talk.replies["other"] == AgentAnswer.elsewhere)
+        talk.send(.hook(try step(101), requestID: "mine", isInFront: false), at: t0)
+        #expect(talk.replies["mine"] == .say("Only for you"))
+
+        let unknown = try step(nil)
+        talk.send(.hook(unknown, requestID: nil, isInFront: false), at: t0)
+        let session = try #require(talk.ledger.sessions.first { $0.key == unknown.key })
+        #expect(session.reach == nil && !unknown.canCarryWords)
+        talk.send(.say(unknown.key, AgentRemark("No recipient"), answering: nil), at: t0)
+        #expect(talk.held.isEmpty)
+    }
+
     @Test func severalNotesGoTogetherWithTheLinesTheyAreAbout() {
         var talk = working(claude)
         talk.send(.say(claude, AgentRemark("Make this a constant", line: .init(file: "Sources/a.swift", number: 42, text: "    let limit = 30")), answering: nil), at: t0)
@@ -108,6 +155,33 @@ struct AgentTalkTests {
     }
 
     /// Lilt was busy for longer than a hook waits, so nobody read the answer.
+    @Test(arguments: [false, true])
+    func failedNotesReturnInOrderWhicheverHookClosesFirst(reverse: Bool) {
+        var talk = working(claude)
+        let notes = ["a", "b", "c"].map { AgentRemark(String(repeating: $0, count: 5000)) }
+        for note in notes { talk.send(.say(claude, note, answering: nil), at: t0) }
+        hook(&talk, claude, .toolEnded(read, failed: false), "one")
+        hook(&talk, claude, .toolEnded(read, failed: false), "two")
+        #expect(talk.replies["one"] == .say(notes[0].words) && talk.replies["two"] == .say(notes[1].words))
+        for id in reverse ? ["two", "one"] : ["one", "two"] { talk.send(.requestGone(id), at: t0) }
+        #expect(talk.session.remarks == notes)
+        hook(&talk, claude, .toolEnded(read, failed: false), "retry")
+        #expect(talk.replies["retry"] == .say(notes[0].words))
+    }
+
+    @Test func aSuccessfulDeliveryLeavesOnlyTheOtherNoteToRetry() {
+        var talk = working(claude)
+        let first = AgentRemark(String(repeating: "a", count: 5000))
+        talk.send(.say(claude, first, answering: nil), at: t0)
+        talk.send(.say(claude, AgentRemark(String(repeating: "b", count: 5000)), answering: nil), at: t0)
+        hook(&talk, claude, .toolEnded(read, failed: false), "one")
+        hook(&talk, claude, .toolEnded(read, failed: false), "two")
+        talk.send(.delivered("two"), at: t0)
+        talk.send(.requestGone("one"), at: t0)
+        talk.send(.requestGone("two"), at: t0)
+        #expect(talk.session.remarks == [first] && talk.held == [claude])
+    }
+
     @Test func aNoteNobodyTookWaitsForTheNextStep() {
         var talk = working(claude)
         talk.send(.say(claude, AgentRemark("First"), answering: nil), at: t0)

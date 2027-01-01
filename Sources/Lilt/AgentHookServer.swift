@@ -15,9 +15,9 @@ final class AgentHookServer: @unchecked Sendable {
     /// The sessions with words from the user that wait for their next hook. Every other hook gets its answer at once: none.
     private var held: Set<AgentSessionKey> = []
 
-    /// Both are called on the main queue.
+    /// The main queue reports each hook and the fate of its reply.
     var onEvent: ((AgentHookEvent, String?) -> Void)?
-    var onGone: ((String) -> Void)?
+    var onReply: (@MainActor @Sendable (AgentLedgerEvent) -> Void)?
 
     private final class Connection {
         let descriptor: Int32
@@ -69,7 +69,8 @@ final class AgentHookServer: @unchecked Sendable {
     func reply(_ request: String, _ data: Data) {
         queue.async { [self] in
             guard let connection = connections.values.first(where: { $0.request == request }) else { return }
-            if !LocalSocket.write(data, to: connection.descriptor) { DispatchQueue.main.async { [onGone] in onGone?(request) } }
+            let sent = LocalSocket.write(data, to: connection.descriptor)
+            DispatchQueue.main.async { [onReply] in onReply?(sent ? .delivered(request) : .requestGone(request)) }
             close(connection)
         }
     }
@@ -99,7 +100,7 @@ final class AgentHookServer: @unchecked Sendable {
             if count < 0, errno == EAGAIN { return }
             if count <= 0 {
                 if let request = connection.request {
-                    DispatchQueue.main.async { [onGone] in onGone?(request) }
+                    DispatchQueue.main.async { [onReply] in onReply?(.requestGone(request)) }
                     close(connection)
                 } else {
                     take(connection)

@@ -104,6 +104,24 @@ struct AgentReviewTests {
         }
     }
 
+    @Test func aRequestKeepsTheContextBeforeTheLastLine() throws {
+        let start = "production\n" + String(repeating: "unchanged\n", count: 499)
+        let edit = ["old_string": start + "old", "new_string": start + "new"]
+        for input in [edit as [String: Any], ["edits": [edit]]] {
+            let kind = try asked("Edit", input.merging(["file_path": "a.js"]) { $1 })
+            let diff = try #require(try call(kind).diff)
+            #expect(diff.lines.first == AgentDiffLine(.context, "production"))
+            #expect(diff.lines.count == 502)
+            #expect(try popUp(kind).continuesOnPage)
+        }
+    }
+
+    @Test func theSizeLimitCountsBothCopiesOfTheUnchangedLines() throws {
+        let start = String(repeating: "same line\n", count: 3100)
+        let kind = try asked("Edit", ["file_path": "a.js", "old_string": start + "old", "new_string": start + "new"])
+        guard case .calling = kind else { Issue.record("A large edit offered Allow"); return }
+    }
+
     @Test func aLargeReplacementShowsWhatItRemoves() throws {
         let old = (1...600).map { "old \($0)" }.joined(separator: "\n"), new = (1...600).map { "new \($0)" }.joined(separator: "\n")
         guard case .diff(let diff) = try call(asked("Edit", ["file_path": "/work/site/a.js", "old_string": old, "new_string": new])).stage else { throw CancellationError() }

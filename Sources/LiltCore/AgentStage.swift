@@ -20,6 +20,7 @@ public struct AgentChangedFile: Equatable, Sendable {
     public var path: String
     /// Where it was before this change moved it.
     public var oldPath: String?
+    public var isDeleted = false
     public var added: Int
     public var removed: Int
 
@@ -108,15 +109,32 @@ public struct AgentDiff: Equatable, Sendable {
     }
 
     public var file: String { AgentText.fileName(path) }
+
+    /// What happened to the files when the change has no line to show: one went, moved or came empty.
+    public var fate: String? {
+        guard lines.isEmpty, let first = files.first else { return nil }
+        func moved(from old: String) -> String {
+            let from = old.split(separator: "/"), to = first.path.split(separator: "/")
+            // Renamed where it is, or moved to a folder whose name says where.
+            return "Moved \(AgentText.fileName(old)) to \(to.suffix(from.dropLast() == to.dropLast() ? 1 : 2).joined(separator: "/"))"
+        }
+        let words = first.isDeleted ? "Deleted \(first.name)" : first.oldPath.map(moved) ?? "Changed \(first.name)"
+        return files.count == 1 ? words : files.allSatisfy(\.isDeleted) ? "Deleted \(files.count) files" : "\(words) and \(files.count - 1) more"
+    }
+
     /// The line of the file where the change starts, when the agent said where it is.
     public var firstLine: Int? { lines.first { $0.kind != .context && $0.number != nil }?.number }
     /// Whether a request has the path in a line of its own. A short name in the project's own folder is in the title already.
     public var showsPath: Bool { path != file || path.count > 30 }
 
-    /// The change from one text to another, with up to `context` equal lines around it.
-    public init(path: String, old: String, new: String, firstLine: Int? = nil, context: Int = 2) {
-        let all = Self.lines(from: Self.split(old), to: Self.split(new), firstLine: firstLine)
-        self.init(path: path, added: all.count { $0.kind == .added }, removed: all.count { $0.kind == .removed }, lines: Self.near(all, context: context))
+    /// A request keeps every line with nil context. Other changes show a few lines around the edit.
+    public init(path: String, old: String, new: String, firstLine: Int? = nil, context: Int? = 2) {
+        func parts(_ text: String) -> [String] {
+            context == nil && !text.isEmpty ? text.components(separatedBy: "\n") : Self.split(text)
+        }
+        let all = Self.lines(from: parts(old), to: parts(new), firstLine: firstLine)
+        let shown = context.map { Self.near(all, context: $0) } ?? all
+        self.init(path: path, added: all.count { $0.kind == .added }, removed: all.count { $0.kind == .removed }, lines: shown)
     }
 
     /// Every line of both texts in order. Lines with the same `key` count as one that stays.
@@ -275,18 +293,20 @@ public struct AgentDiffStats: Equatable, Sendable {
         self.files = files
     }
 
-    public var hasChanges: Bool { added > 0 || removed > 0 }
+    public var hasChanges: Bool { added > 0 || removed > 0 || !files.isEmpty }
 
     mutating func record(_ diff: AgentDiff) {
         added += diff.added
         removed += diff.removed
-        for file in diff.files where !file.path.isEmpty {
+        for file in diff.files where !file.path.isEmpty && (file.added > 0 || file.removed > 0 || file.isDeleted || file.oldPath != nil) {
             if let old = file.oldPath, let known = files.firstIndex(where: { $0.path == old }) { files[known].path = file.path }
             if let known = files.firstIndex(where: { $0.path == file.path }) {
                 files[known].added += file.added
                 files[known].removed += file.removed
+                files[known].isDeleted = file.isDeleted
             } else if files.count < Self.maximumFiles {
                 files.append(AgentChangedFile(file.path, added: file.added, removed: file.removed))
+                files[files.count - 1].isDeleted = file.isDeleted
             }
         }
     }

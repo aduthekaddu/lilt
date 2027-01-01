@@ -74,6 +74,25 @@ struct AgentSourceTests {
         #expect(rig.board?.front.request == nil)
     }
 
+    @Test func aShortenedPeekDoesNotCountTowardTheTimeToReadTheButtons() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        let command = String(repeating: "echo one\n", count: 10)
+        let waiting = try rig.hook(Self.asks.merging(["tool_input": ["command": command]]) { $1 })
+        defer { close(waiting) }
+        #expect(await until(looks: 200) { rig.controller.model.peek == AgentLedger.activityID })
+        let request = try #require(rig.board?.front.request?.id)
+        rig.now += 2
+        rig.controller.onAction = { [unowned rig] id, action in rig.source.perform(action, on: id) }
+        rig.controller.send(.shortcut)
+        rig.controller.send(.selectPage(.activity(AgentLedger.activityID)))
+        rig.controller.send(.pressAction(index: 0))
+        #expect(rig.board?.front.request?.id == request)
+        rig.now += 0.5
+        rig.controller.send(.pressAction(index: 0))
+        #expect(rig.board?.front.request == nil)
+    }
+
     /// The next request's Allow button is where the pressed one was.
     @Test func theSecondHalfOfADoubleClickDoesNotAllowTheNextCommand() async throws {
         let rig = Rig()
@@ -248,11 +267,17 @@ struct AgentSourceTests {
         let rig = Rig()
         defer { rig.close() }
         close(try rig.hook(["session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "Go"]))
+        #expect(await until(looks: 200) { rig.board != nil })
+        rig.controller.send(.command(.expand))
+        rig.controller.send(.selectPage(.activity(AgentLedger.activityID)))
+        let desk = rig.controller.state.agentDesk
+        desk.type("Later, please", to: try #require(rig.board?.front))
         let waiting = try rig.hook(Self.asks)
         #expect(await until(looks: 200) { rig.board?.front.request != nil })
         let request = try #require(rig.board?.front.request?.id)
         rig.now += 60
-        rig.source.say(AgentRemark("Later, please"), to: Self.key, answering: nil)
+        let note = try #require(desk.take(for: Self.key))
+        rig.source.say(note.remark, to: Self.key, answering: note.answering)
         rig.act(.allow(request), after: 0.2)
         #expect(rig.board?.front.request?.id == request && rig.board?.front.remarks.count == 1)
         rig.source.say(AgentRemark("Use make"), to: Self.key, answering: request)

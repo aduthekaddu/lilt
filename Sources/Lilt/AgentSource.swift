@@ -26,7 +26,7 @@ final class AgentSource: ActivitySource, ActionHandling {
     func start(_ host: ActivityHost) {
         self.host = host
         server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }
-        server.onGone = { [weak self] request in MainActor.assumeIsolated { self?.send(.requestGone(request)) } }
+        server.onReply = { [weak self] event in self?.send(event) }
         server.start()
     }
 
@@ -49,8 +49,6 @@ final class AgentSource: ActivitySource, ActionHandling {
 
     /// What the user typed for an agent.
     func say(_ remark: AgentRemark, to key: AgentSessionKey, answering request: String?) {
-        // A request that came while they typed has its buttons where the field was.
-        host?.renewButtons()
         send(.say(key, remark, answering: request))
     }
 

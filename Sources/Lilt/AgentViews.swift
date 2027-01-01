@@ -177,8 +177,8 @@ private struct AgentCard: View {
         return switch stage {
         case .command(let command): [.copy(command.text, name: "Command")]
         // While it asks, a file that will move is still where it was.
-        case .diff(let diff): diff.files.first.map { [.open(session.request == nil ? $0.path : $0.oldPath ?? $0.path, line: diff.firstLine, session.place)] } ?? []
-        case .message(let words): session.request == nil ? [.copy(words, name: "Answer")] : []
+        case .diff(let diff): diff.files.first { session.request != nil || !$0.isDeleted }.map { [.open(session.request == nil ? $0.path : $0.oldPath ?? $0.path, line: diff.firstLine, session.place)] } ?? []
+        case .message where session.request == nil: session.answer.map { [.copy($0, name: "Answer")] } ?? []
         default: []
         }
     }
@@ -327,7 +327,8 @@ private struct AgentFooter: View {
                         AgentToggle(isOn: list == .files, help: "What it changed", toggle: { toggle(.files) }) {
                             HStack(spacing: openSize.scale(6)) {
                                 AgentDiffCount(added: session.diff.added, removed: session.diff.removed, size: openSize.scale(12))
-                                if session.diff.files.count > 1 { AgentFileCount(files: session.diff.files.count) }
+                                // Files that only went or moved have no lines to count.
+                                if session.diff.files.count > 1 || session.diff.added + session.diff.removed == 0 { AgentFileCount(files: session.diff.files.count) }
                             }
                         }
                     }
@@ -409,7 +410,7 @@ private struct AgentFileCount: View {
         .foregroundStyle(LiltStyle.secondary)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("in \(files) files"))
+        .accessibilityLabel(Text(files == 1 ? "in 1 file" : "in \(files) files"))
     }
 }
 
@@ -587,7 +588,8 @@ struct AgentStageCard: View {
                 Text(subject.isEmpty ? name : subject).font(.system(size: scale(12), weight: .medium, design: subject.isEmpty ? .default : .monospaced))
                     .foregroundStyle(LiltStyle.primary).lineLimit(1).truncationMode(.middle)
             }
-        case .diff(let diff): AgentDiffLines(diff: diff, scale: scale, lines: lines)
+        case .diff(let diff):
+            if let fate = diff.fate { words(fate, color: LiltStyle.primary, most: wordLines) } else { AgentDiffLines(diff: diff, scale: scale, lines: lines) }
         case .command(let command): AgentCommandLines(command: command, scale: scale, lines: lines)
         }
     }

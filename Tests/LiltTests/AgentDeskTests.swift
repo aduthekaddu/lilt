@@ -32,10 +32,10 @@ struct AgentDeskTests {
 
         func close() { window.orderOut(nil); window.contentView = nil }
 
-        func hook(_ payload: [String: Any]) {
-            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": "claude", "cwd": "/p/lilt", "payload": payload.merging(["session_id": "s"]) { $1 }]),
+        func hook(_ payload: [String: Any], session: String = "s") {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": "claude", "cwd": "/p/lilt", "payload": payload.merging(["session_id": session]) { $1 }]),
                   let event = AgentHookProtocol.parse(data: data) else { return }
-            for effect in ledger.reduce(.hook(event, requestID: "ask", isInFront: false), now: Date()) {
+            for effect in ledger.reduce(.hook(event, requestID: session == "s" ? "ask" : "ask-\(session)", isInFront: false), now: Date()) {
                 if case .publish(let activity, let alert) = effect { host.upsert(activity, alert: alert) }
             }
         }
@@ -139,6 +139,42 @@ struct AgentDeskTests {
         rig.desk.type("k", key: try key("k", 40), isPart: true, to: agent)
         rig.desk.stopWriting()
         #expect(rig.desk.takeKeys().isEmpty, "a field that closes again leaves no keys for the next one")
+    }
+
+    @Test func escapeRevealsNewButtonsEvenWhenTheRequestCameEarlier() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var now: TimeInterval = 100
+        rig.host.uptime = { now }
+        rig.hook(Self.prompt)
+        rig.open()
+        rig.desk.type("later", to: rig.session)
+        #expect(await until(looks: 200) { rig.field != nil && rig.controller.model.isEditing })
+        rig.hook(Self.ask)
+        now += 2
+        try rig.press("\u{1B}", code: 53)
+        #expect(await until(looks: 200) { rig.desk.writingTo == nil && !rig.controller.model.isEditing })
+        #expect(rig.host.buttonsAreNew)
+        now += 0.5
+        #expect(!rig.host.buttonsAreNew)
+    }
+
+    /// Two agents are on the page. The buttons of the second were behind its field, and nobody has read what they answer.
+    @Test func closingTheFieldOfAnAgentThatIsNotInFrontRevealsNewButtonsToo() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var now: TimeInterval = 100
+        rig.host.uptime = { now }
+        rig.hook(Self.ask)
+        rig.hook(Self.prompt, session: "t")
+        rig.open()
+        rig.desk.write(to: try #require(rig.ledger.sessions.first { $0.key.id == "t" }))
+        rig.hook(Self.ask, session: "t")
+        #expect(rig.ledger.board?.front.key.id == "s")
+        now += 2
+        #expect(!rig.host.buttonsAreNew)
+        rig.desk.stopWriting()
+        #expect(rig.host.buttonsAreNew)
     }
 
     @Test func escapeKeepsTheWordsForTheNextTime() async throws {

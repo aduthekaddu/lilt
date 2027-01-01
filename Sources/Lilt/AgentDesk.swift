@@ -34,7 +34,10 @@ final class AgentDesk {
     }
 
     /// The agent whose card has the text field.
-    private(set) var writingTo: AgentSessionKey?
+    private(set) var writingTo: AgentSessionKey? {
+        didSet { if oldValue != writingTo { onWritingChange?() } }
+    }
+    @ObservationIgnored var onWritingChange: (() -> Void)?
     /// What the words in the field answer.
     var answering: String? { writingTo.flatMap { drafts[$0]?.answering } }
     /// Words that are not sent yet. They are still there when the island opens again.
