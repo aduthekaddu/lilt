@@ -193,6 +193,10 @@ public struct DeviceReadings: Equatable, Sendable {
     public struct Listed: Equatable, Sendable {
         public var address: String?, name: String, category: String?
         public var batteries: [DeviceBattery]
+
+        public init(address: String?, name: String, category: String?, batteries: [DeviceBattery]) {
+            (self.address, self.name, self.category, self.batteries) = (address, name, category, batteries)
+        }
     }
 
     public var accessories: [Accessory]
