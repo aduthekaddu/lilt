@@ -48,7 +48,7 @@ public struct LiltletFolder: Equatable, Sendable, Identifiable {
             guard let place, let names = try? FileManager.default.contentsOfDirectory(atPath: place.path) else { continue }
             let folders = names.filter { !$0.hasPrefix(".") }.sorted().map { place.appendingPathComponent($0, isDirectory: true) }.filter { isFolder($0) }
             for url in folders {
-                var folder = LiltletFolder(url: url, origin: origin, content: read(url))
+                var folder = LiltletFolder(url: url, origin: origin, content: read(url, origin))
                 if let id = folder.manifest?.id, found.contains(where: { $0.id == id }) {
                     folder.content = .broken(LiltletProblem("id", "another Liltlet is called \(id) too"))
                 }
@@ -62,10 +62,11 @@ public struct LiltletFolder: Equatable, Sendable, Identifiable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory
     }
 
-    public static func read(_ folder: URL) -> Content {
+    public static func read(_ folder: URL, _ origin: Origin = .user) -> Content {
         do throws(LiltletProblem) {
             let manifest = try manifest(in: folder)
-            return .ready(manifest, print: try print(of: folder))
+            // The app's signature covers those that came with it.
+            return .ready(manifest, print: origin == .lilt ? "" : try print(of: folder))
         } catch { return .broken(error) }
     }
 
