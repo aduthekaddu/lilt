@@ -48,7 +48,7 @@ public struct CommandLineOptions: Equatable, Sendable {
         switch (positional.first, positional.dropFirst().first) {
         case ("activity", "start"), ("activity", "update"): return activityOptions
         case ("activity", "end"): return ["client"]
-        case ("timer", "list"), ("doctor", _): return ["json"]
+        case ("timer", "list"): return ["json"]
         case ("ask", _): return ["button", "subtitle", "symbol", "accent", "timeout"]
         case ("run", _): return ["title", "symbol"]
         case ("hook", _): return ["agent", "socket"]

@@ -209,7 +209,7 @@ struct BubblePointerTests {
         _ = tracker.moved(x: 1, y: 0, at: 0.1)
         #expect(tracker.deadline != nil)
         _ = tracker.entered(area: area, on: .onBubble, x: 2, y: 0, at: 0.2)
-        #expect(tracker.deadline == 0.2 + 0.35)
+        #expect(tracker.deadline == nil)
         #expect(tracker.moved(x: 3, y: 0, at: 0.3) == nil)
         #expect(tracker.check(at: 0.5) == nil)
         #expect(tracker.check(at: 0.65) == .pointerRested)

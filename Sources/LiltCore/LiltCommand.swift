@@ -31,11 +31,9 @@ public enum LiltCommand {
         /// Why the command fails when no answer comes. Nil for a request that Lilt 1.0.0, which
         /// never answers, carries out all the same.
         public var unanswered: String?
-        /// How long to wait for the answer.
-        public var timeout = CommandReply.timeout
 
         public enum Answer: Equatable, Sendable {
-            case accepted, timers, state, health
+            case accepted, timers, state
         }
 
         public init(name: String, object: String? = nil, userInfo: [String: String] = [:], answer: Answer = .accepted,
@@ -55,7 +53,6 @@ public enum LiltCommand {
             case .accepted: answer == .accepted
             case .timers: answer == .timers
             case .state: answer == .state
-            case .health: answer == .health
             case .asking, .pressed, .dismissed: false
             }
         }
@@ -109,8 +106,6 @@ public enum LiltCommand {
         case .accepted(let warning): return Report(warning: warning)
         case .timers(let timers): return Report(output: options["json"] == nil ? text(timers) : json(timers))
         case .state(let text): return Report(output: text)
-        case .health(let health):
-            return Report(output: options["json"] == nil ? health.text : health.json, status: health.hasFailed ? failureStatus : 0)
         // Only `ask` is answered with the first three.
         case .asking, .pressed, .dismissed, nil:
             if let message = delivery.unanswered { throw Refusal(message: message, status: failureStatus) }
@@ -315,14 +310,6 @@ public enum LiltCommand {
                 throw Refusal(message: "awake duration must be from 1 second to 24 hours, indefinite, or off", status: usageStatus)
             }
             return Delivery(name: notificationName, object: "awake:\(Int(seconds.rounded()))")
-        case "doctor":
-            guard positional.count == 1 else {
-                throw Refusal(message: "unexpected argument '\(positional[1])'", status: usageStatus)
-            }
-            var delivery = Delivery(name: notificationName, object: "doctor", answer: .health, unanswered: tooOldToAnswer)
-            // Lilt waits for the media helper before it answers.
-            delivery.timeout = NowPlayingSession.answerWithin + CommandReply.timeout
-            return delivery
         case "state":
             return Delivery(name: debugNotificationName, object: "state", answer: .state,
                             unanswered: "Lilt did not answer. lilt state is for developing Lilt and works only with its diagnostics "

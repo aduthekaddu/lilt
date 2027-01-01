@@ -7,14 +7,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let preferences = Preferences()
     private let actions = IslandActions()
     private let artwork = ArtworkProvider()
-    private lazy var memory = MemoryTrimmer(caches: [artwork.trim, FileIconCache.shared.trim, ShelfThumbnails.shared.trim])
     private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
     private var host: ActivityHost!
     private lazy var parts = PartSources { [unowned self] in sources(of: $0) }
     private let timers = TimerSource()
-    private lazy var nowPlaying = NowPlayingSource(artwork: artwork, lyrics: LyricsSource(look: LyricsLibrary(server: preferences.lyricsServer).look))
+    private lazy var nowPlaying = NowPlayingSource(artwork: artwork)
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
     /// What the volume and brightness listeners observe, for the key tap's pending writes.
@@ -24,9 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let clipboard = ClipboardSource()
-    private let vitals = VitalsMonitor()
-    private let vitalsPage = VitalsSource()
-    private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
@@ -42,7 +38,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKeys = HotKeys()
-    private let sleep = SleepWatcher()
     private var commands: CommandReceiver?
     private var debug: DebugInterface?
     private var statusItem: NSStatusItem?
@@ -50,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Tells when VoiceOver is turned on or off.
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
-                                                             mediaBridge: nowPlaying.status, hotKeys: hotKeys)
+                                                             hotKeys: hotKeys)
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -70,11 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         window = IslandWindow(controller: controller, actions: actions, artwork: artwork, companion: companion)
         if let placement { window.place(placement, canvas: controller.canvasSize) }
-        window.onSeenChange = { [weak self] in if let self { self.lookAtPages(of: self.controller.model) } }
         window.show()
 
         host = ActivityHost(controller: controller)
-        controller.state.vitals = vitals
         wireActions()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcuts[.island]?.title }
@@ -111,10 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.controller.send(.selectPage(.activity(IslandModel.clipboardID)))
         }
         commands?.isOn = { [preferences] in preferences[$0] }
-        commands?.checkHealth = { [weak self] answer in
-            // The media helper is the one part that can hang without anybody noticing, so it is asked first.
-            self?.nowPlaying.check { if let self { answer(self.health) } }
-        }
         commands?.keepAwake = { [weak self] arg in
             guard let self else { return .accepted() }
             switch arg {
@@ -149,7 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             controller.state.reportsMorphFrames = true
             let debug = DebugInterface(controller: controller, window: window)
             debug.simulatePower = { [weak self] reading in self?.power.simulate(reading) }
-            debug.trim = { [weak self] in self?.memory.trim() }
             debug.sendMedia = { [weak self] command in self?.nowPlaying.send(command) }
             debug.mediaHelper = { [weak self] in self?.nowPlaying.reportingHelper }
             debug.hudReplacement = { [weak self] in
@@ -163,9 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        sleep.onRest = { [weak self] in self?.rest() }
-        sleep.onRecover = { [weak self] in self?.recover() }
-        sleep.start()
         if preferences.showMenuBarIcon { installStatusItem() }
         wireDragWatcher()
         hotKeys.onPress = { [weak self] in self?.pressed($0) }
@@ -215,7 +200,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .shelf: go(to: IslandModel.shelfID, orSay: "The shelf is empty", "Drag a file to the island to keep it there.")
         case .clipboard: showClipboard(.history)
         case .notes: showClipboard(.scratchpad)
-        case .vitals: controller.send(.pageShortcut(.activity(IslandModel.vitalsID)))
         case .stayAwake: keepAwake.toggle()
         }
     }
@@ -233,7 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         clipboard.refreshNow()
         let isOther = clipboard.content.mode != mode
         if isOther { clipboard.setMode(mode) }
-        controller.send(.pageShortcut(.activity(IslandModel.clipboardID), closes: !isOther))
+        guard !isOther || controller.model.expansion.page != .activity(IslandModel.clipboardID) else { return }
+        controller.send(.pageShortcut(.activity(IslandModel.clipboardID)))
     }
 
     /// Pastes files, images, or text snippets from the clipboard straight onto the shelf.
@@ -302,9 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if model.isExpanded && !self.wasExpanded {
                     self.clipboard.refreshNow()
                 }
-                self.lookAtPages(of: model)
                 self.wasExpanded = model.isExpanded
-                self.memory.look(at: model)
                 self.updateCompanionContext(model: model)
             }
         }
@@ -315,13 +298,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         hudReplacement.setWanted(wantsHUDReplacement, mayAsk: false)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationActivated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
-    }
-
-    /// What works only while somebody looks at its page: open, in front, and not covered or behind the lock screen.
-    private func lookAtPages(of model: IslandModel) {
-        let isSeen = window.isSeen
-        nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
-        vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -379,11 +355,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.renameTimer = { [weak self] id, name in self?.timers.rename(id, to: name) }
         actions.undoTimer = { [weak self] in self?.timers.undo() }
         actions.media = { [weak self] command in self?.nowPlaying.send(command) }
-        actions.lyricsServer = preferences.lyricsServer.host() ?? "a server"
-        actions.lyrics = { [weak self] input in
-            // The permission is a setting, and comes back from there.
-            if case .allowed(let allowed) = input { self?.preferences.looksUpLyrics = allowed } else { self?.nowPlaying.lyrics?.handle(input) }
-        }
         actions.openShelfItem = { NSWorkspace.shared.open($0.url) }
         actions.showShelfItemInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
         actions.removeShelfItems = { [weak self] paths in self?.shelf.remove(paths) }
@@ -435,10 +406,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
-        actions.showUse = { use in
-            let app = use.isApp ? NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == use.id && $0.activationPolicy == .regular } : nil
-            AppJump.activate(app?.bundleIdentifier ?? "com.apple.ActivityMonitor")
-        }
         agents.onSound = { SoundEngine.shared.play($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
@@ -474,9 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .stayAwake: [keepAwake]
         case .shelf: [shelf]
         case .clipboard: [clipboard]
-        case .vitals: [vitalsPage]
         case .battery: [battery]
-        case .heat: [heat]
         case .drives: [drives]
         case .audioOutput: [audioOutput]
         case .volume: [volume]
@@ -487,7 +452,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Starts and stops the parts as the toolbox says, and passes on the settings of each. Safe to repeat.
     private func applySourcePreferences(atLaunch: Bool = false) {
         nowPlaying.peeksOnTrackChange = preferences.nowPlayingPeeks
-        nowPlaying.lyrics?.handle(.allowed(preferences.looksUpLyrics))
         nowPlaying.rules = NowPlayingRules(ignored: Set(preferences.ignoredPlayers), pausedLinger: preferences.pausedLinger)
         // A timer that ended while Lilt was closed finishes, with its sound, as the source starts.
         timers.playsSound = preferences.timerSound
@@ -666,48 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if controller.state.visualizerMode != mode { controller.state.visualizerMode = mode }
     }
 
-    /// What `lilt doctor` prints.
-    private var health: HealthReport {
-        let screen = placement.flatMap { place in NSScreen.screens.first { DisplayFacts($0).id == place.screenID } }
-        let targets = AgentHookTarget.allCases.map { ($0, AgentHookInstaller.status($0, cliPath: AgentHookInstaller.cliPath(bundle: Bundle.main.bundleURL))) }
-        func info(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
-        return HealthReport(version: AppVersion.display(short: info("CFBundleShortVersionString"), build: info("CFBundleVersion")), process: ProcessInfo.processInfo.processIdentifier, checks: [
-            .island(on: screen?.localizedName, hasNotch: placement?.notch.hasNotch == true, hidden: Array(controller.model.suppressions)),
-            .nowPlaying(isOn: preferences[.nowPlaying], nowPlaying.status.health),
-            .accessibility(isWanted: wantsHUDReplacement, isGranted: hudReplacement.status != .needsAccessibility),
-            .calendar(isOn: preferences[.calendar], isGranted: CalendarSource.access == .granted),
-            .agents(isOn: preferences[.agents], isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
-                    connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
-        ])
-    }
-
-    /// Nobody can see the island. Hidden, it draws nothing, so its clocks and frames stop with it.
-    private func rest() {
-        controller.send(.suppress(.asleep, true))
-        dragWatcher.stop()
-        tray.hide()
-        clipboard.setResting(true)
-        memory.trim()
-    }
-
-    /// Everything that a sleep can have moved or broken, looked at once.
-    private func recover() {
-        placeIsland()
-        window.show()
-        fullscreen.lookAgain()
-        hudReplacement.refresh()
-        nowPlaying.refresh()
-        clipboard.setResting(false)
-        dragWatcher.start()
-        controller.send(.suppress(.asleep, false))
-    }
-
     @objc private func screensChanged() {
-        placeIsland()
-        sleep.screensChanged()
-    }
-
-    private func placeIsland() {
         brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))

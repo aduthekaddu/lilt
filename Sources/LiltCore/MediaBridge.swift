@@ -46,8 +46,6 @@ public struct PlayerReport: Equatable, Sendable {
 /// What LiltMediaBridge tells Lilt, one JSON object per line.
 public enum MediaBridgeMessage: Equatable, Sendable {
     case hello
-    /// The answer to "ping".
-    case pong
     /// No player has an item.
     case empty
     /// `artwork` is the cover as base64, sent when the item's artwork is not the one sent last.
@@ -57,7 +55,6 @@ public enum MediaBridgeMessage: Equatable, Sendable {
     public func line() throws -> Data {
         let object = switch self {
         case .hello: Object(type: "hello", version: 1)
-        case .pong: Object(type: "pong")
         case .empty: Object(type: "empty")
         case .state(let report, let artwork):
             Object(type: "state", playing: report.playing, bundle: report.bundle, title: report.title,

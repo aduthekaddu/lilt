@@ -16,8 +16,6 @@ public struct CommandReply: Codable, Equatable, Sendable {
         case timers([Timer])
         /// The answer to `lilt state`: what the island shows, as JSON text.
         case state(String)
-        /// The answer to `lilt doctor`.
-        case health(HealthReport)
         /// Lilt has put the question of `lilt ask` to the user. `process` is that Lilt, whose end
         /// means that no answer will come. `pressed` or `dismissed` follows under the same id.
         case asking(process: Int32, warning: String? = nil)
@@ -103,7 +101,7 @@ public struct CommandReply: Codable, Equatable, Sendable {
         case .asking(let process, let warning): return .asking(process: process, warning: warning.map { printable($0) })
         case .state(let text):
             return .state(text.split(separator: "\n", omittingEmptySubsequences: false).map { printable(String($0), upTo: .max) }.joined(separator: "\n"))
-        case .timers, .health, .pressed, .dismissed: return reply.outcome
+        case .timers, .pressed, .dismissed: return reply.outcome
         }
     }
 

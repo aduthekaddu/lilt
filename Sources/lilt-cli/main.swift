@@ -30,8 +30,6 @@ usage:
                                          standard input and prints the person's answer, if any
   lilt open | close | toggle | pin [on|off] | clipboard | settings
   lilt awake [duration|indefinite|off]    keeps the display awake (default 1h toggle)
-  lilt doctor [--json]                    checks the parts of Lilt and says what is wrong, if anything;
-                                         exits with 1 when something that is turned on does not work
   lilt state                              what the island shows, as JSON; for developing Lilt,
                                          needs its diagnostics turned on (see the README)
   lilt version                            the version of this command
@@ -51,7 +49,7 @@ lilt run exits as its command does, whether Lilt is running or not. 127 means th
 not found and 126 that it could not be started.
 Lilt answers at once. If no answer comes within a second, because Lilt is busy or older than
 this command, the command exits 0: the request was sent, but nothing confirms it. lilt timer
-list, lilt timer cancel, lilt doctor and lilt state need the answer and fail without one.
+list, lilt timer cancel and lilt state need the answer and fail without one.
 Lilt shows up to 16 activities from scripts and 8 timers at once and refuses further ones
 until one ends.
 
@@ -126,7 +124,7 @@ func writtenState(since sent: Date) -> CommandReply.Outcome? {
 
 func deliver(_ delivery: LiltCommand.Delivery, to listeners: Int?) -> CommandReply.Outcome? {
     let sent = Date()
-    if let outcome = send(delivery, to: listeners, timeout: delivery.timeout) {
+    if let outcome = send(delivery, to: listeners) {
         // The next command in a script may update the same activity. Leaving any earlier
         // would have Lilt refuse it.
         if delivery.name == ExternalActivityRequest.notificationName {

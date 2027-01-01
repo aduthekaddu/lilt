@@ -59,8 +59,7 @@ extension GalleryScene {
                 preferences.shortcuts[.notes] = IslandShortcut(keyCode: 49, modifiers: .command)
                 preferences.shortcuts[.agents] = IslandShortcut(keyCode: 0, modifiers: [.option, .command])
                 keys.set(preferences.shortcuts)
-                let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(health: .working),
-                                               hotKeys: keys, state: state, loginItems: .live(debugInterface: false))
+                let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: keys, state: state, loginItems: .live(debugInterface: false))
                     .environment(\.foundItem, page == .island ? "haptics" : nil)
                     .background(Color(nsColor: .windowBackgroundColor))
                 group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), isDark: false, to: folder.appendingPathComponent("settings-page-\(page).png")) }
@@ -76,7 +75,7 @@ extension GalleryScene {
             state.page = .toolbox
             state.isOnScreen = true
             let window = SettingsView(preferences: Preferences(defaults: MemoryDefaults(), macReducesMotion: false), hudReplacement: SystemHUDReplacement(),
-                                      mediaBridge: MediaBridgeStatus(health: .working), hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
+                                      hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
             group.addTask { try await draw(window, canvas: CGSize(width: SettingsView.width, height: 640), to: folder.appendingPathComponent("settings-window.png")) }
             try await group.waitForAll()
         }

@@ -60,7 +60,7 @@ enum AppJump {
     }
 
     /// The output of a command that succeeds.
-    nonisolated static func run(_ tool: String, _ arguments: [String]) -> String? {
+    private nonisolated static func run(_ tool: String, _ arguments: [String]) -> String? {
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments

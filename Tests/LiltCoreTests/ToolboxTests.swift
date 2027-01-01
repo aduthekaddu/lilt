@@ -66,7 +66,7 @@ struct ToolboxTests {
     /// An order stored by a version without some of the pages.
     @Test func aPageThatIsNewGoesBehindTheOneItFollows() {
         let toolbox = Toolbox(isOn: { _ in true }, order: ["home", "shelf", "nowPlaying"], hidden: [], tools: nil)
-        #expect(toolbox.pageList == [.home, .part(.shelf), .part(.clipboard), .part(.vitals), .part(.nowPlaying), .part(.timers), .part(.agents), .part(.calendar), .part(.scripts), .part(.stayAwake)])
+        #expect(toolbox.pageList == [.home, .part(.shelf), .part(.clipboard), .part(.nowPlaying), .part(.timers), .part(.agents), .part(.calendar), .part(.scripts), .part(.stayAwake)])
         #expect(Set(toolbox.pageList) == Set(PageKind.all))
     }
 
@@ -178,15 +178,6 @@ struct ToolboxTests {
         #expect(toolbox.pageList.first == .home)
         let timers = ["tea", "eggs"].map { Activity(id: ActivityID($0), source: "timer", priority: .active, content: .generic(GenericContent(title: $0, symbol: "timer")), startedAt: .now) }
         #expect(toolbox.pages(of: timers) == [.home, .activity("tea"), .activity("eggs")])
-        // One timer past the other moves nothing, and does not end the automatic order.
-        var untouched = Toolbox()
-        untouched.move(.part(.timers), behind: .part(.nowPlaying), shown: [.part(.nowPlaying), .part(.timers), .part(.timers), .home])
-        #expect(untouched == Toolbox())
-        // With a page between them, the second one past that page brings the two together.
-        var apart = Toolbox()
-        apart.move(.part(.timers), behind: nil, shown: [.part(.timers), .part(.nowPlaying), .part(.timers), .home])
-        #expect(apart.pageList.first == .part(.timers))
-        #expect(!apart.order.isEmpty)
     }
 
     /// The last tools lose their words first, and the timers keep their buttons.
@@ -335,27 +326,6 @@ struct ArrangedIslandTests {
         // Nobody asked for it this time.
         _ = model.reduce(.command(.expand), now: start)
         #expect(model.expansion.page != .activity("music"))
-    }
-
-    /// Also when the row is put in order again: for something new, or because the user moves a page.
-    @Test func aHiddenPageThatWasOpenedKeepsItsPlaceInAnOrderedRow() {
-        var toolbox = Toolbox()
-        toolbox.keepOrder()
-        toolbox.setHidden(.part(.nowPlaying), true)
-        var model = island(toolbox, three)
-        _ = model.reduce(.upsert(activity("music", "nowplaying"), alert: true), now: start)
-        _ = model.reduce(.command(.expand), now: start)
-        _ = model.reduce(.selectPage(.home), now: start)
-        _ = model.reduce(.upsert(activity("eggs", "timer", age: -1), alert: false), now: start)
-        #expect(Set(model.pages) == [.activity("tea"), .activity("eggs"), .activity("files"), .home, .activity("music")])
-        #expect(model.pages.last == .activity("music"))
-        toolbox.move(.home, to: 0)
-        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
-        #expect(model.pages.first == .home && model.pages.last == .activity("music"))
-        // A page that is hidden only now goes at once.
-        toolbox.setHidden(.part(.shelf), true)
-        _ = model.reduce(.setBehavior(IslandBehavior(toolbox: toolbox)), now: start)
-        #expect(!model.pages.contains(.activity("files")) && model.pages.last == .activity("music"))
     }
 
     @Test func aHiddenPageIsNotHalfOfAPair() {

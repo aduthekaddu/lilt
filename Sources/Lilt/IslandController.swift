@@ -51,8 +51,6 @@ final class IslandViewState {
     var agenda: [CalendarEventFacts] = []
     /// The tools on the open Home page.
     var homeTools = HomeTool.atFirst
-    /// The figures of the vitals page. The page reads them itself, so the island is not drawn again for each.
-    var vitals: VitalsMonitor?
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.
@@ -374,10 +372,7 @@ final class IslandController {
 
         let oldKind = state.presentation.kind
         let token: MotionToken
-        if presentation.kind == .hidden, model.suppressions.contains(.steppedAside) {
-            // The user waits to click what is under it.
-            token = .micro
-        } else if oldKind != presentation.kind {
+        if oldKind != presentation.kind {
             token = MotionSystem.token(from: oldKind, to: presentation.kind)
         } else if pull != state.pull {
             token = pull == 0 ? .open : .follow

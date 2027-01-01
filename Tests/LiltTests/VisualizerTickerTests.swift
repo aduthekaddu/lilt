@@ -4,10 +4,10 @@ import Testing
 @Suite("Visualizer ticker")
 struct VisualizerTickerTests {
     @Test func theLinkRunsOnlyWhilePlayingTickedBarsAreOnScreen() {
-        #expect(VisualizerTicker.wantsLink(isPlaying: true, mode: .ticked, isSeen: true))
-        #expect(!VisualizerTicker.wantsLink(isPlaying: false, mode: .ticked, isSeen: true))
-        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .still, isSeen: true))
-        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .smooth, isSeen: true))
-        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .ticked, isSeen: false))
+        #expect(VisualizerTicker.wantsLink(isPlaying: true, mode: .ticked, inWindow: true))
+        #expect(!VisualizerTicker.wantsLink(isPlaying: false, mode: .ticked, inWindow: true))
+        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .still, inWindow: true))
+        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .smooth, inWindow: true))
+        #expect(!VisualizerTicker.wantsLink(isPlaying: true, mode: .ticked, inWindow: false))
     }
 }

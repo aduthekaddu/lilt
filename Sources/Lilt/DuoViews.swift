@@ -51,15 +51,13 @@ private struct DuoPane: View {
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(hoveringHeader ? LiltStyle.primary : LiltStyle.secondary)
-                .padding(.vertical, openSize.scale(3))
                 .padding(.horizontal, openSize.scale(6))
-                .contentShape(Rectangle())
+                .padding(.vertical, openSize.scale(3))
                 .background(RoundedRectangle(cornerRadius: openSize.scale(6), style: .continuous)
                     .fill(Color.white.opacity(hoveringHeader ? 0.10 : 0)))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            // The button reaches past the words, so they start on the same edge as what is below them.
-            .padding(.horizontal, openSize.scale(-6))
             .onHover { hoveringHeader = $0 }
             .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hoveringHeader)
             .help("Focus \(label.title)")
@@ -84,7 +82,7 @@ private struct DuoPane: View {
             DuoGenericPane(activity: activity, content: generic, send: send)
         case .shelf(let shelf):
             DuoShelfPane(shelf: shelf)
-        case .clipboard, .vitals:
+        case .clipboard:
             // Never half of a pair (`ActivityStore.duoPair`).
             EmptyView()
         }

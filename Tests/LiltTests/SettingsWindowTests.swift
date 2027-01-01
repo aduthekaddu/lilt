@@ -48,51 +48,6 @@ struct SettingsWindowTests {
         #expect(again.title == SettingsPage.motion.title)
     }
 
-    /// There is no Edit menu to give them to the search field.
-    @Test func theEditingKeysReachAField() throws {
-        let rig = SettingsRig()
-        defer { rig.close() }
-        let window = rig.controller.makeWindow()
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
-        window.contentView?.addSubview(text)
-        #expect(window.makeFirstResponder(text))
-        text.string = "glass"
-        text.setSelectedRange(NSRange(location: 5, length: 0))
-        let commandA = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
-        #expect(window.performKeyEquivalent(with: commandA))
-        #expect(text.selectedRange() == NSRange(location: 0, length: 5))
-    }
-
-    /// Typed and pressed as at the keyboard: Command-F, a word, Return.
-    @Test func returnInTheSearchOpensTheResult() async throws {
-        let rig = SettingsRig()
-        defer { rig.close() }
-        let window = rig.controller.makeWindow(), state = rig.controller.state
-        window.layoutIfNeeded()
-        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
-                                          context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
-        }
-        let commandF = try press("f", 3, .command)
-        await until(looks: 500) { window.performKeyEquivalent(with: commandF) && (window.firstResponder as? NSTextView)?.isFieldEditor == true }
-        let editor = try #require(window.firstResponder as? NSTextView, "Command-F did not go to the search.")
-        editor.insertText("glas", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await until(looks: 500) { state.query == "glas" }
-        window.sendEvent(try press("\r", 36))
-        #expect(state.page == .appearance && state.found == "surfaceStyle")
-        // The one chosen with the arrow keys comes before the first.
-        editor.selectAll(nil)
-        editor.insertText("sound", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await until(looks: 500) { state.query == "sound" }
-        let second = SettingsItem.found(for: "sound")[1].id
-        state.show(second)
-        state.lit = nil
-        window.sendEvent(try press("\r", 36))
-        #expect(state.found == second && state.lit == second)
-    }
-
     @Test func closingTheWindowEndsTheRecordingOfAShortcut() async throws {
         let rig = SettingsRig()
         defer { rig.close() }
@@ -197,7 +152,7 @@ private final class MotionPage {
         preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: macReducesMotion)
         _ = NSApplication.shared
         state.page = .motion
-        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(),
+        let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(),
                                 hotKeys: HotKeys(), state: state,
                                 loginItems: .live(debugInterface: false))
         window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: SettingsView.width, height: 500),
@@ -228,8 +183,7 @@ private final class SettingsRig {
 
     init() {
         _ = NSApplication.shared
-        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(),
-                                              mediaBridge: MediaBridgeStatus(), hotKeys: hotKeys)
+        controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: hotKeys)
     }
 
     func close() {

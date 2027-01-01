@@ -95,28 +95,6 @@ extension PointerTests {
             }
         }
 
-        @Test(arguments: [false, true])
-        func aButtonThatCameLooseLooksIt(reduceMotion: Bool) async throws {
-            try await island(["Tea"]) { island, _ in
-                takesMoves(island)
-                island.controller.updateMotion(MotionSystem(reduceMotion: reduceMotion))
-                let home = try await button("Home", in: island)
-                let area = island.pointer.area(of: home), middle = CGPoint(x: area.midX, y: area.midY)
-                await island.pointer.move(to: middle)
-                // Only the symbol: the mark behind it is darker.
-                let resting = await island.pointer.rest(of: area, above: 60)
-                await island.pointer.press(middle)
-                await island.pointer.settle(0.6)
-                let loose = await island.pointer.rest(of: area, above: 60)
-                await island.pointer.release(middle)
-                if reduceMotion {
-                    #expect(loose.light < resting.light - resting.light / 10, "It does not show that it is held.")
-                } else {
-                    #expect(loose.box.width > resting.box.width + 1, "It is \(loose.box.width) wide, and was \(resting.box.width).")
-                }
-            }
-        }
-
         @Test func aPressThatSlipsMovesNothing() async throws {
             try await island(["Tea"]) { island, _ in
                 takesMoves(island)

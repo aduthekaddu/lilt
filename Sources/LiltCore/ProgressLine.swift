@@ -49,7 +49,7 @@ extension ActivityContent {
             }
         case .generic(let generic):
             return generic.progress.map { ProgressLine(share: $0) }
-        case .battery, .agents, .shelf, .clipboard, .vitals:
+        case .battery, .agents, .shelf, .clipboard:
             return nil
         }
     }

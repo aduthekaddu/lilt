@@ -25,8 +25,8 @@ struct EverySettingTests {
         let state = SettingsState()
         state.page = page
         let marked = Marked()
-        let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(),
-                                       hotKeys: HotKeys(), state: state, loginItems: .live(debugInterface: false))
+        let view = SettingsPageContent(preferences: preferences, hudReplacement: SystemHUDReplacement(), hotKeys: HotKeys(), state: state,
+                                       loginItems: .live(debugInterface: false))
             .onPreferenceChange(SettingsItemsKey.self) { ids in MainActor.assumeIsolated { marked.ids = ids } }
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 540, height: 2400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -38,7 +38,7 @@ struct EverySettingTests {
             window.orderOut(nil)
             window.contentView = nil
         }
-        let expected = SettingsItem.all.filter { $0.page == page && $0.isHere }
+        let expected = SettingsItem.all.filter { $0.page == page }
         await until(looks: 100) { Set(expected.map(\.id)).isSubset(of: marked.ids) }
         let spoken = await SpokenElement.all(in: hosting).map(\.words)
         for item in expected {
@@ -66,14 +66,8 @@ struct SettingsNavigationTests {
         let state = SettingsState()
         #expect(!state.canGoBack && !state.canGoForward)
         state.show("surfaceStyle")
-        #expect(state.page == .appearance && state.found == "surfaceStyle" && state.lit == "surfaceStyle")
-        // The light goes out, and the result stays chosen until another page comes.
-        state.lit = nil
-        #expect(state.found == "surfaceStyle")
-        // Its light goes out with the page, so that finding it again lights it up and scrolls to it once more.
-        state.show("surfaceStyle")
+        #expect(state.page == .appearance && state.found == "surfaceStyle")
         state.page = .motion
-        #expect(state.found == nil && state.lit == nil)
         state.goBack()
         #expect(state.page == .appearance)
         state.goBack()
@@ -100,7 +94,7 @@ struct SettingsFileTests {
             case .flag(let isOn): .flag(!isOn)
             case .number: .number(["hoverDelay": 0.6, "collapseDelay": 1.1, "soundVolume": 0.5, "pausedLinger": 0][entry.key]!)
             case .text: .text(["motionPreset": MotionPreset.all.last!.name, "visualizer": "still", "shakeSensitivity": "high", "surfaceStyle": "glass", "accentMode": "fixed",
-                               "accentColor": "#FF8800", "openSize": "large", "stepAside": "control", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
+                               "accentColor": "#FF8800", "openSize": "large", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
             case .list: .list(["pageOrder": PageKind.all.reversed().map { $0 == .home ? "home" : "\($0)".components(separatedBy: ".").last!.replacingOccurrences(of: ")", with: "") },
                                "hiddenPages": ["shelf"], "homeTools": ["notes", "focus"], "ignoredPlayers": ["com.example.player"]][entry.key]!)
             }
