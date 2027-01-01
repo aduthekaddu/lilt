@@ -1,0 +1,7 @@
+{"name":"track-change","capture":{"rect":[235,0,1000,430],"fps":60,"scale":1,"saveEvery":3,"threshold":10},
+ "steps":[
+  {"at":0.0,"action":"move","x":735,"y":700},
+  {"at":0.5,"action":"notify","command":"dev.lilt.testplayer.command","note":"next"},
+  {"at":4.5,"action":"notify","command":"dev.lilt.testplayer.command","note":"pause"},
+  {"at":8.0,"action":"notify","command":"dev.lilt.testplayer.command","note":"play"},
+  {"at":11.5,"action":"end"}]}

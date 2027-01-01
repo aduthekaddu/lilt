@@ -1,0 +1,172 @@
+import AVFoundation
+import CoreAudio
+import Foundation
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let system = AudioObjectID(kAudioObjectSystemObject)
+let t0 = CFAbsoluteTimeGetCurrent()
+func say(_ s: String) { print(String(format: "%7.3f ", CFAbsoluteTimeGetCurrent() - t0) + s) }
+
+func addr(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+}
+func ids(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+    var a = addr(s, scope), size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(o, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var v = [AudioObjectID](repeating: 0, count: Int(size) / 4)
+    guard AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr else { return [] }
+    return v
+}
+func u32(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
+    var a = addr(s, scope), size: UInt32 = 4, v: UInt32 = 0
+    return AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr ? v : nil
+}
+func f64(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> Double? {
+    var a = addr(s), size: UInt32 = 8, v = 0.0
+    return AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr ? v : nil
+}
+func str(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> String {
+    var a = addr(s), size = UInt32(MemoryLayout<CFString?>.size), v: Unmanaged<CFString>?
+    guard AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr else { return "?" }
+    return v?.takeRetainedValue() as String? ?? "?"
+}
+func processObject(_ pid: pid_t) -> AudioObjectID {
+    var a = addr(kAudioHardwarePropertyTranslatePIDToProcessObject), p = pid, size: UInt32 = 4, v: AudioObjectID = 0
+    AudioObjectGetPropertyData(system, &a, UInt32(MemoryLayout<pid_t>.size), &p, &size, &v)
+    return v
+}
+func defaultOutput() -> AudioObjectID { u32(system, kAudioHardwarePropertyDefaultOutputDevice) ?? 0 }
+func format(_ tap: AudioObjectID) -> String {
+    var a = addr(kAudioTapPropertyFormat), d = AudioStreamBasicDescription(), size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    let e = AudioObjectGetPropertyData(tap, &a, 0, nil, &size, &d)
+    return "err \(e) rate \(d.mSampleRate) ch \(d.mChannelsPerFrame) flags \(d.mFormatFlags) bytes \(d.mBytesPerFrame)"
+}
+
+final class Meter { var calls = 0, peak: Float = 0, buffers = "", frames = 0 }
+
+func aggregate(tap uuid: UUID?, output: AudioObjectID?, autoStart: Bool) -> AudioObjectID {
+    var d: [String: Any] = [kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString,
+                            kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
+                            kAudioAggregateDeviceTapAutoStartKey: autoStart]
+    if let output {
+        let uid = str(output, kAudioDevicePropertyDeviceUID)
+        d[kAudioAggregateDeviceMainSubDeviceKey] = uid
+        d[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: uid]]
+    }
+    if let uuid { d[kAudioAggregateDeviceTapListKey] = [[kAudioSubTapUIDKey: uuid.uuidString, kAudioSubTapDriftCompensationKey: true]] }
+    var id: AudioObjectID = 0
+    let e = AudioHardwareCreateAggregateDevice(d as CFDictionary, &id)
+    say("aggregate err \(e) id \(id) rate \(f64(id, kAudioDevicePropertyNominalSampleRate) ?? -1) buffer \(u32(id, kAudioDevicePropertyBufferFrameSize) ?? 0) in streams \(ids(id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).count) out streams \(ids(id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).count)")
+    return id
+}
+func makeTap(_ processes: [AudioObjectID], global: Bool, _ mute: CATapMuteBehavior) -> (AudioObjectID, UUID) {
+    let d = global ? CATapDescription(stereoGlobalTapButExcludeProcesses: processes) : CATapDescription(stereoMixdownOfProcesses: processes)
+    d.name = "TapLab"; d.isPrivate = true; d.muteBehavior = mute
+    var id: AudioObjectID = 0
+    let e = AudioHardwareCreateProcessTap(d, &id)
+    say("tap err \(e) id \(id) format \(format(id))")
+    return (id, d.uuid)
+}
+func peak(_ list: UnsafePointer<AudioBufferList>) -> (Float, String, Int) {
+    var top: Float = 0, text = "", frames = 0
+    for b in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)) {
+        text += "[\(b.mNumberChannels)ch \(b.mDataByteSize)b \(b.mData == nil ? "nil" : "ok")]"
+        guard let p = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+        let n = Int(b.mDataByteSize) / 4
+        frames = n / max(1, Int(b.mNumberChannels))
+        for i in 0..<n { top = max(top, abs(p[i])) }
+    }
+    return (top, text, frames)
+}
+func report(_ meter: Meter, seconds: Double, step: Double = 0.25) {
+    let end = CFAbsoluteTimeGetCurrent() + seconds
+    while CFAbsoluteTimeGetCurrent() < end {
+        RunLoop.current.run(until: Date() + step)
+        say(String(format: "level %.4f calls %d frames %d %@", meter.peak, meter.calls, meter.frames, meter.buffers))
+        meter.peak = 0; meter.calls = 0
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+func mute(_ s: String) -> CATapMuteBehavior { s == "muted" ? .muted : s == "whenTapped" ? .mutedWhenTapped : .unmuted }
+
+switch args.first ?? "" {
+case "devices":
+    for d in ids(system, kAudioHardwarePropertyDevices) {
+        say("\(d) '\(str(d, kAudioObjectPropertyName))' uid \(str(d, kAudioDevicePropertyDeviceUID)) in \(ids(d, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).count) out \(ids(d, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).count) rate \(f64(d, kAudioDevicePropertyNominalSampleRate) ?? -1) buffer \(u32(d, kAudioDevicePropertyBufferFrameSize) ?? 0) default \(d == defaultOutput())")
+    }
+case "default":
+    for d in ids(system, kAudioHardwarePropertyDevices) where str(d, kAudioObjectPropertyName).contains(args[1]) {
+        var a = addr(kAudioHardwarePropertyDefaultOutputDevice), v = d
+        say("set default \(AudioObjectSetPropertyData(system, &a, 0, nil, 4, &v))")
+    }
+case "procs":
+    for p in ids(system, kAudioHardwarePropertyProcessObjectList) {
+        say("\(p) pid \(u32(p, kAudioProcessPropertyPID) ?? 0) '\(str(p, kAudioProcessPropertyBundleID))' running \(u32(p, kAudioProcessPropertyIsRunning) ?? 9) out \(u32(p, kAudioProcessPropertyIsRunningOutput) ?? 9) devices \(ids(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput))")
+    }
+case "watch":
+    let p = processObject(pid_t(args[1])!)
+    say("object \(p)")
+    for (name, s) in [("isRunning", kAudioProcessPropertyIsRunning), ("isRunningOutput", kAudioProcessPropertyIsRunningOutput), ("devices", kAudioProcessPropertyDevices)] {
+        var a = addr(s, s == kAudioProcessPropertyDevices ? kAudioObjectPropertyScopeOutput : kAudioObjectPropertyScopeGlobal)
+        AudioObjectAddPropertyListenerBlock(p, &a, .main) { _, _ in say("\(name) changed: running \(u32(p, kAudioProcessPropertyIsRunning) ?? 9) out \(u32(p, kAudioProcessPropertyIsRunningOutput) ?? 9)") }
+    }
+    var a = addr(kAudioHardwarePropertyProcessObjectList)
+    AudioObjectAddPropertyListenerBlock(system, &a, .main) { _, _ in say("process list changed: \(ids(system, kAudioHardwarePropertyProcessObjectList).count)") }
+    RunLoop.current.run(until: Date() + Double(args[2])!)
+case "record":   // what really reaches the output: the input side of a loopback device
+    guard let d = ids(system, kAudioHardwarePropertyDevices).first(where: { str($0, kAudioObjectPropertyName).contains(args[1]) }) else { say("no device"); exit(1) }
+    let meter = Meter()
+    var proc: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil) { _, input, _, _, _ in
+        let (p, text, frames) = peak(input); meter.calls += 1; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = frames
+    }
+    say("start \(AudioDeviceStart(d, proc))")
+    report(meter, seconds: Double(args[2])!)
+case "listen":   // listen <pid|global> <seconds> <mute> <tapOnly|withOutput> [autostart]
+    let (tap, uuid) = makeTap(args[1] == "global" ? [] : args[1].split(separator: ",").map { processObject(pid_t($0)!) }, global: args[1] == "global", mute(args[3]))
+    let began = CFAbsoluteTimeGetCurrent()
+    let agg = aggregate(tap: uuid, output: args[4] == "withOutput" ? defaultOutput() : nil, autoStart: args.count > 5)
+    let meter = Meter()
+    var proc: AudioDeviceIOProcID?, first = false
+    AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, _, _ in
+        let (p, text, frames) = peak(input); meter.calls += 1; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = frames
+        if p > 0, !first { first = true; let t = CFAbsoluteTimeGetCurrent() - began; DispatchQueue.main.async { say(String(format: "first sound after %.3f s", t)) } }
+    }
+    say("start \(AudioDeviceStart(agg, proc))")
+    report(meter, seconds: Double(args[2])!)
+    let end = CFAbsoluteTimeGetCurrent()
+    AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+    say(String(format: "torn down in %.1f ms", (CFAbsoluteTimeGetCurrent() - end) * 1000))
+case "hold":     // hold <pid> <seconds> <mute>: a tap nobody reads
+    let (tap, _) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[3]))
+    RunLoop.current.run(until: Date() + Double(args[2])!)
+    say("destroy \(AudioHardwareDestroyProcessTap(tap))")
+case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
+    let (tap, uuid) = makeTap([processObject(pid_t(args[1])!)], global: false, mute(args[4]))
+    let out = defaultOutput(), gain = Float(args[2])!
+    let agg = aggregate(tap: uuid, output: out, autoStart: true)
+    if args.count > 5 { var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(args[5])!; say("buffer \(AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v))") }
+    let meter = Meter(); var outText = ""
+    var proc: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, output, _ in
+        let (p, text, frames) = peak(input); meter.calls += 1; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = frames
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), outs = UnsafeMutableAudioBufferListPointer(output)
+        if outText.isEmpty { outText = outs.map { "[\($0.mNumberChannels)ch \($0.mDataByteSize)b]" }.joined() }
+        guard let from = ins.last?.mData?.assumingMemoryBound(to: Float.self), let to = outs.first, let dest = to.mData?.assumingMemoryBound(to: Float.self) else { return }
+        let n = min(Int(ins.last!.mDataByteSize), Int(to.mDataByteSize)) / 4
+        for i in 0..<n { dest[i] = from[i] * gain }
+    }
+    say("start \(AudioDeviceStart(agg, proc))")
+    report(meter, seconds: Double(args[3])!)
+    say("output buffers \(outText)")
+    AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+case "tone":     // tone <file> <seconds> <hz> <amplitude>
+    let rate = 48000.0, n = Int(rate * Double(args[2])!)
+    let file = try! AVAudioFile(forWriting: URL(fileURLWithPath: args[1]), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16])
+    let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(n))!
+    b.frameLength = AVAudioFrameCount(n)
+    for c in 0..<2 { for i in 0..<n { b.floatChannelData![c][i] = Float(args[4])! * Float(sin(2 * .pi * Double(args[3])! * Double(i) / rate)) } }
+    try! file.write(from: b)
+default: print("?")
+}
