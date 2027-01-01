@@ -409,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         musicPause.player = { [weak self] in self?.nowPlaying.reported }
         musicPause.send = { [weak self] in self?.nowPlaying.send($0) }
         agents.isMusicPlaying = { [weak self] in self?.nowPlaying.reported?.isPlaying == true }
-        agents.onListening = { [weak self] in self?.musicPause.listen($0) }
+        agents.onTune = { [weak self] in self?.musicPause.listen($0) }
         calendar.onEvents = { [weak self] in self?.controller.state.agenda = $0 }
         agents.onCompanionEvent = { [weak self] event in
             switch event {

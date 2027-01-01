@@ -196,7 +196,7 @@ struct AgentSourceTests {
         let rig = Rig()
         defer { rig.close() }
         var listening: [Bool] = []
-        rig.source.onListening = { listening.append($0) }
+        rig.source.onTune = { listening.append($0) }
         let agent = try await finishTurn(rig)
         #expect(listening.isEmpty && rig.board?.playback == nil, "Nothing plays by itself.")
         rig.act(.play(agent))

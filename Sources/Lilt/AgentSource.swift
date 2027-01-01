@@ -17,8 +17,7 @@ final class AgentSource: ActivitySource, ActionHandling {
     var onJump: (AgentPlace, String?) -> Void = AppJump.go
     let tunes = TunePlayer()
     /// A tune begins, or is over.
-    var onListening: (Bool) -> Void = { _ in }
-    var isListening: Bool { ledger.playback != nil }
+    var onTune: (Bool) -> Void = { _ in }
     /// The user's music plays. The end of a turn then has its chime, and no tune over the music.
     var isMusicPlaying: () -> Bool = { false }
     var tuneRules = AgentTuneRules() { didSet { if tuneRules != oldValue { send(.tuneRules(tuneRules)) } } }
@@ -102,8 +101,8 @@ final class AgentSource: ActivitySource, ActionHandling {
     }
 
     private func send(_ event: AgentLedgerEvent) {
-        let wasListening = ledger.playback != nil
-        defer { if (ledger.playback != nil) != wasListening { onListening(!wasListening) } }
+        let wasPlaying = ledger.playback != nil
+        defer { if (ledger.playback != nil) != wasPlaying { onTune(!wasPlaying) } }
         for effect in ledger.reduce(event, now: Date()) {
             switch effect {
             case .publish(let activity, let alert): host?.upsert(activity, alert: alert)
