@@ -10,6 +10,6 @@ for part in "$app" "$app/Contents/Helpers/lilt" "$app/Contents/Helpers/LiltMedia
     requirement=$(codesign -d -r- "$part" 2>/dev/null)
     case $requirement in
         *" and certificate leaf = H\"$certificate\"") ;;
-        *) echo "Not ready for a release: $part is not signed with the release certificate $certificate. Set LILT_SIGN_IDENTITY and build again." >&2; exit 1 ;;
+        *) echo "Not ready for a release: $part is not signed with the release certificate $certificate. Set LILT_SIGN_IDENTITY to that one and build again. For a build with a certificate of your own, use make app." >&2; exit 1 ;;
     esac
 done
