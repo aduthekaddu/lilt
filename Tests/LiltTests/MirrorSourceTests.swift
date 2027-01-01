@@ -19,8 +19,10 @@ private final class FakeCameras: CameraHardware, @unchecked Sendable {
     }
 
     let state = OSAllocatedUnfairLock(uncheckedState: State())
-    /// Held by a test to keep the camera busy while it starts.
-    let gate = DispatchSemaphore(value: 1)
+    private let gate = DispatchSemaphore(value: 1)
+    /// Keeps the camera busy while it starts, until `letGo`.
+    func hold() { gate.wait() }
+    func letGo() { gate.signal() }
 
     subscript<Value>(_ path: KeyPath<State, Value>) -> Value { state.withLockUnchecked { $0[keyPath: path] } }
 
@@ -121,11 +123,11 @@ struct MirrorSourceTests {
 
     /// macOS takes its time to start a camera, and the user may be gone by then.
     @Test func aPageThatGoesWhileTheCameraStartsLeavesItOff() async {
-        cameras.gate.wait()
+        cameras.hold()
         controller.send(.pageShortcut(.activity(IslandModel.mirrorID)))
         #expect(await until { cameras[\.ready] != nil })
         controller.send(.command(.collapse))
-        cameras.gate.signal()
+        cameras.letGo()
         #expect(await until { cameras[\.ready] == nil && mirror.heldCamera == nil })
         #expect(!cameras[\.isOn] && sight == .shut)
     }
@@ -170,7 +172,7 @@ struct MirrorSourceTests {
         // The page answers all the while, so the lease does not end.
         for _ in 0..<4 {
             clock.withLock { $0 += 1.5 }
-            _ = await until { false }
+            _ = await until(looks: 8) { false }
         }
         #expect(await until { !cameras[\.isOn] && sight == .fault(.silent) })
     }
@@ -179,7 +181,7 @@ struct MirrorSourceTests {
         await open()
         let (menu, target) = mirror.menu()
         #expect(menu.items.map(\.title) == ["FaceTime HD Camera", "Desk Camera"] && menu.items.map(\.state) == [.on, .off])
-        withExtendedLifetime(target) { menu.performActionForItem(at: 1) }
+        _ = target.perform(menu.items[1].action, with: menu.items[1])
         #expect(await until { cameras[\.ready]?.id == "desk" && cameras[\.isOn] && mirror.heldCamera == "desk" })
         #expect(cameras[\.starts] == 2)
     }
@@ -194,9 +196,11 @@ struct MirrorSourceTests {
     /// The main thread hangs, so nobody can close anything or answer. The camera's queue goes on by itself.
     @Test func aMainThreadThatHangsDoesNotKeepItOn() async {
         await open()
-        clock.withLock { $0 += MirrorLease.length + 1 }
         let deadline = Date() + 5
-        while cameras[\.isOn], Date() < deadline { usleep(5000) }
+        while cameras[\.isOn], Date() < deadline {
+            clock.withLock { $0 += 0.1 }
+            usleep(5000)
+        }
         #expect(!cameras[\.isOn])
         #expect(await until { sight == .shut && mirror.heldCamera == nil })
     }

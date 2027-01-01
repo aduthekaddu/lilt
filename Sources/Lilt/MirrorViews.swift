@@ -226,6 +226,8 @@ private struct MirrorPicture: NSViewRepresentable {
 }
 
 final class MirrorPictureView: NSView {
+    /// Turns over. The picture in it is the one or the other way round, so nothing is left to turn once it is still.
+    private let leaf = CALayer()
     private var picture: CALayer?
     private var isTurned = false
 
@@ -237,6 +239,7 @@ final class MirrorPictureView: NSView {
         var view = CATransform3DIdentity
         view.m34 = -1 / 900
         layer?.sublayerTransform = view
+        layer?.addSublayer(leaf)
     }
 
     @available(*, unavailable)
@@ -250,7 +253,7 @@ final class MirrorPictureView: NSView {
         if picture !== new {
             picture?.removeFromSuperlayer()
             picture = new
-            layer?.addSublayer(new)
+            leaf.addSublayer(new)
             needsLayout = true
         }
         guard turned != isTurned else { return }
@@ -260,8 +263,9 @@ final class MirrorPictureView: NSView {
         let spec = motion.spring(.flip), turn = CASpringAnimation(keyPath: "transform.rotation.y")
         // The same spring as everywhere, in Core Animation's words.
         (turn.mass, turn.stiffness, turn.damping) = (1, pow(spec.angularFrequency, 2), 2 * spec.dampingRatio * spec.angularFrequency)
-        (turn.fromValue, turn.toValue, turn.duration) = (turned ? 0 : Double.pi, turned ? Double.pi : 0, turn.settlingDuration)
-        new.add(turn, forKey: "turn")
+        // It starts as it was: half a turn swaps left and right, and the picture has just been swapped.
+        (turn.fromValue, turn.toValue, turn.duration) = (turned ? -Double.pi : Double.pi, 0, turn.settlingDuration)
+        leaf.add(turn, forKey: "turn")
     }
 
     override func layout() {
@@ -273,10 +277,11 @@ final class MirrorPictureView: NSView {
         guard let picture else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        leaf.frame = bounds
         picture.transform = CATransform3DIdentity
-        picture.frame = bounds
-        // Half a turn around its height swaps left and right, which is what others see.
-        picture.transform = CATransform3DMakeRotation(isTurned ? .pi : 0, 0, 1, 0)
+        picture.frame = leaf.bounds
+        // What others see is the other way round.
+        picture.transform = CATransform3DMakeScale(isTurned ? -1 : 1, 1, 1)
         CATransaction.commit()
     }
 }

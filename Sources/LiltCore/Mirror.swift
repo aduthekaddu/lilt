@@ -238,6 +238,8 @@ public struct MirrorLens: Equatable, Sendable {
 public struct MirrorLease: Equatable, Sendable {
     public static let asksEvery: TimeInterval = 1
     public static let length: TimeInterval = 2.5
+    /// A camera that takes longer than this to go off after its page closed is worth a look.
+    public static let mostToStop: TimeInterval = 0.2
 
     private var extended: TimeInterval
 

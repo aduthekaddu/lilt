@@ -763,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .nowPlaying(isOn: preferences[.nowPlaying], nowPlaying.status.health),
             .accessibility(isWanted: wantsHUDReplacement, isGranted: hudReplacement.status != .needsAccessibility),
             .calendar(isOn: preferences[.calendar], isGranted: CalendarSource.access == .granted),
+            .mirror(isOn: preferences[.mirror], isRefused: [.refused, .restricted].contains(MacCameras().access()), hasCameraOn: mirror.heldCamera != nil, tookToStop: mirror.lastTurnedOffIn),
             .agents(isOn: preferences[.agents], isListening: agents.isListening, socket: AgentHookInstaller.socketPath(),
                     connected: targets.filter { $0.1 == .current }.map(\.0.title), outdated: targets.filter { $0.1 == .outdated }.map(\.0.title)),
         ])

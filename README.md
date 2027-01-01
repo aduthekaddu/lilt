@@ -20,7 +20,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **VoiceOver.** While VoiceOver is on, the island takes the keyboard however you open it, so the VoiceOver cursor can go into it. Closing it gives the keyboard back. Record a keyboard shortcut in Settings > Shortcuts to open and close the island from any app without the pointer.
 - **Out of your way.** Choose a key in Settings > Island, and the closed notch hides while you hold it, so you can click what is under it. A second setting makes the island wait longer when the pointer was thrown to the top of the screen, on its way to a browser tab. Dragging a tab or a link past the notch opens nothing; dragging a file opens the shelf.
 - **Now Playing.** Artwork and 24 fps bars in the wings; a full player with hover-expanding scrubber and live timestamp preview, play, pause, skip, and click-artwork-to-open-app when open. A new track peeks briefly with its cover. Swipe up on a peek, or press its close button, to send it away; the music plays on. Right-click the island to never show the app that is playing, such as a browser. In Settings > Now Playing you can take it back, and choose how long a paused track stays. It stays longer while another tab of the same Chrome-like browser still plays.
-- **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. A light runs through the line that is sung, word by word where the file has the words' own times. The other lines are out of focus and move up one after the other, three dots fill while nobody sings, and the colours of the cover drift behind it all. Scroll to read ahead, and click a line to go there. With Reduce Motion nothing moves, blurs or drifts. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
+- **Lyrics** (opt-in). The button beside the play controls opens a drawer with the words. A light runs through the line that is sung, in the time the singer takes for it, and word by word where the file has the words' own times. The other lines are out of focus and move up one after the other, three dots fill while nobody sings, and the colours of the cover drift behind it all. Scroll to read ahead, and click a line to go there. With Reduce Motion nothing moves, blurs or drifts. The words come from [lrclib.net](https://lrclib.net), and Lilt asks before it looks anything up there.
 - **Coding agents.** See what Claude Code, Codex, OpenCode, Copilot CLI, Gemini CLI, Antigravity and Cursor do, and answer Claude Code, Codex and OpenCode from the notch.
   - Every tool call draws one bar beside the notch. The colour is the kind of work, the height is how much it did, and red is a call that failed.
   - The open page shows the last thing that happened: a change with its line numbers in the colours of an editor, a command with the end of its output, or the agent's words. Below it are the lines and files it changed and how far its to-do list is; press either one to see all of it. The page also names the model, and shows how full its memory is and what is left of your plan.
@@ -45,6 +45,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
 - **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
 - **Vitals.** A page that shows how busy the processor, the graphics, memory and the network are, each with its last minute, and the three apps that use the most. Click the CPU or Memory meter to rank the apps by it, and an app to go to it. Below are the watts the Mac draws, the battery's health and cycles, and the heat. Lilt measures once a second while you look at the page, and not at all otherwise. When the Mac gets so hot that macOS slows it down, the island says so.
+- **Mirror** (opt-in). A look at yourself before a call, right under the notch. Press the Mirror button in the open island, its tool on Home or a shortcut of your own, and the camera is on for as long as you see its page. Close the island, go to another page or lock the Mac, and it is off at once. Only a press turns it on: if you come to the page by a swipe, its shutter is closed until you open it. Rest the pointer on the picture to choose another camera, an iPhone too, or to see yourself the way others do. Nothing is recorded, and the picture never leaves the camera's own view.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
 - **Audio output.** Switching to AirPods, a display or speakers peeks with the device's name. The player has an output picker.
 - **Upcoming events** (opt-in). Ten minutes before a meeting the island counts down to it in the calendar's colour, with a Join button for Zoom, Google Meet, Teams, Webex and FaceTime links.
@@ -64,7 +65,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
 - **Questions and commands from scripts.** `lilt ask "Deploy?" --button Yes --button No` asks in the notch and hands the pressed button back to the script. `lilt run -- make test` shows a running command, then whether it worked and how long it took.
 - **Your own arrangement.** Settings > Toolbox lists every part of Lilt. Turn off what you don't use: nothing of it runs until you turn it on again. Drag the pages into your order, hide the ones that need no button in the header, and choose the tools on Home. A preview of the open island follows along. On the island itself, hold a page's button for a moment and drag it to its new place.
 - **Settings you can find.** Type in the search (`Command-F`) and go straight to a control, also by another word for it or with a slip of a letter. `Command-[` and `Command-]`, or the side buttons of a mouse, go back and forward. Settings > Backup lists what you changed, takes any of it back, and saves every setting in one readable file for another Mac.
-- **Shortcuts for single pages.** In Settings > Shortcuts, give Now Playing, your agents, the shelf, the clipboard, your notes, Vitals and Stay Awake keys that work in every app. The same keys close the island again. When keys clash, Lilt says with what: another of its own, macOS or another app.
+- **Shortcuts for single pages.** In Settings > Shortcuts, give Now Playing, your agents, the shelf, the clipboard, your notes, the mirror, Vitals and Stay Awake keys that work in every app. The same keys close the island again. When keys clash, Lilt says with what: another of its own, macOS or another app.
 - **Settings that take effect at once.** Five kinds of motion (Gentle, Balanced, Snappy, Lively, Playful) with a preview you can click. Settings > General shows how much memory and CPU Lilt uses while the window is open.
 - **Appearance.** A black or (on macOS 26 and later) Liquid Glass open island, optional activity-tinted ambient rim glow, an optional line along the closed island that shows how far a song or a timer has come, an accent that follows the artwork or a colour you pick, three open sizes, and keyboard shortcuts of your choice (no permission needed).
 
@@ -74,7 +75,7 @@ Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designe
 
 Lilt ships as a zip on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
-Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
+Lilt is signed with a certificate of its own and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
 
 Open System Settings > Privacy & Security. Find the message about Lilt. Click Open Anyway, then confirm.
 
@@ -99,7 +100,9 @@ Deleting the app leaves its files on your Mac, and with them what you copied and
 - `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
 - The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
 
-There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
+There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. Releases from 1.2.0-rc.5 on are all signed with the same certificate, so macOS should keep the permissions you gave Lilt.
+
+Coming from 1.2.0-rc.4 or older, macOS treats the new version as a new app, one last time. If you use them, allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again.
 
 ## Build and run
 
@@ -135,7 +138,7 @@ lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
 lilt agent restore claude    # put its settings file back as it was before
-lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
+lilt doctor                  # what works and what does not: the island, Now Playing, permissions, the camera, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
 ```
@@ -164,6 +167,7 @@ ok       island         Shown at the notch of Built-in Retina Display.
 ok       now playing    The media helper answers.
 failed   accessibility  Not granted, so macOS shows its own volume and brightness display. Allow Lilt in System Settings > Privacy & Security > Accessibility.
 off      calendar       Upcoming events are turned off.
+ok       mirror         Lilt has no camera on. The last one was off 62 ms after its page closed.
 ok       agents         Listening. Connected: Claude Code.
 ```
 
@@ -277,7 +281,7 @@ Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove a
 
 Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again.
 
-Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on; macOS 27 calls that Device Control and Data Access, and macOS 27.3 System & App Protection Override. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
+Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. The mirror asks for the camera the first time you open it. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on; macOS 27 calls that Device Control and Data Access, and macOS 27.3 System & App Protection Override. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, the camera or Bluetooth, and none needs the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 
 ## Known issues
 
