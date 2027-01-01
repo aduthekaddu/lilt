@@ -244,7 +244,7 @@ struct ClipboardExpanded: View {
             ForEach(Array(zip(near, clips[near])), id: \.1.id) { index, clip in
                 let isOnPage = (first..<first + count).contains(index)
                 ClipboardCard(item: clip, stackPosition: content.stackPosition(of: clip.id), isCopied: copied == .clip(clip.id),
-                              size: CGSize(width: cardWidth, height: bodyHeight), onCopy: { copy(clip) })
+                              size: CGSize(width: cardWidth, height: bodyHeight), onCopy: { copy(clip) }, onTurn: { turn(clip, $0) })
                     .offset(x: CGFloat(index - first) * (cardWidth + gap))
                     .allowsHitTesting(isOnPage)
                     .accessibilityHidden(!isOnPage)
@@ -262,6 +262,12 @@ struct ClipboardExpanded: View {
 
     private func copy(_ clip: ClipboardItem) {
         guard actions?.copyClipboardItem(clip.id) == true else { return }
+        say(.clip(clip.id))
+    }
+
+    /// The card says Copied for what it became too: that is on the pasteboard now, and the clip stays as it was.
+    private func turn(_ clip: ClipboardItem, _ turn: TextTurn) {
+        guard actions?.copyTurnedClip(clip.id, turn) == true else { return NSSound.beep() }
         say(.clip(clip.id))
     }
 
@@ -343,6 +349,23 @@ private struct NoteEditor: View {
     }
 }
 
+/// What each text clip can become (`TextTurn`). A clip never changes, so it is read once, and not again each time its
+/// card is drawn: a long JSON text takes a few milliseconds.
+@MainActor
+enum ClipTurns {
+    private static var known: [UUID: [TextTurn]] = [:]
+
+    static func of(_ item: ClipboardItem) -> [TextTurn] {
+        guard item.kind.takesTurns else { return [] }
+        if let turns = known[item.id] { return turns }
+        // The history keeps 50 clips. What it let go of is not needed again.
+        if known.count >= 200 { known.removeAll() }
+        let turns = TextTurn.fitting(item.text)
+        known[item.id] = turns
+        return turns
+    }
+}
+
 /// One clip, drawn as what it is: a colour fills its card, a picture too, a link leads with its site. A click copies it.
 private struct ClipboardCard: View {
     let item: ClipboardItem
@@ -350,6 +373,7 @@ private struct ClipboardCard: View {
     let isCopied: Bool
     let size: CGSize
     let onCopy: () -> Void
+    var onTurn: (TextTurn) -> Void = { _ in }
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
@@ -392,6 +416,11 @@ private struct ClipboardCard: View {
             if case .file = item.kind {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.text)]) }
             }
+            let turns = ClipTurns.of(item)
+            if !turns.isEmpty {
+                Divider()
+                ForEach(turns, id: \.self) { turn in Button(turn.title) { onTurn(turn) } }
+            }
             Divider()
             Button("Delete", action: delete)
         }
@@ -401,6 +430,9 @@ private struct ClipboardCard: View {
         .accessibilityAction(.default, onCopy)
         .accessibilityAction(named: Text(item.isPinned ? "Unpin" : "Pin"), togglePin)
         .accessibilityAction(named: Text(stackPosition != nil ? "Remove from queue" : "Add to queue"), toggleStack)
+        .accessibilityActions {
+            ForEach(ClipTurns.of(item), id: \.self) { turn in Button(turn.title) { onTurn(turn) } }
+        }
         .accessibilityAction(named: Text("Delete"), delete)
     }
 

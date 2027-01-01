@@ -208,6 +208,26 @@ struct ClipboardSourceTests {
         #expect(source.content.items.map(\.text) == [long])
     }
 
+    /// What a clip becomes goes on the pasteboard as Lilt's own: the clip stays as it was, and no new clip comes of it (#255).
+    @Test func aTurnedClipIsCopiedAndTheHistoryStaysAsItWas() throws {
+        let desk = Desk()
+        let source = desk.source()
+        defer { source.stop() }
+        let json = #"{"name":"Lilt","tags":["notch"]}"#
+        desk.copy(json)
+        source.refreshNow()
+        let clip = try #require(source.content.items.first)
+        #expect(source.copyTurned(clip.id, .formatJSON))
+        #expect(desk.pasteboard.string(forType: .string) == "{\n  \"name\": \"Lilt\",\n  \"tags\": [\n    \"notch\"\n  ]\n}")
+        source.refreshNow()
+        #expect(source.content.items.map(\.text) == [json])
+
+        // A turn that does not fit leaves the pasteboard alone.
+        #expect(!source.copyTurned(clip.id, .decodeJWT))
+        #expect(!source.copyTurned(UUID(), .formatJSON))
+        #expect(desk.pasteboard.string(forType: .string)?.hasPrefix("{\n") == true)
+    }
+
     /// Many password managers do not mark what they copy, and it is found only after the next app is in front.
     @Test func aPasswordIsNotKeptWhenItsAppIsLeftAtOnce() {
         let desk = Desk()
