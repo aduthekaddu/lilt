@@ -64,7 +64,7 @@ struct AgentSettings: View {
             HStack {
                 Label { Text(text) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 Spacer()
-                if let undo { Button("Undo") { connections.undo(undo) }.help("Puts \(undo.title)'s settings back as they were") }
+                if let undo { Button("Undo") { connections.undo(undo.target) }.help("Puts \(undo.target.title)'s settings back as they were") }
             }
             .font(.callout)
         case .problem(let text):

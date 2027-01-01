@@ -491,21 +491,29 @@ struct AgentSettingsChangeTests {
         #expect(home.text == Self.own && home.copies.isEmpty)
     }
 
-    /// A crash can come at any moment. What is left of it is no copy, and goes with the next change an hour later.
-    @Test func whatACrashLeavesBehindGoes() throws {
+    @Test func onlyOldTemporarySettingsFilesGo() throws {
         let home = try Home(), files = FileManager.default
-        let half = home.backups.appendingPathComponent(".unfinished-1"), new = home.backups.appendingPathComponent(".unfinished-2")
-        let beside = home.file.deletingLastPathComponent().appendingPathComponent(".settings.json.lilt-1")
-        for folder in [half, new] {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data("{".utf8).write(to: folder.appendingPathComponent("settings.json"))
+        func beside(_ suffix: String = UUID().uuidString) -> URL {
+            home.file.deletingLastPathComponent().appendingPathComponent(".settings.json.lilt-" + suffix)
         }
-        try Data("{".utf8).write(to: beside)
-        for old in [half, beside] { try files.setAttributes([.modificationDate: Date() - 7200], ofItemAtPath: old.path) }
-        #expect(home.copies.isEmpty)
-        try home.apply(Self.connect)
-        #expect(!files.fileExists(atPath: half.path) && files.fileExists(atPath: new.path))
-        #expect(try home.leftovers() == [])
+        let old = beside(), recent = beside(), link = beside(), own = beside("notes")
+        let half = home.backups.appendingPathComponent(".unfinished-" + UUID().uuidString)
+        let folders = [beside("old"), beside(), home.backups.appendingPathComponent(".unfinished-mine")]
+        for folder in folders + [half] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("mine".utf8).write(to: folder.appendingPathComponent("notes"))
+        }
+        for file in [old, recent, own] { try Data("{".utf8).write(to: file) }
+        try files.createSymbolicLink(at: link, withDestinationURL: own)
+        let later = Date() + 7200
+        try files.setAttributes([.modificationDate: later], ofItemAtPath: recent.path)
+        try home.apply(Self.connect, at: later)
+        #expect(!files.fileExists(atPath: old.path) && !files.fileExists(atPath: half.path))
+        #expect(files.fileExists(atPath: recent.path) && files.fileExists(atPath: own.path))
+        #expect(try files.destinationOfSymbolicLink(atPath: link.path) == own.path)
+        for folder in folders {
+            #expect(try Data(contentsOf: folder.appendingPathComponent("notes")) == Data("mine".utf8))
+        }
         #expect(home.copies.count == 1)
     }
 
@@ -585,6 +593,26 @@ struct AgentSettingsChangeTests {
         #expect(try files.destinationOfSymbolicLink(atPath: dotfiles.appendingPathComponent("current").path) == "claude.json")
     }
 
+    @Test func aLinkThatMovesAfterThePreviewLeavesBothFilesAlone() throws {
+        let home = try Home(nil), files = FileManager.default
+        let first = home.url.appendingPathComponent("first.json"), second = home.url.appendingPathComponent("second.json")
+        try Data(Self.own.utf8).write(to: first)
+        try files.createSymbolicLink(at: home.file, withDestinationURL: first)
+        try home.apply(Self.connect)
+        let copy = try #require(home.copies.first)
+        let change = try home.change(.restore(copy)), connected = try Data(contentsOf: first)
+        #expect(AgentHookInstaller.isUntouched(change, home: home.url))
+        try files.copyItem(at: first, to: second)
+        try files.removeItem(at: home.file)
+        try files.createSymbolicLink(at: home.file, withDestinationURL: second)
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(change.file.path)) {
+            try AgentHookInstaller.apply(change, home: home.url)
+        }
+        #expect(home.copies == [copy])
+        #expect(try Data(contentsOf: first) == connected)
+        #expect(try Data(contentsOf: second) == connected)
+    }
+
     @Test func aLinkToADiskThatIsNotThereIsLeftAlone() throws {
         let home = try Home(nil), files = FileManager.default
         try files.createSymbolicLink(atPath: home.file.path, withDestinationPath: home.url.appendingPathComponent("disk/claude.json").path)
@@ -595,6 +623,20 @@ struct AgentSettingsChangeTests {
         try home.apply(Self.connect)
         #expect(files.fileExists(atPath: home.url.appendingPathComponent("disk/claude.json").path))
         #expect(try files.destinationOfSymbolicLink(atPath: home.file.path).hasSuffix("disk/claude.json"))
+    }
+
+    /// Many people keep all of `~/.config` among their dotfiles. Folders that an agent has not made yet are made there.
+    @Test func foldersAreMadeBehindALinkThatLeadsSomewhere() throws {
+        let home = try Home(nil).url, files = FileManager.default, dotfiles = home.appendingPathComponent("dotfiles")
+        try files.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: home.appendingPathComponent(".config"), withDestinationURL: dotfiles)
+        let path = home.appendingPathComponent(AgentHookTarget.opencode.configPath).path
+        try AgentHookInstaller.apply(AgentHookInstaller.change(.opencode, Self.connect, home: home), home: home)
+        #expect(AgentHookInstaller.status(.opencode, cliPath: Self.cli, home: home) == .current)
+        #expect(files.fileExists(atPath: dotfiles.appendingPathComponent("opencode/plugins/lilt.js").path))
+        try files.removeItem(at: dotfiles)
+        #expect(throws: AgentHookInstaller.InstallError.lostLink(path)) { try AgentHookInstaller.change(.opencode, Self.connect, home: home) }
+        #expect(!files.fileExists(atPath: dotfiles.path))
     }
 
     @Test func aLinkToItselfIsLeftAlone() throws {

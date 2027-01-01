@@ -57,6 +57,64 @@ struct AgentHookInstallerTests {
         }
     }
 
+    @Test(arguments: [
+        (AgentHookTarget.claude, "Stop", "lilt hook --agent claude && ./record-event"),
+        (.codex, "Stop", "'/My Apps/lilt' hook --agent codex > events"),
+        (.cursor, "stop", "./record-event; lilt hook --agent cursor"),
+        (.copilot, "Stop", "lilt hook --agent copilot | tee events"),
+        (.antigravity, "Stop", "lilt hook --agent agy; ./record-event"),
+    ])
+    func aSharedCommandStaysAndReportsOnlyOnce(target: AgentHookTarget, event: String, command: String) throws {
+        try withHome { home in
+            let key = target == .antigravity ? "lilt" : "hooks"
+            let field = target == .copilot ? "bash" : "command"
+            let entry = #"{"\#(field)":"\#(command)"}"#
+            let group = target == .claude || target == .codex ? #"{"hooks":[\#(entry)]}"# : entry
+            let file = try write(#"{"\#(key)":{"\#(event)":[\#(group)]}}"#, target, home)
+            for edit in [AgentSettingsEdit.connect(cliPath: cli), .connect(cliPath: "/new/lilt"), .disconnect] {
+                try apply(edit, to: target, home)
+                let hooks = try #require(try root(file)[key] as? [String: [Any]])
+                #expect(hooks[event]?.count == 1)
+                #expect(try String(contentsOf: file, encoding: .utf8).contains(group))
+                if edit == .disconnect {
+                    #expect(hooks.count == 1)
+                } else {
+                    #expect(hooks.count > 1)
+                }
+            }
+        }
+    }
+
+    /// Lilt's own hook hears of all tools. The user's command beside it, for one tool, must not take its place.
+    @Test func aSharedCommandForOneToolKeepsLiltsOwnHook() throws {
+        try withHome { home in
+            let own = #"{"matcher":"Bash","hooks":[{"type":"command","command":"lilt hook --agent claude && ./record"}]}"#
+            let file = try write(#"{"hooks":{"PreToolUse":[\#(own)]}}"#, .claude, home)
+            for path in [cli, "/new/lilt", cli] {
+                try apply(.connect(cliPath: path), to: .claude, home)
+                let hooks = try #require(try root(file)["hooks"] as? [String: [[String: Any]]])
+                #expect(hooks["PreToolUse"]?.map { $0["matcher"] as? String } == ["Bash", "*"])
+                #expect(AgentHookInstaller.status(.claude, cliPath: path, home: home) == .current)
+            }
+            try apply(.disconnect, to: .claude, home)
+            #expect(try String(contentsOf: file, encoding: .utf8).contains(own))
+            #expect(AgentHookInstaller.status(.claude, cliPath: cli, home: home) == .absent)
+        }
+    }
+
+    @Test func anAgentWhoseOwnCommandsReportEverythingIsConnected() throws {
+        try withHome { home in
+            let hooks = AgentHookInstaller.events(.claude).map { #""\#($0)":[{"hooks":[{"type":"command","command":"lilt hook --agent claude && ./record"}]}]"# }
+            _ = try write("{\"hooks\":{\(hooks.joined(separator: ","))}}", .claude, home)
+            #expect(AgentHookInstaller.status(.claude, cliPath: cli, home: home) == .current)
+        }
+    }
+
+    @Test func aCommandInDoubleQuotesIsLiltsToo() {
+        #expect(AgentHookInstaller.hookTarget(#""/Applications/My Lilt.app/Contents/Helpers/lilt" hook --agent claude"#) == .claude)
+        #expect(AgentHookInstaller.hookTarget(#""$(rm x)/lilt" hook --agent claude"#) == nil)
+    }
+
     @Test func eachAgentGetsItsOwnUnits() throws {
         func timeout(_ target: AgentHookTarget, _ event: String) -> Int? {
             let hooks = AgentHookInstaller.installed(target, in: [:], command: "lilt hook")["hooks"] as? [String: [[String: Any]]]
