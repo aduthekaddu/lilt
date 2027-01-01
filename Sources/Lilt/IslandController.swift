@@ -182,6 +182,7 @@ final class IslandController {
         while !queued.isEmpty {
             let next = queued.removeFirst()
             onEvent?(next)
+            if next.isTurn { state.agentDesk.leaveWord() }
             let wasExpanded = model.isExpanded
             let effects = model.reduce(next, now: Date())
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
