@@ -6,14 +6,14 @@ Swift 6 from the Command Line Tools is enough.
 
 | Command | What it does |
 | --- | --- |
-| `swift test --filter LiltCoreTests` | The rules: no window, no sound, about 10 seconds once built |
+| `swift test --filter LiltCoreTests` | The rules: no window, no sound, less than a minute once built |
 | `make test` | All tests. The app tests put windows on the screen, far outside every display and fully clear |
 | `make check` | All tests, then a release build |
 | `scripts/gallery.sh <folder>` | Draws the island in many states to PNG files |
 
 ## On GitHub
 
-`.github/workflows/macos.yml` runs for every pull request and every push to `main`, on a clean Mac each time. Four jobs run side by side:
+`.github/workflows/macos.yml` runs for every pull request and every push to `main`, on a clean Mac each time. Three jobs run side by side, and a fourth sums them up:
 
 | Job | What it does |
 | --- | --- |
