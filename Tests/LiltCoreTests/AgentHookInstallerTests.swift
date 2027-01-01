@@ -165,6 +165,7 @@ struct AgentHookInstallerTests {
         ("'/A B/lilt' hook --agent claude", [.claude]), ("/x/lilt hook", [.claude]), ("lilt hook --agent claude-code", [.claude]), ("lilt hook --agent x", []),
         ("say lilt hook done", []), ("mylilt hook", []), ("lilt push x", []),
         ("date; lilt hook --socket /tmp/a --agent codex", [.codex]), ("lilt hook --agent 'codex' 2>/dev/null", [.codex]), (#"lilt hook --agent "agy""#, [.antigravity]),
+        ("lilt hook 2>&1 --agent codex", [.codex]), ("lilt hook &>/dev/null --agent codex & date", [.codex]), ("lilt hook & date --agent codex", [.claude]),
         ("'/A B/lilt' hook --agent claude; '/A B/lilt' hook --agent codex", [.claude, .codex]), (#"'/It'\''s/lilt' hook --agent codex | cat"#, [.codex]),
     ] as [(String, [AgentHookTarget])])
     func aHookCountsForTheAgentItNames(command: String, agents: [AgentHookTarget]) {
