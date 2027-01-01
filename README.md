@@ -66,7 +66,7 @@ Opened from Downloads or the Desktop, or from the temporary folder where macOS r
 
 After launch Lilt lives in the menu bar. Right-click the island for Settings. Settings > Automation shows the line that links the `lilt` command onto your `PATH`.
 
-To uninstall, turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
+To uninstall, disconnect your coding agents in Settings > AI Agents and turn off the Open Lilt at login switch in Settings > General. Quit Lilt from its menu bar item, then delete `Lilt.app`. If Lilt is still listed in System Settings > General > Login Items after `Lilt.app` is gone, remove it there. If you linked the command, remove `/usr/local/bin/lilt`. Copies of your agents' settings are in `~/Library/Application Support/Lilt/Backups`; delete them when you no longer need them. Settings are in the `dev.lilt.Lilt` defaults domain. `defaults delete dev.lilt.Lilt` removes them.
 
 There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
 
@@ -99,6 +99,7 @@ lilt ask "Deploy to production?" --button Deploy --button "Not now" --timeout 10
 lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
+lilt agent restore claude    # put its settings file back as it was before
 lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
@@ -178,10 +179,16 @@ Connect an agent on the page Settings > AI Agents, or in Terminal:
 ```sh
 lilt agent install claude    # or codex, opencode, copilot, gemini, agy, cursor, all
 lilt agent status
+lilt agent install claude --dry-run   # shows the change and makes none
+lilt agent restore claude    # puts the file back as it was
 lilt agent uninstall claude
 ```
 
-Connecting adds Lilt's hooks to the agent's own settings file and leaves the rest of the file as it is. Disconnecting takes them out again. Start the agent again afterwards. Two agents need one more step:
+Connecting adds Lilt's hooks to the agent's own settings file and leaves every other line of it as it is. Settings shows you the change before it is made. Disconnecting takes the hooks out again. Start the agent again afterwards.
+
+Before each change Lilt keeps a copy of the file in `~/Library/Application Support/Lilt/Backups`, which only you can read. **Undo** in Settings and `lilt agent restore` put it back. If you or the agent have changed the file since, Lilt first shows what you would lose. The clock beside an agent in Settings lists its copies: the first one, from before Lilt changed the file at all, the four newest, and the one that **Undo** puts back. Lilt leaves a file alone when it is read-only, is not plain JSON (with comments, for example) or changes while you look.
+
+Two agents need one more step:
 
 - **Codex** asks you to review new hooks the next time it starts. Lilt hears from Codex once you trust them.
 - **OpenCode** 2 or later keeps a service running. If OpenCode is open, run `opencode reload` once.
@@ -220,7 +227,7 @@ All three apps ran on the same Mac (Apple M5, macOS 27.0.1, 60 Hz notch display)
 | Click to first motion | 47–67 ms | 52–56 ms | 56–83 ms |
 | Dropped frames in fast motion | 5.0 % (measurement floor ~4 %) | 3.2 % | 10.5 % |
 
-Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, and its music visualizer costs WindowServer less (Lilt +2.3 points of WindowServer CPU at 15 fps, Alcove +1.5, Droppy +2.4). Full method and numbers: [docs/performance.md](docs/performance.md).
+Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, and its music visualizer costs WindowServer less (Lilt +2.3 points of WindowServer CPU when its bars ran at 15 fps, Alcove +1.5, Droppy +2.4; at today's 24 fps Lilt was not measured). Full method and numbers: [docs/performance.md](docs/performance.md).
 
 ## How it is built
 

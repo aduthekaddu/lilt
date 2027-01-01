@@ -24,4 +24,65 @@ struct GalleryTests {
             try await group.waitForAll()
         }
     }
+
+    /// The page that connects agents, and what it shows before it changes a file.
+    @Test func agentSettings() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-gallery-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        for target in [AgentHookTarget.claude, .codex, .gemini] {
+            let file = home.appendingPathComponent(target.configPath)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("""
+                {
+                  "model": "opus",
+                  "permissions": {
+                    "allow": ["Bash(make:*)", "Bash(swift test:*)"]
+                  },
+                  "hooks": {
+                    "Stop": [
+                      {
+                        "hooks": [{ "type": "command", "command": "say done" }]
+                      }
+                    ]
+                  }
+                }
+
+                """.utf8).write(to: file)
+        }
+        let page = AgentConnections(home: home, cliPath: "/Applications/Lilt.app/Contents/Helpers/lilt")
+        page.refresh()
+        func sheet(_ name: String) async throws {
+            let review = try #require(page.review)
+            for scheme in [ColorScheme.light, .dark] {
+                let view = AgentChangeSheet(review: review, confirm: {}, cancel: {}).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme)
+                // As tall as the sheet makes itself.
+                try await GalleryScene.draw(view, canvas: NSHostingView(rootView: view).fittingSize, to: Self.folder.appendingPathComponent("settings-\(name)-\(scheme).png"),
+                                            appearance: NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
+            }
+        }
+        page.connect(.claude)
+        try await sheet("connect")
+        page.confirm()
+        let settings = AgentSettings(preferences: Preferences(defaults: MemoryDefaults()), connections: page).formStyle(.grouped)
+        try await GalleryScene.draw(settings, canvas: CGSize(width: 540, height: 760), to: Self.folder.appendingPathComponent("settings-agents.png"), appearance: NSAppearance(named: .aqua))
+        let file = home.appendingPathComponent(AgentHookTarget.claude.configPath)
+        try Data(String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"opus\"", with: "\"haiku\"").utf8).write(to: file)
+        page.undo(.claude)
+        try await sheet("undo-more")
+        page.review = nil
+        page.connect(.opencode)
+        try await sheet("plugin")
+        page.review = nil
+        page.setReadsLimits(true)
+        try await sheet("limits")
+        try Data(#"{"model":"opus","env":{"API_KEY":"sk-secret"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#.utf8).write(to: file)
+        page.connect(.claude)
+        try await sheet("one-line")
+        page.confirm()
+        try Data(#"{"model":"opus","env":{"API_KEY":"sk-secret"}"#.utf8).write(to: file)
+        page.undo(.claude)
+        try await sheet("not-plain")
+        page.review = nil
+        try await GalleryScene.draw(settings, canvas: CGSize(width: 540, height: 760), to: Self.folder.appendingPathComponent("settings-agents-dark.png"), appearance: NSAppearance(named: .darkAqua))
+    }
 }

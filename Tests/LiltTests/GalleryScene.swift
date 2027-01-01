@@ -80,10 +80,11 @@ struct GalleryScene {
         try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
     }
 
-    static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
+    static func draw(_ view: some View, canvas: CGSize, to file: URL, appearance: NSAppearance? = nil) async throws {
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: canvas.width, height: canvas.height), styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = hosting
+        window.appearance = appearance
         window.alphaValue = 0
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(2000))

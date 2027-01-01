@@ -5,16 +5,11 @@ import SwiftUI
 /// Connects coding agents to the island.
 struct AgentSettings: View {
     @Bindable var preferences: Preferences
-    @LocalState private var status: [AgentHookTarget: AgentHookInstaller.Status] = [:]
-    @LocalState private var readsLimits = false
-    @LocalState private var problem: String?
+    @LocalState var connections = AgentConnections()
     @LocalState private var didCopy = false
 
-    private let home = FileManager.default.homeDirectoryForCurrentUser
-    private var cliPath: String { AgentHookInstaller.cliPath(bundle: Bundle.main.bundleURL) }
-
     var body: some View {
-        let present = AgentHookTarget.allCases.filter { $0.isPresent(home: home) || status[$0] == .current || status[$0] == .outdated }
+        let present = connections.present
         Form {
             Section {
                 Toggle("Show coding agents", isOn: $preferences.agentHooksEnabled)
@@ -25,19 +20,17 @@ struct AgentSettings: View {
             Section {
                 ForEach(present) { row($0) }
                 if present.isEmpty { Text("Lilt found no coding agent on this Mac.").foregroundStyle(.secondary) }
-                if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout) }
+                notice
             } header: {
                 Text("Agents on this Mac")
             } footer: {
-                note("Connecting adds Lilt to the agent's own settings and changes nothing else in them. A session that is already open connects when you start it again.")
+                note("Connecting adds Lilt to the agent's own settings and leaves every other line as it is. You see the change first, and Lilt keeps a copy of the file. A session that is already open connects when you start it again.")
             }
             .disabled(!preferences.agentHooksEnabled)
 
-            if status[.claude] == .current {
+            if connections.status[.claude] == .current {
                 Section {
-                    Toggle("Show Claude's plan limits and memory", isOn: Binding { readsLimits } set: { reads in
-                        attempt { try AgentHookInstaller.setReadsLimits(reads, cliPath: cliPath) }
-                    })
+                    Toggle("Show Claude's plan limits and memory", isOn: Binding { connections.readsLimits } set: { connections.setReadsLimits($0) })
                 } footer: {
                     note("Claude Code tells these only to its status line, so this puts Lilt in front of it. A status line you already have looks the same as before. Codex shows them without this.")
                 }
@@ -58,13 +51,33 @@ struct AgentSettings: View {
                 note("Any program can show its work the same way.")
             }
         }
-        .onAppear(perform: refresh)
+        .onAppear { connections.refresh() }
+        .sheet(item: $connections.review) { review in
+            AgentChangeSheet(review: review, confirm: connections.confirm) { connections.review = nil }
+        }
     }
 
-    private var example: String { #"echo '{"event": "pretooluse", "tool_name": "Bash", "tool_input": {"command": "make"}}' | \#(cliPath) hook --agent "My script""# }
+    /// What came of the last change, with the one press that takes it back.
+    @ViewBuilder private var notice: some View {
+        switch connections.notice {
+        case .done(let text, let undo):
+            HStack {
+                Label { Text(text) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                Spacer()
+                if let undo { Button("Undo") { connections.undo(undo.target) }.help("Puts \(undo.target.title)'s settings back as they were") }
+            }
+            .font(.callout)
+        case .problem(let text):
+            Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private var example: String { #"echo '{"event": "pretooluse", "tool_name": "Bash", "tool_input": {"command": "make"}}' | \#(connections.cliPath) hook --agent "My script""# }
 
     private func row(_ target: AgentHookTarget) -> some View {
-        let state = status[target] ?? .absent
+        let state = connections.status[target] ?? .absent
         return HStack(spacing: 12) {
             PipView(mood: state == .current ? .calm : .sleepy, tint: target.agent.tint, size: 26)
                 .padding(4)
@@ -76,10 +89,11 @@ struct AgentSettings: View {
                 Text(detail(target, state)).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
+            if let copies = connections.copies[target], !copies.isEmpty { copiesMenu(target, copies) }
             switch state {
-            case .absent: Button("Connect") { connect(target) }
-            case .outdated: Button("Update") { connect(target) }
-            case .current: Button("Disconnect") { attempt { try AgentHookInstaller.uninstall(target) } }
+            case .absent: Button("Connect…") { connections.connect(target) }
+            case .outdated: Button("Update…") { connections.connect(target) }
+            case .current: Button("Disconnect…") { connections.disconnect(target) }
             }
         }
         .padding(.vertical, 2)
@@ -97,21 +111,30 @@ struct AgentSettings: View {
 
     private func note(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 
-    private func connect(_ target: AgentHookTarget) { attempt { try AgentHookInstaller.install(target, cliPath: cliPath) } }
-
-    private func attempt(_ change: () throws -> Void) {
-        do {
-            try change()
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
+    private func copiesMenu(_ target: AgentHookTarget, _ copies: [AgentSettingsCopy]) -> some View {
+        Menu {
+            Section("Put the settings back as they were") {
+                ForEach(copies) { copy in Button(name(copy)) { connections.putBack(copy, of: target) } }
+            }
+            Divider()
+            Button("Show the Copies in Finder") { NSWorkspace.shared.activateFileViewerSelecting(copies.prefix(1).map(\.folder)) }
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
         }
-        refresh()
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Copies of \(target.title)'s settings from before Lilt changed them")
+        .accessibilityLabel(Text("Copies of \(target.title)'s settings"))
     }
 
-    private func refresh() {
-        let path = cliPath
-        status = Dictionary(uniqueKeysWithValues: AgentHookTarget.allCases.map { ($0, AgentHookInstaller.status($0, cliPath: path)) })
-        readsLimits = AgentHookInstaller.readsLimits()
+    private func name(_ copy: AgentSettingsCopy) -> String {
+        let date = copy.savedAt.formatted(date: .abbreviated, time: .shortened)
+        return switch copy.reason {
+        case .connect: "\(date), before Lilt was connected"
+        case .disconnect: "\(date), before Lilt was disconnected"
+        case .limits: "\(date), before the status line changed"
+        case .restore: "\(date), before a copy was put back"
+        }
     }
 }

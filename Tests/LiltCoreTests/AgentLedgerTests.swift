@@ -28,6 +28,19 @@ struct AgentLedgerTests {
 
     // MARK: - Reported on the pull request
 
+    /// The card swaps when its identity changes. Work that goes on keeps its place.
+    @Test func otherWordsAndOtherWorkAreNewAndWorkThatGoesOnIsNot() {
+        func tool(_ name: String, _ subject: String) -> AgentStage { .tool(work: .read, name: name, subject: subject) }
+        #expect(tool("Read", "A.swift").identity != tool("Read", "B.swift").identity)
+        #expect(AgentStage.prompt("one").identity != AgentStage.prompt("two").identity)
+        #expect(AgentStage.message("one").identity != AgentStage.message("two").identity)
+        #expect(AgentStage.failure("one").identity != AgentStage.failure("two").identity)
+        #expect(AgentStage.message("one").identity != AgentStage.failure("one").identity)
+        #expect(AgentStage.command(AgentCommand("make")).identity == AgentStage.command(AgentCommand("make", output: ["done"], outcome: .succeeded)).identity)
+        let first = AgentDiff(path: "a.swift", old: "a", new: "b"), numbered = AgentDiff(path: "a.swift", old: "a", new: "b", firstLine: 40)
+        #expect(AgentStage.diff(first).identity == AgentStage.diff(numbered).identity)
+    }
+
     @Test func aNewTurnShowsNothingOfTheLastOne() {
         var ledger = AgentLedger()
         send(&ledger, one, .toolStarted(AgentToolCall(id: "a", name: "Edit", subject: "Old.swift", stage: .diff(AgentDiff(path: "Old.swift", old: "a", new: "b")))))
