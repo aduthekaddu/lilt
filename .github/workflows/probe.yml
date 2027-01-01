@@ -1,0 +1,29 @@
+name: Facts (temporary)
+on:
+  push:
+    branches: [probe/devices]
+permissions:
+  contents: read
+concurrency:
+  group: probe-devices
+  cancel-in-progress: true
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sw_vers
+          swiftc probe.swift -o probe 2>&1 | grep -E "error" || true
+          ./probe || true
+          echo "=== as root"; sudo ./probe || true
+          echo "=== bluetooth"; ./probe bt 2>&1 | tail -4; echo "exit $?"
+          time system_profiler -json SPBluetoothDataType | head -60
+          grep -rl "listeningMode\|AccNotify" /usr/include 2>/dev/null | head
