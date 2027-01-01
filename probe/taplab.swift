@@ -4,8 +4,8 @@ import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let system = AudioObjectID(kAudioObjectSystemObject)
-let t0 = CFAbsoluteTimeGetCurrent()
-func say(_ s: String) { print(String(format: "%7.3f ", CFAbsoluteTimeGetCurrent() - t0) + s) }
+let name = CommandLine.arguments.dropFirst().first ?? ""
+func say(_ s: String) { print(String(format: "%8.3f ", CFAbsoluteTimeGetCurrent().truncatingRemainder(dividingBy: 10000)) + name + ": " + s) }
 
 func addr(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain)
@@ -116,13 +116,14 @@ case "watch":
     RunLoop.current.run(until: Date() + Double(args[2])!)
 case "record":   // what really reaches the output: the input side of a loopback device
     guard let d = ids(system, kAudioHardwarePropertyDevices).first(where: { str($0, kAudioObjectPropertyName).contains(args[1]) }) else { say("no device"); exit(1) }
-    let meter = Meter()
+    let meter = Meter(); var last: Float = -1
     var proc: AudioDeviceIOProcID?
     AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil) { _, input, _, _, _ in
-        let (p, text, frames) = peak(input); meter.calls += 1; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = frames
+        let (p, text, frames) = peak(input); meter.calls += 1;
+        if abs(p - last) > 0.03 { last = p; let t = CFAbsoluteTimeGetCurrent(); DispatchQueue.main.async { print(String(format: "%8.3f STEP %.3f", t.truncatingRemainder(dividingBy: 10000), p)) } }; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = frames
     }
     say("start \(AudioDeviceStart(d, proc))")
-    report(meter, seconds: Double(args[2])!)
+    RunLoop.current.run(until: Date() + Double(args[2])!)
 case "listen":   // listen <pid|global> <seconds> <mute> <tapOnly|withOutput> [autostart]
     let (tap, uuid) = makeTap(args[1] == "global" ? [] : args[1].split(separator: ",").map { processObject(pid_t($0)!) }, global: args[1] == "global", mute(args[3]))
     let began = CFAbsoluteTimeGetCurrent()
@@ -161,6 +162,27 @@ case "gain":     // gain <pid> <gain> <seconds> <mute> [frames]
     report(meter, seconds: Double(args[3])!)
     say("output buffers \(outText)")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+case "play":     // play <file> <step,step,…>: seconds of sound and of pause by turns, the sound closed in the pauses
+    let engine = AVAudioEngine(), node = AVAudioPlayerNode(), file = try! AVAudioFile(forReading: URL(fileURLWithPath: args[1]))
+    engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: file.processingFormat)
+    for (i, step) in args[2].split(separator: ",").enumerated() {
+        if i % 2 == 0 { say("sound on"); try! engine.start(); node.scheduleFile(file, at: nil); node.play() } else { say("sound off"); node.stop(); engine.stop() }
+        RunLoop.current.run(until: Date() + Double(step)!)
+    }
+    say("quits")
+case "buffer":   // buffer <pid> <frames>…: a tap alone, with larger buffers
+    let (tap, uuid) = makeTap([processObject(pid_t(args[1])!)], global: false, .unmuted)
+    for frames in args.dropFirst(2) {
+        let agg = aggregate(tap: uuid, output: nil, autoStart: false)
+        var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(frames)!
+        let e = AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v), meter = Meter()
+        var proc: AudioDeviceIOProcID?
+        AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, _, _ in let (p, text, n) = peak(input); meter.calls += 1; meter.peak = max(meter.peak, p); meter.buffers = text; meter.frames = n }
+        say("buffer \(frames) set \(e) start \(AudioDeviceStart(agg, proc))")
+        report(meter, seconds: 1, step: 1)
+        AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg)
+    }
+    AudioHardwareDestroyProcessTap(tap)
 case "tone":     // tone <file> <seconds> <hz> <amplitude>
     let rate = 48000.0, n = Int(rate * Double(args[2])!)
     let file = try! AVAudioFile(forWriting: URL(fileURLWithPath: args[1]), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16])

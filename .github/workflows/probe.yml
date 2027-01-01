@@ -15,18 +15,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Headers
-        run: |
-          sw_vers; csrutil status
-          F=$(xcrun --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers
-          echo HEAD-BEGIN; cat $F/AudioHardwareTapping.h $F/CATapDescription.h | grep -v '^$'
-          grep -n -i "tap" $F/AudioHardware.h | head -80
-          grep -n -B2 -A40 'kAudioProcessPropertyPID' $F/AudioHardware.h | head -120; echo HEAD-END
-      - name: Devices and permissions
-        run: |
-          swiftc -O probe/taplab.swift -o taplab 2>&1 | grep -E "error|warning" | head
-          ./taplab devices; ./taplab procs
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access" | head -60
-          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access" | head -60
-      - name: First tries
-        run: bash probe/try.sh
+      - run: swiftc -O probe/taplab.swift -o taplab 2>&1 | grep -E "error" || true
+      - run: bash probe/try2.sh
