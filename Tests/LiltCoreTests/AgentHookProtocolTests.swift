@@ -83,6 +83,15 @@ struct AgentHookProtocolTests {
         }
     }
 
+    /// The first file went, so the second one opens, and not at a line of the first.
+    @Test func theFileThatOpensHasNoLineOfAnotherOne() throws {
+        let diff = try #require(AgentHookProtocol.patch("--- a/gone.swift\n+++ /dev/null\n@@ -40 +39,0 @@\n-a\n--- a/b.swift\n+++ b/c.swift\n@@ -7 +7 @@\n-a\n+b", path: nil))
+        #expect(diff.files.map(\.path) == ["gone.swift", "c.swift"])
+        #expect(try #require(diff.toOpen(isAsked: false)) == ("c.swift", nil))
+        #expect(try #require(diff.toOpen(isAsked: true)) == ("gone.swift", 40))
+        #expect(AgentDiff(path: "a", added: 0, removed: 0, lines: []).toOpen(isAsked: false)?.path == "a")
+    }
+
     @Test func aFileThatOnlyGoesOrMovesIsInTheList() throws {
         func change(_ lines: String) throws -> AgentDiff {
             let patch = "*** Begin Patch\n\(lines)\n*** End Patch"

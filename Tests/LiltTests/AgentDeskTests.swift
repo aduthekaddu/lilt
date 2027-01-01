@@ -141,6 +141,22 @@ struct AgentDeskTests {
         #expect(rig.desk.takeKeys().isEmpty, "a field that closes again leaves no keys for the next one")
     }
 
+    /// When an agent leaves the page by itself, the rest of a word is for nobody. A page the user goes to takes their keys at once.
+    @Test func thePageTheUserChoseTakesItsKeysAtOnce() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.hook(Self.prompt)
+        rig.open()
+        rig.desk.type("later", to: rig.session)
+        #expect(rig.desk.isMidWord(besides: nil))
+        rig.controller.send(.selectPage(.home))
+        #expect(rig.controller.model.expansion.page == .home && !rig.desk.isMidWord(besides: nil))
+        rig.controller.send(.selectPage(.activity(AgentLedger.activityID)))
+        rig.desk.type("s", to: rig.session)
+        rig.controller.send(.stepPage(forward: true))
+        #expect(rig.controller.model.expansion.page == .home && !rig.desk.isMidWord(besides: nil))
+    }
+
     @Test func escapeRevealsNewButtonsEvenWhenTheRequestCameEarlier() async throws {
         let rig = Rig()
         defer { rig.close() }
