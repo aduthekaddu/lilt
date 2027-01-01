@@ -49,6 +49,8 @@ final class IslandViewState {
     var ambientGlow = false
     /// Whether the closed island draws how far a song or a timer has come along its lower edge.
     var showsProgressLine = false
+    /// Whether volume and brightness HUDs include a numeric percentage readout.
+    var showsHUDPercentage = false
     /// Whether Pip is shown on the open Home page.
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
@@ -237,6 +239,13 @@ final class IslandController {
         guard shows != layout.showsProgressLine else { return }
         layout.showsProgressLine = shows
         state.showsProgressLine = shows
+        render(force: true)
+    }
+
+    func updateHUDPercentage(_ shows: Bool) {
+        guard shows != layout.showsHUDPercentage else { return }
+        layout.showsHUDPercentage = shows
+        state.showsHUDPercentage = shows
         render(force: true)
     }
 

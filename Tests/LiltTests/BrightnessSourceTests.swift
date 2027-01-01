@@ -157,4 +157,19 @@ struct BrightnessSourceTests {
         await settle()
         #expect(controller.model.hud == nil)
     }
+
+    @Test func externalDisplayNameReachesTheHUD() async {
+        let displays = FakeDisplays(lidIsOpen: false)
+        var named = displays.displays
+        named.name = { $0 == FakeDisplays.externalID ? "Studio Display" : "Built-in Retina Display" }
+        let passes = BrightnessKeyPasses()
+        passes.setRunning(true)
+        passes.record(MediaKeyTap.now)
+        let source = BrightnessSource(keyPasses: passes, displays: named)
+        source.start(ActivityHost(controller: controller))
+        defer { source.stop() }
+
+        displays.change(FakeDisplays.externalID, to: 0.6)
+        #expect(await shows(HUDState(kind: .brightness, level: 0.6, target: "Studio Display")))
+    }
 }

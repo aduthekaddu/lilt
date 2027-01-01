@@ -10,7 +10,7 @@ final class Preferences {
     enum Key: String, CaseIterable {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case dualBubbles, autoDuo, stepAside, guardsTopEdge
-        case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
+        case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, hudPercentage, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
         case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
@@ -69,6 +69,8 @@ final class Preferences {
     var hudsInFullscreen: Bool { didSet { save(.hudsInFullscreen, hudsInFullscreen) } }
     /// Take over the volume and brightness keys (needs Accessibility). Off unless the user opts in.
     var replaceSystemHUD: Bool { didSet { save(.replaceSystemHUD, replaceSystemHUD) } }
+    /// Show a numeric percentage readout beside the HUD bar.
+    var hudPercentage: Bool { didSet { save(.hudPercentage, hudPercentage) } }
     var showMenuBarIcon: Bool { didSet { save(.showMenuBarIcon, showMenuBarIcon) } }
     /// "auto" (efficient on power, still in Low Power Mode), "smooth", "ticked" or "still".
     var visualizer: String { didSet { save(.visualizer, visualizer) } }
@@ -144,6 +146,7 @@ final class Preferences {
             Key.hideInFullscreen.rawValue: true,
             Key.hudsInFullscreen.rawValue: true,
             Key.replaceSystemHUD.rawValue: false,
+            Key.hudPercentage.rawValue: false,
             Key.showMenuBarIcon.rawValue: true,
             Key.visualizer.rawValue: "auto",
             Key.shakeForTray.rawValue: true,
@@ -199,6 +202,7 @@ final class Preferences {
         hideInFullscreen = defaults.bool(forKey: Key.hideInFullscreen.rawValue)
         hudsInFullscreen = defaults.bool(forKey: Key.hudsInFullscreen.rawValue)
         replaceSystemHUD = defaults.bool(forKey: Key.replaceSystemHUD.rawValue)
+        hudPercentage = defaults.bool(forKey: Key.hudPercentage.rawValue)
         showMenuBarIcon = defaults.bool(forKey: Key.showMenuBarIcon.rawValue)
         visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
         shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
