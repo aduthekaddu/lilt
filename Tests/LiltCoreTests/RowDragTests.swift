@@ -40,6 +40,20 @@ struct RowDragTests {
         #expect(drag.offset < 0 && drag.offset > -40)
     }
 
+    @Test func theOthersLeaveItItsPlaceWhereverTheListHasIt() {
+        var drag = RowDrag(row: 2, of: 4, rowHeight: 40)
+        #expect([0, 1, 3].map { drag.place(of: $0, held: 2) } == [0, 1, 3])
+        drag.move(by: -80)
+        #expect(drag.slot == 0)
+        // The list still has it third, or has taken it to the second place only, or to the first.
+        #expect([0, 1, 3].map { drag.place(of: $0, held: 2) } == [1, 2, 3])
+        #expect([0, 2, 3].map { drag.place(of: $0, held: 1) } == [1, 2, 3])
+        #expect([1, 2, 3].map { drag.place(of: $0, held: 0) } == [1, 2, 3])
+        drag.move(by: 40)
+        #expect([0, 1, 2].map { drag.place(of: $0, held: 3) } == [0, 1, 2])
+        #expect([0, 1, 3].map { drag.place(of: $0, held: 2) } == [0, 1, 2])
+    }
+
     @Test func theOnlyRowStays() {
         var drag = RowDrag(row: 0, of: 1, rowHeight: 40)
         drag.move(by: 60)

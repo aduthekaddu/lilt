@@ -263,7 +263,7 @@ struct PageButtons: View {
                     Capsule()
                         .fill(Color.white.opacity(0.17))
                         .frame(width: width, height: height)
-                        .offset(x: place(of: current, at: slot))
+                        .offset(x: place(of: current, at: slot, among: direct))
                         .transaction { if held?.page == current { $0.animation = nil } }
                 }
                 ForEach(Array(direct.enumerated()), id: \.element.page) { index, label in button(label, at: index, among: direct) }
@@ -278,8 +278,9 @@ struct PageButtons: View {
             .frame(width: Double(split.direct + (split.overflow ? 1 : 0)) * width, alignment: .leading)
             .coordinateSpace(.named(Self.space))
             .jumpsWithReduceMotion()
-            // Also while a button is held: the others glide out of its way, and what is under the pointer turns this off itself.
             .animation(slide == nil ? slideAnimation : nil, value: slot)
+            // The others glide out of the way of the held one, which turns this off for itself.
+            .animation(slideAnimation, value: held?.drag.slot)
             .onChange(of: isHolding) { if !isHolding { letGo() } }
         }
     }
@@ -302,7 +303,7 @@ struct PageButtons: View {
                 }
             }
             .simultaneousGesture(holding(label, at: index, among: direct), including: canMove(label, among: direct) ? .all : .subviews)
-            .offset(x: place(of: label.page, at: Double(index)))
+            .offset(x: place(of: label.page, at: Double(index), among: direct))
             .transaction { if isHeld { $0.animation = nil } }
             .zIndex(isHeld ? 1 : 0)
     }
@@ -312,8 +313,12 @@ struct PageButtons: View {
         label.kind != nil && direct.contains { $0.kind != nil && $0.kind != label.kind }
     }
 
-    private func place(of page: ExpandedPage, at slot: Double) -> Double {
-        if let held, held.page == page { held.drag.offset } else { slot * width }
+    /// While one is held the others leave it its place, also where it will not stay: a timer among the other timers.
+    private func place(of page: ExpandedPage, at slot: Double, among direct: [PageLabel]) -> Double {
+        guard let held else { return slot * width }
+        if held.page == page { return held.drag.offset }
+        guard let row = Int(exactly: slot), let index = direct.firstIndex(where: { $0.page == held.page }) else { return slot * width }
+        return Double(held.drag.place(of: row, held: index)) * width
     }
 
     private func holding(_ label: PageLabel, at index: Int, among direct: [PageLabel]) -> some Gesture {

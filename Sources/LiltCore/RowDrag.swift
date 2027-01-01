@@ -33,6 +33,13 @@ public struct RowDrag: Equatable, Sendable {
         if abs(place - Double(slot)) > 0.5 + Self.slack { slot = Int(place.rounded()) }
     }
 
+    /// Where another row is drawn meanwhile, when the list has it at `row` and the held one at `held`. The others keep their
+    /// order and leave the held one its place, also where the list will not have it.
+    public func place(of row: Int, held: Int) -> Int {
+        let other = row > held ? row - 1 : row
+        return other >= slot ? other + 1 : other
+    }
+
     /// iOS's rubber band: half speed at first, and never as far as `room`.
     private static func band(_ pull: Double, room: Double) -> Double { room * (1 - 1 / (0.55 * pull / room + 1)) }
 }
