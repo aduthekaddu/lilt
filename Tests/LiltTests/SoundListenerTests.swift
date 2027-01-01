@@ -164,6 +164,27 @@ final class SoundListenerTests {
         #expect(!listener.isQuiet)
     }
 
+    /// The bars come to rest in it, but it is no silence: to call it one would wake them again with the next samples.
+    @Test func aLongQuietNoteIsNoSilence() {
+        open()
+        ear.play(80, for: 0.3)
+        draw(6)
+        ear.play(80, 0.003, for: 1)
+        draw(150)
+        #expect(!listener.isQuiet && follower.calls == 0)
+    }
+
+    /// Wireless headphones still play what the tap has already left behind.
+    @Test func itIsNotQuietBeforeTheLastNoteIsHeard() {
+        leave.heard(true)
+        open(delay: 0.4)
+        ear.play(80, 0, for: 1)
+        ear.play(80, for: 0.1)
+        ear.play(80, 0, for: 0.2)
+        draw(80)
+        #expect(!listener.isQuiet)
+    }
+
     /// Once it heard something, silence at the start of the next song is silence.
     @Test func withTheLeaveItWaitsForTheFirstNote() {
         leave.heard(true)
