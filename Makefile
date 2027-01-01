@@ -1,4 +1,4 @@
-.PHONY: build test check app run probe fixtures clean
+.PHONY: build test check app release run probe fixtures clean
 
 build:
 	swift build
@@ -12,6 +12,10 @@ check: test
 
 app:
 	scripts/build-app.sh release
+
+# The app as it goes into a release. Stops when it is not signed with a certificate (see scripts/sign-app.sh).
+release: app
+	scripts/check-release.sh build/Lilt.app
 
 run: app
 	open build/Lilt.app

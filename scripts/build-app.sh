@@ -90,8 +90,5 @@ fi
 # only inside Lilt.app, so this one copy covers them. Required, so a missing file fails the build.
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 
-# Sign inside out: helpers first, then the app.
-codesign --force --sign - --identifier com.apple.lilt.media-bridge "$bridge" >/dev/null
-codesign --force --sign - --identifier dev.lilt.cli "$app/Contents/Helpers/lilt" >/dev/null
-codesign --force --sign - --identifier "$bundle_id" "$app" >/dev/null
+"$root/scripts/sign-app.sh" "$app" >/dev/null
 echo "$app"
