@@ -156,7 +156,6 @@ struct AgentSettingsChangeTests {
     @Test func puttingTheCopyBackGivesTheVeryFile() throws {
         let home = try Home(mode: 0o640)
         try home.apply(Self.connect)
-        #expect(AgentHookInstaller.isUntouched(.claude, home: home.url))
         for _ in 0..<2 {
             // Asked twice, as a script may, it does not go forth again.
             try home.apply(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
@@ -183,7 +182,6 @@ struct AgentSettingsChangeTests {
         let home = try Home()
         try home.apply(Self.connect)
         try home.write("{ oh no", mode: 0o600)
-        #expect(!AgentHookInstaller.isUntouched(.claude, home: home.url))
         #expect(throws: AgentHookInstaller.InstallError.invalidJSON(home.file.path)) { try home.change(.disconnect) }
         try home.apply(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
         #expect(home.text == Self.own)
@@ -192,13 +190,26 @@ struct AgentSettingsChangeTests {
         #expect(try home.copies.first?.read().data == Data("{ oh no".utf8))
     }
 
+    /// Undo needs no second look while the file is what Lilt wrote. That and the change come from one look at the file, so a save right
+    /// after it is not lost.
+    @Test func aSaveRightAfterTheLookIsNotUndone() throws {
+        let home = try Home()
+        try home.apply(Self.connect)
+        let change = try home.change(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+        let theirs = try #require(home.text).replacingOccurrences(of: "\"opus\"", with: "\"haiku\"")
+        try home.write(theirs)
+        #expect(AgentHookInstaller.isUntouched(change, home: home.url))
+        #expect(throws: AgentHookInstaller.InstallError.changedMeanwhile(home.file.path)) { try AgentHookInstaller.apply(change, home: home.url) }
+        #expect(home.text == theirs)
+    }
+
     /// Putting a copy back would also take what the user wrote since. The preview has it, so it is no surprise.
     @Test func whatWasWrittenSinceShowsInThePreview() throws {
         let home = try Home()
         try home.apply(Self.connect)
         try home.write(#require(home.text).replacingOccurrences(of: "\"opus\"", with: "\"haiku\""))
-        #expect(!AgentHookInstaller.isUntouched(.claude, home: home.url))
         let change = try home.change(.restore(#require(AgentHookInstaller.lastCopy(.claude, home: home.url))))
+        #expect(!AgentHookInstaller.isUntouched(change, home: home.url))
         #expect(change.text.contains("- " + "  \"model\": \"haiku\","))
         #expect(change.text.contains("+ " + "  \"model\": \"opus\","))
         try home.apply(.disconnect)
