@@ -25,8 +25,6 @@ final class IslandWindow {
     let panel: IslandPanel
     let host: IslandHostView
     var onPaste: (() -> Bool)?
-    /// Command-T: this activity is to float. Nil for Shift-Command-T, which puts all of them back.
-    var onFloat: ((ActivityID?) -> Void)?
     /// macOS says that the island is covered or out of sight, or that it can be seen again.
     var onSeenChange: () -> Void = {}
     var isSeen: Bool { panel.occlusionState.contains(.visible) }
@@ -56,7 +54,7 @@ final class IslandWindow {
                 return true
             }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isFloat || chord.isDockAll {
-                if chord.isDockAll { self?.onFloat?(nil) } else if !chord.isRepeat, let id = controller.model.pullable(from: .inside) { self?.onFloat?(id) }
+                if chord.isDockAll { self?.host.onFloat?(nil) } else if !chord.isRepeat, let id = controller.model.pullable(from: .inside) { self?.host.onFloat?(id) }
                 return true
             }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }

@@ -148,8 +148,8 @@ final class IslandController {
     }
     /// Since when it has been that offer, in system uptime.
     private(set) var offeredSince = -TimeInterval.infinity
-    /// The buttons of a piece are others now, as when an offer in the island changes.
-    func buttonsChanged() { offeredSince = uptime() }
+    /// A piece reports when its answers appeared, or nil while the request cannot be read in full.
+    var pieceOfferedSince: (ActivityID) -> TimeInterval? = { _ in nil }
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.

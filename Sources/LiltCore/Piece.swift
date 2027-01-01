@@ -150,7 +150,8 @@ public enum PieceLanding: Equatable, Sendable {
     ///   - edge: The notch, if the island is there to take it.
     public init?(center: CGPoint, hand: CGPoint? = nil, shape: PieceShape, velocity: CGPoint, isTied: Bool, edge: NotchEdge?, rooms: [PieceRoom]) {
         let stop = center + velocity * Self.throwTime
-        if let edge, isTied || [center, hand ?? center].contains(where: { Self.enters(edge, from: $0, to: $0 + velocity * Self.throwTime, speed: velocity.length) }) {
+        // The hand says on which display it is. A large piece held at its lower edge can reach past the top.
+        if let edge, edge.display.contains(hand ?? center), isTied || [center, hand ?? center].contains(where: { Self.enters(edge, from: $0, to: $0 + velocity * Self.throwTime, speed: velocity.length) }) {
             self = .notch
             return
         }
@@ -235,19 +236,29 @@ public enum PieceStack {
             guard let room = rooms.first(where: { $0.display == piece.place.display }) ?? rooms.first(where: { $0.display == home }) ?? rooms.first
             else { return .zero }
             let center = room.center(of: piece.place), offset = piece.place.offset(of: piece.shape)
-            func frame(_ shift: Double) -> CGRect {
-                CGRect(x: center.x + offset.x - piece.shape.width / 2, y: center.y + offset.y - piece.shape.height / 2 + shift, width: piece.shape.width, height: piece.shape.height)
+            let wanted = CGRect(x: center.x + offset.x - piece.shape.width / 2, y: center.y + offset.y - piece.shape.height / 2,
+                                width: piece.shape.width, height: piece.shape.height)
+            /// A stack grows towards the middle. When it fills the display, try beside it.
+            func space() -> CGRect? {
+                // A piece at the edge can be a hair over it, by the rounding of its place.
+                let inside = room.frame.insetBy(dx: -1, dy: -1)
+                let up = piece.place.y > 0.5
+                let beside: [CGFloat] = taken.flatMap { [$0.minX - gap - wanted.width, $0.maxX + gap] }
+                for x in [wanted.minX] + beside where x >= inside.minX && x + wanted.width <= inside.maxX {
+                    for upwards in [up, !up] {
+                        var frame = wanted
+                        frame.origin.x = x
+                        while inside.contains(frame) {
+                            guard let other = taken.first(where: { $0.insetBy(dx: -1, dy: -1).intersects(frame) }) else { return frame }
+                            frame.origin.y = upwards ? other.minY - gap - frame.height : other.maxY + gap
+                        }
+                    }
+                }
+                return nil
             }
-            let way = piece.place.y > 0.5 ? -1.0 : 1.0
-            var shift = 0.0
-            for _ in taken {
-                guard let other = taken.first(where: { $0.insetBy(dx: -1, dy: -1).intersects(frame(shift)) }) else { break }
-                shift = way > 0 ? other.maxY + gap - frame(0).minY : other.minY - gap - frame(0).maxY
-            }
-            // With no room left they lie on each other rather than off the display.
-            if !room.frame.insetBy(dx: -1, dy: -1).contains(frame(shift)) { shift = 0 }
-            taken.append(frame(shift))
-            return CGPoint(x: center.x, y: center.y + shift)
+            let frame = space() ?? wanted
+            taken.append(frame)
+            return CGPoint(x: center.x + frame.minX - wanted.minX, y: center.y + frame.minY - wanted.minY)
         }
     }
 }

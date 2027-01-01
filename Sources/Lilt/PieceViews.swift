@@ -461,12 +461,13 @@ private struct TimerPiece: View {
         case .stopped:
             Button("Undo") { actions?.undoTimer() }.buttonStyle(PillButtonStyle()).fixedSize().accessibilityLabel("Undo stopping \(name)")
         }
-        if !timer.isStopped {
-            Button { actions?.endActivity(id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(IslandButtonStyle(size: small))
-                .help(timer.isFinished ? "Dismiss" : "Stop")
-                .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
-        }
+        /// Stop keeps its place so that a second click cannot reach Undo.
+        Button { if !timer.isStopped { actions?.endActivity(id) } } label: { Image(systemName: "xmark") }
+            .buttonStyle(IslandButtonStyle(size: small))
+            .help(timer.isFinished ? "Dismiss" : "Stop")
+            .accessibilityLabel(timer.isFinished ? "Dismiss \(name)" : "Stop \(name)")
+            .opacity(timer.isStopped ? 0.4 : 1)
+            .accessibilityHidden(timer.isStopped)
     }
 }
 

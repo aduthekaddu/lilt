@@ -43,7 +43,9 @@ final class PieceController {
     var everyFrame: (_ view: NSView, _ draw: @escaping (TimeInterval) -> Void) -> () -> Void = { view, draw in
         var last = 0.0
         let frames = FrameClock { draw($0 - last); last = $0 }
-        let link = view.displayLink(target: frames, selector: #selector(FrameClock.tick(_:)))
+        /// A drag must keep following the hand even while a fullscreen app hides the window.
+        let tick = #selector(FrameClock.tick(_:))
+        let link = view.window?.screen?.displayLink(target: frames, selector: tick) ?? view.displayLink(target: frames, selector: tick)
         link.preferredFrameRateRange = FramePace.glide.range()
         link.add(to: .main, forMode: .common)
         return { link.invalidate() }
@@ -61,6 +63,7 @@ final class PieceController {
         self.artwork = artwork
         self.defaults = defaults
         book = PieceBook(data: defaults.data(forKey: Self.key))
+        controller.pieceOfferedSince = { [weak self] id in self?.offeredSince(id) }
         // So that the first thing they tell is told by a piece. A timer is known only once it is there (`sync`).
         for entry in book.entries where Activity.standing.contains(ActivityID(entry.key)) { controller.send(.float(ActivityID(entry.key))) }
     }
@@ -69,10 +72,10 @@ final class PieceController {
 
     /// The lower edge of what the island shows, or nil while it is not there.
     private func edge(on desk: Desk) -> NotchEdge? {
-        guard !controller.model.isSuppressed, let frame = islandFrame() else { return nil }
+        guard !controller.model.isSuppressed, let frame = islandFrame(), let room = desk.rooms.first(where: { $0.display == desk.home }) else { return nil }
         let shape = controller.layout.restingGeometry(for: controller.model)
         let half = shape.width / 2 - min(shape.bottomRadius, shape.width / 4)
-        return NotchEdge(left: frame.midX - half, right: frame.midX + half, y: desk.top - frame.maxY + shape.height)
+        return NotchEdge(left: frame.midX - half, right: frame.midX + half, y: desk.top - frame.maxY + shape.height, display: room.bounds)
     }
 
     // MARK: - Out of the notch
@@ -157,9 +160,7 @@ final class PieceController {
         show(piece)
         controller.feedback(.pin)
         rest(piece, at: place)
-        // With Reduce Motion it is there already.
-        if !piece.isMoving { settled(piece) }
-        reveal(piece)
+        if !piece.isMoving, piece.pendingPlacement == nil { settled(piece) }
     }
 
     /// Everything that floats goes back into the notch.
@@ -226,7 +227,7 @@ final class PieceController {
         guard old != activity else { return }
         if old.content.asks != activity.content.asks {
             // A press meant for what was there before must not answer this.
-            controller.buttonsChanged()
+            piece.offeredSince = controller.uptime()
             if activity.content.asks == nil { piece.isAsked = false }
         }
         // One that was answered leaves room for the next to be new.
@@ -255,7 +256,6 @@ final class PieceController {
         show(piece)
         settled(piece)
         arrange()
-        reveal(piece)
         if cutShort == activity.id {
             cutShort = nil
             look(at: piece, for: controller.model.behavior.peekDuration)
@@ -264,6 +264,7 @@ final class PieceController {
 
     /// The activity is over. One that there is only one of keeps its place for the next time.
     private func end(_ piece: Piece) {
+        if piece.isGoingHome { return dock(piece, isSilent: true) }
         if !Activity.standing.contains(piece.id) { book[PieceBook.key(piece.state.activity)] = nil }
         remove(piece, fades: true)
         arrange()
@@ -273,8 +274,10 @@ final class PieceController {
         piece.stopFrames?()
         piece.stopFrames = nil
         piece.waiting?.cancel()
-        piece.homeLimit?.cancel()
+        piece.pendingPlacement = nil
         pieces.removeAll { $0 === piece }
+        // It may have been over another one.
+        renewOffers()
         piece.neckPanel?.orderOut(nil)
         guard fades else { return piece.panel.orderOut(nil) }
         withAnimation(.easeOut(duration: 0.16)) { piece.state.isShown = false }
@@ -283,22 +286,24 @@ final class PieceController {
 
     /// Hide Island and a sleeping Mac hide them too, and a full-screen app those on its display.
     private func setHidden(_ model: IslandModel) {
-        let all = !model.suppressions.isDisjoint(with: [.userHidden, .asleep]), byApp = model.suppressions.contains(.fullscreen)
-        guard all || byApp || pieces.contains(where: \.isHidden) else { return }
         let desk = desk()
-        for piece in pieces {
-            let isHidden = all || byApp && desk.room(at: piece.motion.center)?.display == desk.home
-            guard isHidden != piece.isHidden else { continue }
-            piece.isHidden = isHidden
-            if isHidden {
-                piece.panel.orderOut(nil)
-                piece.neckPanel?.orderOut(nil)
-                piece.neckPanel = nil
-            } else {
-                // Its answers come up now, perhaps under a finger that is about to press something else.
-                if piece.state.activity.asksSomething { controller.buttonsChanged() }
-                piece.panel.orderFrontRegardless()
-            }
+        for piece in pieces { setHidden(piece, on: desk, at: piece.motion.center, model: model) }
+        renewOffers()
+    }
+
+    private func setHidden(_ piece: Piece, on desk: Desk, at center: CGPoint, model: IslandModel) {
+        let hidden = !model.suppressions.isDisjoint(with: [.userHidden, .asleep])
+            || model.suppressions.contains(.fullscreen) && desk.room(at: center)?.display == desk.home
+        guard hidden != piece.isHidden else { return }
+        piece.isHidden = hidden
+        if hidden {
+            piece.panel.orderOut(nil)
+            piece.neckPanel?.orderOut(nil)
+            piece.neckPanel = nil
+        } else {
+            if piece.state.activity.asksSomething { piece.offeredSince = controller.uptime() }
+            piece.panel.orderFrontRegardless()
+            piece.host.pointerMayHaveMoved()
         }
     }
 
@@ -308,14 +313,19 @@ final class PieceController {
     fileprivate func grab(_ piece: Piece, at point: NSPoint) {
         guard pieces.contains(where: { $0 === piece }) else { return }
         let desk = desk()
-        piece.isGoingHome = false
-        piece.homeLimit?.cancel()
+        piece.pendingPlacement = nil
+        if piece.isGoingHome {
+            piece.isGoingHome = false
+            save(piece)
+        }
+        if !piece.state.isShown { piece.state.isShown = true }
         piece.grabbedAt = desk.down(point)
         piece.click = nil
         piece.reach = PieceMotion.breakLength
         piece.motion.motion = motion
         piece.motion.notchMoved(to: edge(on: desk) ?? .nowhere)
         piece.motion.grab(at: desk.down(point))
+        piece.host.pointerMayHaveMoved()
         lift(piece)
         tied(piece)
         run(piece)
@@ -337,18 +347,17 @@ final class PieceController {
     /// It rests there from now on.
     private func rest(_ piece: Piece, at place: PiecePlace) {
         piece.place = place
-        // The pointer that let go of it is still on it, and did not ask for more.
-        piece.ignoresPointer = true
-        piece.state.isUnderPointer = false
+        piece.isJustPut = true
         save(piece)
         // Out of the hand first. Where it goes is decided among all that rest.
         piece.motion.place(at: piece.motion.center)
         tied(piece)
         arrange()
+        piece.host.pointerMayHaveMoved()
     }
 
     private func save(_ piece: Piece) {
-        guard let place = piece.place else { return }
+        guard !piece.isGoingHome, let place = piece.place else { return }
         let entry = PieceBook.Entry(key: PieceBook.key(piece.state.activity), place: place, form: piece.form)
         book[entry.key] = entry
         past[Self.kind(piece.state.activity)] = entry
@@ -360,24 +369,34 @@ final class PieceController {
 
     /// With Reduce Motion a piece goes out where it is and comes up where it belongs.
     private func jump(_ piece: Piece) {
-        guard case .placed(let center) = piece.motion.state, distance(center, windowCenter(piece)) > 1 else { return }
+        guard case .placed(let center) = piece.motion.state else { return }
         piece.stopFrames?()
         piece.stopFrames = nil
+        if !piece.state.isShown || distance(center, windowCenter(piece)) <= 1 {
+            return finishJump(piece, at: center)
+        }
         withAnimation(.easeOut(duration: 0.1)) { piece.state.isShown = false }
-        after(0.12, DispatchWorkItem { [weak self] in
+        let work = DispatchWorkItem { [weak self, weak piece] in
             MainActor.assumeIsolated {
-                guard let self, self.pieces.contains(where: { $0 === piece }), case .placed(let center) = piece.motion.state else { return }
-                piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: self.motion)
-                self.place(piece, on: self.desk())
-                self.settled(piece)
-                self.reveal(piece)
+                guard let piece else { return }
+                self?.finishJump(piece, at: center)
             }
-        })
+        }
+        piece.pendingPlacement = work
+        after(0.12, work)
+    }
+
+    private func finishJump(_ piece: Piece, at center: CGPoint) {
+        piece.pendingPlacement = nil
+        piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: motion)
+        place(piece, on: desk())
+        settled(piece)
     }
 
     fileprivate func goHome(_ piece: Piece) {
         guard !piece.isGoingHome else { return }
         guard !motion.reduceMotion, !piece.isHidden, let edge = edge(on: desk()) else { return dock(piece, fades: true) }
+        book[PieceBook.key(piece.state.activity)] = nil
         piece.isGoingHome = true
         piece.reveals = nil
         piece.isAsked = false
@@ -388,8 +407,10 @@ final class PieceController {
         tied(piece)
         run(piece)
         // A display that draws no frames must not keep it out here.
-        let limit = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dock(piece) } }
-        piece.homeLimit = limit
+        let limit = DispatchWorkItem { [weak self, weak piece] in
+            MainActor.assumeIsolated { if let piece { self?.dock(piece) } }
+        }
+        piece.pendingPlacement = limit
         after(1.5, limit)
     }
 
@@ -407,6 +428,7 @@ final class PieceController {
     // MARK: - Frames
 
     private func run(_ piece: Piece) {
+        piece.wasReadable = false
         guard piece.stopFrames == nil else { return }
         piece.stopFrames = everyFrame(piece.host) { [weak self, weak piece] time in
             if let piece { self?.advance(piece, by: time) }
@@ -448,6 +470,8 @@ final class PieceController {
         piece.neckPanel = nil
         // Under menus, the Dock and the menu bar, over windows.
         piece.panel.level = .floating
+        reveal(piece)
+        renewOffers()
         piece.host.pointerMayHaveMoved()
     }
 
@@ -458,6 +482,7 @@ final class PieceController {
         let center = isCalm && piece.motion.isInHand ? piece.motion.heldCenter : piece.motion.center
         let size = piece.panel.frame.size
         piece.panel.setFrameOrigin(NSPoint(x: center.x - size.width / 2, y: desk.top - center.y - size.height / 2))
+        setHidden(piece, on: desk, at: center, model: controller.model)
         let scale = isCalm ? 1 : piece.motion.scale
         if piece.state.scale != scale { piece.state.scale = scale }
         guard !isCalm, !piece.isHidden else { return }
@@ -493,7 +518,6 @@ final class PieceController {
         piece.seen = content.asks.map { ($0, content.waiting) }
         save(piece)
         reform(piece)
-        arrange()
     }
 
     /// Opens an agent's piece where all of its request is to be read.
@@ -527,8 +551,8 @@ final class PieceController {
 
     /// The pointer came onto the piece or left it.
     fileprivate func pointer(_ piece: Piece, isInside: Bool) {
-        if !isInside { piece.ignoresPointer = false }
-        let isUnder = isInside && !piece.ignoresPointer && !piece.motion.isInHand && !piece.isGoingHome
+        if !isInside { piece.isJustPut = false }
+        let isUnder = isInside && !piece.motion.isInHand && !piece.isGoingHome
         let behavior = controller.model.behavior
         guard isUnder != piece.state.isUnderPointer else {
             // It was let go of while it was open under the hand.
@@ -539,7 +563,8 @@ final class PieceController {
         guard isUnder else { return close(piece, after: behavior.collapseDelay) }
         piece.waiting?.cancel()
         piece.waiting = nil
-        guard behavior.expandOnHover, piece.state.form == .drop else { return }
+        // The pointer that put it there is on it, and did not ask for more. Its buttons show all the same.
+        guard behavior.expandOnHover, piece.state.form == .drop, !piece.isJustPut else { return }
         let work = DispatchWorkItem { [weak self, weak piece] in
             MainActor.assumeIsolated {
                 piece?.waiting = nil
@@ -559,7 +584,7 @@ final class PieceController {
 
     fileprivate func clicked(_ piece: Piece, times: Int) {
         if times == 2 { return resize(piece) }
-        piece.ignoresPointer = false
+        piece.isJustPut = false
         pointer(piece, isInside: true)
         open(piece)
     }
@@ -583,18 +608,49 @@ final class PieceController {
         let offset = CGSize(width: away.x, height: away.y)
         guard form != state.form || offset != state.offset else { return }
         // Its answers come up now, perhaps under a finger that is about to press something else.
-        if form != state.form, state.activity.asksSomething { controller.buttonsChanged() }
+        if form != state.form, state.activity.asksSomething { piece.offeredSince = controller.uptime() }
         let change = { state.form = form; state.offset = offset }
         if animated { withAnimation(controller.state.animation(form > state.form ? .open : .shift), change) } else { change() }
         piece.host.setArea(NSRect(x: offset.width - shape.width / 2, y: -offset.height - shape.height / 2, width: shape.width, height: shape.height), radius: shape.radius)
+        if animated, piece.place != nil, !piece.motion.isInHand, !piece.isGoingHome { arrange() }
     }
 
     // MARK: - Places
 
+    /// When the answers of a piece came within reach, or nil while they are not.
+    private func offeredSince(_ id: ActivityID) -> TimeInterval? {
+        guard let piece = pieces.first(where: { $0.id == id }), isReadable(piece) else { return nil }
+        return piece.offeredSince
+    }
+
+    /// A request that came to rest, or out from under another piece, can be answered half a second later and not at once.
+    private func renewOffers() {
+        for piece in pieces where piece.state.activity.asksSomething {
+            let isReadable = isReadable(piece)
+            if isReadable, !piece.wasReadable { piece.offeredSince = controller.uptime() }
+            piece.wasReadable = isReadable
+        }
+    }
+
+    /// An answer is safe to press only while the whole request rests in view.
+    private func isReadable(_ piece: Piece) -> Bool {
+        guard piece.state.form == .full, piece.state.isShown, !piece.isHidden, piece.motion.isSettled else { return false }
+        let desk = desk()
+        func frame(_ piece: Piece) -> CGRect {
+            let panel = piece.panel.frame, shape = piece.state.shape
+            let center = desk.down(NSPoint(x: panel.midX, y: panel.midY)) + piece.state.offset
+            return CGRect(x: center.x - shape.width / 2, y: center.y - shape.height / 2, width: shape.width, height: shape.height)
+        }
+        let request = frame(piece)
+        // Windows rest on whole pixels, so an edge can be a hair over.
+        return desk.rooms.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(request) }
+            && !pieces.contains { $0 !== piece && !$0.isHidden && frame($0).insetBy(dx: 1, dy: 1).intersects(request) }
+    }
+
     /// Where the drops of all that rest are to be.
     private func centers(on desk: Desk) -> [ObjectIdentifier: CGPoint] {
         let resting = pieces.filter { $0.place != nil && !$0.motion.isInHand && !$0.isGoingHome }
-        let centers = PieceStack.centers(resting.map { ($0.place!, $0.state.activity.pieceShape($0.form)) }, in: desk.rooms, home: desk.home)
+        let centers = PieceStack.centers(resting.map { ($0.place!, $0.state.shape) }, in: desk.rooms, home: desk.home)
         return Dictionary(uniqueKeysWithValues: zip(resting.map(ObjectIdentifier.init), centers))
     }
 
@@ -604,12 +660,6 @@ final class PieceController {
         for piece in pieces {
             guard let center = centers[ObjectIdentifier(piece)], piece.motion.state != .placed(center) else { continue }
             piece.motion.motion = motion
-            if motion.reduceMotion, !piece.state.isShown {
-                piece.motion = PieceMotion(restingAt: center, near: .nowhere, motion: motion)
-                place(piece, on: desk())
-                settled(piece)
-                continue
-            }
             piece.motion.place(at: center)
             if motion.reduceMotion { jump(piece) } else { run(piece) }
         }
@@ -632,7 +682,7 @@ final class PieceController {
         let commands = PieceCommands(resize: { [weak self, weak piece] in if let piece { self?.resize(piece) } },
                                      goHome: { [weak self, weak piece] in if let piece { self?.goHome(piece) } },
                                      read: { [weak self, weak piece] in if let piece { self?.read(piece) } },
-                                     answersChanged: { [weak self] in self?.controller.buttonsChanged() })
+                                     answersChanged: { [weak controller, weak piece] in if let controller { piece?.offeredSince = controller.uptime() } })
         // A form opens away from the corner it is in, so there is room for the largest one in every direction.
         let shapes = activity.pieceForms.map(activity.pieceShape), shadow = 40.0
         let size = NSSize(width: 2 * ((shapes.map(\.width).max() ?? 0) - PieceMotion.dropRadius + shadow),
@@ -651,8 +701,7 @@ final class PieceController {
 
     private func show(_ piece: Piece) {
         place(piece, on: desk())
-        piece.panel.orderFrontRegardless()
-        setHidden(controller.model)
+        if !piece.isHidden { piece.panel.orderFrontRegardless() }
     }
 
     private func lift(_ piece: Piece) {
@@ -727,14 +776,20 @@ final class Piece {
     fileprivate var reveals: PieceForm?
     /// Open to its full size for what an agent asks.
     fileprivate var isAsked = false
+    /// When the answers on this piece last changed or came within reach, in system uptime.
+    fileprivate var offeredSince = -TimeInterval.infinity
+    fileprivate var wasReadable = false
+    /// The hand that dropped it has not left it since.
+    fileprivate var isJustPut = false
     /// What was asked, and how many answers were waited for, when the user last chose a size.
     fileprivate var seen: (asks: String, waiting: Int)?
-    fileprivate var ignoresPointer = false
     /// Opens it for a pointer that rests on it, or closes it after one that left.
     fileprivate var waiting: DispatchWorkItem?
     fileprivate var stopFrames: (() -> Void)?
-    /// Puts it into the notch when it takes too long to get there.
-    fileprivate var homeLimit: DispatchWorkItem?
+    /// A grab cancels the move after a fade or the time limit on a flight back to the notch.
+    fileprivate var pendingPlacement: DispatchWorkItem? {
+        didSet { oldValue?.cancel() }
+    }
     /// Where the hand took hold, how far from there it got, and what the press did as a click.
     fileprivate var grabbedAt = CGPoint.zero
     fileprivate var reach = 0.0
@@ -905,7 +960,7 @@ final class PieceHostView: NSView {
     func pointerMayHaveMoved() {
         guard let piece, let controller, let window, window.isVisible else { return }
         let point = convert(window.convertPoint(fromScreen: controller.mouse()), from: nil)
-        controller.pointer(piece, isInside: place.insetBy(dx: -2, dy: -2).contains(point))
+        controller.pointer(piece, isInside: place.contains(point))
     }
 
     // MARK: The hand

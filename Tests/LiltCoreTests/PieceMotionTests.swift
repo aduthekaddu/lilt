@@ -4,7 +4,7 @@ import Testing
 
 @Suite("A piece in the hand and on its way")
 struct PieceMotionTests {
-    private static let edge = NotchEdge(left: -80, right: 80, y: 32)
+    private static let edge = NotchEdge(left: -80, right: 80, y: 32, display: CGRect(x: -720, y: 0, width: 1440, height: 900))
     private static let frame = 1.0 / 60
 
     private func pulled(at press: CGPoint = CGPoint(x: 0, y: 16)) -> PieceMotion {
@@ -18,6 +18,15 @@ struct PieceMotionTests {
             piece.move(to: CGPoint(x: from.x, y: from.y + distance * Double(index) / Double(frames)))
             return piece.advance(by: Self.frame)
         }
+    }
+
+    @Test func aPieceLeavesTheNotchWhenTheHandCrossesToTheDisplayAbove() {
+        var piece = pulled()
+        piece.move(to: CGPoint(x: 0, y: -1))
+        #expect(piece.advance(by: Self.frame) == .parted)
+        piece.move(to: CGPoint(x: 0, y: -400))
+        _ = piece.advance(by: Self.frame)
+        #expect(piece.state == .held)
     }
 
     @Test func aShortPullGoesBackIntoTheNotch() {

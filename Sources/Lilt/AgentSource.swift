@@ -43,7 +43,7 @@ final class AgentSource: ActivitySource, ActionHandling {
         guard let host, let board = ledger.board else { return }
         // The agent in view can be another than the board's front.
         let answersRequest = board.sessions.contains { $0.request != nil && board.showing($0.key).actions.contains { $0.id == actionID } }
-        guard !(answersRequest && host.buttonsAreNew) else { return }
+        guard !answersRequest || host.canAnswer(activityID) else { return }
         send(.action(actionID))
     }
 

@@ -6,7 +6,7 @@ import Testing
 struct PieceTests {
     private static let main = PieceRoom(display: "main", bounds: CGRect(x: 0, y: 0, width: 1470, height: 956), frame: CGRect(x: 0, y: 34, width: 1470, height: 850))
     private static let side = PieceRoom(display: "side", bounds: CGRect(x: 1470, y: 0, width: 1920, height: 1080), frame: CGRect(x: 1470, y: 24, width: 1920, height: 1056))
-    private static let edge = NotchEdge(left: 660, right: 810, y: 32)
+    private static let edge = NotchEdge(left: 660, right: 810, y: 32, display: main.bounds)
 
     private func land(_ x: Double, _ y: Double, _ vx: Double = 0, _ vy: Double = 0, shape: PieceShape = .card, isTied: Bool = false, edge: NotchEdge? = edge) -> PieceLanding? {
         PieceLanding(center: CGPoint(x: x, y: y), shape: shape, velocity: CGPoint(x: vx, y: vy), isTied: isTied, edge: edge, rooms: [Self.main, Self.side])
@@ -45,7 +45,29 @@ struct PieceTests {
         #expect(land(300, 110, 6000, -100) != .notch)
     }
 
-    @Test func aTiedPieceGoesIn() { #expect(land(735, 90, 0, 0, isTied: true) == .notch) }
+    @Test func aThrowOnTheDisplayAboveTheNotchStaysThere() {
+        let above = PieceRoom(display: "above", bounds: Self.main.bounds.offsetBy(dx: 0, dy: -956), frame: Self.main.frame.offsetBy(dx: 0, dy: -956))
+        let landing = PieceLanding(center: CGPoint(x: 735, y: -400), shape: .card, velocity: CGPoint(x: 0, y: -1500),
+                                   isTied: false, edge: Self.edge, rooms: [Self.main, above])
+        guard case .place(let place)? = landing else { Issue.record("The notch caught a piece on another display"); return }
+        #expect(place.display == "above")
+    }
+
+    @Test func aTiedPieceGoesIn() {
+        #expect(land(735, 90, 0, 0, isTied: true) == .notch)
+        // A large one that is held at its lower edge reaches past the top of the display.
+        #expect(PieceLanding(center: CGPoint(x: 735, y: -40), hand: CGPoint(x: 735, y: 30), shape: .card, velocity: .zero, isTied: true, edge: Self.edge, rooms: [Self.main]) == .notch)
+    }
+
+    /// Displays and docks leave rooms that are no whole number of points.
+    @Test func roundingAtTheEdgeDoesNotPutPiecesOnEachOther() {
+        let room = PieceRoom(display: "main", bounds: Self.main.bounds, frame: CGRect(x: 0.1, y: 24.3, width: 1469.7, height: 675.9))
+        for (x, y) in [(0.0, 0.0), (1, 0), (0, 1), (1, 1)] {
+            let place = PiecePlace(display: "main", x: x, y: y)
+            let centers = PieceStack.centers([(place, .card), (place, .card)], in: [room], home: "main")
+            #expect(abs(centers[0].y - centers[1].y) > PieceShape.card.height)
+        }
+    }
 
     @Test func everyFormStaysOnItsDisplay() {
         let agents = Activity(id: AgentLedger.activityID, source: "agent", priority: .active, content: .nowPlaying(NowPlayingContent(title: "", artist: "", isPlaying: true, elapsedAnchor: .now)), startedAt: .now)
@@ -66,6 +88,22 @@ struct PieceTests {
         let centers = PieceStack.centers([(corner, .card), (corner, .card), (corner, .drop)], in: [Self.main], home: "main")
         #expect(centers[0].y > centers[1].y && centers[1].y > centers[2].y)
         #expect(abs(centers[0].y - centers[1].y - PieceShape.card.height - PieceStack.gap) < 0.001)
+    }
+
+    @Test func aFullColumnLeavesRoomBesideItForARequest() {
+        let room = PieceRoom(display: "main", bounds: Self.main.bounds, frame: CGRect(x: 0, y: 24, width: 1470, height: 676))
+        let corner = PiecePlace(display: "main", x: 1, y: 1)
+        let request = PieceShape(width: 480, height: 220, radius: 32)
+        let shapes = Array(repeating: PieceShape.card, count: 6) + [request]
+        let centers = PieceStack.centers(shapes.map { (corner, $0) }, in: [room], home: "main")
+        var frames: [CGRect] = []
+        for (center, shape) in zip(centers, shapes) {
+            let middle = center + corner.offset(of: shape)
+            let frame = CGRect(x: middle.x - shape.width / 2, y: middle.y - shape.height / 2, width: shape.width, height: shape.height)
+            #expect(room.frame.contains(frame))
+            #expect(!frames.contains { $0.intersects(frame) })
+            frames.append(frame)
+        }
     }
 
     @Test func aPieceComesBackWithItsDisplay() {

@@ -547,7 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func wirePieces() {
         pieces.islandFrame = { [weak self] in self.flatMap { $0.placement == nil ? nil : $0.window.panel.frame } }
         window.host.onPress = { [weak self] id, click in self?.pieces.pressed(id, click: click) }
-        window.onFloat = { [weak self] id in
+        window.host.onFloat = { [weak self] id in
             if let id { self?.pieces.float(id) } else { self?.pieces.dockAll() }
         }
         controller.onPieceAlert = { [weak self] id, kind in self?.pieces.alert(id, kind) }

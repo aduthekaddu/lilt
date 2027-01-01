@@ -195,6 +195,42 @@ struct PieceControllerTests {
         #expect(rig.sounds.last == .drop)
     }
 
+    @Test func aDockedPieceIsReleasedBeforeItsTimeout() {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        floating(rig, "nowplaying")
+        weak var piece = rig.pieces.pieces.first
+        #expect(piece != nil)
+        rig.pieces.dockAll()
+        rig.settle()
+        #expect(rig.pieces.pieces.isEmpty)
+        #expect(piece == nil)
+    }
+
+    @Test func puttingMusicBackLastsUnlessItIsCaught() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        floating(rig, "nowplaying")
+        let piece = try #require(rig.pieces.pieces.first)
+        func saved() -> PieceBook.Entry? { PieceBook(data: rig.defaults.data(forKey: "pieces"))["nowplaying"] }
+        let before = try #require(saved())
+        rig.pieces.dockAll()
+        #expect(piece.isGoingHome && saved() == nil)
+        rig.hand = NSPoint(x: piece.panel.frame.midX, y: piece.panel.frame.midY)
+        rig.isPressed = true
+        piece.host.mouseDown(with: .init())
+        rig.runWaiting()
+        #expect(piece.motion.isInHand && saved() == before)
+        rig.letGo()
+        rig.settle()
+        rig.pieces.dockAll()
+        rig.host.end("nowplaying")
+        rig.music()
+        #expect(rig.pieces.pieces.isEmpty)
+    }
+
     @Test func itIsCaughtInFlight() throws {
         let rig = Rig()
         defer { rig.close() }
@@ -272,10 +308,87 @@ struct PieceControllerTests {
         rig.island.uptime = { 100 }
         rig.ask("rm -rf build")
         #expect(piece.state.form == .full && piece.form == .card)
-        #expect(rig.island.offeredSince == 100, "A press meant for something else does not answer")
+        #expect(!rig.host.canAnswer(piece.id), "A press meant for something else does not answer")
         #expect(rig.island.model.presentation == .dormant)
         rig.pieces.resize(piece)
         #expect(piece.state.form == .card, "It stays small once it was made small")
+    }
+
+    @Test func aRequestFitsBesideAFullStackBeforeItCanBeAnswered() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        var desk = rig.pieces.desk()
+        desk.rooms[0].frame = CGRect(x: Rig.left, y: 24, width: 1440, height: 676)
+        rig.pieces.desk = { desk }
+        for index in 0..<6 {
+            let id = ActivityID("tea-\(index)")
+            rig.timer(id, startedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(index)))
+            floating(rig, id)
+        }
+        rig.ask(nil)
+        floating(rig, AgentLedger.activityID)
+        let piece = try #require(rig.pieces.pieces.last)
+        rig.island.uptime = { 100 }
+        rig.ask("make")
+        rig.island.uptime = { 101 }
+        #expect(!rig.host.canAnswer(piece.id))
+        rig.settle()
+        let top = piece.motion.center.y + piece.state.offset.height - piece.state.shape.height / 2
+        #expect(piece.state.form == .full && top >= 24 && top + piece.state.shape.height <= 700)
+        #expect(!rig.host.canAnswer(piece.id), "It only just came to rest")
+        rig.island.uptime = { 101.5 }
+        #expect(rig.host.canAnswer(piece.id))
+        desk.rooms[0].frame.size.height = 150
+        rig.pieces.screensChanged()
+        rig.settle()
+        #expect(!rig.host.canAnswer(piece.id))
+    }
+
+    /// The music lies over the request for lack of room. Once it is gone the request comes into view, and a press just then was for the music.
+    @Test func aRequestThatWasCoveredCountsAsNew() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        rig.ask(nil)
+        floating(rig, AgentLedger.activityID)
+        floating(rig, "nowplaying")
+        let piece = try #require(rig.pieces.pieces.first { $0.id == AgentLedger.activityID })
+        let full = piece.state.activity.pieceShape(.full)
+        var desk = rig.pieces.desk()
+        desk.rooms[0].frame = CGRect(x: Rig.left, y: 24, width: full.width + 40, height: full.height + 40)
+        rig.pieces.desk = { desk }
+        rig.island.uptime = { 100 }
+        rig.ask("make")
+        rig.pieces.screensChanged()
+        rig.settle()
+        rig.island.uptime = { 110 }
+        #expect(piece.state.form == .full && !rig.host.canAnswer(piece.id))
+        rig.host.end("nowplaying")
+        rig.settle()
+        #expect(!rig.host.canAnswer(piece.id))
+        rig.island.uptime = { 110.5 }
+        #expect(rig.host.canAnswer(piece.id))
+    }
+
+    @Test func volumeDoesNotDelayAnAnswerOnAPiece() {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        rig.ask(nil)
+        floating(rig, AgentLedger.activityID)
+        rig.island.uptime = { 100 }
+        rig.ask("make")
+        rig.settle()
+        rig.island.uptime = { 101 }
+        rig.host.hud(HUDState(kind: .volume, level: 0.5))
+        #expect(!rig.host.canAnswer("nowplaying"))
+        #expect(rig.host.canAnswer(AgentLedger.activityID))
+        rig.island.uptime = { 102 }
+        rig.island.send(.suppress(.userHidden, true))
+        rig.island.send(.suppress(.userHidden, false))
+        #expect(!rig.host.canAnswer(AgentLedger.activityID))
+        rig.island.uptime = { 102.5 }
+        #expect(rig.host.canAnswer(AgentLedger.activityID))
     }
 
     @Test func thePointerOpensADropAndLeavingClosesIt() throws {
@@ -291,11 +404,79 @@ struct PieceControllerTests {
         #expect(piece.state.isUnderPointer && piece.state.form == .drop)
         rig.runWaiting()
         #expect(piece.state.form == .card && piece.form == .drop)
-        rig.hand.y += 400
-        piece.host.pointerMayHaveMoved()
+        rig.hand.x = piece.panel.frame.midX + piece.state.offset.width + piece.state.shape.width / 2 + 1
+        piece.host.mouseExited(with: .init())
         rig.runWaiting()
         #expect(piece.state.form == .drop && !piece.state.isUnderPointer)
         #expect(rig.isIdle)
+    }
+
+    @Test func theButtonsAppearUnderTheHandThatLetGo() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        rig.press("nowplaying")
+        rig.drag(to: 0, 400)
+        rig.hold()
+        rig.letGo()
+        rig.settle()
+        let piece = try #require(rig.pieces.pieces.first)
+        #expect(piece.state.isUnderPointer)
+        rig.hand.x += 100
+        rig.pieces.setForm(piece, .drop)
+        #expect(!piece.state.isUnderPointer)
+        rig.pieces.setForm(piece, .card)
+        #expect(piece.state.isUnderPointer)
+    }
+
+    /// Whoever only moves a disc wants it small. It opens when the pointer comes back to it.
+    @Test func aDiscStaysOneUnderTheHandThatPutItThere() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.music()
+        floating(rig, "nowplaying")
+        let piece = try #require(rig.pieces.pieces.first)
+        rig.pieces.setForm(piece, .drop)
+        rig.settle()
+        rig.hand = NSPoint(x: piece.panel.frame.midX + piece.state.offset.width, y: piece.panel.frame.midY - piece.state.offset.height)
+        rig.isPressed = true
+        piece.host.mouseDown(with: .init())
+        rig.hand.x -= 200
+        piece.host.dragged()
+        rig.hold()
+        rig.letGo()
+        rig.settle()
+        rig.runWaiting()
+        #expect(piece.state.isUnderPointer && piece.state.form == .drop)
+        let place = rig.hand
+        rig.hand.y += 300
+        piece.host.pointerMayHaveMoved()
+        rig.hand = place
+        piece.host.pointerMayHaveMoved()
+        rig.runWaiting()
+        #expect(piece.state.form == .card)
+    }
+
+    @Test func aPieceHidesAsItCrossesOntoTheFullscreenDisplay() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.displays = 2
+        rig.music()
+        rig.press("nowplaying")
+        rig.drag(to: 1200, 400)
+        rig.hold()
+        let piece = try #require(rig.pieces.pieces.first)
+        rig.island.send(.suppress(.fullscreen, true))
+        #expect(piece.panel.isVisible)
+        rig.drag(to: 0, 400)
+        #expect(piece.isHidden && !piece.panel.isVisible)
+        rig.drag(to: 1200, 400)
+        #expect(!piece.isHidden && piece.panel.isVisible)
+        rig.drag(to: 0, 400)
+        rig.hold()
+        rig.letGo()
+        rig.settle()
+        #expect(piece.motion.isSettled && !piece.panel.isVisible)
     }
 
     @Test func aDisplayThatIsGoneLendsItsPieces() throws {
@@ -466,6 +647,31 @@ struct PieceControllerTests {
         #expect(rig.pieces.pieces.isEmpty)
     }
 
+    @Test func aGrabDuringAFadeKeepsThePieceVisible() async throws {
+        let rig = Rig(motion: MotionSystem(reduceMotion: true))
+        defer { rig.close() }
+        rig.music()
+        rig.press("nowplaying")
+        rig.drag(to: 300, 400)
+        let piece = try #require(rig.pieces.pieces.first)
+        await until { piece.state.isShown }
+        rig.letGo()
+        #expect(!piece.state.isShown)
+        rig.isPressed = true
+        piece.host.mouseDown(with: .init())
+        rig.hand.x += 6
+        piece.host.dragged()
+        rig.runWaiting()
+        #expect(piece.motion.isInHand && piece.state.isShown)
+        rig.drag(to: 0, 400)
+        rig.hold()
+        rig.letGo()
+        rig.runWaiting()
+        rig.settle()
+        await until { piece.state.isShown }
+        #expect(piece.state.isShown && piece.motion.isSettled && piece.panel.isVisible)
+    }
+
     @Test func aBreakTakesThePlaceOfTheFocusBlockBeforeIt() throws {
         let rig = Rig()
         defer { rig.close() }
@@ -497,6 +703,34 @@ extension PointerTests {
         private func event(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow, clicks: Int = 1) throws -> NSEvent {
             try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                             context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+
+        @Test func aSecondPressOfStopDoesNotUndoIt() async throws {
+            let rig = PieceControllerTests.Rig()
+            defer { rig.close() }
+            rig.timer(phase: .running(endsAt: Date().addingTimeInterval(90)))
+            let state = PieceState(activity: try #require(rig.host.activity("tea")))
+            state.form = .card
+            let view = PieceView(piece: state, island: rig.island.state, actions: rig.actions, artwork: ArtworkProvider(), commands: PieceCommands())
+            let pointer = OffscreenPointer(view, size: CGSize(width: state.shape.width, height: state.shape.height))
+            defer { pointer.close() }
+            var undone = false
+            rig.actions.endActivity = { [weak rig] id in
+                rig?.timer(id, phase: .stopped(remaining: 90))
+                if let stopped = rig?.host.activity(id) { state.activity = stopped }
+            }
+            rig.actions.undoTimer = { undone = true }
+            let stop = try #require(await pointer.spoken().first { $0.words == "Stop Tea" })
+            let area = pointer.area(of: stop)
+            let point = CGPoint(x: area.midX, y: area.midY)
+            await pointer.click(point)
+            let undo = try #require(await pointer.spoken().first { $0.words == "Undo stopping Tea" })
+            await pointer.click(point)
+            #expect(!undone)
+            let button = pointer.area(of: undo)
+            #expect(!button.contains(point))
+            await pointer.click(CGPoint(x: button.midX, y: button.midY))
+            #expect(undone)
         }
 
         @Test func theButtonsPressAndTheRestIsAHandle() async throws {
@@ -537,6 +771,34 @@ extension PointerTests {
             }
             // Outside the round corner is nothing of Lilt's.
             #expect(piece.host.hitTest(place(1, 1)) == nil && piece.host.hitTest(place(-20, 40)) == nil)
+        }
+
+        @Test func voiceOverCanFloatAnActivityAndPutItBack() throws {
+            let rig = PieceControllerTests.Rig()
+            defer { rig.close() }
+            let host = IslandHostView(controller: rig.island, actions: rig.actions, artwork: ArtworkProvider())
+            host.onFloat = { id in
+                if let id { rig.pieces.float(id) } else { rig.pieces.dockAll() }
+            }
+            rig.music()
+            rig.island.send(.command(.expand))
+            rig.island.send(.selectPage(.activity("nowplaying")))
+            #expect(host.isAccessibilityElement())
+            let actions = try #require(host.accessibilityCustomActions())
+            #expect(actions.map(\.name) == ["Float Activity"])
+            let float = try #require(actions.first?.handler)
+            #expect(float())
+            rig.settle()
+            #expect(rig.pieces.pieces.map(\.id) == ["nowplaying"])
+            rig.island.send(.command(.expand))
+            rig.island.send(.selectPage(.home))
+            let back = try #require(host.accessibilityCustomActions())
+            #expect(back.map(\.name) == ["Put All Back"])
+            #expect(!float())
+            let putBack = try #require(back.first?.handler)
+            #expect(putBack())
+            rig.settle()
+            #expect(rig.pieces.pieces.isEmpty)
         }
 
         @Test func thePressOnTheIslandSaysWhatWouldComeOut() throws {

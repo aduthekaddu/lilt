@@ -66,7 +66,7 @@ final class QuestionSource: NSObject, ActivitySource, ActionHandling {
     }
 
     func perform(_ action: String, on id: ActivityID) {
-        guard let button = Int(action), let host, let question = questions[id], !host.buttonsAreNew else { return }
+        guard let button = Int(action), let host, let question = questions[id], host.canAnswer(id) else { return }
         close(id)
         reply(.pressed(button), question.request)
     }

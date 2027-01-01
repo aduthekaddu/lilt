@@ -598,6 +598,45 @@ final class IslandHostView: NSView {
         trackMenu { runContextMenu(menu, event, self) }
     }
 
+    /// The keyboard and VoiceOver can float the activity or put all pieces back with nil.
+    var onFloat: ((ActivityID?) -> Void)?
+
+    override func isAccessibilityElement() -> Bool { controller.model.isExpanded }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Lilt" }
+
+    /// The open island keeps the actions within reach even when a floating window cannot take the keyboard.
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let model = controller.model
+        guard model.isExpanded, !model.isEditing, onFloat != nil else { return nil }
+        var actions: [NSAccessibilityCustomAction] = []
+        if let id = model.pullable(from: .inside) {
+            actions.append(NSAccessibilityCustomAction(name: "Float Activity") { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let onFloat = self.onFloat, self.controller.model.isExpanded, !self.controller.model.isEditing,
+                          self.controller.model.pullable(from: .inside) == id else { return false }
+                    onFloat(id)
+                    return true
+                }
+            })
+        }
+        if hasPieces {
+            actions.append(NSAccessibilityCustomAction(name: "Put All Back") { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let onFloat = self.onFloat, self.controller.model.isExpanded, !self.controller.model.isEditing, self.hasPieces else { return false }
+                    onFloat(nil)
+                    return true
+                }
+            })
+        }
+        return actions
+    }
+
+    private var hasPieces: Bool {
+        let activities = controller.model.activities
+        return activities.loose.contains { activities[$0] != nil }
+    }
+
     /// A press on the closed island from an accessibility client opens it. Child controls
     /// keep their own actions, and a press once the island is open does not close it.
     override func accessibilityPerformPress() -> Bool {

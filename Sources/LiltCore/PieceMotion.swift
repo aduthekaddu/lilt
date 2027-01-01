@@ -16,10 +16,14 @@ extension CGPoint {
 /// The lower edge of the notch, or of what the island shows there, between its round corners. Necks start on it.
 public struct NotchEdge: Equatable, Sendable {
     public var left: Double, right: Double, y: Double
+    /// Only the display with the island can catch a piece.
+    let display: CGRect
     /// A neck needs this much of the edge on either side.
     static let room = 34.0
 
-    public init(left: Double, right: Double, y: Double) {
+    /// The island catches pieces along this edge on its own display.
+    public init(left: Double, right: Double, y: Double, display: CGRect) {
+        self.display = display
         (self.left, self.right, self.y) = (left, right, y)
     }
 
@@ -30,10 +34,13 @@ public struct NotchEdge: Equatable, Sendable {
     }
 
     /// The island is not there, so nothing comes near it.
-    public static let nowhere = NotchEdge(left: 0, right: 0, y: -100_000)
+    public static let nowhere = NotchEdge(left: 0, right: 0, y: -100_000, display: .null)
 
     /// How far a point is from the notch. Points above the edge are in it, or beside it.
-    func distance(of point: CGPoint) -> Double { (CGPoint(x: point.x, y: max(point.y, y)) - anchor(for: point)).length }
+    func distance(of point: CGPoint) -> Double {
+        guard display.contains(point) else { return .infinity }
+        return (CGPoint(x: point.x, y: max(point.y, y)) - anchor(for: point)).length
+    }
 }
 
 /// Where a piece is and what holds it, from the first pull at the notch until it is back in there.
@@ -97,7 +104,7 @@ public struct PieceMotion: Equatable, Sendable {
         hand = press
         center = press
         scale = Self.seed
-        start = max(0, edge.distance(of: press) - Self.joinLength)
+        start = edge.display.contains(press) ? max(0, edge.distance(of: press) - Self.joinLength) : 0
         rest = center - base(state)
         neck.tie()
     }
@@ -211,7 +218,7 @@ public struct PieceMotion: Equatable, Sendable {
 
     private mutating func tie() -> Change? {
         switch state {
-        case .tied where travel > Self.breakLength:
+        case .tied where !edge.display.contains(hand) || travel > Self.breakLength:
             neck.part(from: anchor, to: center, radius: radius)
             change(to: .held)
             return .parted
