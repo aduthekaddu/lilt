@@ -262,9 +262,13 @@ struct SharedElement: View {
             // Drawn at the open island's size and scaled too. At a size that moves, it would be drawn again for every frame.
             let full = MorphMetrics.size(.symbol, template: .agents, stage: .expanded, openSize: openSize).width
             let size = MorphMetrics.size(.symbol, template: .agents, stage: stage, openSize: openSize).width
-            AgentPip(session: board.front, size: full, isTiny: size <= 30)
+            // While the turn plays on the open page, Pip is down there on its notes.
+            let isAway = stage == .expanded && board.isPipAway(motion)
+            AgentPip(session: board.front, size: full, isTiny: size <= 30, playback: board.playback)
                 .fixedSize()
-                .scaleEffect(size / full)
+                .scaleEffect(size / full * (isAway ? 0.3 : 1))
+                .opacity(isAway ? 0 : 1)
+                .animation(motion?.reduceMotion == true ? nil : .snappy(duration: 0.28), value: isAway)
         case (.picture, .files(let work)):
             FileWorkPicture(work: work, isOpen: stage == .expanded)
         default:
