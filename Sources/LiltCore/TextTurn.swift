@@ -20,23 +20,32 @@ public enum TextTurn: String, CaseIterable, Sendable {
 
     /// A text longer than this in UTF-8 is not turned. The clipboard keeps no clip of more than 200,000 characters.
     public static let longestText = 800_000
+    /// JSON nested deep grows with each level it is laid out at. Past this many bytes it is not laid out.
+    public static let longestResult = 2_000_000
     /// Two spaces, as in most JSON files.
     static let indent = "  "
 
-    /// The turns that give something for `text`, in the order above.
+    /// The turns that give something for `text`, in the order above. The menu asks this for every clip it shows, so it
+    /// looks and does not write: JSON is offered to lay out when it is on one line, and to put on one line when it has
+    /// space to lose, and the hash fits every text.
     public static func fitting(_ text: String, timeZone: TimeZone = .current) -> [TextTurn] {
-        allCases.filter { $0.turned(text, timeZone: timeZone) != nil }
+        guard let trimmed = usable(text) else { return [] }
+        var turns: [TextTurn] = []
+        if let shape = jsonShape(trimmed) {
+            if !shape.hasLineBreak { turns.append(.formatJSON) }
+            if shape.hasSpace { turns.append(.minifyJSON) }
+        }
+        turns += [TextTurn.decodeJWT, .decodeBase64, .decodeURL, .readTimestamp].filter { $0.turned(text, timeZone: timeZone) != nil }
+        return turns + [.sha256]
     }
 
     /// What `text` becomes, or nil when this turn does not fit it or would change nothing. Space around the text does not
     /// count, except for the hash, which is of the text exactly as it was copied.
     public func turned(_ text: String, timeZone: TimeZone = .current) -> String? {
-        guard !text.isEmpty, text.utf8.count <= Self.longestText else { return nil }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard let trimmed = Self.usable(text) else { return nil }
         let result: String? = switch self {
-        case .formatJSON: Self.isJSON(trimmed, container: true) ? Self.reindented(trimmed, indent: Self.indent) : nil
-        case .minifyJSON: Self.isJSON(trimmed, container: true) ? Self.reindented(trimmed, indent: nil) : nil
+        case .formatJSON: Self.jsonShape(trimmed) != nil ? Self.reindented(trimmed, indent: Self.indent) : nil
+        case .minifyJSON: Self.jsonShape(trimmed) != nil ? Self.reindented(trimmed, indent: nil) : nil
         case .decodeJWT: Self.decodedJWT(trimmed)
         case .decodeBase64: Self.decodedBase64(trimmed)
         case .decodeURL: Self.decodedURL(trimmed)
@@ -47,72 +56,111 @@ public enum TextTurn: String, CaseIterable, Sendable {
         return result
     }
 
+    /// The text without the space around it, or nil when nothing is left or it is too long to turn.
+    private static func usable(_ text: String) -> String? {
+        guard !text.isEmpty, text.utf8.count <= longestText else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     // MARK: JSON
 
-    /// Whether `text` is JSON, and with `container` an object or a list, which are the ones worth laying out.
-    static func isJSON(_ text: String, container: Bool) -> Bool {
-        if container {
-            guard let first = text.unicodeScalars.first, first == "{" || first == "[" else { return false }
+    /// What JSON has outside its strings.
+    struct JSONShape: Equatable {
+        var hasSpace = false
+        var hasLineBreak = false
+    }
+
+    private static let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\"), comma = UInt8(ascii: ",")
+
+    /// The shape of `text` when it is JSON with an object or a list outside, which are the ones worth laying out, or nil.
+    /// A comma right before a closing bracket is no JSON, though some parsers take it, and the copy would keep it.
+    static func jsonShape(_ text: String) -> JSONShape? {
+        guard let first = text.utf8.first, first == UInt8(ascii: "{") || first == UInt8(ascii: "[") else { return nil }
+        var shape = JSONShape()
+        var inString = false, escaped = false
+        var last: UInt8 = 0
+        for c in text.utf8 {
+            if inString {
+                if escaped { escaped = false } else if c == backslash { escaped = true } else if c == quote { inString = false }
+                continue
+            }
+            switch c {
+            case quote: inString = true
+            case UInt8(ascii: " "), UInt8(ascii: "\t"): shape.hasSpace = true; continue
+            case UInt8(ascii: "\n"), UInt8(ascii: "\r"): shape.hasSpace = true; shape.hasLineBreak = true; continue
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): if last == comma { return nil }
+            default: break
+            }
+            last = c
         }
-        return (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: container ? [] : [.fragmentsAllowed])) != nil
+        guard (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil else { return nil }
+        return shape
     }
 
     /// Valid JSON laid out again, each member on its own line with `indent`, or on one line without any. The order of the
     /// keys and every number and string stay as they were written, which parsing and writing it again would not keep.
-    static func reindented(_ json: String, indent: String?) -> String {
-        let scalars = Array(json.unicodeScalars)
-        var out = String.UnicodeScalarView()
+    /// Nil when the result would be longer than `longestResult`.
+    static func reindented(_ json: String, indent: String?) -> String? {
+        let bytes = Array(json.utf8)
+        let unit = Array((indent ?? "").utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(min(bytes.count * 2, longestResult))
         var depth = 0
-        var inString = false
-        var escaped = false
+        var inString = false, escaped = false
         func newline() {
-            guard let indent else { return }
-            out.append("\n")
-            for _ in 0..<max(0, depth) { out.append(contentsOf: indent.unicodeScalars) }
+            guard indent != nil else { return }
+            out.append(UInt8(ascii: "\n"))
+            for _ in 0..<max(0, depth) { out.append(contentsOf: unit) }
         }
         var i = 0
-        while i < scalars.count {
-            let c = scalars[i]
-            defer { i += 1 }
+        while i < bytes.count {
+            let c = bytes[i]
+            i += 1
             if inString {
                 out.append(c)
-                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+                if escaped { escaped = false } else if c == backslash { escaped = true } else if c == quote { inString = false }
                 continue
             }
             switch c {
-            case "\"":
+            case quote:
                 inString = true
                 out.append(c)
-            case "{", "[":
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
                 // An empty object or list stays on its line.
-                let close: Unicode.Scalar = c == "{" ? "}" : "]"
-                var next = i + 1
-                while next < scalars.count, isJSONSpace(scalars[next]) { next += 1 }
+                let close = c == UInt8(ascii: "{") ? UInt8(ascii: "}") : UInt8(ascii: "]")
+                var next = i
+                while next < bytes.count, isJSONSpace(bytes[next]) { next += 1 }
                 out.append(c)
-                if next < scalars.count, scalars[next] == close {
+                if next < bytes.count, bytes[next] == close {
                     out.append(close)
-                    i = next
+                    i = next + 1
                 } else {
                     depth += 1
                     newline()
                 }
-            case "}", "]":
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
                 depth -= 1
                 newline()
                 out.append(c)
-            case ",":
+            case comma:
                 out.append(c)
                 newline()
-            case ":":
+            case UInt8(ascii: ":"):
                 out.append(c)
-                if indent != nil { out.append(" ") }
+                if indent != nil { out.append(UInt8(ascii: " ")) }
             case _ where isJSONSpace(c):
                 break
             default:
                 out.append(c)
             }
+            if out.count > longestResult { return nil }
         }
-        return String(out)
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func isJSONSpace(_ c: UInt8) -> Bool {
+        c == UInt8(ascii: " ") || c == UInt8(ascii: "\t") || c == UInt8(ascii: "\n") || c == UInt8(ascii: "\r")
     }
 
     private static func isJSONSpace(_ c: Unicode.Scalar) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
@@ -126,8 +174,8 @@ public enum TextTurn: String, CaseIterable, Sendable {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, parts.allSatisfy({ $0.unicodeScalars.allSatisfy(isBase64URL) }),
               let header = base64URLText(parts[0]), let payload = base64URLText(parts[1]),
-              let fields = (try? JSONSerialization.jsonObject(with: Data(header.utf8))) as? [String: Any], fields["alg"] is String,
-              isJSON(payload, container: true), payload.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+              jsonShape(header) != nil, jsonShape(payload) != nil, header.hasPrefix("{"), payload.hasPrefix("{"),
+              let fields = (try? JSONSerialization.jsonObject(with: Data(header.utf8))) as? [String: Any], fields["alg"] is String
         else { return nil }
         return reindented("{\"header\":\(header),\"payload\":\(payload)}", indent: indent)
     }

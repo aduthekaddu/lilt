@@ -35,18 +35,40 @@ struct TextTurnTests {
         #expect(TextTurn.formatJSON.turned(json) == "{\n  \"name\": \"Lilt\",\n  \"tags\": [\n    \"notch\",\n    \"island\"\n  ]\n}")
     }
 
-    /// What is laid out already, or on one line already, is not offered again.
+    /// What is laid out already, or on one line already, is not offered again. The menu looks at the shape and does not
+    /// lay the text out to find out: JSON on one line is offered to lay out, and JSON with space to lose to minify.
     @Test func aTurnThatChangesNothingIsNotOffered() {
         #expect(TextTurn.formatJSON.turned("{\n  \"a\": 1\n}") == nil)
         #expect(TextTurn.minifyJSON.turned(#"{"a":1}"#) == nil)
         #expect(TextTurn.fitting(#"{"a":1}"#) == [.formatJSON, .sha256])
+        #expect(TextTurn.fitting("{\n  \"a\": 1\n}") == [.minifyJSON, .sha256])
+        #expect(TextTurn.fitting(#"{"a": 1}"#) == [.formatJSON, .minifyJSON, .sha256])
+        // Space inside a string is no space to lose.
+        #expect(TextTurn.fitting(#"{"a":"b c"}"#) == [.formatJSON, .sha256])
     }
 
+    /// Some parsers take a comma before a closing bracket. The copy would keep it, and it would be no JSON.
     @Test func codeInBracesAndLoneValuesAreNotJSON() {
-        for text in ["{ foo(); }", "[1, 2,]", "{'a': 1}", "42", "\"just a string\"", "true", "[1] and [2]"] {
+        for text in ["{ foo(); }", "[1, 2,]", "{\"a\":1,}", "[1,\n]", "{\"a\":[1,] }", "{'a': 1}", "42", "\"just a string\"", "true",
+                     "[1] and [2]"] {
             #expect(TextTurn.formatJSON.turned(text) == nil, "\(text)")
             #expect(TextTurn.minifyJSON.turned(text) == nil, "\(text)")
         }
+    }
+
+    /// JSON nested deep grows with each level it is laid out at. It is laid out only up to a size, and quickly.
+    @Test(.timeLimit(.minutes(1))) func deepJSONIsLaidOutOnlyUpToASize() {
+        let zeros = Array(repeating: "0", count: 5_000).joined(separator: ",")
+        let nested = String(repeating: "[", count: 50) + zeros + String(repeating: "]", count: 50)
+        #expect(TextTurn.fitting(nested) == [.formatJSON, .sha256])
+        let laidOut = TextTurn.formatJSON.turned(nested)
+        #expect(laidOut.map { $0.utf8.count <= TextTurn.longestResult } ?? true)
+        #expect(laidOut?.hasPrefix("[\n  [\n    [") == true)
+
+        // Four hundred levels laid out would be far past the size.
+        let deeper = String(repeating: "[", count: 400) + Array(repeating: "0", count: 20_000).joined(separator: ",") + String(repeating: "]", count: 400)
+        #expect(TextTurn.formatJSON.turned(deeper) == nil)
+        #expect(TextTurn.minifyJSON.turned(deeper) == nil)
     }
 
     // MARK: JWT
