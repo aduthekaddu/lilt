@@ -34,7 +34,7 @@ extension Activity {
         case .nowPlaying, .agents: true
         case .timer(let timer): !timer.isStopped
         case .generic: expiresAt == nil && !holdsPeek
-        case .battery, .shelf, .clipboard, .vitals, .files: false
+        case .battery, .shelf, .clipboard, .vitals, .devTools, .files: false
         }
     }
 

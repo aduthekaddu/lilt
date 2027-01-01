@@ -2,7 +2,7 @@
 ///
 /// To add one, add a case here and what a press does in `AppDelegate.press(_:)`.
 public enum ShortcutAction: String, CaseIterable, Sendable {
-    case island, line, nowPlaying, agents, shelf, clipboard, notes, vitals, stayAwake
+    case island, line, nowPlaying, agents, shelf, clipboard, notes, vitals, devTools, stayAwake
 
     public var title: String {
         switch self {
@@ -14,6 +14,7 @@ public enum ShortcutAction: String, CaseIterable, Sendable {
         case .clipboard: "Clipboard"
         case .notes: "Notes"
         case .vitals: "Vitals"
+        case .devTools: "Dev Tools"
         case .stayAwake: "Stay Awake"
         }
     }
@@ -23,7 +24,7 @@ public enum ShortcutAction: String, CaseIterable, Sendable {
         case .island: "capsule.fill"
         case .line: "character.cursor.ibeam"
         case .notes: "note.text"
-        case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .stayAwake: part?.symbol ?? ""
+        case .nowPlaying, .agents, .shelf, .clipboard, .vitals, .devTools, .stayAwake: part?.symbol ?? ""
         }
     }
 
@@ -36,6 +37,7 @@ public enum ShortcutAction: String, CaseIterable, Sendable {
         case .shelf: .shelf
         case .clipboard, .notes: .clipboard
         case .vitals: .vitals
+        case .devTools: .devTools
         case .stayAwake: .stayAwake
         }
     }
