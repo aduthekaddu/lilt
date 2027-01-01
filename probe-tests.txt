@@ -1,0 +1,1 @@
+DeviceSourceTests|AccessoryTests|PartSourcesTests|SettingsSearchWindowTests|SettingsWindowTests|DevicesPicturesProbe|PowerMonitorTests|PeekHoverTests|OpenPageEnergyTests
