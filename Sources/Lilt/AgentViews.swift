@@ -183,8 +183,7 @@ private struct AgentCard: View {
         if case .permission(let call, _) = session.request?.subject { stage = call.stage }
         return switch stage {
         case .command(let command): [.copy(command.text, name: "Command")]
-        // While it asks, a file that will move is still where it was.
-        case .diff(let diff): diff.files.first { session.request != nil || !$0.isDeleted }.map { [.open(session.request == nil ? $0.path : $0.oldPath ?? $0.path, line: diff.firstLine, session.place)] } ?? []
+        case .diff(let diff): diff.toOpen(isAsked: session.request != nil).map { [.open($0.path, line: $0.line, session.place)] } ?? []
         case .message where session.request == nil: session.answer.map { [.copy($0, name: "Answer")] } ?? []
         default: []
         }
