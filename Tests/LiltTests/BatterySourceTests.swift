@@ -18,14 +18,19 @@ struct BatterySourceTests {
     }
 
     /// While it is off nobody follows the level, so a recharge in that time is not seen.
-    @Test func aWarningIsDueAgainAfterTheSettingWasOff() {
-        source.start(ActivityHost(controller: controller))
+    @Test func aWarningIsDueAgainAfterThePartWasOff() {
+        let host = ActivityHost(controller: controller)
+        let parts = PartSources { $0 == .battery ? [source] : [] }
+        var toolbox = Toolbox()
+        parts.follow(toolbox, host: host)
         #expect(announces(fallTo: 0.20))
-        source.isEnabled = true
+        parts.follow(toolbox, host: host)
         #expect(!announces(fallTo: 0.20), "Another setting's change brought the warning back.")
-        source.isEnabled = false
+        toolbox.set(.battery, on: false)
+        parts.follow(toolbox, host: host)
         #expect(!announces(fallTo: 0.20))
-        source.isEnabled = true
+        toolbox.set(.battery, on: true)
+        parts.follow(toolbox, host: host)
         #expect(announces(fallTo: 0.20))
     }
 }

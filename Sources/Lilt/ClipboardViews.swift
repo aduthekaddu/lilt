@@ -386,6 +386,9 @@ private struct ClipboardCard: View {
             if case .link = item.kind, let url = URL(string: item.text) {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
             }
+            if case .image = item.kind {
+                Button(FileTransformKind.copyText.title) { actions?.transformShelfItems(.copyText, [URL(fileURLWithPath: item.text)]) }
+            }
             if case .file = item.kind {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.text)]) }
             }

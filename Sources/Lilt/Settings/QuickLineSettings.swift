@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The quick line's shortcut, and the snippets and commands it knows by name.
 struct QuickLineSettings: View {
-    @Bindable var preferences: Preferences
-    let hotKey: GlobalHotKey
+    let preferences: Preferences
+    let hotKeys: HotKeys
     let source: QuickLineSource
 
     var body: some View {
@@ -20,19 +20,9 @@ struct QuickLineSettings: View {
                 }
             }
             Section {
-                LabeledContent("Open the quick line") {
-                    ShortcutRecorder(shortcut: $preferences.lineShortcut, hotKey: hotKey, purpose: "open the quick line")
-                }
-                if case .failed(let problem) = hotKey.status {
-                    Label(problem == .refused ? "Not available" : preferences.lineShortcut == preferences.shortcut
-                          ? "Opens and closes the island already" : "Used by another app", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                }
-            } header: {
-                Text("Keyboard shortcut")
+                ShortcutRow(preferences: preferences, hotKeys: hotKeys, action: .line)
             } footer: {
-                Text(hotKey.isRecording ? "Press a key together with Control, Option or Command. Press Escape to cancel."
-                     : "Works in every app. On the open island, Command-K opens the line too.").foregroundStyle(.secondary)
+                Text("Works in every app. On the open island, Command-K opens the line too.").foregroundStyle(.secondary)
             }
             Section {
                 ForEach(Array(book.snippets.enumerated()), id: \.offset) { index, snippet in
@@ -45,6 +35,7 @@ struct QuickLineSettings: View {
                 }
                 Button("Add Snippet") { source.change { $0.snippets.append(LineSnippet(name: "", text: "")) } }
                     .disabled(book.snippets.last?.name.isEmpty == true)
+                    .item("snippets")
             } header: {
                 Text("Snippets")
             } footer: {
@@ -67,6 +58,7 @@ struct QuickLineSettings: View {
                 }
                 Button("Add Command") { source.change { $0.commands.append(LineCommand(name: "", script: "")) } }
                     .disabled(book.commands.last?.name.isEmpty == true)
+                    .item("commands")
             } header: {
                 Text("Commands")
             } footer: {
@@ -78,6 +70,7 @@ struct QuickLineSettings: View {
                 LabeledContent(book.tape.count == 1 ? "1 answer" : "\(book.tape.count) answers") {
                     Button("Clear") { source.change { $0.clearTape() } }.disabled(book.tape.isEmpty)
                 }
+                .item("answers")
             } header: {
                 Text("Recent answers")
             } footer: {
@@ -85,6 +78,7 @@ struct QuickLineSettings: View {
             }
         }
         .onDisappear {
+            hotKeys.stopRecording()
             // One that was never filled in is no snippet.
             source.change { book in
                 book.snippets.removeAll { $0.name.isEmpty && $0.text.isEmpty }

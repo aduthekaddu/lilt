@@ -21,11 +21,14 @@ struct FloatingTrayView: View {
         VStack(alignment: .leading, spacing: 10) {
             if state.kept.isEmpty {
                 header("Drop files here", symbol: "tray.and.arrow.down.fill", pipMood: anyTileTargeted ? .swallowing : .curious)
-                let cols = state.actions.count > 4 ? Self.threeColumns : Self.twoColumns
-                LazyVGrid(columns: cols, spacing: 8) {
-                    ForEach(state.actions) { action in
-                        TrayTile(action: action, status: state.status[action] ?? .idle, motion: state.motion, accent: accent,
-                                 onTargeted: { targeted in anyTileTargeted = targeted }) { drop(action, $0) }
+                VStack(spacing: 8) {
+                    ForEach(state.rows, id: \.self) { row in
+                        HStack(spacing: 8) {
+                            ForEach(row) { action in
+                                TrayTile(action: action, status: state.status[action] ?? .idle, motion: state.motion, accent: accent,
+                                         onTargeted: { targeted in anyTileTargeted = targeted }) { drop(action, $0) }
+                            }
+                        }
                     }
                 }
             } else {
@@ -39,7 +42,7 @@ struct FloatingTrayView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(width: FloatingTray.cardSize.width, height: FloatingTray.cardSize.height)
+        .frame(width: FloatingTray.cardSize(columns: state.columns).width, height: FloatingTray.cardSize.height)
         .background {
             TrayBackdrop(shape: shape, usesGlass: state.usesGlass, ambientGlow: state.ambientGlow, accent: accent)
         }
@@ -63,7 +66,6 @@ struct FloatingTrayView: View {
     }
 
     private static let twoColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-    private static let threeColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     private func header(_ title: String, symbol: String, pipMood: CompanionMood) -> some View {
         HStack(spacing: 6) {

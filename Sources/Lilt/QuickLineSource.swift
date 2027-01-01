@@ -164,6 +164,7 @@ final class QuickLineSource: ActionHandling {
     /// Does it, and returns why not where it cannot. The island closes first: the keyboard goes back to the app in front,
     /// and what the act has to show is on the closed island.
     private func perform(_ reading: LineReading, _ act: LineAct) -> String? {
+        if let part = act.part, !isOn(part) { return "\(part.title) is off in Settings" }
         switch act {
         case .none, .complete:
             return nil
@@ -303,6 +304,8 @@ final class QuickLineSource: ActionHandling {
 
     private var room: Bool { reach.timers.hasRoom }
 
+    private func isOn(_ part: LiltPart) -> Bool { reach.model().behavior.toolbox.isOn(part) }
+
     /// The line is done with. A pinned island stays open, ready for the next one.
     private func finish() {
         if !reach.model().isPinned { reach.send(.command(.collapse)) }
@@ -319,7 +322,7 @@ final class QuickLineSource: ActionHandling {
     }
 
     private func restoreAwake(_ state: KeepAwakeState, after: KeepAwakeState) -> Bool {
-        guard reach.keepAwake.state == after else { return false }
+        guard isOn(.stayAwake), reach.keepAwake.state == after else { return false }
         if state.isActive {
             guard state.endsAt.map({ $0 > Date() }) ?? true else { return false }
             reach.keepAwake.startAwake(duration: state.endsAt?.timeIntervalSinceNow)

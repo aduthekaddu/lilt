@@ -59,6 +59,10 @@ final class IslandActions {
     var undoShelf: () -> Void = {}
     var revalidateShelf: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// Puts a page right behind another one, or first. The last value is the header's order until then.
+    var movePage: (PageKind, PageKind?, [PageKind]) -> Void = { _, _, _ in }
+    /// A light tick of the trackpad, for a user who wants any.
+    var tick: () -> Void = {}
     /// Pops up a menu of these pages at the pointer, marking the current one.
     var showPageMenu: ([PageLabel], ExpandedPage) -> Void = { _, _ in }
     /// A press on one of an activity's actions; the source that owns the activity handles it.
@@ -67,6 +71,13 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    /// What the user typed for an agent, and what it asked when they began.
+    var tellAgent: (AgentRemark, AgentSessionKey, String?) -> Void = { _, _, _ in }
+    var takeBackWords: (AgentSessionKey) -> Void = { _ in }
+    /// Opens a file in the user's editor, at a line when it is known, for an agent that runs in this place.
+    var openFile: (String, Int?, AgentPlace?) -> Void = { _, _, _ in }
+    var showFile: (String) -> Void = { _ in }
+    var copyText: (String) -> Void = { _ in }
     /// Goes to an app of the vitals page, or to Activity Monitor for what has no window to show.
     var showUse: (AppUse) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
@@ -77,6 +88,8 @@ final class IslandActions {
     var toggleClipboardStack: (UUID) -> Void = { _ in }
     var popClipboardStack: () -> Void = {}
     var setClipboardMode: (ClipboardViewMode) -> Void = { _ in }
+    /// Goes to the clipboard's page, on what was copied or on the notes.
+    var showClipboard: (ClipboardViewMode) -> Void = { _ in }
     var updateScratchpad: (String) -> Void = { _ in }
     var clearScratchpad: () -> Void = {}
     var undoScratchpad: () -> Void = {}
@@ -87,10 +100,14 @@ final class IslandActions {
     var startKeepAwake: (TimeInterval?) -> Void = { _ in }
     var transformShelfItems: (FileTransformKind, [URL]) -> Void = { _, _ in }
     let line = QuickLine()
+    /// The page of a transform came on screen, or left it.
+    var viewFileWork: (ActivityID, Bool) -> Void = { _, _ in }
+    /// Makes a finished video once more, in so many bytes.
+    var resizeFile: (ActivityID, Int64) -> Void = { _, _ in }
 }
 
 enum MediaCommand: Equatable {
-    case togglePlayPause, next, previous, seek(TimeInterval)
+    case play, pause, togglePlayPause, next, previous, seek(TimeInterval)
 }
 
 private struct IslandActionsKey: EnvironmentKey {
@@ -101,12 +118,18 @@ private struct SelectedActionKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct IslandGlowsKey: EnvironmentKey { static let defaultValue = true }
+
 private struct ArtworkProviderKey: EnvironmentKey {
     static let defaultValue: ArtworkProvider? = nil
 }
 
 private struct AgendaKey: EnvironmentKey {
     static let defaultValue: [CalendarEventFacts] = []
+}
+
+private struct HomeToolsKey: EnvironmentKey {
+    static let defaultValue = HomeTool.atFirst
 }
 
 private struct VitalsKey: EnvironmentKey {
@@ -127,6 +150,12 @@ extension EnvironmentValues {
         set { self[AgendaKey.self] = newValue }
     }
 
+    /// The buttons in Home's row.
+    var homeTools: [HomeTool] {
+        get { self[HomeToolsKey.self] }
+        set { self[HomeToolsKey.self] = newValue }
+    }
+
     var vitals: VitalsMonitor? {
         get { self[VitalsKey.self] }
         set { self[VitalsKey.self] = newValue }
@@ -140,6 +169,12 @@ extension EnvironmentValues {
     var islandActions: IslandActions? {
         get { self[IslandActionsKey.self] }
         set { self[IslandActionsKey.self] = newValue }
+    }
+
+    /// Whether the island may take colour from what it shows (a setting).
+    var islandGlows: Bool {
+        get { self[IslandGlowsKey.self] }
+        set { self[IslandGlowsKey.self] = newValue }
     }
 
     /// The id of the action button the keyboard is on.

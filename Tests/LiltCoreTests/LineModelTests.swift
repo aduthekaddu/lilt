@@ -47,6 +47,28 @@ import Testing
         #expect(model.expansion.page == .home, "a page button cannot name it")
     }
 
+    /// Its place is Home's, also when the user took Home out of the header. Two fingers then still lead away from it.
+    @Test func itHasAPlaceWhereHomeIsHidden() {
+        var behavior = IslandBehavior()
+        behavior.toolbox = Toolbox(hidden: [.home])
+        var model = model(.setBehavior(behavior), .upsert(build, alert: false), .shortcut)
+        #expect(model.pages == [.activity("build")])
+        _ = model.reduce(.openLine, now: now)
+        #expect(model.expansion.page == .line && model.pages == [.activity("build"), .home])
+        _ = model.reduce(.stepPage(forward: false), now: now)
+        #expect(model.expansion.page == .activity("build"))
+        for event: IslandEvent in [.command(.collapse), .shortcut] { _ = model.reduce(event, now: now) }
+        #expect(model.pages == [.activity("build")])
+    }
+
+    /// Settings can be open beside the pinned line.
+    @Test func theLineStaysWhenThePagesAreRearranged() {
+        var model = model(.upsert(build, alert: false), .openLine, .setPinned(true)), behavior = IslandBehavior()
+        behavior.toolbox = Toolbox(order: [.home, .part(.scripts)], hidden: [.home])
+        _ = model.reduce(.setBehavior(behavior), now: now)
+        #expect(model.expansion.page == .line && model.pages.contains(.home))
+    }
+
     @Test func theIslandComesBackToThePageBeforeIt() {
         var model = model(.upsert(build, alert: false), .shortcut)
         #expect(model.expansion.page == .activity("build"))

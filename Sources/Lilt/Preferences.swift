@@ -7,22 +7,43 @@ import Observation
 /// object; the app delegate turns changes into reducer behaviour and motion.
 @MainActor @Observable
 final class Preferences {
-    enum Key: String {
+    enum Key: String, CaseIterable {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, openShelfOnApproach
-        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, batteryMoments, volumeHUD, brightnessHUD, drives, audioOutputChanges, upcomingEvents, timerSound
-        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, shortcut, lineShortcut
-        case showCompanion, companionSkin, companionTracksPointer, agentHooksEnabled, clipboardHistory
-        case vitals, heatWarning
+        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
+        case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
+        case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
+        case playsTurns
         case debugInterface = "LiltDebugInterface"
+
+        /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics.
+        /// A file must not give that for the person at the other Mac.
+        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer].contains(self) }
     }
 
     private let defaults: UserDefaults
     /// Called after any setting changes, so the app can apply it at once.
     @ObservationIgnored var onChange: (() -> Void)?
+
+    /// Which parts of Lilt are on, and how their pages and Home are arranged.
+    var toolbox: Toolbox {
+        didSet {
+            let keys = toolbox.keysChanged(from: oldValue)
+            guard !keys.isEmpty else { return }
+            let stored = toolbox.stored
+            for key in keys { defaults.set(stored[key], forKey: key) }
+            changed()
+        }
+    }
+
+    /// Whether a part is on.
+    subscript(part: LiltPart) -> Bool {
+        get { toolbox.isOn(part) }
+        set { toolbox.set(part, on: newValue) }
+    }
 
     var expandOnHover: Bool { didSet { save(.expandOnHover, expandOnHover) } }
     var hoverDelay: Double { didSet { save(.hoverDelay, hoverDelay) } }
@@ -31,6 +52,8 @@ final class Preferences {
     var soundsEnabled: Bool { didSet { save(.soundsEnabled, soundsEnabled) } }
     var uiSoundsEnabled: Bool { didSet { save(.uiSoundsEnabled, uiSoundsEnabled) } }
     var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
+    /// The last bars of an agent's turn play in place of the chime when it ends.
+    var playsTurns: Bool { didSet { save(.playsTurns, playsTurns) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
@@ -62,13 +85,6 @@ final class Preferences {
     var ignoredPlayers: [String] { didSet { save(.ignoredPlayers, ignoredPlayers) } }
     /// One of `NowPlayingRules.pausedLingers`.
     var pausedLinger: Double { didSet { save(.pausedLinger, pausedLinger) } }
-    var batteryMoments: Bool { didSet { save(.batteryMoments, batteryMoments) } }
-    var volumeHUD: Bool { didSet { save(.volumeHUD, volumeHUD) } }
-    var brightnessHUD: Bool { didSet { save(.brightnessHUD, brightnessHUD) } }
-    var drives: Bool { didSet { save(.drives, drives) } }
-    var audioOutputChanges: Bool { didSet { save(.audioOutputChanges, audioOutputChanges) } }
-    /// Off by default; turning it on asks for calendar access.
-    var upcomingEvents: Bool { didSet { save(.upcomingEvents, upcomingEvents) } }
     var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
     /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
     var calendarNote: String?
@@ -83,17 +99,20 @@ final class Preferences {
     var progressLine: Bool { didSet { save(.progressLine, progressLine) } }
     /// An `OpenSize` raw value.
     var openSizeName: String { didSet { save(.openSize, openSizeName) } }
-    /// Opens and closes the island from any app; nil for none.
-    var shortcut: IslandShortcut? { didSet { save(.shortcut, shortcut?.stored ?? "none") } }
-    /// Opens the quick line from any app.
-    var lineShortcut: IslandShortcut? { didSet { save(.lineShortcut, lineShortcut?.stored ?? "none") } }
+    /// What the user can do with the keyboard from any app.
+    var shortcuts: Shortcuts {
+        didSet {
+            guard shortcuts != oldValue else { return }
+            for action in ShortcutAction.allCases where shortcuts[action] != oldValue[action] {
+                defaults.set(shortcuts[action]?.stored ?? Self.noShortcut, forKey: action.key)
+            }
+            changed()
+        }
+    }
+    private static let noShortcut = "none"
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
-    var agentHooksEnabled: Bool { didSet { save(.agentHooksEnabled, agentHooksEnabled) } }
-    var clipboardHistory: Bool { didSet { save(.clipboardHistory, clipboardHistory) } }
-    var vitals: Bool { didSet { save(.vitals, vitals) } }
-    var heatWarning: Bool { didSet { save(.heatWarning, heatWarning) } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -103,13 +122,9 @@ final class Preferences {
         if !ignoredPlayers.contains(bundleID) { ignoredPlayers.append(bundleID) }
     }
 
-    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
-        self.defaults = defaults
-        self.macReducesMotion = macReducesMotion
-        // The stored values alone, without the fallbacks below and what the command line sets.
-        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
-        isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
-        defaults.register(defaults: [
+    /// What every setting is until the user changes it. One that is not here is an empty list, or no shortcut.
+    static let firstValues: [String: Any] = {
+        var values: [String: Any] = [
             Key.expandOnHover.rawValue: true,
             Key.hoverDelay.rawValue: IslandBehavior().hoverDelay,
             Key.collapseDelay.rawValue: 0.3,
@@ -117,6 +132,7 @@ final class Preferences {
             Key.soundsEnabled.rawValue: true,
             Key.uiSoundsEnabled.rawValue: true,
             Key.soundVolume.rawValue: 0.25,
+            Key.playsTurns.rawValue: false,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
             Key.dualBubbles.rawValue: true,
@@ -137,28 +153,31 @@ final class Preferences {
             Key.looksUpLyrics.rawValue: false,
             Key.lyricsServer.rawValue: LyricsLibrary.defaultServer,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
-            Key.batteryMoments.rawValue: true,
-            Key.volumeHUD.rawValue: true,
-            Key.brightnessHUD.rawValue: true,
-            Key.drives.rawValue: true,
-            Key.audioOutputChanges.rawValue: true,
-            Key.upcomingEvents.rawValue: false,
             Key.timerSound.rawValue: true,
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
-            Key.accentColor.rawValue: Self.defaultAccentHex,
+            Key.accentColor.rawValue: Preferences.defaultAccentHex,
             Key.ambientGlow.rawValue: true,
             Key.progressLine.rawValue: false,
             Key.openSize.rawValue: OpenSize.standard.rawValue,
             Key.showCompanion.rawValue: true,
             Key.companionSkin.rawValue: CompanionSkin.obsidian.rawValue,
             Key.companionTracksPointer.rawValue: true,
-            Key.agentHooksEnabled.rawValue: true,
-            Key.clipboardHistory.rawValue: true,
-            Key.vitals.rawValue: true,
-            Key.heatWarning.rawValue: true,
             Key.debugInterface.rawValue: false,
-        ])
+        ]
+        for part in LiltPart.allCases { values[part.key] = part.isOnAtFirst }
+        return values
+    }()
+
+    init(defaults: UserDefaults = .standard, macReducesMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+        self.defaults = defaults
+        self.macReducesMotion = macReducesMotion
+        // The stored values alone, without the fallbacks below and what the command line sets.
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        isFirstLaunch = defaults.persistentDomain(forName: domain)?.isEmpty ?? true
+        defaults.register(defaults: Self.firstValues)
+        toolbox = Toolbox(isOn: { defaults.bool(forKey: $0.key) }, order: defaults.stringArray(forKey: Toolbox.orderKey) ?? [],
+                          hidden: defaults.stringArray(forKey: Toolbox.hiddenKey) ?? [], tools: defaults.stringArray(forKey: Toolbox.toolsKey))
         expandOnHover = defaults.bool(forKey: Key.expandOnHover.rawValue)
         // Earlier versions allowed shorter delays; bring a saved value into today's range.
         let delayRange = IslandBehavior.hoverDelayRange
@@ -168,6 +187,7 @@ final class Preferences {
         soundsEnabled = defaults.bool(forKey: Key.soundsEnabled.rawValue)
         uiSoundsEnabled = defaults.bool(forKey: Key.uiSoundsEnabled.rawValue)
         soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
+        playsTurns = defaults.bool(forKey: Key.playsTurns.rawValue)
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
@@ -190,12 +210,6 @@ final class Preferences {
         ignoredPlayers = defaults.stringArray(forKey: Key.ignoredPlayers.rawValue) ?? []
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
-        batteryMoments = defaults.bool(forKey: Key.batteryMoments.rawValue)
-        volumeHUD = defaults.bool(forKey: Key.volumeHUD.rawValue)
-        brightnessHUD = defaults.bool(forKey: Key.brightnessHUD.rawValue)
-        drives = defaults.bool(forKey: Key.drives.rawValue)
-        audioOutputChanges = defaults.bool(forKey: Key.audioOutputChanges.rawValue)
-        upcomingEvents = defaults.bool(forKey: Key.upcomingEvents.rawValue)
         timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
         surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
@@ -203,15 +217,12 @@ final class Preferences {
         ambientGlow = defaults.bool(forKey: Key.ambientGlow.rawValue)
         progressLine = defaults.bool(forKey: Key.progressLine.rawValue)
         openSizeName = defaults.string(forKey: Key.openSize.rawValue) ?? OpenSize.standard.rawValue
-        shortcut = defaults.string(forKey: Key.shortcut.rawValue).flatMap(IslandShortcut.init(stored:))
-        lineShortcut = defaults.string(forKey: Key.lineShortcut.rawValue).flatMap(IslandShortcut.init(stored:))
+        var recorded = Shortcuts()
+        for action in ShortcutAction.allCases { recorded[action] = defaults.string(forKey: action.key).flatMap(IslandShortcut.init(stored:)) }
+        shortcuts = recorded
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
-        agentHooksEnabled = defaults.bool(forKey: Key.agentHooksEnabled.rawValue)
-        clipboardHistory = defaults.bool(forKey: Key.clipboardHistory.rawValue)
-        vitals = defaults.bool(forKey: Key.vitals.rawValue)
-        heatWarning = defaults.bool(forKey: Key.heatWarning.rawValue)
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 
@@ -239,12 +250,13 @@ final class Preferences {
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
                               swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
                               dualBubbles: dualBubbles, autoDuo: autoDuo,
-                              stepAside: StepAsideKey(rawValue: stepAside) ?? .none, guardsTopEdge: guardsTopEdge)
+                              stepAside: StepAsideKey(rawValue: stepAside) ?? .none, guardsTopEdge: guardsTopEdge, toolbox: toolbox)
     }
 
+    /// Without the shelf there is nowhere to keep a file, so no drag is followed.
     var dragOptions: DragWatcher.Options {
-        DragWatcher.Options(shake: shakeForTray, sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
-                            approach: openShelfOnApproach)
+        DragWatcher.Options(shake: shakeForTray && self[.shelf], sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                            approach: openShelfOnApproach && self[.shelf])
     }
 
     /// Lilt's own toggle, or the Mac's Reduce Motion setting.
@@ -269,6 +281,20 @@ final class Preferences {
 
     private func save(_ key: Key, _ value: Any) {
         defaults.set(value, forKey: key.rawValue)
-        onChange?()
+        changed()
+    }
+
+    /// Several changes the app hears of as one.
+    @ObservationIgnored private var isChangingMany = false
+
+    func applyingOnce(_ change: () -> Void) {
+        isChangingMany = true
+        change()
+        isChangingMany = false
+        changed()
+    }
+
+    private func changed() {
+        if !isChangingMany { onChange?() }
     }
 }

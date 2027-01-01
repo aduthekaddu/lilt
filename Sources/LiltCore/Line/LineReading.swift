@@ -30,6 +30,17 @@ public enum LineAct: Equatable, Sendable {
     case complete(String)
     case none
 
+    /// The part that does it, and that has to be on for it.
+    public var part: LiltPart? {
+        switch self {
+        case .startTimer, .toggleTimer, .addTime, .stopTimer, .focus: .timers
+        case .stayAwake, .letSleep: .stayAwake
+        case .media: .nowPlaying
+        case .note, .copyClip: .clipboard
+        case .copy, .copySnippet, .saveSnippet, .run, .stopRun, .open, .show, .settings, .undo, .complete, .none: nil
+        }
+    }
+
     /// Whether this ends when `old` did, some time later: "focus until 5pm" is shorter with every second. After 5 it is a day longer.
     public func isLater(than old: LineAct) -> Bool {
         switch (self, old) {

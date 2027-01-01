@@ -51,7 +51,7 @@ public struct Activity: Equatable, Sendable, Identifiable {
         case .timer(let timer): !timer.isStopped
         case .agents(let board): board.showsWhenClosed
         case .clipboard, .vitals: false
-        case .nowPlaying, .battery, .generic: true
+        case .nowPlaying, .battery, .generic, .files: true
         }
     }
 }
@@ -64,6 +64,7 @@ public enum ActivityContent: Equatable, Sendable {
     case generic(GenericContent)
     case agents(AgentBoard)
     case clipboard(ClipboardContent)
+    case files(FileWork)
     /// How the Mac is doing. The figures change every second and are no news to the island, so they are not here.
     case vitals
 
@@ -76,6 +77,7 @@ public enum ActivityContent: Equatable, Sendable {
         case .generic: .generic
         case .agents: .agents
         case .clipboard: .clipboard
+        case .files: .files
         case .vitals: .vitals
         }
     }
@@ -84,7 +86,7 @@ public enum ActivityContent: Equatable, Sendable {
     var hasOwnSound: Bool {
         switch self {
         case .agents, .timer: true
-        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .vitals: false
+        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .files, .vitals: false
         }
     }
 
@@ -97,7 +99,7 @@ public enum ActivityContent: Equatable, Sendable {
     public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, vitals
+        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals
     }
 }
 

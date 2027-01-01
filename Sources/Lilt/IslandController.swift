@@ -10,7 +10,7 @@ import SwiftUI
 final class IslandViewState {
     /// Current Swift 6 compilers use a declared `_$observationRegistrar` instead of generating
     /// one. That is observed macro behaviour, not a documented extension point. This object and
-    /// `ArtworkProvider` are the two that declare `StoreThenNotifyRegistrar`, so a view rendered
+    /// `ArtworkProvider`, with `PieceState`, are those that declare `StoreThenNotifyRegistrar`, so a view rendered
     /// during a notification reads the value just stored.
     @ObservationIgnored private let _$observationRegistrar = StoreThenNotifyRegistrar()
     var presentation: Presentation = .dormant
@@ -27,6 +27,8 @@ final class IslandViewState {
     var slide: PageSlide?
     /// The same for the agents on their page.
     var agentSlide: AgentSlide?
+    /// What the user has open on the agents' page.
+    @ObservationIgnored let agentDesk = AgentDesk()
     var pages: [PageLabel] = []
     /// Whether the header has the split button (`IslandModel.canShowDuo`).
     var canShowDuo = false
@@ -35,7 +37,7 @@ final class IslandViewState {
     var shelfSelection = ShelfSelection()
     var isPinned = false
     var isKeepAwakeActive = false
-    var visualizerMode: VisualizerMode = .smooth
+    var visualizerMode: VisualizerMode = .ticked
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var surface = SurfaceStyle.black
@@ -49,6 +51,8 @@ final class IslandViewState {
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
     var agenda: [CalendarEventFacts] = []
+    /// The tools on the open Home page.
+    var homeTools = HomeTool.atFirst
     /// The figures of the vitals page. The page reads them itself, so the island is not drawn again for each.
     var vitals: VitalsMonitor?
     var openSize = OpenSize.standard
@@ -117,6 +121,8 @@ final class IslandController {
     var onEditingEnded: (() -> Void)?
     /// The keyboard pressed one of an activity's action buttons.
     var onAction: ((ActivityID, String) -> Void)?
+    /// An activity that floats has news.
+    var onPieceAlert: ((ActivityID, HapticKind?) -> Void)?
     /// Plays a tactile sound cue paired with island transitions. Nil in tests.
     var onSound: ((SoundCue) -> Void)?
     /// Two-finger sideways swipe on closed Now Playing wings requested next or previous track.
@@ -128,6 +134,8 @@ final class IslandController {
         state = IslandViewState(notch: notch)
         state.motion = motion
         state.openSize = openSize
+        state.homeTools = behavior.toolbox.homeTools
+        state.agentDesk.onWritingChange = { [weak self] in self?.updateOffer() }
     }
 
     /// Events sent while another is being handled (rendering moves the tracking area, which
@@ -136,16 +144,42 @@ final class IslandController {
     private var isSending = false
     /// The activity whose buttons can be pressed, and what they answer: drawn in its peek or on its
     /// page, or only offered to VoiceOver by the wings.
-    private enum Offer: Equatable { case none, drawn(ActivityID, asks: String?), spoken(ActivityID, asks: String?) }
+    /// The reply field stands in place of one agent's buttons, so they come back as new when it closes or goes to another agent.
+    private enum Offer: Equatable { case none, files(ActivityID, [String]), drawn(ActivityID, asks: String?, writingTo: AgentSessionKey? = nil), spoken(ActivityID, asks: String?) }
     private var offer: Offer {
         switch model.presentation {
-        case .peek(let activity, _, _), .expanded(_, let activity?, _): .drawn(activity.id, asks: activity.content.asks)
-        case .compact(let activity, _, _): .spoken(activity.id, asks: activity.content.asks)
-        case .hidden, .dormant, .hud, .expanded: .none
+        case .peek(let activity, _, _):
+            if let work = work(activity) { return work }
+            guard layout.agentPeek(activity)?.continuesOnPage != true else { return .none }
+            return .drawn(activity.id, asks: activity.content.asks)
+        case .expanded(_, let activity?, _):
+            if let work = work(activity) { return work }
+            guard case .agents(let board) = activity.content, let writingTo = state.agentDesk.writingTo else { return .drawn(activity.id, asks: activity.content.asks) }
+            return writingTo == board.front.key ? .none : .drawn(activity.id, asks: activity.content.asks, writingTo: writingTo)
+        case .compact(let activity, _, _): return work(activity) ?? .spoken(activity.id, asks: activity.content.asks)
+        case .hidden, .dormant, .hud, .expanded: return .none
         }
     }
     /// Since when it has been that offer, in system uptime.
     private(set) var offeredSince = -TimeInterval.infinity
+    /// A piece reports when its answers appeared, or nil while the request cannot be read in full.
+    var pieceOfferedSince: (ActivityID) -> TimeInterval? = { _ in nil }
+    private var lastOffer: Offer = .none
+
+    /// The buttons of work on files change as it goes on, wherever it is shown.
+    private func work(_ activity: Activity) -> Offer? {
+        guard case .files(let work) = activity.content else { return nil }
+        return .files(activity.id, work.actions.map(\.id))
+    }
+
+    /// The half second starts when the answers appear, even if the question was visible earlier.
+    private func updateOffer() {
+        let next = offer
+        guard next != lastOffer else { return }
+        lastOffer = next
+        offeredSince = uptime()
+    }
+
     /// Tests replace it.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Runs the reducer's timers that measure time on screen. Tests that draw frame by frame replace it.
@@ -163,10 +197,10 @@ final class IslandController {
         while !queued.isEmpty {
             let next = queued.removeFirst()
             onEvent?(next)
-            let wasExpanded = model.isExpanded, oldOffer = offer
+            let wasExpanded = model.isExpanded
             let effects = model.reduce(next, now: Date())
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
-            if offer != oldOffer { offeredSince = uptime() }
+            updateOffer()
             perform(effects)
             render()
             onModelChange?(model)
@@ -177,6 +211,7 @@ final class IslandController {
     func updateNotch(_ notch: NotchMetrics) {
         guard notch != layout.notch else { return }
         layout.notch = notch
+        updateOffer()
         state.notch = notch
         render(force: true)
     }
@@ -363,6 +398,7 @@ final class IslandController {
         if state.shelfSelection != model.shelfSelection { state.shelfSelection = model.shelfSelection }
         if state.selectedAction != model.selectedAction { state.selectedAction = model.selectedAction }
         if state.isPinned != model.isPinned { state.isPinned = model.isPinned }
+        arrange(pages, model.behavior.toolbox.homeTools)
         guard force || presentationChanged || hover != state.hover || pull != state.pull || target != state.geometry else {
             if state.pages != pages { state.pages = pages }
             return
@@ -427,6 +463,16 @@ final class IslandController {
         shapeSettles(after: state.motion.spring(token).settlingTime())
     }
 
+    /// The user moved a page or a tool while the island is open: the buttons glide to their new places.
+    private func arrange(_ pages: [PageLabel], _ tools: [HomeTool]) {
+        let isMoved = state.pages != pages && Set(state.pages.map(\.page)) == Set(pages.map(\.page)) && state.pages.map(\.page) != pages.map(\.page)
+        guard isMoved || state.homeTools != tools else { return }
+        withAnimation(state.animation(.shift)) {
+            if isMoved { state.pages = pages }
+            if state.homeTools != tools { state.homeTools = tools }
+        }
+    }
+
     /// Makes the content frame hold both the shape on screen and the one it is going to.
     private func makeRoom(for target: IslandGeometry) {
         quietly {
@@ -477,27 +523,8 @@ final class IslandController {
                 }
             case .cancel(let slot):
                 timers.removeValue(forKey: slot)?.work.cancel()
-            case .feedback(let kind):
-                let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-                case .expand, .pageTurn, .approve, .drop, .pin: .alignment
-                case .collapse, .poke, .levelEdge: .levelChange
-                case .alert, .voicedAlert, .deny: .generic
-                }
-                if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
-                let cue: SoundCue? = switch kind {
-                case .expand: .open
-                case .collapse: .close
-                case .pageTurn: .pageTurn
-                case .alert: .approval
-                case .voicedAlert: nil
-                case .approve: .approve
-                case .deny: .deny
-                case .poke: .poke
-                case .drop: .drop
-                case .levelEdge: .levelEdge
-                case .pin: .pin
-                }
-                if let cue { onSound?(cue) }
+            case .feedback(let kind): feedback(kind)
+            case .alertPiece(let id, let kind): onPieceAlert?(id, kind)
             case .watchOutsideClicks(let on):
                 watchOutsideClicks(on)
             case .claimKeyboardFocus:
@@ -512,6 +539,30 @@ final class IslandController {
                 onMediaSkip?(next)
             }
         }
+    }
+
+    /// What a hand feels and an ear hears of it.
+    func feedback(_ kind: HapticKind, isSilent: Bool = false) {
+        let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
+        case .expand, .pageTurn, .approve, .drop, .pin: .alignment
+        case .collapse, .poke, .levelEdge: .levelChange
+        case .alert, .voicedAlert, .deny: .generic
+        }
+        if model.behavior.haptics { NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
+        let cue: SoundCue? = switch kind {
+        case .expand: .open
+        case .collapse: .close
+        case .pageTurn: .pageTurn
+        case .alert: .approval
+        case .voicedAlert: nil
+        case .approve: .approve
+        case .deny: .deny
+        case .poke: .poke
+        case .drop: .drop
+        case .levelEdge: .levelEdge
+        case .pin: .pin
+        }
+        if let cue, !isSilent { onSound?(cue) }
     }
 
     /// A global monitor exists only while the island is expanded, so idle costs nothing.

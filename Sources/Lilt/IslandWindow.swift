@@ -42,6 +42,10 @@ final class IslandWindow {
         panel.onEscape = { [weak controller] in controller?.send(.escape) }
         panel.onKey = { [weak controller, weak self] chord in
             guard let controller else { return false }
+            // Its agent has just left the page, and the rest of a word is not for the next one.
+            if controller.model.isExpanded, !controller.model.isEditing, controller.state.agentDesk.isMidWord(besides: controller.model.agentToTypeTo?.key) { return true }
+            // The text field is on its way, so its first letters press no buttons.
+            if controller.state.agentDesk.writingTo != nil, controller.model.agentToTypeTo?.key == controller.state.agentDesk.writingTo { return false }
             if controller.model.isExpanded, !controller.model.isEditing, chord.isPinToggle {
                 controller.send(.togglePin)
                 return true
@@ -57,6 +61,10 @@ final class IslandWindow {
                 if !chord.isRepeat { controller.send(.toggleDuo) }
                 return true
             }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isFloat || chord.isDockAll {
+                if chord.isDockAll { self?.host.onFloat?(nil) } else if !chord.isRepeat, let id = controller.model.pullable(from: .inside) { self?.host.onFloat?(id) }
+                return true
+            }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
                 if !chord.isHeldPress { controller.send(event) }
@@ -67,6 +75,15 @@ final class IslandWindow {
                 return true
             }
             return false
+        }
+        // On the agents' page the user can just start to type.
+        panel.onType = { [weak controller] letters, key, isPart in
+            guard let controller else { return false }
+            if controller.model.isExpanded, controller.state.agentDesk.isMidWord(besides: controller.model.agentToTypeTo?.key) { return true }
+            guard let agent = controller.model.agentToTypeTo else { return false }
+            guard controller.state.agentDesk.writingTo == agent.key || letters.isEmpty || !letters.allSatisfy(\.isWhitespace) else { return false }
+            controller.state.agentDesk.type(letters, key: key, isPart: isPart, to: agent)
+            return true
         }
         panel.clickClaimsKey = { [weak controller] in controller?.model.isExpanded == true }
         panel.isTyping = { [weak controller] in controller?.model.isEditing == true }

@@ -48,16 +48,61 @@ struct SettingsWindowTests {
         #expect(again.title == SettingsPage.motion.title)
     }
 
+    /// There is no Edit menu to give them to the search field.
+    @Test func theEditingKeysReachAField() throws {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        let window = rig.controller.makeWindow()
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        window.contentView?.addSubview(text)
+        #expect(window.makeFirstResponder(text))
+        text.string = "glass"
+        text.setSelectedRange(NSRange(location: 5, length: 0))
+        let commandA = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        #expect(window.performKeyEquivalent(with: commandA))
+        #expect(text.selectedRange() == NSRange(location: 0, length: 5))
+    }
+
+    /// Typed and pressed as at the keyboard: Command-F, a word, Return.
+    @Test func returnInTheSearchOpensTheResult() async throws {
+        let rig = SettingsRig()
+        defer { rig.close() }
+        let window = rig.controller.makeWindow(), state = rig.controller.state
+        window.layoutIfNeeded()
+        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                          context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+        }
+        let commandF = try press("f", 3, .command)
+        await until(looks: 500) { window.performKeyEquivalent(with: commandF) && (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        let editor = try #require(window.firstResponder as? NSTextView, "Command-F did not go to the search.")
+        editor.insertText("glas", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await until(looks: 500) { state.query == "glas" }
+        window.sendEvent(try press("\r", 36))
+        #expect(state.page == .appearance && state.found == "surfaceStyle")
+        // The one chosen with the arrow keys comes before the first.
+        editor.selectAll(nil)
+        editor.insertText("sound", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await until(looks: 500) { state.query == "sound" }
+        let second = SettingsItem.found(for: "sound")[1].id
+        state.show(second)
+        state.lit = nil
+        window.sendEvent(try press("\r", 36))
+        #expect(state.found == second && state.lit == second)
+    }
+
     @Test func closingTheWindowEndsTheRecordingOfAShortcut() async throws {
         let rig = SettingsRig()
         defer { rig.close() }
-        rig.controller.state.page = .general
+        rig.controller.state.page = .shortcuts
         let window = rig.controller.makeWindow()
-        await until(looks: 500) { window.title == SettingsPage.general.title }
-        rig.hotKey.record { _ in }
+        await until(looks: 500) { window.title == SettingsPage.shortcuts.title }
+        rig.hotKeys[.shelf].record { _ in }
         window.close()
-        await until(looks: 500) { !rig.hotKey.isRecording }
-        #expect(rig.hotKey.status == .off)
+        await until(looks: 500) { !rig.hotKeys[.shelf].isRecording }
+        #expect(rig.hotKeys[.shelf].status == .off)
     }
 
     @Test func theWindowOpensWhereItWasClosed() {
@@ -153,7 +198,7 @@ private final class MotionPage {
         _ = NSApplication.shared
         state.page = .motion
         let view = SettingsView(preferences: preferences, hudReplacement: SystemHUDReplacement(), mediaBridge: MediaBridgeStatus(),
-                                hotKey: GlobalHotKey(), state: state,
+                                hotKeys: HotKeys(), state: state,
                                 loginItems: .live(debugInterface: false))
         window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: SettingsView.width, height: 500),
                           styleMask: [.titled], backing: .buffered, defer: false)
@@ -178,22 +223,14 @@ private final class MotionPage {
 @MainActor
 private final class SettingsRig {
     let controller: SettingsWindowController
-    let hotKey = GlobalHotKey { _, _ in NSObject() }
+    let hotKeys = HotKeys { _, _ in NSObject() } isTaken: { _ in false }
     let preferences = Preferences(defaults: MemoryDefaults())
-    /// Nothing is written there.
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LiltSettings-\(UUID().uuidString)", isDirectory: true)
 
     init() {
         _ = NSApplication.shared
         controller = SettingsWindowController(preferences: preferences, hudReplacement: SystemHUDReplacement(),
-                                              mediaBridge: MediaBridgeStatus(), hotKey: hotKey)
-        let island = IslandController(notch: .simulated(menuBarHeight: 24), behavior: IslandBehavior(haptics: false), motion: MotionSystem())
-        let source = QuickLineSource(line: QuickLine(), host: ActivityHost(controller: island), reach: .init(
-            timers: TimerSource(defaults: MemoryDefaults()), keepAwake: KeepAwakeSource(acquireAssertion: { _ in 1 }, releaseAssertion: { _ in }),
-            clipboard: ClipboardSource(pasteboard: .withUniqueName(), storageDirectory: folder, imageDirectory: folder, frontApp: { nil }),
-            send: { _ in }, model: { island.model }, media: { _ in }, openSettings: {}), file: folder.appendingPathComponent("quick-line.json"),
-            apps: LineApps(folders: []), openFile: { _ in })
-        controller.quickLine = (source, GlobalHotKey { _, _ in NSObject() })
+                                              mediaBridge: MediaBridgeStatus(), hotKeys: hotKeys)
+        controller.quickLine = .quiet()
     }
 
     func close() {

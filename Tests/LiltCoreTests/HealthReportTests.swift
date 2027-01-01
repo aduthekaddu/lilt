@@ -6,8 +6,8 @@ import Testing
 struct HealthReportTests {
     private let report = HealthReport(version: "1.2.0 (3)", process: 42, checks: [
         .island(on: "Built-in Display", hasNotch: true, hidden: []),
-        .nowPlaying(.working),
-        .accessibility(isWanted: true, isGranted: false),
+        .nowPlaying(isOn: true, .working),
+        .accessibility(isWanted: true, isGranted: false, on: OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)),
         .calendar(isOn: false, isGranted: false),
         .agents(isOn: true, isListening: true, socket: "/tmp/lilt.sock", connected: ["Claude Code"], outdated: []),
     ])
@@ -65,7 +65,13 @@ struct HealthReportTests {
         (.restarting(failures: 3), .failed), (.refused, .failed), (.missing, .failed),
     ])
     func theHelpersHealthDecidesTheStatus(health: MediaBridgeHealth, status: HealthReport.Check.Status) {
-        #expect(HealthReport.Check.nowPlaying(health).status == status)
+        #expect(HealthReport.Check.nowPlaying(isOn: true, health).status == status)
+        #expect(HealthReport.Check.nowPlaying(isOn: false, health).status == .off, "Nothing runs, so nothing can be wrong.")
+    }
+
+    @Test func itNamesThePermissionAsThisMacDoes() {
+        let check = HealthReport.Check.accessibility(isWanted: true, isGranted: false, on: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+        #expect(check.detail.hasSuffix("Privacy & Security > System & App Protection Override."))
     }
 
     @Test func agentsAndTheIslandTellWhatIsWrong() {

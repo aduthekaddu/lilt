@@ -148,6 +148,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .generic: 58
         case .agents: 64
         case .clipboard, .vitals: 50
+        case .files: 50
         }
     }
 
@@ -238,8 +239,11 @@ public struct IslandLayout: Equatable, Sendable {
     public static let actionRowHeight = 38.0
     /// The cover, the position and the buttons of the Now Playing page.
     public static let playerHeight = 130.0
-    /// The words of a song, four or five lines of them, with the gap above.
-    public static let lyricsRowHeight = 138.0
+    /// The words of a song, five or six lines of them, with the gap above.
+    public static let lyricsRowHeight = 178.0
+
+    /// The agents' page, which an agent's piece shows whole.
+    static var agentPage: (width: Double, body: Double) { openPage(for: .agents) }
 
     /// How wide a page is, and how tall its body is laid out.
     private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
@@ -257,6 +261,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .agents: (520, 188)
         // Mode/search bar and rich clipboard cards or inline scratchpad.
         case .clipboard: (460, 142)
+        // The picture, and beside it what is done with it and three buttons.
+        case .files: (480, 110)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.

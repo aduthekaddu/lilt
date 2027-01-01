@@ -2,12 +2,56 @@ import AppKit
 import Carbon.HIToolbox
 import LiltCore
 
-/// The island's system-wide shortcut, and the recording of a new one. While a shortcut is being
+/// The user's shortcuts, one `GlobalHotKey` for each action.
+@MainActor
+final class HotKeys {
+    var onPress: (ShortcutAction) -> Void = { _ in }
+    private let keys: [ShortcutAction: GlobalHotKey]
+
+    init(register: @escaping (IslandShortcut, @escaping @MainActor () -> Void) throws(GlobalHotKey.Problem) -> AnyObject = CarbonHotKey.init,
+         isTaken: @escaping (IslandShortcut) -> Bool = SystemHotKeys.have) {
+        keys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, GlobalHotKey(register: register, isTaken: isTaken)) })
+        for (action, key) in keys {
+            key.onPress = { [weak self] in self?.onPress(action) }
+            // All of them rest while one is recorded, so that the keys of any of them can be seen.
+            key.onRecording = { [weak self] isRecording in
+                guard let self else { return }
+                let others = keys.filter { $0.key != action }.values
+                if isRecording { others.first { $0.isRecording }?.stopRecording() }
+                for key in others { key.rest(isRecording) }
+            }
+        }
+    }
+
+    subscript(action: ShortcutAction) -> GlobalHotKey { keys[action]! }
+
+    func set(_ shortcuts: Shortcuts) {
+        let wanted = ShortcutAction.allCases.map { (key: self[$0], shortcut: shortcuts[$0], owner: shortcuts.owner(insteadOf: $0)) }
+        // Keys can go from one action to another, so all that change are given up before any is asked for.
+        for (key, shortcut, owner) in wanted where !key.has(shortcut, owner: owner) { key.set(nil) }
+        for (key, shortcut, owner) in wanted { key.set(shortcut, owner: owner) }
+    }
+
+    func stopRecording() {
+        for key in keys.values { key.stopRecording() }
+    }
+
+    /// Looks again at the ones that failed: the keys may be free by now.
+    func retry() {
+        for key in keys.values { key.retry() }
+    }
+}
+
+/// One system-wide shortcut, and the recording of a new one. While a shortcut is being
 /// recorded nothing is registered, so the keys reach Settings even if they are the ones in use.
 @MainActor @Observable
 final class GlobalHotKey {
-    enum Problem: Error {
+    enum Problem: Error, Equatable {
         case usedByAnotherApp
+        /// Another action of Lilt's has the same keys.
+        case usedByLilt(ShortcutAction)
+        /// macOS takes a press of these keys for something of its own.
+        case usedByMacOS
         /// macOS refused for another reason.
         case refused
     }
@@ -22,40 +66,50 @@ final class GlobalHotKey {
 
     private(set) var status = Status.off
     @ObservationIgnored var onPress: () -> Void = {}
+    /// Called as a recording starts and as it ends.
+    @ObservationIgnored var onRecording: (Bool) -> Void = { _ in }
     @ObservationIgnored private var shortcut: IslandShortcut?
+    @ObservationIgnored private var owner: ShortcutAction?
+    @ObservationIgnored private var isResting = false
     /// Registered with macOS for as long as it is held.
     @ObservationIgnored private var registration: AnyObject?
     @ObservationIgnored private var recording: (keys: Any?, onRecord: (IslandShortcut) -> Void)?
-    /// The other shortcut. It rests while this one is recorded, so that its keys can be seen too.
-    @ObservationIgnored weak var other: GlobalHotKey?
     @ObservationIgnored private let register: (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject
+    @ObservationIgnored private let isTaken: (IslandShortcut) -> Bool
 
-    /// `id` tells one shortcut of Lilt's from another. Every handler hears of all of them.
-    convenience init(id: UInt32 = 1) {
-        self.init(register: { shortcut, onPress throws(Problem) in try CarbonHotKey(shortcut, id: id, onPress: onPress) })
+    init(register: @escaping (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject = CarbonHotKey.init,
+         isTaken: @escaping (IslandShortcut) -> Bool = { _ in false }) {
+        self.register = register
+        self.isTaken = isTaken
     }
-
-    init(register: @escaping (IslandShortcut, @escaping @MainActor () -> Void) throws(Problem) -> AnyObject) { self.register = register }
 
     var isRecording: Bool { if case .recording = status { true } else { false } }
 
-    /// Replaces the shortcut; nil turns it off.
-    func set(_ shortcut: IslandShortcut?) {
-        guard shortcut != self.shortcut else { return }
+    /// Replaces the shortcut; nil turns it off. `owner` is another action that has the same keys and keeps them.
+    func set(_ shortcut: IslandShortcut?, owner: ShortcutAction? = nil) {
+        guard !has(shortcut, owner: owner) else { return }
         self.shortcut = shortcut
-        guard !isRecording else { return }
+        self.owner = owner
+        if !isRecording { apply() }
+    }
+
+    func has(_ shortcut: IslandShortcut?, owner: ShortcutAction?) -> Bool { shortcut == self.shortcut && owner == self.owner }
+
+    /// Answers nothing until it is told to go on.
+    func rest(_ isResting: Bool) {
+        self.isResting = isResting
         apply()
-        // The other one may have waited for these keys.
-        if let other, case .failed = other.status { other.apply() }
+    }
+
+    func retry() {
+        if case .failed = status { apply() }
     }
 
     /// Hands the next shortcut pressed in Lilt to `onRecord`. Escape cancels.
     func record(_ onRecord: @escaping (IslandShortcut) -> Void) {
         guard !isRecording else { return }
-        // If the other one was being recorded, its end registers both again.
-        other?.stopRecording()
+        onRecording(true)
         registration = nil
-        other?.registration = nil
         status = .recording(needsModifier: false)
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.pressed(event) == true ? nil : event
@@ -69,9 +123,8 @@ final class GlobalHotKey {
         guard let recording else { return }
         if let keys = recording.keys { NSEvent.removeMonitor(keys) }
         self.recording = nil
-        // The other one had its keys first. If they are the same now, it is this one that says so.
-        other?.apply()
         apply()
+        onRecording(false)
     }
 
     /// A key pressed in Lilt. True when it was meant for the recording.
@@ -94,13 +147,18 @@ final class GlobalHotKey {
 
     private func apply() {
         registration = nil
+        guard !isResting else { return }
         guard let shortcut else {
             status = .off
             return
         }
+        if let owner {
+            status = .failed(.usedByLilt(owner))
+            return
+        }
         do {
             registration = try register(shortcut) { [weak self] in self?.onPress() }
-            status = .active
+            status = isTaken(shortcut) ? .failed(.usedByMacOS) : .active
         } catch {
             status = .failed(error)
         }
@@ -115,12 +173,16 @@ private final class CarbonHotKey {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private static let signature: OSType = 0x4C_49_4C_54   // "LILT"
-    private let id: UInt32
+    /// Tells it from Lilt's other keys, whose handlers hear of this one too.
+    private let number: UInt32
+    /// Counted on the main thread, as everything here.
+    private nonisolated(unsafe) static var count: UInt32 = 0
 
     /// The handler goes in first, so a key that could never reach it is not registered.
-    init(_ shortcut: IslandShortcut, id: UInt32, onPress: @escaping @MainActor () -> Void) throws(GlobalHotKey.Problem) {
-        self.id = id
+    init(_ shortcut: IslandShortcut, onPress: @escaping @MainActor () -> Void) throws(GlobalHotKey.Problem) {
         self.onPress = onPress
+        Self.count += 1
+        number = Self.count
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         guard InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
@@ -128,7 +190,7 @@ private final class CarbonHotKey {
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             let key = Unmanaged<CarbonHotKey>.fromOpaque(context).takeUnretainedValue()
-            guard status == noErr, id.signature == CarbonHotKey.signature, id.id == key.id else { return OSStatus(eventNotHandledErr) }
+            guard status == noErr, id.signature == CarbonHotKey.signature, id.id == key.number else { return OSStatus(eventNotHandledErr) }
             let onPress = key.onPress
             // Carbon delivers application events on the main thread.
             MainActor.assumeIsolated { onPress() }
@@ -136,7 +198,7 @@ private final class CarbonHotKey {
         }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { throw .refused }
         // macOS reports a clash only between apps that both ask for the keys exclusively.
         let status = RegisterEventHotKey(UInt32(shortcut.keyCode), shortcut.modifiers.carbon,
-                                         EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(),
+                                         EventHotKeyID(signature: Self.signature, id: number), GetApplicationEventTarget(),
                                          OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { throw status == OSStatus(eventHotKeyExistsErr) ? .usedByAnotherApp : .refused }
     }
@@ -145,6 +207,20 @@ private final class CarbonHotKey {
     deinit {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
+    }
+}
+
+/// The keys macOS answers itself, such as Spotlight's or a screenshot's. An app can register them too, and then never
+/// hears of a press.
+enum SystemHotKeys {
+    static func have(_ shortcut: IslandShortcut) -> Bool {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let keys = list?.takeRetainedValue() as? [[String: Any]] else { return false }
+        let all = IslandShortcut.Modifiers([.control, .option, .shift, .command]).carbon
+        return keys.contains { key in
+            key["kHISymbolicHotKeyEnabled"] as? Bool == true && key["kHISymbolicHotKeyCode"] as? Int == Int(shortcut.keyCode)
+                && UInt32(truncatingIfNeeded: key["kHISymbolicHotKeyModifiers"] as? Int ?? 0) & all == shortcut.modifiers.carbon
+        }
     }
 }
 

@@ -272,6 +272,22 @@ struct ActivityFlowTests {
         #expect(shown.id == "timer.1")
     }
 
+    @Test(arguments: HUDKind.allCases)
+    func aDisabledPartLosesItsIndicatorAndRefusesLateChanges(_ kind: HUDKind) {
+        var h = Harness()
+        let state = HUDState(kind: kind, level: 1)
+        let part: LiltPart = kind == .volume ? .volume : .brightness
+        let other: LiltPart = part == .volume ? .brightness : .volume
+        h.send(.hud(state))
+        h.send(.setBehavior(IslandBehavior(toolbox: Toolbox(off: [other]))))
+        #expect(h.model.hud == state && h.pending[.hud] != nil)
+        h.send(.setBehavior(IslandBehavior(toolbox: Toolbox(off: [part]))))
+        #expect(h.model.hud == nil && h.pending[.hud] == nil)
+        h.effects.removeAll()
+        h.send(.hud(state))
+        #expect(h.model.hud == nil && h.effects.isEmpty)
+    }
+
     @Test func hudExtendsWithEachChange() {
         var h = Harness()
         h.send(.hud(HUDState(kind: .volume, level: 0.4)))

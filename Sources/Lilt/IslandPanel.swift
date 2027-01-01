@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import LiltCore
 import Quartz
 
@@ -22,6 +23,14 @@ final class IslandPanel: NSPanel {
     var onEscape: (() -> Void)?
     /// Offered each key before the controls see it, while this panel is key. True when it used it.
     var onKey: ((IslandKeyChord) -> Bool)?
+    /// Offered what a key writes, while this panel is key, with the key itself when it is only a part of a letter. True when a text field
+    /// opens for it.
+    var onType: ((String, NSEvent, _ isPart: Bool) -> Bool)?
+    /// Whether an input method, as for Japanese, makes letters out of several keys now. Tests replace it.
+    var composes: () -> Bool = {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), let kind = TISGetInputSourceProperty(source, kTISPropertyInputSourceType) else { return false }
+        return !CFEqual(Unmanaged<CFString>.fromOpaque(kind).takeUnretainedValue(), kTISTypeKeyboardLayout)
+    }
     /// A left click claims the keyboard when this is true (the island is already open).
     var clickClaimsKey: (() -> Bool)?
     /// Called around the hide-and-show that gives up key status, so a false pointer exit is ignored.
@@ -179,16 +188,24 @@ final class IslandPanel: NSPanel {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isKeyWindow, !self.passesKeys, self.isTyping?() != true else { return event }
             guard event.window === self || event.window == nil else { return event }
-            let chord = Self.chord(from: event)
-            if chord.event == .escape {
-                self.closeFromKeyboard()
-                return nil
-            }
-            if self.onKey?(chord) == true {
-                return nil
-            }
-            return chord.forwardsToControls ? event : nil
+            return self.keeps(event) ? nil : event
         }
+    }
+
+    /// Whether a key does something here, or nothing at all, instead of going on to the focused control.
+    func keeps(_ event: NSEvent) -> Bool {
+        let chord = Self.chord(from: event)
+        if chord.event == .escape {
+            closeFromKeyboard()
+            return true
+        }
+        // A letter is a letter first. The key of `2` writes é on a French keyboard, and must not press the second button.
+        let typed = Self.letters(from: event), isWord = typed?.allSatisfy(\.isLetter) == true
+        func types() -> Bool { typed.map { onType?($0, event, $0.isEmpty || composes()) == true } ?? false }
+        if isWord, types() { return true }
+        if onKey?(chord) == true { return true }
+        if !isWord, types() { return true }
+        return !chord.forwardsToControls
     }
 
     private func removeKeyMonitor() {
@@ -198,8 +215,16 @@ final class IslandPanel: NSPanel {
         }
     }
 
+    /// What a key writes, or nil for one that does something else. An accent key writes nothing until the next one. So do the keys for the
+    /// volume on some keyboards, but those are not among the letters.
+    private static func letters(from event: NSEvent) -> String? {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .function]), let typed = event.characters, !typed.isEmpty || event.keyCode <= kVK_ANSI_Grave,
+              typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) else { return nil }
+        return typed
+    }
+
     /// Lilt has no menu bar, so there is no Edit menu to give a text field these.
-    private static func editCommand(from event: NSEvent) -> Selector? {
+    static func editCommand(from event: NSEvent) -> Selector? {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased()
         if modifiers == [.command, .shift] { return key == "z" ? Selector(("redo:")) : nil }

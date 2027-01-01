@@ -118,6 +118,34 @@ struct QuickLineSourceTests {
         #expect(desk.controller.model.isExpanded)
     }
 
+    /// What a part that is off would do is not done, and nothing says it was.
+    @Test(arguments: [("15m tea", "Timers is off in Settings"), ("focus 20", "Timers is off in Settings"), ("awake 1h", "Stay Awake is off in Settings")])
+    func aPartThatIsOffDoesNothingAndTheLineStays(_ text: String, _ refusal: String) {
+        let desk = Desk()
+        defer { desk.close() }
+        var behavior = desk.controller.model.behavior
+        behavior.toolbox = Toolbox(off: [.timers, .stayAwake])
+        desk.controller.send(.setBehavior(behavior))
+        desk.enter(text)
+        #expect(desk.line.text == text)
+        #expect(desk.line.chosen?.answer == refusal)
+        #expect(desk.controller.model.isExpanded && desk.line.undoName == nil && !desk.keepAwake.isActive)
+    }
+
+    /// The Mac is not kept awake by a part the user turned off since.
+    @Test func undoDoesNotBringBackAPartThatIsOff() {
+        let desk = Desk()
+        defer { desk.close() }
+        desk.enter("awake 1h")
+        desk.enter("awake off")
+        #expect(!desk.keepAwake.isActive && desk.line.undoName != nil)
+        var behavior = desk.controller.model.behavior
+        behavior.toolbox = Toolbox(off: [.stayAwake])
+        desk.controller.send(.setBehavior(behavior))
+        desk.undoFromTheReceipt()
+        #expect(!desk.keepAwake.isActive)
+    }
+
     @Test func aTimerThatWasPausedElsewhereIsNotResumedByPausingIt() throws {
         let desk = Desk()
         defer { desk.close() }
@@ -682,8 +710,9 @@ extension PointerTests {
                 await island.pointer.settle(0.03)
                 // Blanks have no rectangle of their own.
                 guard letter != " " else { continue }
-                let field = try #require(editor.delegate as? NSView)
-                let place = field.convert(field.bounds, to: nil)
+                // What AppKit shows of the editor. On macOS 27 that is a little wider than the field.
+                let shown = try #require(editor.superview)
+                let place = shown.convert(shown.bounds, to: nil)
                 let last = island.pointer.panel.convertFromScreen(editor.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil))
                 #expect(last.width > 1 && last.minX >= place.minX && last.maxX <= place.maxX + 1, "after \(line.prefix(index + 1)): \(last) in \(place)")
             }

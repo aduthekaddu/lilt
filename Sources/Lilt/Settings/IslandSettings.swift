@@ -7,15 +7,17 @@ struct IslandSettings: View {
     var body: some View {
         Form {
             Section("Opening") {
-                Toggle("Open when the pointer rests on the notch", isOn: $preferences.expandOnHover)
+                Toggle("Open when the pointer rests on the notch", isOn: $preferences.expandOnHover).item(.expandOnHover)
                 DelaySlider(title: "Rest before opening", seconds: $preferences.hoverDelay, range: IslandBehavior.hoverDelayRange)
+                    .item(.hoverDelay)
                     .disabled(!preferences.expandOnHover)
                 DelaySlider(title: "Wait before closing", seconds: $preferences.collapseDelay, range: 0.1...1.5)
-                Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures)
-                Toggle("Swipe sideways to change pages, up or down to change agents", isOn: $preferences.swipeBetweenPages)
-                Toggle("Show a third live activity beside the left wing", isOn: $preferences.dualBubbles)
-                Toggle("Open in Duo split view when two activities run", isOn: $preferences.autoDuo)
-                Toggle("Haptic feedback", isOn: $preferences.haptics)
+                    .item(.collapseDelay)
+                Toggle("Swipe down with two fingers to open, up to close", isOn: $preferences.swipeGestures).item(.swipeGestures)
+                Toggle("Swipe sideways to change pages, up or down to change agents", isOn: $preferences.swipeBetweenPages).item(.swipeBetweenPages)
+                Toggle("Show a third live activity beside the left wing", isOn: $preferences.dualBubbles).item(.dualBubbles)
+                Toggle("Open in Duo split view when two activities run", isOn: $preferences.autoDuo).item(.autoDuo)
+                Toggle("Haptic feedback", isOn: $preferences.haptics).item(.haptics)
             }
             Section {
                 Picker("Step aside while I hold", selection: $preferences.stepAside) {
@@ -24,7 +26,8 @@ struct IslandSettings: View {
                     Text("⌃ Control").tag(StepAsideKey.control.rawValue)
                     Text("⌘ Command").tag(StepAsideKey.command.rawValue)
                 }
-                Toggle("Rest longer after the pointer hits the top of the screen", isOn: $preferences.guardsTopEdge)
+                .item(.stepAside)
+                Toggle("Rest longer after the pointer hits the top of the screen", isOn: $preferences.guardsTopEdge).item(.guardsTopEdge)
                     .disabled(!preferences.expandOnHover)
             } header: {
                 Text("Staying out of your way")
@@ -34,7 +37,7 @@ struct IslandSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Toggle("Shake while dragging to open a tray", isOn: $preferences.shakeForTray)
+                Toggle("Shake while dragging to open a tray", isOn: $preferences.shakeForTray).item(.shakeForTray)
                 Picker("Shake sensitivity", selection: $preferences.shakeSensitivity) {
                     Text("Low").tag(ShakeSensitivity.low.rawValue)
                     Text("Medium").tag(ShakeSensitivity.medium.rawValue)
@@ -42,17 +45,22 @@ struct IslandSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(!preferences.shakeForTray)
-                Toggle("Open the shelf when a drag comes near the notch", isOn: $preferences.openShelfOnApproach)
+                .item(.shakeSensitivity)
+                Toggle("Open the shelf when a drag comes near the notch", isOn: $preferences.openShelfOnApproach).item(.openShelfOnApproach)
             } header: {
                 Text("Dragging files")
             } footer: {
-                Text("Lilt follows only drags of files, and only while the mouse button is held.")
+                Text(preferences[.shelf] ? "Lilt follows only drags of files, and only while the mouse button is held."
+                    : "The shelf is off in Toolbox, so Lilt takes no files and follows no drags.")
                     .foregroundStyle(.secondary)
             }
+            .disabled(!preferences[.shelf])
             Section {
-                Toggle("Tactile sounds", isOn: $preferences.soundsEnabled)
-                Toggle("Interface clicks and opens", isOn: $preferences.uiSoundsEnabled)
+                Toggle("Tactile sounds", isOn: $preferences.soundsEnabled).item(.soundsEnabled)
+                Toggle("Interface clicks and opens", isOn: $preferences.uiSoundsEnabled).item(.uiSoundsEnabled)
                     .disabled(!preferences.soundsEnabled)
+                Toggle("End an agent's turn with its own tune", isOn: $preferences.playsTurns).item(.playsTurns)
+                    .disabled(!preferences.soundsEnabled || !preferences[.agents])
                 LabeledContent("Volume") {
                     Slider(value: $preferences.soundVolume, in: 0.05...0.80)
                         .frame(width: 180)
@@ -65,12 +73,14 @@ struct IslandSettings: View {
                     .controlSize(.small)
                     .disabled(!preferences.soundsEnabled)
                 }
+                .item(.soundVolume)
                 HStack {
                     Button("Open Sounds Folder") { SoundEngine.shared.revealCustomFolder() }
                     Spacer()
                     Button("Reload Custom Sounds") { SoundEngine.shared.reload() }
                 }
                 .controlSize(.small)
+                .item("customSounds")
             } header: {
                 Text("Sound")
             } footer: {
@@ -79,8 +89,8 @@ struct IslandSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section("Fullscreen apps") {
-                Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen)
-                Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen)
+                Toggle("Hide activities in fullscreen apps", isOn: $preferences.hideInFullscreen).item(.hideInFullscreen)
+                Toggle("Keep volume and brightness HUDs", isOn: $preferences.hudsInFullscreen).item(.hudsInFullscreen)
                     .disabled(!preferences.hideInFullscreen)
             }
         }
