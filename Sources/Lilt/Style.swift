@@ -67,6 +67,8 @@ final class IslandActions {
     var showOutputMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
+    /// Goes to an app of the vitals page, or to Activity Monitor for what has no window to show.
+    var showUse: (AppUse) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
     var togglePinClipboardItem: (UUID) -> Void = { _ in }
     var removeClipboardItem: (UUID) -> Void = { _ in }
@@ -107,6 +109,10 @@ private struct AgendaKey: EnvironmentKey {
     static let defaultValue: [CalendarEventFacts] = []
 }
 
+private struct VitalsKey: EnvironmentKey {
+    static let defaultValue: VitalsMonitor? = nil
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -119,6 +125,11 @@ extension EnvironmentValues {
     var agenda: [CalendarEventFacts] {
         get { self[AgendaKey.self] }
         set { self[AgendaKey.self] = newValue }
+    }
+
+    var vitals: VitalsMonitor? {
+        get { self[VitalsKey.self] }
+        set { self[VitalsKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {
