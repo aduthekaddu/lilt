@@ -295,7 +295,7 @@ extension IslandEvent {
     /// The user chose the page or the agent to go to.
     public var isTurn: Bool {
         switch self {
-        case .selectPage, .stepPage, .showAgent, .pageShortcut: true
+        case .selectPage, .stepPage, .showAgent, .pageShortcut, .openLine, .lineShortcut: true
         default: false
         }
     }
