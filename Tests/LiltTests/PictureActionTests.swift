@@ -684,6 +684,24 @@ struct FileWorkSourceTests {
         #expect(bench.opened.map(\.absoluteString) == [code.payload])
     }
 
+    @Test func aButtonThatStaysWhereItIsTakesAQuickPress() async throws {
+        let bench = try Bench()
+        var clock: TimeInterval = 100
+        bench.controller.uptime = { clock }
+        let id = try #require(bench.source.begin(.copyText, [try bench.file("guest.png")])).activityID
+        bench.controller.send(.shortcut)
+        bench.controller.send(.selectPage(.activity(id)))
+        let code = ReadCode(payload: "WIFI:S:Guest;P:sample-pass;;", isQR: true, area: nil)
+        try await bench.end(.read(FileReading(text: "Password: sample-pass", areas: [], codes: [code])))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        clock += 0.5
+        bench.source.perform("copyText", on: id)
+        try await bench.until { bench.shown(id)?.actions.map(\.title) == ["Copy Password"] }
+        clock += 0.1
+        bench.source.perform("copy", on: id)
+        #expect(bench.pasteboard.string(forType: .string) == "sample-pass")
+    }
+
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {
         let bench = try Bench()
         let work = try #require(bench.source.begin(.copyText, [try bench.file("poster.png")]))
