@@ -29,6 +29,13 @@ usage:
   lilt agent restore <name>... | all      puts back the file from before the last install or uninstall
            [--dry-run] [--force]         --force also when something else has changed it since
   lilt agent status                       which agents are connected
+  lilt plugin new <name>                  makes a Liltlet to start from, an add-on with a page of its own
+           [--language sh|python]
+  lilt plugin check [folder]              runs it as Lilt would and prints its card, or what is wrong
+           [--allow]                     also when it can read a folder of yours and use the internet
+  lilt plugin add [folder]                puts it in Lilt, where you turn it on in Settings
+  lilt plugin list                        the Liltlets on this Mac
+  lilt plugin remove <name>               moves one, and the files it kept, to the Trash
   lilt hook --agent <name>                what a connected agent runs: takes its report from the
                                          standard input and prints the person's answer, if any
   lilt open | close | toggle | pin [on|off] | clipboard | settings
@@ -226,6 +233,8 @@ do {
         AgentCommands.statusLine(options: opts)
     case "agent":
         AgentCommands.connect(Array(args.dropFirst()), options: opts)
+    case "plugin":
+        PluginCommands.run(Array(args.dropFirst()), options: opts, target: target)
     case "run":
         if let warning = try LiltCommand.announceRun(parsed, process: process, target: target, lookup: lookup, now: Date(),
                                                      send: { send($0, to: $1, timeout: CommandRun.replyTimeout) }) { warn(warning) }

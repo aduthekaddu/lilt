@@ -52,7 +52,7 @@ struct LiltletMessageTests {
         (#"{"card":{"title":"a","body":[{"type":"chart","values":[1]}]}}"#, "card.body[0].values: needs two numbers or more"),
         (#"{"card":{"title":"a","body":[{"type":"chart","values":[1,1e400]}]}}"#, nil),
         (#"{"card":{"title":"a","body":[{"type":"buttons","buttons":[{"title":"b"}]}]}}"#, "card.body[0].buttons[0].id: is missing; a link or a copy will do too"),
-        (#"{"card":{"title":"a","body":[{"type":"buttons","buttons":[{"title":"b","id":"c","copy":"d"}]}]}}"#, "card.body[0].buttons[0].: can have only one of id, link and copy"),
+        (#"{"card":{"title":"a","body":[{"type":"buttons","buttons":[{"title":"b","id":"c","copy":"d"}]}]}}"#, "card.body[0].buttons[0]: can have only one of id, link and copy"),
         (#"{"card":{"title":"a","body":[{"type":"input","id":"x","placeholder":"p"},{"type":"input","id":"x","placeholder":"q"}]}}"#, "card.body: has two inputs with the same id"),
     ] as [(String, String?)])
     func aMistakeIsNamedWithItsPlace(text: String, reason: String?) {

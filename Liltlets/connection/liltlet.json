@@ -1,0 +1,12 @@
+{
+    "lilt": 1,
+    "id": "connection",
+    "name": "Connection",
+    "description": "How quickly the internet answers, measured each second with Cloudflare, Google and Quad9",
+    "author": "Lilt",
+    "version": "1.0",
+    "symbol": "wifi",
+    "accent": "#5BE0A5",
+    "run": "connection",
+    "access": { "internet": true }
+}

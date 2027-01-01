@@ -280,6 +280,7 @@ final class LiltletSource: ActivitySource, ActionHandling {
         switch report {
         case .said(.card(let card)): send(.said(.card(card.withKnownSymbols)), to: run)
         case .said(let message): send(.said(message), to: run)
+        case .passedOver: break
         case .broke(let failure): send(.broke(failure), to: run)
         case .ended(let end, let words):
             run.program = .none
