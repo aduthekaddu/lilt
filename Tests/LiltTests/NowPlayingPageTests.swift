@@ -79,6 +79,21 @@ struct NowPlayingPageTests {
         #expect(island.page.shown.track.map { [$0.title, $0.artist, $0.album] } == shown)
     }
 
+    /// A song goes on in one tab of a browser, and a video in another is paused.
+    @Test func aPausedTrackStaysOnTheIslandWhileItsAppIsHeard() {
+        let island = Island()
+        var heard = true, asked: [String] = []
+        island.source.playsSound = { asked.append($0); return heard }
+        island.play(.springConstant)
+        island.play(.springConstant, playing: false, after: 5)
+        island.wait(25)
+        #expect(island.model.activities[NowPlayingSource.activityID] != nil)
+        #expect(asked == ["dev.lilt.testplayer"])
+        heard = false
+        island.wait(25)
+        #expect(island.model.activities[NowPlayingSource.activityID] == nil)
+    }
+
     /// Nothing names it: an app that is not running, or none at all. The track before it goes, as
     /// when the player reports nothing.
     @Test(arguments: ["com.example.gone", nil] as [String?])

@@ -61,8 +61,9 @@ public struct NowPlayingSession: Equatable, Sendable {
         case asked
         /// The user wants the helper started again, now.
         case restart
-        /// A timer for this deadline went off. It may be early; the session decides.
-        case timerFired(Deadline)
+        /// A timer for this deadline went off. It may be early; the session decides. `playerSounds` says that the app
+        /// of a paused track is still heard: a browser plays on in one tab when a video in another is paused.
+        case timerFired(Deadline, playerSounds: Bool = false)
         case stop
     }
 
@@ -250,7 +251,7 @@ public struct NowPlayingSession: Equatable, Sendable {
             letGoUnlessReported(at: now, &actions)
             failed(at: now, &actions)
 
-        case .timerFired(let deadline):
+        case .timerFired(let deadline, let playerSounds):
             guard let due = deadlines[deadline] else { break }
             // Dispatch and wall clocks can disagree slightly; a timer that fires early waits out the rest.
             if now < due {
@@ -260,7 +261,12 @@ public struct NowPlayingSession: Equatable, Sendable {
             deadlines[deadline] = nil
             switch deadline {
             case .presence:
-                if presence.tick(at: now) { end(&actions) }
+                if playerSounds, !reportedEmpty, rules.pausedLinger > 0 {
+                    presence.received(playing: false, at: now)
+                    set(.presence, presence.deadline, &actions)
+                } else if presence.tick(at: now) {
+                    end(&actions)
+                }
             case .stale:
                 report = .unknown
                 end(&actions)
