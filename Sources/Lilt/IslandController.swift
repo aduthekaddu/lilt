@@ -49,6 +49,8 @@ final class IslandViewState {
     var showsCompanion = false
     /// The calendar's events for the next hours. Empty unless the user turned the calendar on.
     var agenda: [CalendarEventFacts] = []
+    /// The figures of the vitals page. The page reads them itself, so the island is not drawn again for each.
+    var vitals: VitalsMonitor?
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.

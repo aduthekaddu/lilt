@@ -862,6 +862,7 @@ public struct IslandModel: Equatable, Sendable {
 
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
+    public static let vitalsID: ActivityID = "vitals"
 
     /// Whether an activity's page is in the open island, in front or sliding in beside the one that is.
     public func showsPage(of id: ActivityID) -> Bool {

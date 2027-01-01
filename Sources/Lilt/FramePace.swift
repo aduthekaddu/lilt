@@ -10,6 +10,8 @@ enum FramePace {
     case bars
     /// The slow pulse of an agent at work.
     case breath
+    /// The lines of the vitals page, which move a point and a half a second.
+    case trace
 
     func range(isLowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) -> CAFrameRateRange {
         switch self {
@@ -17,6 +19,7 @@ enum FramePace {
         case .glide: isLowPower ? .default : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         case .bars: CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
         case .breath: CAFrameRateRange(minimum: 5, maximum: 8, preferred: 6)
+        case .trace: CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)
         }
     }
 }
