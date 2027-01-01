@@ -7,7 +7,7 @@ let args = Array(CommandLine.arguments.dropFirst())
 @MainActor final class Follower: SoundFollower { var calls = 0; func soundChanged() { calls += 1; say("bars: the sound is back") } }
 @MainActor func wait(_ seconds: Double) { RunLoop.main.run(until: Date() + seconds) }
 
-MainActor.assumeIsolated {
+@MainActor func drive() {
     _ = NSApplication.shared
     let leave = SoundLeave()
     switch args[0] {
@@ -15,11 +15,11 @@ MainActor.assumeIsolated {
         let desk = MixerDesk.make(leave)
         desk.start(); desk.setWatching(true)
         var last = MixerLedger(), lastOut: MixerOutput?
-        func look() {
+        @MainActor func look() {
             if desk.ledger != last { last = desk.ledger; say("mixer: \(last.access) " + last.apps.map { "\($0.name) \($0.volume)\($0.isMuted ? " muted" : "") plays \($0.isPlaying)" }.joined(separator: "; ")) }
             if desk.output != lastOut { lastOut = desk.output; say("mixer: output \(lastOut.map { "\($0.name) \($0.level ?? -1) \($0.isMuted)" } ?? "none")") }
         }
-        func run(_ seconds: Double) { let end = Date() + seconds; while Date() < end { RunLoop.main.run(until: min(end, Date() + 0.02)); look() } }
+        @MainActor func run(_ seconds: Double) { let end = Date() + seconds; while Date() < end { RunLoop.main.run(until: min(end, Date() + 0.02)); look() } }
         run(0.5)
         for step in args[2].split(separator: ",").map(String.init) {
             let app = desk.ledger.apps.first { $0.name == args[1] }?.id ?? "?"
@@ -70,3 +70,4 @@ MainActor.assumeIsolated {
     }
     say("quits")
 }
+MainActor.assumeIsolated { drive() }

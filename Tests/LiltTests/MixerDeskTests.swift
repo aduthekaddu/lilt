@@ -20,10 +20,12 @@ struct MixerDeskTests {
     }
 
     private static let music = "/System/Applications/Music.app", browser = "/Applications/Browser.app"
-    private let hands = Hands(), leave = SoundLeave(), desk: MixerDesk
+    private final class Running { var apps: Set<String> = [music, browser] }
+
+    private let hands = Hands(), leave = SoundLeave(), running = Running(), desk: MixerDesk
 
     init() {
-        desk = MixerDesk(hands: hands, leave: leave, runs: { _ in true }, looks: false)
+        desk = MixerDesk(hands: hands, leave: leave, runs: { [running] in running.apps.contains($0) }, looks: false)
         desk.start()
         desk.setWatching(true)
         play(Self.music, Self.browser)
@@ -82,6 +84,18 @@ struct MixerDeskTests {
         // It is still looked after: another helper of it opens the sound.
         desk.took([SoundProcess(id: 9, owner: Self.music, isPlaying: true, device: 5)])
         #expect(hands.plans[Self.music]?.processes == [9])
+    }
+
+    /// An app that closes its sound keeps its volume, as a browser does between two songs. One that quits does not.
+    @Test func anAppThatQuitsTakesItsVolumeWithIt() {
+        desk.toggleMute(of: Self.music)
+        play()
+        #expect(desk.ledger.apps.first?.isMuted == true && hands.plans.isEmpty)
+        running.apps = [Self.browser]
+        desk.appQuit()
+        #expect(!desk.ledger.apps.contains { $0.id == Self.music })
+        play(Self.music)
+        #expect(desk.ledger.apps.first { $0.id == Self.music }?.isMuted == false && hands.plans.isEmpty)
     }
 
     @Test func offMeansThatEveryAppSoundsAsBefore() {
