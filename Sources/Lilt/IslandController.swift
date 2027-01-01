@@ -174,9 +174,11 @@ final class IslandController {
 
     /// The half second starts when the answers appear, even if the question was visible earlier.
     private func updateOffer() {
-        let next = offer
-        guard next != lastOffer else { return }
+        let next = offer, last = lastOffer
+        guard next != last else { return }
         lastOffer = next
+        // When only the last buttons of a file's row go, the others stay where they are.
+        if case .files(let id, let buttons) = next, case .files(id, let before) = last, before.starts(with: buttons) { return }
         offeredSince = uptime()
     }
 
