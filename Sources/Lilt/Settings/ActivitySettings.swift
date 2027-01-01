@@ -147,9 +147,29 @@ struct ActivitySettings: View {
 
     var body: some View {
         Form {
-            Section("Timers") {
+            Section {
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound).item(.timerSound)
                     .disabled(!preferences[.timers] && !preferences[.stayAwake])
+                Picker("Sound during a Focus block", selection: $preferences.focusSoundscapeName) {
+                    ForEach(FocusSoundscape.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice.rawValue)
+                    }
+                }
+                .disabled(!preferences[.timers])
+                .item(.focusSoundscape)
+                LabeledContent("Soundscape volume") {
+                    Slider(value: $preferences.soundscapeVolume, in: 0.1...1)
+                        .frame(width: 180)
+                        .accessibilityLabel(Text("Soundscape volume"))
+                }
+                .disabled(!preferences[.timers] || preferences.focusSoundscape == .off)
+                .item(.soundscapeVolume)
+            } header: {
+                Text("Timers")
+            } footer: {
+                Text("The sound fades in while a Focus block runs and fades out at a break, a pause or the end. Lilt makes it as it plays, so it needs no files.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD).item(.replaceSystemHUD)
