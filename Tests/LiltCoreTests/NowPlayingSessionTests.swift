@@ -42,12 +42,12 @@ struct NowPlayingSessionTests {
         }
 
         /// Fires the timer for `deadline` at `now`, which may be before it is due.
-        mutating func fire(_ deadline: NowPlayingSession.Deadline, at now: Date) {
+        mutating func fire(_ deadline: NowPlayingSession.Deadline, playerSounds: Bool = false, at now: Date) {
             guard timers.removeValue(forKey: deadline) != nil else {
                 Issue.record("no timer for \(deadline)")
                 return
             }
-            send(.timerFired(deadline), at: now)
+            send(.timerFired(deadline, playerSounds: playerSounds), at: now)
         }
     }
 
@@ -248,6 +248,40 @@ struct NowPlayingSessionTests {
         #expect(h.session.current == nil && h.session.reported?.title == "B")
         h.send(.empty, at: at(32))
         #expect(h.session.reported == nil)
+    }
+
+    /// Chrome tells macOS only of the tab that played last. When a video there is paused, the song in another tab
+    /// goes on, and nothing else says so.
+    @Test func aPausedTrackStaysWhileItsAppIsHeard() {
+        var h = Harness()
+        let linger = NowPlayingRules().pausedLinger
+        h.send(.state(track("Song")), at: at(0))
+        h.send(.state(track("Video")), at: at(10))
+        h.send(.state(track("Video", playing: false)), at: at(13))
+        for turn in 1...3 {
+            h.fire(.presence, playerSounds: true, at: at(13 + linger * Double(turn)))
+            #expect(h.session.current?.title == "Video" && h.ends == 0)
+        }
+        h.fire(.presence, at: at(13 + linger * 4))
+        #expect(h.session.current == nil && h.ends == 1 && h.timers.isEmpty)
+    }
+
+    /// The sound of a browser stays open for some seconds after the last tab was closed.
+    @Test func aPlayerWithoutATrackGoesAlsoWhenItsAppIsHeard() {
+        var h = Harness()
+        h.send(.state(track("Video")), at: at(0))
+        h.send(.empty, at: at(1))
+        h.fire(.presence, playerSounds: true, at: at(3))
+        #expect(h.session.current == nil && h.ends == 1)
+    }
+
+    /// Whoever wants no paused track gets none.
+    @Test func aPausedTrackThatMayNotStayGoesAlsoWhenItsAppIsHeard() {
+        var h = Harness()
+        h.send(.rules(NowPlayingRules(pausedLinger: 0)), at: at(0))
+        h.send(.state(track("Video", playing: false)), at: at(1))
+        h.fire(.presence, playerSounds: true, at: at(3))
+        #expect(h.session.current == nil && h.ends == 1)
     }
 
     @Test(arguments: [NowPlayingSession.Input.helperDied, .restart])
