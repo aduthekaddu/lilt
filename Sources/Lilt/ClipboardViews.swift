@@ -389,7 +389,7 @@ private struct ClipboardCard: View {
             if case .image = item.kind {
                 Button(FileTransformKind.copyText.title) { actions?.transformShelfItems(.copyText, [URL(fileURLWithPath: item.text)]) }
                 if let shottr = actions?.shottr() {
-                    Button("Edit in Shottr") { if actions?.copyClipboardItem(item.id) == true { shottr.editClipboard() } }
+                    Button("Edit in Shottr") { shottr.edit(copyOf: URL(fileURLWithPath: item.text)) }
                 }
             }
             if case .file = item.kind {

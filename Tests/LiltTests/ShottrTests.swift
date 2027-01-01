@@ -43,15 +43,20 @@ extension PointerTests {
             #expect(!without.items.contains { $0.title == Self.title })
         }
 
-        /// Saving there must not change the history's own file, so the picture goes over the clipboard.
+        /// Saving there must not change the history's own file, and the clipboard keeps what is on it.
         @Test(arguments: [true, false])
-        func aCopiedPictureGoesThereOverTheClipboard(isThere: Bool) async throws {
+        func aCopiedPictureGoesThereAsACopy(isThere: Bool) async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-shottr-test-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let own = folder.appendingPathComponent("kept.png"), picture = Data("a picture".utf8)
+            if isThere { try picture.write(to: own) }
             let island = PointedIsland()
             defer { island.close() }
-            let clip = ClipboardItem(kind: .image(pixelWidth: 640, pixelHeight: 400), text: "/tmp/lilt-no-such.png", preview: "Image 640×400", copiedAt: Date())
-            var done: [String] = []
-            island.actions.copyClipboardItem = { done.append($0 == clip.id ? "copy" : "other"); return isThere }
-            island.actions.shottr = { Shottr { done += $0.map(\.absoluteString) } }
+            let clip = ClipboardItem(kind: .image(pixelWidth: 640, pixelHeight: 400), text: own.path, preview: "Image 640×400", copiedAt: Date())
+            var opened: [URL] = [], isCopied = false
+            island.actions.copyClipboardItem = { _ in isCopied = true; return true }
+            island.actions.shottr = { Shottr { opened += $0 } }
             island.controller.send(.upsert(Activity(id: IslandModel.clipboardID, source: "clipboard", priority: .background,
                                                     content: .clipboard(ClipboardContent(items: [clip])), startedAt: Date()), alert: false))
             await island.open()
@@ -63,7 +68,13 @@ extension PointerTests {
             let menu = try #require(places.lazy.compactMap { island.pointer.contextMenu(at: $0) }.first { $0.items.contains { $0.title == Self.title } })
             try choose(menu)
             await island.pointer.settle()
-            #expect(done == (isThere ? ["copy", "shottr://load/clipboard"] : ["copy"]))
+            defer { for copy in opened { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
+            #expect(!isCopied && opened.count == (isThere ? 1 : 0))
+            guard isThere, let copy = opened.first else { return }
+            #expect(copy.isFileURL && copy.pathExtension == "png" && copy.path != own.path)
+            #expect(try Data(contentsOf: copy) == picture)
+            try Data("drawn on".utf8).write(to: copy)
+            #expect(try Data(contentsOf: own) == picture)
         }
     }
 }
