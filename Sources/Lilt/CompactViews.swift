@@ -267,8 +267,8 @@ struct CompactTrailing: View {
 private struct ShortCountdownSchedule: TimelineSchedule {
     let end: Date
 
-    func entries(from start: Date, mode: TimelineScheduleMode) -> UnfoldSequence<Date, (Date?, Bool)> {
-        ShortCountdown.changes(from: start, to: end)
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        ShortCountdown.changes(from: start, to: end).thenNever
     }
 }
 
