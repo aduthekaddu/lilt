@@ -526,11 +526,26 @@ final class PieceController {
         reform(piece)
     }
 
-    /// Shows a drop as a card for a while.
-    private func look(at piece: Piece, for time: TimeInterval) {
-        piece.reveals = .card
+    /// Opens a piece that is smaller than that for a while.
+    private func look(at piece: Piece, as form: PieceForm = .card, for time: TimeInterval) {
+        piece.reveals = max(form, piece.reveals ?? .drop)
         reform(piece)
         close(piece, after: time)
+    }
+
+    /// The keys of its page, which the island does not have while it floats: the piece opens to its full size for a while,
+    /// or closes again. False if it does not float.
+    func show(_ id: ActivityID) -> Bool {
+        guard let piece = pieces.first(where: { $0.id == id && !$0.isGoingHome }) else { return false }
+        if piece.reveals == .full {
+            piece.reveals = nil
+            reform(piece)
+            close(piece, after: 0)
+        } else {
+            look(at: piece, as: .full, for: 8)
+        }
+        controller.feedback(.poke, isSilent: true)
+        return true
     }
 
     private func close(_ piece: Piece, after time: TimeInterval) {
