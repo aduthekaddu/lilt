@@ -20,6 +20,10 @@ public struct IslandBehavior: Equatable, Sendable {
     public var voiceOver: Bool
     /// Show a third live activity in a bubble beside the left wing.
     public var dualBubbles: Bool
+    /// Holding this key with the pointer on the closed island takes it out of the way (`Suppression.steppedAside`).
+    public var stepAside: StepAsideKey
+    /// A pointer thrown against the top edge of the screen has to rest longer (`HoverIntent.topEdge`).
+    public var guardsTopEdge: Bool
     /// Show the first two activities side by side where the island would open on the page of one of them.
     public var autoDuo: Bool
     /// Which parts are on, and how the user arranged their pages.
@@ -30,7 +34,8 @@ public struct IslandBehavior: Equatable, Sendable {
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
                 hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
-                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false, toolbox: Toolbox = Toolbox()) {
+                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false,
+                stepAside: StepAsideKey = .none, guardsTopEdge: Bool = false, toolbox: Toolbox = Toolbox()) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
         self.collapseDelay = collapseDelay
@@ -43,12 +48,23 @@ public struct IslandBehavior: Equatable, Sendable {
         self.voiceOver = voiceOver
         self.dualBubbles = dualBubbles
         self.autoDuo = autoDuo
+        self.stepAside = stepAside
+        self.guardsTopEdge = guardsTopEdge
         self.toolbox = toolbox
     }
 }
 
+/// The key that makes the closed island give way to what is under it.
+public enum StepAsideKey: String, Sendable, CaseIterable, Codable {
+    case none, option, control, command
+}
+
 public enum Suppression: String, Sendable, CaseIterable, Codable {
     case fullscreen, userHidden, noDisplay
+    /// Nobody can see the island (`WakeCycle.isResting`).
+    case asleep
+    /// The user holds the key that lets them reach the menu bar under the island (`IslandBehavior.stepAside`).
+    case steppedAside
 }
 
 /// Where the pointer is: off the island, on it, or on a bubble beside its right or left wing.
@@ -660,7 +676,14 @@ public struct IslandModel: Equatable, Sendable {
             if on {
                 suppressions.insert(reason)
                 isDragging = false
-                if isExpanded { collapse(now: now, &effects) }
+                if reason == .asleep {
+                    // What was under way is over, and no report says so. An island pinned open is there after the wake.
+                    pointer = .outside
+                    isMenuOpen = false
+                    pageSwipe = .idle
+                    agentSwipe = .idle
+                }
+                if isExpanded, !(reason == .asleep && isPinned) { collapse(now: now, &effects) }
                 clearPeek(&effects)
             } else {
                 suppressions.remove(reason)
@@ -843,9 +866,16 @@ public struct IslandModel: Equatable, Sendable {
 
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
+    public static let vitalsID: ActivityID = "vitals"
 
     /// Whether files can be dropped on the island.
     public var takesFiles: Bool { behavior.toolbox.isOn(.shelf) }
+
+    /// Whether an activity's page is in the open island, in front or sliding in beside the one that is.
+    public func showsPage(of id: ActivityID) -> Bool {
+        guard case .expanded(let page, _, _) = presentation else { return false }
+        return page == .activity(id) || pageSlide?.beside.contains { $0.page == .activity(id) } == true
+    }
 
     /// After a drag, show the shelf if it has anything, otherwise whatever opening would show.
     private var shelfPage: ExpandedPage {

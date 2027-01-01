@@ -13,11 +13,11 @@ enum VisualizerMode: String, CaseIterable, Sendable {
 }
 
 /// When the ticked bars' display link should exist. It runs only while music is playing, the
-/// bars are the ticked kind, and their view is in a window. Pause, still bars, smooth bars and
-/// a view off screen schedule nothing.
+/// bars are the ticked kind, and someone could see them (`SeenView`). Pause, still bars, smooth bars
+/// and a view off screen or behind the lock screen schedule nothing.
 enum VisualizerTicker {
-    static func wantsLink(isPlaying: Bool, mode: VisualizerMode, inWindow: Bool) -> Bool {
-        isPlaying && inWindow && mode == .ticked
+    static func wantsLink(isPlaying: Bool, mode: VisualizerMode, isSeen: Bool) -> Bool {
+        isPlaying && isSeen && mode == .ticked
     }
 }
 
@@ -62,13 +62,14 @@ enum TintEase: Equatable {
 
 /// Four bars that dance while music plays and rest when it does not. Nothing runs while
 /// paused, hidden or off screen.
-final class VisualizerView: NSView {
+final class VisualizerView: SeenView {
     private var bars: [CALayer] = []
     private var isPlaying = false
     private var color: NSColor = .white
     private var hasColor = false
     private var mode: VisualizerMode = .ticked
     private var link: CADisplayLink?
+    var isTicking: Bool { link != nil }
     private static let durations: [CFTimeInterval] = [0.48, 0.37, 0.56, 0.42]
     private static let peaks: [CGFloat] = [0.95, 0.7, 1.0, 0.6]
     private static let stillHeights: [CGFloat] = [0.55, 0.85, 0.65, 0.4]
@@ -106,10 +107,7 @@ final class VisualizerView: NSView {
         // needs no new animations; restarting them every frame of a morph would stutter.
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        apply()
-    }
+    override func seenChanged() { apply() }
 
     func update(isPlaying: Bool, color: NSColor, mode: VisualizerMode, tintEase: TintEase?) {
         if color != self.color {
@@ -138,7 +136,8 @@ final class VisualizerView: NSView {
         CATransaction.commit()
     }
 
-    private var moving: Bool { isPlaying && window != nil && mode != .still }
+    private var moving: Bool { isPlaying && isSeen && mode != .still }
+    var isDancing: Bool { bars.contains { $0.animation(forKey: "dance") != nil } }
 
     private func apply() {
         CATransaction.begin()
@@ -165,10 +164,10 @@ final class VisualizerView: NSView {
     /// committed transaction per step. The link is invalidated as soon as it is no longer wanted,
     /// including on pause, so a paused player does not keep the callback.
     private func updateTicker() {
-        let wanted = VisualizerTicker.wantsLink(isPlaying: isPlaying, mode: mode, inWindow: window != nil)
+        let wanted = VisualizerTicker.wantsLink(isPlaying: isPlaying, mode: mode, isSeen: isSeen)
         if wanted, link == nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
+            link.preferredFrameRateRange = FramePace.bars.range()
             link.add(to: .main, forMode: .common)
             self.link = link
         } else if !wanted, let link {

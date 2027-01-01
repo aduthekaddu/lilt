@@ -19,7 +19,7 @@ extension Preferences {
     }
 
     /// Nothing in here says anything about this Mac or its user. What Lilt remembers for itself, such as the
-    /// welcome it has shown, stays out (`Key.isKeptToItself`).
+    /// welcome it has shown, and the leave to look up lyrics stay out (`Key.isKeptToItself`).
     static let entries: [Entry] = controls + parts + arrangement + shortcutEntries
 
     private static let controls: [Entry] = [
@@ -36,6 +36,8 @@ extension Preferences {
         flag(.swipeBetweenPages, \.swipeBetweenPages),
         flag(.dualBubbles, \.dualBubbles),
         flag(.autoDuo, \.autoDuo),
+        text(.stepAside, \.stepAside) { StepAsideKey(rawValue: $0) != nil },
+        flag(.guardsTopEdge, \.guardsTopEdge),
         flag(.hudsInFullscreen, \.hudsInFullscreen),
         flag(.hideInFullscreen, \.hideInFullscreen),
         flag(.replaceSystemHUD, \.replaceSystemHUD),

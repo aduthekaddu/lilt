@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     @Bindable var state: SettingsState
     let loginItems: LoginItemActions
@@ -20,7 +21,8 @@ struct SettingsView: View {
                 .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
         } detail: {
             ScrollViewReader { scroll in
-                SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, hotKeys: hotKeys, state: state, loginItems: loginItems)
+                SettingsPageContent(preferences: preferences, hudReplacement: hudReplacement, mediaBridge: mediaBridge, hotKeys: hotKeys,
+                                    state: state, loginItems: loginItems)
                     .environment(\.foundItem, state.lit)
                     .task(id: state.lit) { await lead(to: state.lit, in: scroll) }
             }
@@ -42,6 +44,7 @@ struct SettingsView: View {
 struct SettingsPageContent: View {
     let preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    let mediaBridge: MediaBridgeStatus
     let hotKeys: HotKeys
     let state: SettingsState
     let loginItems: LoginItemActions
@@ -58,7 +61,7 @@ struct SettingsPageContent: View {
         case .appearance: AppearanceSettings(preferences: preferences)
         case .companion: CompanionSettings(preferences: preferences, isOnScreen: state.isOnScreen)
         case .agents: AgentSettings(preferences: preferences)
-        case .nowPlaying: MediaSettings(preferences: preferences)
+        case .nowPlaying: MediaSettings(preferences: preferences, bridge: mediaBridge)
         case .activities: ActivitySettings(preferences: preferences, hudReplacement: hudReplacement)
         case .shortcuts: ShortcutSettings(preferences: preferences, hotKeys: hotKeys)
         case .general: GeneralSettings(preferences: preferences, state: state, loginItems: loginItems)
