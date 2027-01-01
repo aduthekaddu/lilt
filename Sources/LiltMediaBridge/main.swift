@@ -223,6 +223,8 @@ private final class Bridge {
                 }
             }
         case "refresh": scheduleRefresh()
+        // On the queue that reads the player, so that an answer means that queue moves.
+        case "ping": queue.async { [self] in emit(.pong) }
         default: break
         }
     }

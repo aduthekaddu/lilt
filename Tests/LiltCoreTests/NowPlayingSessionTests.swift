@@ -18,6 +18,7 @@ struct NowPlayingSessionTests {
         var timers: [NowPlayingSession.Deadline: Date] = [:]
         var actions: [NowPlayingSession.Action] = []
         var launches = 0
+        var stops = 0
         var ends = 0
 
         init() {
@@ -33,6 +34,7 @@ struct NowPlayingSessionTests {
                 case .schedule(let deadline, let date): timers[deadline] = date
                 case .cancel(let deadline): timers[deadline] = nil
                 case .launchHelper: launches += 1
+                case .stopHelper: stops += 1
                 case .end: ends += 1
                 case .show, .endArtworkHold: break
                 }
@@ -47,6 +49,173 @@ struct NowPlayingSessionTests {
             }
             send(.timerFired(deadline), at: now)
         }
+    }
+
+    // MARK: - How the helper is
+
+    @Test func aHelperThatTalksIsWorking() {
+        var h = Harness()
+        #expect(h.session.health == .starting)
+        h.send(.helperSpoke, at: at(0.1))
+        #expect(h.session.health == .working)
+        h.send(.helperDied, at: at(1))
+        #expect(h.session.health == .restarting(failures: 1))
+        h.fire(.restart, at: at(2))
+        h.send(.launched, at: at(2))
+        #expect(h.session.health == .restarting(failures: 1), "it has not said anything yet")
+        h.send(.helperSpoke, at: at(2.1))
+        #expect(h.session.health == .working)
+    }
+
+    @Test func aHelperThatKeepsDyingIsCounted() {
+        var h = Harness(), now = 0.0
+        for failure in 1...8 {
+            h.send(.helperSpoke, at: at(now))
+            h.send(.helperDied, at: at(now))
+            #expect(h.session.health == .restarting(failures: failure))
+            now = h.timers[.restart]!.timeIntervalSince(Self.t0)
+            h.fire(.restart, at: at(now))
+            h.send(.launched, at: at(now))
+        }
+        #expect(now == 1 + 2 + 4 + 8 + 16 + 32 + 60 + 60, "never faster than once a minute in the end")
+        h.send(.helperSpoke, at: at(now))
+        h.send(.helperDied, at: at(now + 31))
+        #expect(h.session.health == .restarting(failures: 1), "it had run for a while")
+    }
+
+    /// It hangs as it starts, so it is replaced after a while. That it ran that long is no sign of health.
+    @Test func aHelperThatNeverSaysAWordEarnsNoFastRestart() {
+        var h = Harness(), now = 0.0
+        for failure in 1...4 {
+            h.send(.helperDied, at: at(now + 40))
+            #expect(h.session.health == .restarting(failures: failure))
+            now = h.timers[.restart]!.timeIntervalSince(Self.t0)
+            h.fire(.restart, at: at(now))
+            h.send(.launched, at: at(now))
+        }
+    }
+
+    @Test func aHelperThatDoesNotAnswerIsReplaced() {
+        var h = Harness()
+        h.send(.helperSpoke, at: at(0))
+        h.send(.asked, at: at(100))
+        h.send(.asked, at: at(101))
+        #expect(h.timers[.answer] == at(102), "the second question gives it no more time")
+        h.fire(.answer, at: at(102))
+        #expect(h.stops == 1)
+        #expect(h.session.health == .restarting(failures: 1))
+        #expect(h.timers[.restart] == at(103))
+        #expect(h.timers[.answer] == nil)
+    }
+
+    @Test func anAnswerEndsTheWait() {
+        var h = Harness()
+        h.send(.helperSpoke, at: at(0))
+        h.send(.asked, at: at(100))
+        h.send(.helperAnswered, at: at(100.01))
+        #expect(h.timers[.answer] == nil)
+        #expect(h.stops == 0)
+    }
+
+    /// It takes the first of two commands and hangs over the second.
+    @Test func theFirstAnswerIsNotAlsoTheSecond() {
+        var h = Harness()
+        h.send(.helperSpoke, at: at(0))
+        h.send(.asked, at: at(100))
+        h.send(.asked, at: at(100.1))
+        h.send(.helperAnswered, at: at(100.2))
+        #expect(h.timers[.answer] == at(102.2))
+        // News about the player is no answer either.
+        h.send(.helperSpoke, at: at(100.3))
+        h.fire(.answer, at: at(102.2))
+        #expect(h.stops == 1)
+    }
+
+    /// macOS looks at a program before it runs it for the first time, which can take seconds.
+    @Test func aNewHelperHasLongerForItsFirstWord() {
+        var h = Harness()
+        h.send(.asked, at: at(0))
+        #expect(h.timers[.answer] == at(NowPlayingSession.startWithin))
+        h.fire(.answer, at: at(NowPlayingSession.startWithin))
+        #expect(h.stops == 1)
+        h.fire(.restart, at: at(16))
+        h.send(.launched, at: at(16))
+        h.send(.asked, at: at(16))
+        h.send(.helperAnswered, at: at(16.1))
+        #expect(h.timers[.answer] == nil, "what the old one owed is forgotten")
+        #expect(h.session.health == .working)
+    }
+
+    /// It greets, and hangs before it answers what it was asked at its start.
+    @Test func aGreetingIsNoAnswer() {
+        var h = Harness()
+        h.send(.asked, at: at(0))
+        h.send(.helperSpoke, at: at(3))
+        #expect(h.session.health == .starting)
+        #expect(h.timers[.answer] == at(3 + NowPlayingSession.answerWithin), "macOS has let it run, so the answer comes at once")
+        h.send(.helperSpoke, at: at(4))
+        #expect(h.timers[.answer] == at(5), "more news gives it no more time")
+        h.fire(.answer, at: at(5))
+        #expect(h.stops == 1)
+        #expect(h.session.health == .restarting(failures: 1))
+    }
+
+    @Test func nobodyWaitsForAHelperThatIsNotThere() {
+        var h = Harness()
+        h.send(.helperDied, at: at(1))
+        h.send(.asked, at: at(1.5))
+        #expect(h.timers[.answer] == nil)
+    }
+
+    @Test func macOSIsNotAskedEveryMinuteWhenItSaysNo() {
+        var h = Harness()
+        h.send(.helperRefused, at: at(0.1))
+        h.send(.helperDied, at: at(0.2))
+        #expect(h.session.health == .refused)
+        #expect(h.timers[.restart] == at(0.2 + NowPlayingSession.refusedRestartDelay))
+        h.fire(.restart, at: at(1000))
+        h.send(.launched, at: at(1000))
+        #expect(h.session.health == .refused)
+        h.send(.helperSpoke, at: at(1000.1))
+        #expect(h.session.health == .working)
+    }
+
+    /// The next helper hangs instead. That is no refusal, so it is tried again as soon as any other.
+    @Test func aRefusalCountsForItsOwnHelper() {
+        var h = Harness()
+        h.send(.helperRefused, at: at(0.1))
+        h.send(.helperDied, at: at(0.2))
+        h.fire(.restart, at: at(1000))
+        h.send(.launched, at: at(1000))
+        h.send(.asked, at: at(1000))
+        h.send(.helperSpoke, at: at(1000.1))
+        h.fire(.answer, at: at(1003))
+        #expect(h.session.health == .restarting(failures: 2))
+        #expect(h.timers[.restart].map { $0 <= at(1063) } == true)
+    }
+
+    @Test func withoutItsFileNothingIsTried() {
+        var h = Harness()
+        h.send(.helperMissing, at: at(0))
+        #expect(h.session.health == .missing)
+        #expect(h.timers.isEmpty)
+    }
+
+    @Test func theUserCanStartItAgainAtOnce() {
+        var h = Harness()
+        h.send(.state(track("A")), at: at(0))
+        for second in 1...3 { h.send(.helperDied, at: at(Double(second))) }
+        let launches = h.launches
+        h.send(.restart, at: at(4))
+        #expect(h.launches == launches + 1)
+        #expect(h.timers[.restart] == nil)
+        #expect(h.session.health == .starting)
+        h.send(.launched, at: at(4))
+        h.send(.helperSpoke, at: at(4.1))
+        h.send(.empty, at: at(4.1))
+        #expect(h.session.health == .working)
+        h.send(.helperDied, at: at(5))
+        #expect(h.timers[.restart] == at(6), "the next restart is a fast one again")
     }
 
     // MARK: - What the user wants to hear of
@@ -248,6 +417,7 @@ struct NowPlayingSessionTests {
             h.send(.launched, at: at(now))
         }
         #expect(delays == [1, 2, 4, 8, 16, 32, 60, 60])
+        h.send(.helperSpoke, at: at(now))
         h.send(.helperDied, at: at(now + 31))
         #expect(h.timers[.restart] == at(now + 32))
     }

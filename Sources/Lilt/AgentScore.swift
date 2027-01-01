@@ -133,7 +133,7 @@ private struct BreathShade: NSViewRepresentable {
     func makeNSView(context: Context) -> Shade { Shade() }
     func updateNSView(_ view: Shade, context: Context) {}
 
-    final class Shade: NSView {
+    final class Shade: SeenView {
         private let shade = CALayer()
         private var link: CADisplayLink?
 
@@ -160,13 +160,13 @@ private struct BreathShade: NSViewRepresentable {
             }
         }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
+        override func seenChanged() {
+            guard isSeen != (link != nil) else { return }
             link?.invalidate()
             link = nil
-            guard window != nil else { return }
+            guard isSeen else { return }
             let link = displayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 5, maximum: 8, preferred: 6)
+            link.preferredFrameRateRange = FramePace.breath.range()
             link.add(to: .main, forMode: .common)
             self.link = link
         }

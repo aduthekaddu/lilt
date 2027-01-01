@@ -9,6 +9,8 @@ final class NowPlayingSource: ActivitySource {
     static let activityID: ActivityID = "nowplaying"
 
     private let artwork: ArtworkProvider
+    /// The words of what plays. Nil in a test without them.
+    let lyrics: LyricsSource?
     private var host: ActivityHost?
     private var session = NowPlayingSession()
     private var process: Process?
@@ -46,9 +48,21 @@ final class NowPlayingSource: ActivitySource {
     /// The process id of the helper whose report is on screen. The debug interface shows it, so
     /// a drive can tell a restarted helper's report from the one its dead predecessor left.
     private(set) var reportingHelper: pid_t?
+    /// How the helper is, for Settings.
+    let status = MediaBridgeStatus()
+    /// Called once the helper has answered, or it is clear that it will not, or it has had its time.
+    private var answered: [(check: UInt64, done: () -> Void)] = []
+    private var checks: UInt64 = 0
+    /// The program that reads what plays. Tests give their own.
+    private let helper: URL
 
-    init(artwork: ArtworkProvider) {
+    init(artwork: ArtworkProvider, lyrics: LyricsSource? = nil, helper: URL = NowPlayingSource.bundledHelper) {
         self.artwork = artwork
+        self.lyrics = lyrics
+        self.helper = helper
+        lyrics?.onChange = { [weak self] _ in self?.showCurrent() }
+        status.restart = { [weak self] in self.map { $0.perform($0.session.handle(.restart, at: Date())) } }
+        status.check = { [weak self] in self?.check {} }
     }
 
     func start(_ host: ActivityHost) {
@@ -63,6 +77,30 @@ final class NowPlayingSource: ActivitySource {
         perform(session.handle(.stop, at: Date()))
     }
 
+    /// Asks the helper to read the player again. News during a sleep can have been lost.
+    func refresh() { ask(["cmd": "refresh"]) }
+
+    /// Finds out whether the helper still answers. One that does not is replaced.
+    func check(_ done: @escaping () -> Void) {
+        checks += 1
+        let check = checks
+        answered.append((check, done))
+        ask(nil)
+        // A new helper may take longer for its first answer than whoever asks here waits.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.checkWithin) { [weak self] in
+            MainActor.assumeIsolated { self?.tell { $0 == check } }
+        }
+    }
+
+    /// A little more than a helper that works has for its answer, so that the verdict on one that hangs comes first.
+    static let checkWithin = NowPlayingSession.answerWithin + 0.25
+
+    private func tell(_ isMeant: (UInt64) -> Bool) {
+        let told = answered.filter { isMeant($0.check) }
+        answered.removeAll { isMeant($0.check) }
+        told.forEach { $0.done() }
+    }
+
     func send(_ command: MediaCommand) {
         let object: [String: Any]
         switch command {
@@ -73,6 +111,18 @@ final class NowPlayingSource: ActivitySource {
         case .previous: object = ["cmd": "previous"]
         case .seek(let position): object = ["cmd": "seek", "position": position]
         }
+        ask(object)
+    }
+
+    /// Sends `object`, and has the helper say that it took it. Nothing is asked while nobody needs it, so an
+    /// idle helper sleeps.
+    private func ask(_ object: [String: Any]?) {
+        object.map(write)
+        write(["cmd": "ping"])
+        perform(session.handle(.asked, at: Date()))
+    }
+
+    private func write(_ object: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
         // The throwing API reports a dead helper as an error instead of raising an exception.
         do {
@@ -85,13 +135,15 @@ final class NowPlayingSource: ActivitySource {
     // MARK: - Session actions
 
     private func perform(_ actions: [NowPlayingSession.Action]) {
+        defer {
+            if status.health != session.health { status.health = session.health }
+            if session.deadlines[.answer] == nil { tell { _ in true } }
+        }
         for action in actions {
             switch action {
             case .show(let content, let peek):
-                let activity = Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
-                                        content: .nowPlaying(content), startedAt: Date())
-                let alert = (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil)
-                host?.upsert(activity, alert: alert)
+                lyrics?.handle(.track(LyricsQuery(content)))
+                show(content, alert: (peek == .always && peeksOnTrackChange) || (peek == .ifAbsent && host?.activity(Self.activityID) == nil))
             case .end:
                 host?.end(Self.activityID)
             case .schedule(let deadline, let date):
@@ -100,10 +152,24 @@ final class NowPlayingSource: ActivitySource {
                 timers.removeValue(forKey: deadline)?.work.cancel()
             case .launchHelper:
                 launch()
+            case .stopHelper:
+                endHelper()
             case .endArtworkHold:
                 artwork.endHold()
             }
         }
+    }
+
+    private func show(_ content: NowPlayingContent, alert: Bool) {
+        var content = content
+        if let lyrics { content.lyrics = lyrics.drawer }
+        host?.upsert(Activity(id: Self.activityID, source: "nowplaying", priority: content.isPlaying ? .active : .ambient,
+                              content: .nowPlaying(content), startedAt: Date()), alert: alert)
+    }
+
+    /// The drawer has changed, and the track has not.
+    private func showCurrent() {
+        if let current = session.current { show(current, alert: false) }
     }
 
     private func schedule(_ deadline: NowPlayingSession.Deadline, at date: Date) {
@@ -131,16 +197,19 @@ final class NowPlayingSource: ActivitySource {
 
     // MARK: - Helper process
 
-    private var bridgeURL: URL {
+    nonisolated static var bundledHelper: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge")
     }
 
     private func launch() {
-        guard session.isRunning, FileManager.default.isExecutableFile(atPath: bridgeURL.path) else { return }
-        retireHelper()
+        guard session.isRunning else { return }
+        endHelper()
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else {
+            return perform(session.handle(.helperMissing, at: Date()))
+        }
         let generation = self.generation
         let process = Process()
-        process.executableURL = bridgeURL
+        process.executableURL = helper
         let stdout = Pipe()
         let stdin = Pipe()
         process.standardOutput = stdout
@@ -151,12 +220,12 @@ final class NowPlayingSource: ActivitySource {
             // At EOF the handler keeps firing with empty data; detach it or it spins.
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                // The end of what it says is the end of the helper. News of the process itself can overtake its
+                // last line, which may be the reason why it ended.
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeEnded(generation) } }
                 return
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data, from: generation) } }
-        }
-        process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.bridgeExited(generation) } }
         }
         do {
             try process.run()
@@ -164,10 +233,19 @@ final class NowPlayingSource: ActivitySource {
             input = stdin.fileHandleForWriting
             output = stdout.fileHandleForReading
             perform(session.handle(.launched, at: Date()))
+            // One that starts and then says nothing would otherwise never be noticed.
+            ask(nil)
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
+            retireHelper()
             perform(session.handle(.launchFailed, at: Date()))
         }
+    }
+
+    /// Ends the current helper, whatever it is doing. It keeps nothing that could be lost.
+    private func endHelper() {
+        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        retireHelper()
     }
 
     /// Forgets the current helper, so anything it already queued is dropped.
@@ -180,9 +258,9 @@ final class NowPlayingSource: ActivitySource {
         buffer.removeAll()
     }
 
-    private func bridgeExited(_ generation: UInt64) {
+    private func bridgeEnded(_ generation: UInt64) {
         guard generation == self.generation, session.isRunning else { return }
-        retireHelper()
+        endHelper()
         perform(session.handle(.helperDied, at: Date()))
     }
 
@@ -201,6 +279,12 @@ final class NowPlayingSource: ActivitySource {
     func receive(_ line: Data, at now: Date) {
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = message["type"] as? String else { return }
+        let word: NowPlayingSession.Input = switch type {
+        case "error": .helperRefused
+        case "pong": .helperAnswered
+        default: .helperSpoke
+        }
+        perform(session.handle(word, at: now))
         switch type {
         case "empty":
             perform(session.handle(.empty, at: now))
@@ -250,4 +334,15 @@ final class NowPlayingSource: ActivitySource {
         if !rules.ignores(content) { artwork.want(content.artworkID, holdPrevious: session.holdsPreviousArtwork(for: content)) }
         return content
     }
+}
+
+/// The helper's health as Settings shows it.
+@MainActor @Observable
+final class MediaBridgeStatus {
+    fileprivate(set) var health = MediaBridgeHealth.starting
+    @ObservationIgnored fileprivate(set) var restart: () -> Void = {}
+    /// Asks the helper whether it is still there.
+    @ObservationIgnored fileprivate(set) var check: () -> Void = {}
+
+    init(health: MediaBridgeHealth = .starting) { self.health = health }
 }

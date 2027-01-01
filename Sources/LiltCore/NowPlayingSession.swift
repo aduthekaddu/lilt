@@ -28,6 +28,8 @@ public struct NowPlayingSession: Equatable, Sendable {
         case stale
         /// Launch the helper again.
         case restart
+        /// The helper was asked something and has said nothing since.
+        case answer
     }
 
     /// Whether an update should make the island peek.
@@ -47,6 +49,18 @@ public struct NowPlayingSession: Equatable, Sendable {
         case empty
         case rules(NowPlayingRules)
         case helperDied
+        /// The helper is not where it belongs.
+        case helperMissing
+        /// The helper said something of its own accord.
+        case helperSpoke
+        /// The helper answered the oldest question that waits for one.
+        case helperAnswered
+        /// macOS does not let the helper read what plays. It ends after saying so.
+        case helperRefused
+        /// The helper was asked something that it answers at once.
+        case asked
+        /// The user wants the helper started again, now.
+        case restart
         /// A timer for this deadline went off. It may be early; the session decides.
         case timerFired(Deadline)
         case stop
@@ -59,14 +73,22 @@ public struct NowPlayingSession: Equatable, Sendable {
         case schedule(Deadline, at: Date)
         case cancel(Deadline)
         case launchHelper
+        /// End a helper that no longer answers.
+        case stopHelper
         /// Stop holding the previous cover while a new one loads (`ArtworkHold.endHold`).
         case endArtworkHold
     }
 
     public static let staleAfter: TimeInterval = 5
-    /// A helper that ran this long before dying earns a fast restart again.
+    /// A helper that worked and ran this long before dying earns a fast restart again.
     public static let healthyRun: TimeInterval = 30
     public static let maximumRestartDelay: TimeInterval = 60
+    /// macOS seldom changes its mind, and asking it costs a new process each time.
+    public static let refusedRestartDelay: TimeInterval = 15 * 60
+    /// A helper that works answers within milliseconds, but a busy Mac can hold it up.
+    public static let answerWithin: TimeInterval = 2
+    /// The first answer of a new helper takes longer: macOS checks the program before it runs.
+    public static let startWithin: TimeInterval = 15
 
     public private(set) var presence: NowPlayingPresence
     public private(set) var current: NowPlayingContent?
@@ -79,7 +101,16 @@ public struct NowPlayingSession: Equatable, Sendable {
     public private(set) var isRunning = false
     /// The player reported no item and no state has arrived since: the empty-state grace period.
     public private(set) var reportedEmpty = false
+    public private(set) var health = MediaBridgeHealth.starting
+    /// How often the helper has ended since one last ran for a while.
+    private var failures = 0
     private var launchedAt: Date?
+    /// This helper has said something, so it runs.
+    private var hasSpoken = false
+    /// macOS lets this helper read nothing. The next one may still end for another reason.
+    private var isRefused = false
+    /// Questions this helper has not answered yet.
+    private var unanswered = 0
     private var restartDelay: TimeInterval = 1
 
     public init(presence: NowPlayingPresence = NowPlayingPresence()) {
@@ -111,10 +142,46 @@ public struct NowPlayingSession: Equatable, Sendable {
             break
 
         case .launched:
-            launchedAt = now
+            (launchedAt, hasSpoken, isRefused, unanswered) = (now, false, false, 0)
+            if failures == 0, health != .refused { health = .starting }
 
         case .launchFailed:
-            scheduleRestart(at: now, &actions)
+            failed(at: now, &actions)
+
+        case .helperMissing:
+            health = .missing
+
+        case .helperSpoke:
+            if unanswered == 0 {
+                health = .working
+            } else if !hasSpoken {
+                // macOS has let it run, so what it was asked at its start is answered at once now.
+                set(.answer, now.addingTimeInterval(Self.answerWithin), &actions)
+            }
+            hasSpoken = true
+
+        case .helperAnswered:
+            health = .working
+            hasSpoken = true
+            unanswered = max(0, unanswered - 1)
+            // Each question has its answer. One that follows the first must not go unnoticed because of it.
+            set(.answer, unanswered == 0 ? nil : now.addingTimeInterval(Self.answerWithin), &actions)
+
+        case .helperRefused:
+            (health, isRefused) = (.refused, true)
+
+        case .asked:
+            guard launchedAt != nil else { break }
+            unanswered += 1
+            // Later questions do not push back the time by which the first must be answered.
+            if deadlines[.answer] == nil { set(.answer, now.addingTimeInterval(hasSpoken ? Self.answerWithin : Self.startWithin), &actions) }
+
+        case .restart:
+            (failures, restartDelay, launchedAt, health, isRefused) = (0, 1, nil, .starting, false)
+            set(.restart, nil, &actions)
+            set(.answer, nil, &actions)
+            letGoUnlessReported(at: now, &actions)
+            actions.append(.launchHelper)
 
         case .rules:
             if let current, rules.ignores(current) {
@@ -155,13 +222,13 @@ public struct NowPlayingSession: Equatable, Sendable {
             set(.presence, presence.deadline, &actions)
 
         case .helperDied:
-            // Only a helper that ran for a while earns a fast restart; one that keeps dying backs off.
-            if let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { restartDelay = 1 }
+            // Only a helper that worked for a while earns a fast restart; one that keeps dying backs off.
+            if hasSpoken, let launchedAt, now.timeIntervalSince(launchedAt) > Self.healthyRun { (failures, restartDelay) = (0, 1) }
             launchedAt = nil
             (ignored, reported) = (nil, nil)
-            // The first death sets the stale deadline; later deaths must not push it back.
-            if deadlines[.stale] == nil { set(.stale, now.addingTimeInterval(Self.staleAfter), &actions) }
-            scheduleRestart(at: now, &actions)
+            set(.answer, nil, &actions)
+            letGoUnlessReported(at: now, &actions)
+            failed(at: now, &actions)
 
         case .timerFired(let deadline):
             guard let due = deadlines[deadline] else { break }
@@ -178,6 +245,9 @@ public struct NowPlayingSession: Equatable, Sendable {
                 end(&actions)
             case .restart:
                 actions.append(.launchHelper)
+            case .answer:
+                actions.append(.stopHelper)
+                actions += handle(.helperDied, at: now)
             }
 
         case .stop:
@@ -199,8 +269,17 @@ public struct NowPlayingSession: Equatable, Sendable {
         actions.append(.end)
     }
 
+    /// The helper is gone. What it reported last stays for a moment, so that a restart does not show. The first
+    /// death sets the deadline; later ones must not push it back.
+    private mutating func letGoUnlessReported(at now: Date, _ actions: inout [Action]) {
+        if deadlines[.stale] == nil { set(.stale, now.addingTimeInterval(Self.staleAfter), &actions) }
+    }
+
     /// Restarts with backoff, so a helper that cannot run never becomes a busy loop.
-    private mutating func scheduleRestart(at now: Date, _ actions: inout [Action]) {
+    private mutating func failed(at now: Date, _ actions: inout [Action]) {
+        failures += 1
+        guard !isRefused else { return set(.restart, now.addingTimeInterval(Self.refusedRestartDelay), &actions) }
+        health = .restarting(failures: failures)
         let delay = restartDelay
         restartDelay = min(restartDelay * 2, Self.maximumRestartDelay)
         set(.restart, now.addingTimeInterval(delay), &actions)
