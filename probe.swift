@@ -49,10 +49,9 @@ func accessories() -> String {
     return "\(list.count): " + list.map { "\(IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as NSDictionary? ?? [:])" }.joined(separator: "\n")
 }
 print(accessories())
-var heard: [String: Int] = [:]
+nonisolated(unsafe) var counts: [String: Int] = [:]
 for key in ["com.apple.system.accpowersources.attach", "com.apple.system.accpowersources.timeremaining", "com.apple.system.accpowersources.source"] {
-    var token: Int32 = 0
-    print("notify", key, notify_register_dispatch(key, &token, .main) { _ in heard[key, default: 0] += 1 })
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in counts[(name!.rawValue as String), default: 0] += 1 }, key as CFString, nil, .deliverImmediately)
 }
 if let create = has("IOPSCreatePowerSource").map({ unsafeBitCast($0, to: Create.self) }),
    let set = has("IOPSSetPowerSourceDetails").map({ unsafeBitCast($0, to: SetDetails.self) }),
@@ -69,11 +68,11 @@ if let create = has("IOPSCreatePowerSource").map({ unsafeBitCast($0, to: Create.
         made.append(id)
     }
     RunLoop.main.run(until: Date() + 2)
-    print(accessories()); print(heard)
+    print(accessories()); print(counts)
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["-g", "accps"]; try? p.run(); p.waitUntilExit()
     for id in made { _ = release(id) }
     RunLoop.main.run(until: Date() + 2)
-    print("after", accessories()); print(heard)
+    print("after", accessories()); print(counts)
 }
 section("cameras")
 print("status", AVCaptureDevice.authorizationStatus(for: .video).rawValue)
