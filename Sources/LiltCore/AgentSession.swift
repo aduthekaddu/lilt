@@ -50,11 +50,58 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     var nextStep = 0
     /// Calls the user allowed on the island that have not ended yet.
     var allowed: [AgentToolCall] = []
+    /// What the user typed that the agent has not heard yet, oldest first.
+    public var remarks: [AgentRemark] { notes.compactMap { $0.request == nil ? $0.remark : nil } }
+
+    /// Each note keeps its place until its connection takes it. A failed write makes it available again.
+    struct Note: Equatable, Sendable {
+        let remark: AgentRemark
+        var request: String?
+    }
+    var notes: [Note] = []
+    /// The agent's last words as it wrote them. `stage` has what the card shows of them. Nil when they did not come whole.
+    public internal(set) var answer: String?
+    var pendingTurn: PendingTurn?
+    /// The connection of a hook that stays after the end of a turn, to wake the agent with the user's words.
+    var ear: String?
+    /// Whether its own turn is over. What its helpers do after that does not start another.
+    var isResting = false
 
     public var id: AgentSessionKey { key }
     public var request: AgentRequest? { requests.first }
     /// A waiting request comes before whatever the session did last.
     public var phase: AgentPhase { requests.isEmpty ? state : .waiting }
+
+    /// How words typed now get to the agent, or nil when only its own window takes them.
+    public var reach: AgentReach? {
+        guard key.hearsWords else { return nil }
+        if let request { return .answer(request.asks) }
+        // Its own turn can be over while a helper still works.
+        if ear != nil, isResting || !state.isBusy { return .wake }
+        return state.isBusy ? .nextStep : nil
+    }
+
+    /// As many of the words that wait as one hook can carry.
+    mutating func takeRemarks(for request: String) -> [AgentRemark] {
+        var heard: [AgentRemark] = []
+        for index in notes.indices where notes[index].request == nil {
+            let remark = notes[index].remark
+            if !heard.isEmpty, AgentRemark.told(heard + [remark]).count > AgentRemark.mostInOneHook { break }
+            notes[index].request = request
+            heard.append(remark)
+        }
+        return heard
+    }
+
+    /// Only the latest turn can change back if the agent misses the words that kept it going or woke it.
+    struct PendingTurn: Equatable, Sendable {
+        let request: String
+        indirect enum Recovery: Equatable, Sendable {
+            case finish(AgentStage?, isInFront: Bool)
+            case restore(AgentSession)
+        }
+        let recovery: Recovery
+    }
 
     public init(key: AgentSessionKey, project: String, folder: String? = nil, startedAt: Date) {
         self.key = key

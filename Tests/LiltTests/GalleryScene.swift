@@ -36,9 +36,9 @@ struct GalleryScene {
         }
 
         /// Sends hook payloads through the parser and the ledger, as `lilt hook` does.
-        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1) {
+        func hook(_ agent: String, _ payload: [String: Any], folder: String = "/Users/me/code/lilt", after seconds: TimeInterval = 1, listens: Bool = false) {
             clock += seconds
-            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "payload": payload]),
+            guard let data = try? JSONSerialization.data(withJSONObject: ["agent": agent, "cwd": folder, "place": ["bundle_id": "com.apple.Terminal"], "listens": listens, "payload": payload]),
                   let event = AgentHookProtocol.parse(data: data, now: clock) else { return }
             send(.hook(event, requestID: UUID().uuidString, isInFront: false))
         }
@@ -83,10 +83,11 @@ struct GalleryScene {
         try await Self.draw(view, canvas: canvas, to: folder.appendingPathComponent(name + (openSize == .standard ? "" : "-\(openSize)") + ".png"))
     }
 
-    static func draw(_ view: some View, canvas: CGSize, to file: URL) async throws {
+    static func draw(_ view: some View, canvas: CGSize, to file: URL, appearance: NSAppearance? = nil) async throws {
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: canvas.width, height: canvas.height), styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = hosting
+        window.appearance = appearance
         window.alphaValue = 0
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(2000))
@@ -137,7 +138,7 @@ extension GalleryScene {
 
     /// A turn of Claude, in the middle of an edit or after it.
     private static func working(_ rig: Rig, isDone: Bool = false) {
-        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-opus-5-6"])
+        rig.hook("claude", ["hook_event_name": "SessionStart", "session_id": session, "model": "claude-sonnet-5-6"])
         rig.hook("claude", ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Make the island remember its page when a call ends"])
         for file in ["IslandModel", "IslandState", "Activity"] { tool(rig, "Read", ["file_path": "/Users/me/code/lilt/Sources/LiltCore/\(file).swift"]) }
         tool(rig, "Grep", ["pattern": "callEnded"])
@@ -155,6 +156,25 @@ extension GalleryScene {
             "old_string": "    case .callEnded:\n        page = .home\n        send(.collapse)",
             "new_string": "    case .callEnded:\n        page = lastPage ?? .home\n        lastPage = nil\n        send(.collapse)",
         ], isDone: isDone)
+    }
+
+    /// Later in the same turn, with a list of what is left to do and more files changed.
+    private static func planned(_ rig: Rig) {
+        working(rig, isDone: true)
+        for (path, lines) in [("docs/architecture.md", 6), ("Sources/Lilt/Settings/GeneralSettings.swift", 18), ("Tests/LiltCoreTests/Fixtures/RememberedPages/a-very-long-name-of-a-recorded-session.json", 212), ("Package.swift", 1)] {
+            tool(rig, "Write", ["file_path": "/Users/me/code/lilt/" + path, "content": Array(repeating: "let page = 1", count: lines).joined(separator: "\n")])
+        }
+        let tasks = [("Store the page when a call starts", "completed"), ("Go back to it when the call ends", "completed"), ("Forget it if the page has closed since", "completed"),
+                     ("Add a switch to the settings, off for everyone who upgrades and on for a new installation", "in_progress"), ("Write the tests", "pending"), ("Say in the documents how long a page is kept", "pending"), ("Run everything again", "pending")]
+        tool(rig, "TodoWrite", ["todos": tasks.map { ["content": $0.0, "status": $0.1] }])
+        tool(rig, "Edit", ["file_path": "/Users/me/code/lilt/Sources/Lilt/Settings/GeneralSettings.swift", "old_string": "        Toggle(\"Open on hover\", isOn: $preferences.opensOnHover)",
+                           "new_string": "        Toggle(\"Open on hover\", isOn: $preferences.opensOnHover)\n        // Off for everyone who had Lilt before.\n        Toggle(\"Go back to the page after a call\", isOn: $preferences.remembersPage)"], isDone: false)
+    }
+
+    private static func write(_ rig: Rig, _ words: String, line: AgentRemark.Line? = nil) {
+        guard let session = rig.ledger.sessions.first(where: { $0.key.id == session }) else { return }
+        rig.controller.state.agentDesk.write(to: session, about: line)
+        rig.controller.state.agentDesk.type(words, to: session)
     }
 
     private static func others(_ rig: Rig) {
@@ -175,6 +195,20 @@ extension GalleryScene {
         "header": "Settings", "multiSelect": true,
         "options": [["label": "Keep a copy beside it", "description": "settings.old.json"], ["label": "Drop them", "description": "Only a line in the log"], ["label": "Ask for each key", "description": "Slower, and nothing is lost"], ["label": "Stop the update", "description": "Nothing changes"]],
     ]]]
+
+    /// The buttons that come with the pointer, over a change and over a command.
+    static var cardTools: some View {
+        func card(_ stage: AgentStage, _ tools: [AgentCardTools.Tool]) -> some View {
+            AgentStageCard(stage: stage, scrolls: true, scale: { $0 }, lines: 6, wordLines: 5)
+                .overlay(alignment: .topTrailing) { AgentCardTools(tools: tools, shows: true, scale: { $0 }) }.frame(width: 476, height: 106)
+        }
+        let long = "        let everything = try store.pages.filter { $0.isOpen && $0.name != current }.map(\\.name).joined(separator: \", \")"
+        return VStack(spacing: 20) {
+            card(.diff(AgentDiff(path: model, old: "    a()", new: "    a()\n" + long)), [.open(model, line: 2, nil)])
+            card(.command(AgentCommand("swift test --filter IslandModel", output: ["41 tests passed"], outcome: .succeeded)), [.copy("", name: "Command")])
+        }
+        .padding(20).background(Color.black)
+    }
 
     private static func agents(_ name: String, _ look: Look = .open(AgentLedger.activityID), _ feed: @escaping (Rig) -> Void) -> GalleryScene {
         GalleryScene(name: "agent-" + name, look: look, feed: feed)
@@ -449,6 +483,50 @@ extension GalleryScene {
         agents("open-swiping-a-little", .swiping(-30)) { working($0); others($0) },
         agents("open-swiping", .swiping(-105)) { working($0); others($0) },
         agents("open-swiping-past-the-end", .swiping(120)) { working($0); others($0) },
+        agents("open-tasks") { rig in
+            planned(rig)
+            rig.controller.state.agentDesk.toggle(.tasks, of: AgentSessionKey(agent: .claude, id: session))
+        },
+        agents("open-files") { rig in
+            planned(rig)
+            others(rig)
+            rig.controller.state.agentDesk.toggle(.files, of: AgentSessionKey(agent: .claude, id: session))
+        },
+        agents("open-planned") { planned($0) },
+        agents("open-write") { rig in working(rig); write(rig, "") },
+        agents("open-write-line") { rig in
+            planned(rig)
+            others(rig)
+            write(rig, "Say \"Return to the last page\" here, and use the same words in the documents", line: .init(file: "Sources/Lilt/Settings/GeneralSettings.swift", number: nil, text: "        // Off for everyone who had Lilt before.", row: 1))
+        },
+        agents("open-write-long") { rig in
+            working(rig, isDone: true)
+            ask(rig, "Bash", ["command": "npm install left-pad --save && npm run build && npm test -- --watch=false"])
+            write(rig, "Use pnpm, the lock file is pnpm-lock.yaml. And do not add left-pad, String(padStart) does the same and is already in the runtime. If a test needs it, change the test, and tell me which one it was so that I can look at it myself.")
+        },
+        agents("open-write-line-long") { rig in
+            working(rig)
+            write(rig, "Keep it. The page before the call can be gone by then, and going home is what someone expects who has closed it. If it is still there, go back to it, and say so in the documents too.", line: .init(file: "Sources/LiltCore/IslandModel.swift", number: nil, text: "        send(.collapse)", row: 4))
+        },
+        agents("open-write-too-long") { rig in working(rig); write(rig, String(repeating: "Say what to do instead, please. ", count: 190) + "And then stop.") },
+        agents("open-write-answer") { working($0, isDone: true); ask($0, "AskUserQuestion", question); write($0, "Home, but only when") },
+        agents("open-waiting") { rig in
+            planned(rig)
+            others(rig)
+            rig.send(.say(AgentSessionKey(agent: .claude, id: session), AgentRemark("Use the async version"), answering: nil))
+        },
+        agents("open-wake") { rig in
+            working(rig, isDone: true)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session, "last_assistant_message": "The island now returns to the page it showed before the call. 41 tests pass, three of them new."], after: 134)
+            rig.hook("claude", ["hook_event_name": "Stop", "session_id": session], listens: true)
+            write(rig, "")
+        },
+        agents("open-code") { rig in
+            planned(rig)
+            others(rig)
+            tool(rig, "Edit", ["file_path": "/Users/me/code/lilt/Sources/PageMemory.swift", "old_string": "    func remember(_ page: Page) {\n        stored = page\n    }",
+                               "new_string": "    /// Keeps the page for 30 seconds.\n    func remember(_ page: Page, name: String = \"last\") async {\n        guard page.isOpen else { return }\n        stored[name] = Entry(page, until: .now + 30)\n    }"])
+        },
         agents("open-command") { rig in
             working(rig, isDone: true)
             tool(rig, "Bash", ["command": "swift test --filter IslandModel", "description": "Test"],

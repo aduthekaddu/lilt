@@ -30,7 +30,7 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 
 | | App process | WindowServer (A/B) | Island repaint |
 | --- | --- | --- | --- |
-| **Lilt**, bars at ~15 fps (default) | 0.31 % CPU, 0.37 mW | +2.1 to +2.5 points (mean +2.3) | ~17 frames/s |
+| **Lilt**, bars moved by the app, at 15 fps then (default) | 0.31 % CPU, 0.37 mW | +2.1 to +2.5 points (mean +2.3) | ~17 frames/s |
 | Lilt, bars in the render server ("Smooth") | 0.000 % | +4.6 to +8.5 points (mean ~6) | 60 frames/s |
 | Lilt, bars still | 0 | 0 | none |
 | Alcove | 0.34 % CPU, 0.29 mW | +0.6 to +2.3 points (mean +1.5) | 60 frames/s |
@@ -38,7 +38,7 @@ Lilt hears the pointer only through a tracking area on the island's own pixels, 
 
 - Render-server animation costs Lilt's process nothing but costs WindowServer the most.
 - Removing the content mask, the blur, or the shadow; making the backing opaque; layer-backing the host view; or shrinking the window did not change this (each ±1 point).
-- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. In Low Power Mode the bars stand still.
+- Updating four small layers from a 15 fps display link was the cheapest moving option measured, so it is the default. Since 1.2 that link asks for 24 fps (`FramePace.bars`, 15 to 30). Its cost at 24 fps has not been measured, so expect it to be above the row in the table. In Low Power Mode the bars stand still.
 - Alcove's WindowServer cost is still lower per update, and why is an open question.
 
 ## Behind the lock screen, while an agent works
@@ -51,6 +51,23 @@ An agent at work has a slow pulse beside the notch, drawn about six times a seco
 | **Lilt**, clocks stop when nobody can see them | 0.018 % | 0.015 mW | 0.40/s |
 
 The bars and the pulse now stop whenever macOS says that the island's window cannot be seen (`SeenView`). On screen, the pulse costs 0.24 % CPU and 0.18 mW.
+
+## While lyrics are open
+
+Measured on 1 January 2027 on the same Mac (macOS 27.3) in a release build, with `proc_pid_rusage` over 4 to 12 s for each row. The island was in a window beyond the edge of the screen, in a process that runs the application's own loop. These are the figures of the app process alone. Five runs, and two of the first version:
+
+| | CPU | Energy | First version, in SwiftUI |
+| --- | --- | --- | --- |
+| Song plays, drawer closed | 0.3–0.4 % | 0.4 mW | the same |
+| Lines with one time each, a new one every 3 s | 1.4–1.6 % | 3.7–4.1 mW | 22 %, 38–49 mW |
+| Lines with a time for each word | 0.8–1.0 % | 1.3–1.7 mW | 19 %, 28–33 mW |
+| A pause, with the three dots | 0.3–0.4 % | 0.3–0.5 mW | 10 %, 11–12 mW |
+| Scrolling at 60 steps a second | 3.4–4.1 % | 4.6–6.2 mW | 20 %, 34–51 mW |
+| Song paused | 0.02 % | 0.02 mW | 0.05–0.08 % |
+
+The footprint grows from 26 MB to 44–53 MB while the drawer is open: the words of a song are kept as pictures.
+
+A window in a plain test process is no place to measure this. Without the application's loop SwiftUI does not wait for the display, and draws again as soon as it is done. The same scenes then took 50 to 100 times the energy.
 
 ## Memory
 
