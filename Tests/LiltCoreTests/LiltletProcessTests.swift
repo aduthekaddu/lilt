@@ -72,6 +72,32 @@ struct LiltletProcessTests {
         #expect(await run.wait { kill(child, 0) != 0 }, "What it left behind still runs")
     }
 
+    /// A process that makes itself a session of its own is out of reach of a signal to the group.
+    @Test(arguments: [true, false]) @MainActor func whatHasLeftItsGroupEndsToo(isStopped: Bool) async throws {
+        let run = try Run(#"""
+            perl -MPOSIX -e 'exit if fork; setsid(); open F, ">", "$ENV{LILT_DATA}/child"; print F $$; close F; close STDIN; close STDOUT; close STDERR; exec "sleep", "300"'
+            while [ ! -s "$LILT_DATA/child" ]; do sleep 0.05; done
+            echo "{\"card\":{\"title\":\"$(cat "$LILT_DATA/child")\"}}"
+
+            """# + (isStopped ? "sleep 300" : "exit 4"))
+        #expect(await run.wait { !run.titles.isEmpty })
+        let child = try #require(run.titles.first.flatMap { pid_t($0) })
+        if isStopped { run.stop() }
+        #expect(await run.wait { run.end != nil })
+        #expect(await run.wait { kill(child, 0) != 0 }, "What it left behind still runs")
+        if kill(child, 0) == 0 { kill(child, SIGKILL) }
+    }
+
+    @Test @MainActor func itCannotStartProcessesWithoutEnd() async throws {
+        let run = try Run(#"""
+            n=0
+            while [ $n -lt 1500 ]; do sleep 20 & n=$((n + 1)); done 2>/dev/null
+            echo '{"card":{"title":"All of them"}}'
+            """#)
+        #expect(await run.wait { run.end != nil })
+        #expect(run.titles.isEmpty, "So many would leave none for the user's apps")
+    }
+
     @Test @MainActor func anEndlessLoopEndsAtItsShareOfTheProcessor() async throws {
         let manifest = LiltletManifest(id: "a", name: "A", detail: "a", run: ["a"])
         let command = try LiltletFence(manifest, code: URL(fileURLWithPath: "/tmp"), data: URL(fileURLWithPath: "/tmp")).command

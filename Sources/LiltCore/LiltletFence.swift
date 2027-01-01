@@ -15,6 +15,8 @@ public struct LiltletFence: Equatable, Sendable {
     public var manifest: LiltletManifest
     /// The folders of `manifest.access`, with their links followed.
     public var folders: [URL]
+    /// The user's processes, all together, at which it can start no more.
+    var mostProcesses: Int?
 
     /// Nil words why it cannot be fenced in as its manifest says.
     public init(_ manifest: LiltletManifest, code: URL, data: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws(LiltletProblem) {
@@ -44,7 +46,8 @@ public struct LiltletFence: Equatable, Sendable {
     public var command: [String] {
         var command = [Self.sandbox, "-p", profile]
         for (name, url) in places { command += ["-D", "\(name)=\(url.path)"] }
-        return command + ["/bin/sh", "-c", "ulimit -c 0; ulimit -f \(Self.fileBlocks); ulimit -t \(processorSeconds); exec \"$@\"", manifest.id,
+        let processes = mostProcesses.map { "ulimit -u \($0) 2>/dev/null; " } ?? ""
+        return command + ["/bin/sh", "-c", "ulimit -c 0; ulimit -f \(Self.fileBlocks); ulimit -t \(processorSeconds); \(processes)exec \"$@\"", manifest.id,
                           code.appendingPathComponent(manifest.run[0]).path] + manifest.run.dropFirst()
     }
 

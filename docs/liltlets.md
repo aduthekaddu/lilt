@@ -112,7 +112,7 @@ macOS keeps the program, and everything it starts, in a sandbox that refuses wha
 Lilt also keeps it from being a burden.
 
 - It runs only while its page is on screen, apart from one that `stays`.
-- It gets a minute of processor time at each start, or ten minutes if it `stays`, and the lowest place behind the apps you use.
+- A program gets a minute of processor time at each start, or ten minutes if it `stays`, and comes after the apps you use. It can have a few hundred others at work at most, and they end with it.
 - Lilt reads at most 12 cards a second after the first 30. Who writes faster waits. Who goes on so for 8 seconds is stopped.
 - No card within 8 seconds, or no answer to a press within 10, and it is stopped. After three failures in a row it starts only when you press Try Again.
 
@@ -120,7 +120,7 @@ Whatever goes wrong, only its own page says so. Everything else goes on as befor
 
 The switch in Settings holds for the files as they were when you turned it on. If one of them changes, the Liltlet is off until you look at it again.
 
-Two limits to know of: nothing bounds how much memory it uses, and one with both `internet` and `folders` can send away what it reads. Lilt says so before you turn it on.
+Two limits to know of: nothing bounds how much memory it uses or how many files it keeps, and one with both `internet` and `folders` can send away what it reads. Lilt says so before you turn it on.
 
 ## What it is told
 

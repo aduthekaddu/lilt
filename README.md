@@ -95,7 +95,7 @@ To uninstall, disconnect your coding agents in Settings > AI Agents and turn off
 
 Deleting the app leaves its files on your Mac, and with them what you copied and wrote. Once Lilt has quit, delete these too:
 
-- `~/Library/Application Support/Lilt` holds the text of your clipboard history (`clipboard-history.json`), your note (`scratchpad.txt`), the snippets, commands and recent answers of the line (`quick-line.json`), your own sounds (`Sounds`) and copies of your agents' settings (`Backups`).
+- `~/Library/Application Support/Lilt` holds the text of your clipboard history (`clipboard-history.json`), your note (`scratchpad.txt`), the snippets, commands and recent answers of the line (`quick-line.json`), your own sounds (`Sounds`), copies of your agents' settings (`Backups`), and the Liltlets you added with the files they keep (`Liltlets`, `Liltlet Files`).
 - `~/Library/Caches/dev.lilt.Lilt` holds the pictures of your clipboard history, what you pasted on the shelf, and lyrics. Take out what you want to keep first.
 - `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
 - The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
@@ -136,6 +136,7 @@ lilt run -- make test
 lilt agent install claude    # connect a coding agent; `all` connects every one on this Mac
 lilt agent status            # which agents are connected
 lilt agent restore claude    # put its settings file back as it was before
+lilt plugin new tea-time     # start a Liltlet of your own; `check` tries it and `add` puts it in Lilt
 lilt doctor                  # what works and what does not: the island, Now Playing, permissions, agents
 lilt hook --agent my-script  # report from your own script, as JSON on the standard input
 lilt version
@@ -271,12 +272,13 @@ Where Lilt is not ahead yet: Alcove reacts to a track change a little faster, an
 - `Sources/Lilt`: the AppKit and SwiftUI shell. One fixed, non-activating panel per island; the window server's per-pixel hit testing passes clicks through clear pixels, and a tracking area on the island's own pixels replaces global mouse-move monitors. File drags are followed through global monitors on the left button only, so moving the pointer never wakes Lilt.
 - `Sources/LiltMediaBridge`: reads Now Playing through MediaRemote. macOS only answers callers whose bundle ID starts with `com.apple.`, so the bridge is a separate helper with such an ID, streaming JSON lines to the app.
 - `Sources/lilt-cli`: the `lilt` command.
+- `Sources/LiltletKit` and `Liltlets`: the card of a Liltlet as data, which Lilt and Liltlets in Swift share, and the Liltlets that come with Lilt.
 
 Design notes: [docs/architecture.md](docs/architecture.md). Research on Alcove and Droppy, with evidence labels: [docs/research/](docs/research/README.md).
 
 ## Permissions
 
-Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again.
+Lilt sends nothing over the network unless you allow lyrics. Then it sends a song's title, artist, album and length to lrclib.net, only while the lyrics drawer is open, and keeps the answer on your Mac. Settings > Now Playing turns it off again. A Liltlet reaches the internet only if it asked for that before you turned it on, and Connection is the one of Lilt's own that does.
 
 Lilt asks for none at launch. Upcoming events asks for calendar access when you turn it on. "Replace the system volume and brightness HUD" asks for Accessibility when you turn it on; macOS 27 calls that Device Control and Data Access, and macOS 27.3 System & App Protection Override. The button that goes to a coding agent's tab asks once for permission to control Terminal or iTerm. Without it, Lilt brings the app in front and you pick the tab. No other feature needs Accessibility, Screen Recording, Calendar, Bluetooth or the microphone; drives and audio output come from system notifications that need no permission. Without the replacement, the volume and brightness HUDs observe changes rather than intercepting keys, so the system's own HUD appears as well. With it, Lilt answers those keys itself and only its HUD appears; Lilt asks macOS to prompt for the permission and never changes the setting itself.
 
