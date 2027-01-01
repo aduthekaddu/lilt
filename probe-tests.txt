@@ -1,1 +1,1 @@
-MediaAction|FileWorkSource|PictureAction|ProbeTests
+MediaAction|FileWorkSource|PictureAction|FileTransformer|OpenSizePage|OpenPageAccess

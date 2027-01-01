@@ -4,10 +4,13 @@ on:
     branches: [probe/shelf-media-app]
 permissions:
   contents: read
+concurrency:
+  group: probe-media
+  cancel-in-progress: true
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,6 +25,8 @@ jobs:
           mkdir -p results
           set -o pipefail
           swift build --build-tests 2>&1 | tee results/build.log | grep -E "error|warning:|Compiling|Build" | tail -60
+      - name: First reading
+        run: LILT_PROBE=$PWD/results perl -e 'alarm 300; exec @ARGV' swift test --skip-build --no-parallel --filter ProbeTests 2>&1 | tee results/first.log | grep -E "✘|Test run|error|PROBE" | tail -60 || true
       - name: Tests
         run: LILT_PROBE=$PWD/results perl -e 'alarm 420; exec @ARGV' swift test --skip-build --no-parallel --filter "$(cat probe-tests.txt)" 2>&1 | tee results/tests.log | grep -E "✘|Test run|error|PROBE" | tail -60 || true
       - name: Gallery
@@ -30,6 +35,6 @@ jobs:
         if: always()
         run: |
           mkdir small && cp results/*.log small/ 2>/dev/null || true
-          for f in results/*.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "small/$(basename "${f%.png}").jpg" >/dev/null 2>&1 || true; done
+          for f in results/files-*.png results/tray*.png results/shelf*.png results/vitals*.png results/now*.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "small/$(basename "${f%.png}").jpg" >/dev/null 2>&1 || true; done
           cp results/*.gif small/ 2>/dev/null || true
           tar -czf small.tgz small && ls -la small.tgz && echo RESULTS-BEGIN && base64 -i small.tgz | fold -w 2000 && echo && echo RESULTS-END

@@ -199,7 +199,7 @@ struct OpenPageVoiceOverTests {
         let spoken = await island.spoken()
         let expected = switch page {
         case .home: ["Keep island open", "5 minute timer", "10 minute timer", "25 minute timer", "Start focus session", "Stay awake", "Another timer"]
-        case .nowPlaying: ["Keep island open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output"]
+        case .nowPlaying: ["Keep island open", "Now Playing", "Home", "Previous track", "Play", "Next track", "Audio output", "Lyrics"]
         case .timer: ["Keep island open", "Tea", "Home", "Rename Tea", "Add a minute to Tea", "Resume Tea", "Stop Tea"]
         case .battery: ["Keep island open", "Battery", "Home"]
         case .generic: ["Keep island open", "Backup", "Home", "Dismiss Backup", "Eject"]

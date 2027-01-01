@@ -179,7 +179,7 @@ struct PictureActionTests {
         let whole = try folder.write(try picture(FilePicture.poster), "whole", type), half = folder.url.appendingPathComponent("half.\(type.preferredFilenameExtension ?? "")")
         let data = try Data(contentsOf: whole)
         try data.prefix(data.count / 2).write(to: half)
-        for kind in [FileTransformKind.optimizeImage, .convertToPNG, .convertToJPEG, .stripMetadata, .mergePDF] {
+        for kind in [FileTransformKind.optimizeImage, .convertToPNG, .convertToJPEG, .stripMetadata, .mergePDF, .copyText] {
             #expect(await FileTransformer.run(kind, on: [half]) == .nothing([.failed]), "\(kind)")
         }
         #expect(folder.names == [half.lastPathComponent, "whole"])
@@ -552,6 +552,22 @@ struct FileWorkSourceTests {
         bench.source.perform("undo", on: id)
         try await bench.until { !bench.exists(second) }
         #expect(bench.exists(clip) && bench.shelf.isEmpty)
+    }
+
+    @Test func aCopyStaysWhileSomethingIsMadeOfIt() async throws {
+        let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
+        let id = try #require(bench.source.begin(.makeSmaller, [clip])).activityID
+        let first = try bench.file("clip-small.mp4"), second = try bench.file("clip-600kB.mp4")
+        try await bench.end(.made([first], summary: ""))
+        try await bench.until { bench.shown(id)?.isDone == true }
+        bench.source.resize(id, to: 600_000)
+        let gif = try #require(bench.source.begin(.makeGIF, [first]))
+        try await bench.end(.made([second], summary: ""))
+        try await bench.until { bench.runs == 3 }
+        #expect(bench.shown(id)?.made == [second.path] && bench.shown(gif.activityID)?.isWaiting == false)
+        try await bench.end(.nothing([.failed]))
+        try await bench.until { bench.shown(gif.activityID)?.isWorking == false }
+        #expect(bench.exists(first) && bench.exists(clip))
     }
 
     @Test func whatWasReadIsOnTheClipboardAndALinkOpensOnlyOnAPress() async throws {

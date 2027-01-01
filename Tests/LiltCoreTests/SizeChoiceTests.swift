@@ -28,8 +28,8 @@ struct SizeChoiceTests {
 
     @Test func eachSizeSaysWhatIsLeftOfThePicture() throws {
         let sizes = try #require(SizeChoice(recording))
-        #expect(sizes.words(for: 25_000_000) == "1920 × 1246" && sizes.words(for: 10_000_000) == "960 × 624")
-        #expect(sizes.words(for: sizes.smallest) == "640 × 416, 15 frames a second")
+        #expect(sizes.words(for: 25_000_000) == "Up to 1920 × 1246" && sizes.words(for: 10_000_000) == "Up to 960 × 624")
+        #expect(sizes.words(for: sizes.smallest) == "Up to 640 × 416, 15 frames a second")
     }
 
     @Test func aVideoThatIsSmallAlreadyHasNothingToChoose() {

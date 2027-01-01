@@ -40,11 +40,10 @@ final class FilePictures {
         pictures[id]?.tint = ArtworkProvider.tint(of: picture)
     }
 
-    /// Reads what was made of it. Both pictures are there when this returns, so that one can become the other.
-    func load(_ made: URL, for work: FileWork) async {
-        let id = work.activityID
-        await reads[id]?.value
-        if let picture = await Self.read(made), reads[id] != nil { store(after: picture, for: id) }
+    /// Reads what was made of it. The picture of the original is there when this returns, so that one can become the other.
+    func read(_ made: URL, for work: FileWork) async -> NSImage? {
+        await reads[work.activityID]?.value
+        return await Self.read(made)
     }
 
     func store(after picture: NSImage, for id: ActivityID) {

@@ -128,6 +128,7 @@ struct FileReadingTests {
         #expect(FileReading(text: "Hello there", areas: [], codes: [link], leftOut: 2).note == "Copied 2 words, 2 files left out")
         #expect(FileReading(text: "", areas: [], codes: [link], leftOut: 1).note == "Copied, 1 file left out")
         #expect(FileReading(text: "", areas: [], codes: [wifi], leftOut: 1).note == "1 file left out")
+        #expect(FileReading(text: "Hello there", areas: [], codes: [], leftOut: 1, pagesLeftOut: 2).title == "Copied 2 words, 1 file and 2 pages left out")
     }
 
     @Test func severalCodesAreCopiedTogether() {

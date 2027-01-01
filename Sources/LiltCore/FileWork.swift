@@ -29,6 +29,8 @@ public struct FileWork: Equatable, Sendable {
     public var limit: Int64?
     /// Why the size that was asked for last could not be made.
     public var remark: String?
+    /// It has stood still for so long that macOS has to be getting something ready for it (`FileTransformKind.preparation`).
+    public var isPreparing = false
 
     public init(number: Int, kind: FileTransformKind, files: [String], phase: Phase = .working(nil)) {
         self.number = number
@@ -71,7 +73,7 @@ public struct FileWork: Equatable, Sendable {
 
     public var detail: String {
         switch phase {
-        case .working: subject
+        case .working: isPreparing ? kind.preparation ?? subject : subject
         case .made where remark != nil: remark ?? ""
         // How much was saved is what counts, and there is not room for the name too.
         case .made(let files, let summary): files.count == 1 && saving == nil ? "\(Self.name(files[0])) · \(summary)" : summary
@@ -145,6 +147,8 @@ public enum FileWorkEvent: Equatable, Sendable {
     case resize(Int, Int64)
     /// It has been running for `FileWorkLedger.patience`.
     case tookLong(Int)
+    /// It came this far `FileWorkLedger.stillness` ago.
+    case stoodStill(Int, at: Double)
     /// The user called it off, or is done with its result.
     case dismiss(Int)
     case copied(Int)
@@ -164,6 +168,8 @@ public enum FileWorkEffect: Equatable, Sendable {
     case end(ActivityID)
     /// Send `tookLong` after so many seconds.
     case tellIfLong(Int, after: TimeInterval)
+    /// Send `stoodStill` with this share after so many seconds.
+    case tellIfStill(Int, at: Double, after: TimeInterval)
     /// Send `expired` with this deadline after so many seconds.
     case expire(Int, deadline: Int, after: TimeInterval)
 }
@@ -177,10 +183,13 @@ public enum FileWorkEffect: Equatable, Sendable {
 /// - **Another size.** A finished video can be made once more in another size (`resize`), on the same page. The copy that is
 ///   there stays until the new one is, and stopping goes back to it.
 /// - **Twice.** The same transform of the same files, started again while it runs, is the one that runs.
+/// - **Standing still.** What macOS has to get ready for it the first time is said, once (`preparation`).
 /// - **Results** stay for a while, and as long as somebody looks at them.
 public struct FileWorkLedger: Sendable {
     /// What takes no longer than this comes and goes without a word.
     public static let patience: TimeInterval = 1
+    /// How long one that says how far it is may stand before the island says why.
+    public static let stillness: TimeInterval = 3
     /// How long a result stays, in seconds on screen.
     public static let resultStay: TimeInterval = 8
 
@@ -201,6 +210,8 @@ public struct FileWorkLedger: Sendable {
     private var entries: [Int: Entry] = [:]
     private var last = 0
     private var lastTurn = 0
+    /// The kinds macOS got ready for since launch. A slow Mac does not say it again.
+    private var prepared: Set<FileTransformKind> = []
 
     public init() {}
 
@@ -211,7 +222,8 @@ public struct FileWorkLedger: Sendable {
 
     /// The one that already does this.
     public func running(_ kind: FileTransformKind, _ files: [String]) -> FileWork? {
-        running.first { $0.kind == kind && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
+        // One that is made again in a size chosen by hand is not what a menu asks for.
+        running.first { $0.kind == kind && $0.limit == nil && (kind.isOrdered ? $0.files == files : Set($0.files) == Set(files)) }
     }
 
     public mutating func reduce(_ event: FileWorkEvent, now: Date) -> [FileWorkEffect] {
@@ -229,6 +241,13 @@ public struct FileWorkLedger: Sendable {
             let share = (min(1, max(0, share)) * 100).rounded(.down) / 100
             guard let work = entries[number]?.work, work.isWorking, share > work.progress ?? -1 else { return [] }
             entries[number]?.work.phase = .working(share)
+            settle(number)
+            let canStand = work.kind.preparation != nil && !prepared.contains(work.kind)
+            return publish(number, alert: false) + (canStand ? [.tellIfStill(number, at: share, after: Self.stillness)] : [])
+
+        case .stoodStill(let number, let share):
+            guard let work = entries[number]?.work, work.progress == share, !work.isPreparing, !prepared.contains(work.kind) else { return [] }
+            entries[number]?.work.isPreparing = true
             return publish(number, alert: false)
 
         case .tookLong(let number):
@@ -241,6 +260,7 @@ public struct FileWorkLedger: Sendable {
             entries[number]?.work.saving = saving
             entries[number]?.work.sizes = sizes ?? entry.work.sizes
             defer { entries[number]?.former = nil }
+            settle(number)
             switch outcome {
             case .made(let files, let summary):
                 guard entry.isShown else {
@@ -318,6 +338,13 @@ public struct FileWorkLedger: Sendable {
               let next = entries.values.filter({ $0.work.isWorking && $0.work.isWaiting }).min(by: { $0.turn < $1.turn })?.work else { return [] }
         entries[next.number]?.work.isWaiting = false
         return publish(next.number, alert: false) + (entries[next.number].map { [.run($0.work)] } ?? [])
+    }
+
+    /// It goes on, so macOS is ready.
+    private mutating func settle(_ number: Int) {
+        guard let work = entries[number]?.work, work.isPreparing else { return }
+        prepared.insert(work.kind)
+        entries[number]?.work.isPreparing = false
     }
 
     private func publish(_ number: Int, alert: Bool) -> [FileWorkEffect] {

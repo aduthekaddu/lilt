@@ -18,13 +18,17 @@ enum TextReader {
             }
             guard !control.isStopped else { return .nothing([]) }
             switch found {
-            case .success(let sheet):
+            case .success(var sheet):
+                if sheet.text.isEmpty, sheet.codes.isEmpty {
+                    // Left out as a whole, and not page by page besides.
+                    refusals.append(.noText)
+                    sheet.missed = 0
+                }
                 whole.add(sheet, isFirst: index == 0)
-                if sheet.text.isEmpty, sheet.codes.isEmpty { refusals.append(.noText) }
             case .failure(let refusal): refusals.append(refusal)
             }
         }
-        let reading = FileReading(text: whole.text, areas: whole.areas, codes: whole.codes, leftOut: refusals.count)
+        let reading = FileReading(text: whole.text, areas: whole.areas, codes: whole.codes, leftOut: refusals.count, pagesLeftOut: whole.missed)
         return reading.isEmpty ? .nothing(refusals) : .read(reading)
     }
 
@@ -33,11 +37,14 @@ enum TextReader {
         var text = ""
         var areas: [PictureArea] = []
         var codes: [ReadCode] = []
+        /// Pages that could not be read.
+        var missed = 0
 
         /// The island shows the first page of the first file, so only there it matters where something is.
         mutating func add(_ next: Sheet, isFirst: Bool) {
             if !next.text.isEmpty { text += (text.isEmpty ? "" : "\n\n") + next.text }
             if isFirst { areas = next.areas }
+            missed += next.missed
             for var code in next.codes where !codes.contains(where: { $0.payload == code.payload }) {
                 if !isFirst { code.area = nil }
                 codes.append(code)
@@ -55,7 +62,7 @@ enum TextReader {
     // MARK: - Pictures
 
     private static func readPicture(_ url: URL, _ control: FileWorkControl, _ progress: @escaping (Double) -> Void) -> Result<Sheet, FileTransformRefusal> {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
+        guard UprightPicture.isWhole(url), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failure(.failed) }
         // A fax or a scan can hold a page in each of its pictures. In any other format they are frames or sizes of one.
         let isPages = (CGImageSourceGetType(source) as String?) == UTType.tiff.identifier
         let count = isPages ? max(1, CGImageSourceGetCount(source)) : 1
@@ -63,7 +70,7 @@ enum TextReader {
         for index in 0..<count {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
-                guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return }
+                guard UprightPicture.pixels(of: source, at: index) <= UprightPicture.mostPixels, let picture = UprightPicture.read(source, at: index) else { return whole.missed += 1 }
                 let sheet = read(picture, control) { progress((Double(index) + $0) / Double(count)) }
                 isRead = true
                 whole.add(sheet, isFirst: index == 0)
@@ -122,7 +129,7 @@ enum TextReader {
         for index in 0..<document.pageCount {
             guard !control.isStopped else { return .success(Sheet()) }
             autoreleasepool {
-                guard let page = document.page(at: index) else { return }
+                guard let page = document.page(at: index) else { return whole.missed += 1 }
                 let written = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 // A scan can carry a line of words of the app that made it, and the page itself is still a picture.
                 let isWritten = written.count { !$0.isWhitespace } >= fewestWrittenCharacters
