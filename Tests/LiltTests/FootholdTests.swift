@@ -155,8 +155,8 @@ struct FootholdTests {
         try rig.reportEntering(atX: start.x, y: rig.height(of: .timer) - 10)
         #expect(rig.controller.model.pointer == .outside)
         rig.cross(toX: start.x, y: start.y + 40)
-        #expect(rig.controller.model.timers[.collapse] != nil)
-        #expect(waits == [rig.controller.model.behavior.peekDuration])
+        #expect(rig.controller.model.isExpanded && rig.controller.model.timers[.collapse] != nil)
+        #expect(waits == [rig.controller.model.behavior.peekDuration] && waits[0] > rig.controller.model.behavior.collapseDelay)
     }
 
     @Test(arguments: [false, true])
