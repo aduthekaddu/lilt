@@ -423,6 +423,11 @@ final class FullscreenWatcher {
         }
     }
 
+    /// After a wake, when no notification says that the windows are others. Does nothing while stopped.
+    func lookAgain() {
+        if !observers.isEmpty { evaluate() }
+    }
+
     func evaluate() {
         let fullscreen = isFullscreen(on: screenFrame())
         guard fullscreen != isFullscreen else { return }

@@ -50,6 +50,9 @@ public struct PageLabel: Equatable, Sendable {
         case .clipboard(let clip):
             title = clip.mode == .scratchpad ? "Notes" : "Clipboard"
             symbol = clip.mode == .scratchpad ? "note.text" : "doc.on.clipboard.fill"
+        case .vitals:
+            title = "Vitals"
+            symbol = "waveform.path.ecg"
         }
     }
 
