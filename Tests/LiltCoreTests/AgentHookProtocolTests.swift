@@ -65,8 +65,53 @@ struct AgentHookProtocolTests {
     @Test func aGitPatchNamesEachFileAlsoADeletedOne() throws {
         let patch = "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/two.txt b/two.txt\n--- a/two.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-c\n-d"
         let diff = try #require(AgentHookProtocol.patch(patch, path: nil))
-        #expect(diff.files == [AgentChangedFile("one.txt", added: 1, removed: 1), AgentChangedFile("two.txt", removed: 2)])
+        var two = AgentChangedFile("two.txt", removed: 2)
+        two.isDeleted = true
+        #expect(diff.files == [AgentChangedFile("one.txt", added: 1, removed: 1), two])
         #expect((diff.path, diff.added, diff.removed) == ("one.txt", 1, 3))
+    }
+
+    /// The card opens the first of them at the line that is shown.
+    @Test func theFileWhoseLinesAreShownLeadsAlsoAfterAnEmptyOneThatWent() throws {
+        for patch in ["--- a/gone.swift\n+++ /dev/null\n--- a/real.swift\n+++ b/real.swift\n@@ -7 +7 @@\n-a\n+b",
+                      "*** Begin Patch\n*** Delete File: gone.swift\n*** Update File: real.swift\n@@ -7 +7 @@\n-a\n+b\n*** End Patch"] {
+            for path in [nil, "gone.swift"] {
+                let diff = try #require(AgentHookProtocol.patch(patch, path: path))
+                #expect(diff.files.map(\.path) == ["real.swift", "gone.swift"] && diff.files.map(\.isDeleted) == [false, true])
+                #expect(diff.path == "real.swift" && diff.firstLine == 7)
+            }
+        }
+    }
+
+    /// The first file went, so the second one opens, and not at a line of the first.
+    @Test func theFileThatOpensHasNoLineOfAnotherOne() throws {
+        let diff = try #require(AgentHookProtocol.patch("--- a/gone.swift\n+++ /dev/null\n@@ -40 +39,0 @@\n-a\n--- a/b.swift\n+++ b/c.swift\n@@ -7 +7 @@\n-a\n+b", path: nil))
+        #expect(diff.files.map(\.path) == ["gone.swift", "c.swift"])
+        #expect(try #require(diff.toOpen(isAsked: false)) == ("c.swift", nil))
+        #expect(try #require(diff.toOpen(isAsked: true)) == ("gone.swift", 40))
+        #expect(AgentDiff(path: "a", added: 0, removed: 0, lines: []).toOpen(isAsked: false)?.path == "a")
+    }
+
+    @Test func aFileThatOnlyGoesOrMovesIsInTheList() throws {
+        func change(_ lines: String) throws -> AgentDiff {
+            let patch = "*** Begin Patch\n\(lines)\n*** End Patch"
+            let edit = try call(try event("codex", ["hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "apply_patch", "tool_input": ["command": patch]]))
+            return try #require(edit.diff)
+        }
+        var stats = AgentDiffStats()
+        let gone = try change("*** Delete File: old/a.swift")
+        #expect(gone.fate == "Deleted a.swift" && gone.files.first?.isDeleted == true)
+        stats.record(gone)
+        #expect(stats.hasChanges && stats.files.map(\.isDeleted) == [true])
+        let moved = try change("*** Update File: b.swift\n*** Move to: new/c.swift")
+        #expect(moved.fate == "Moved b.swift to new/c.swift")
+        #expect(try change("*** Update File: src/b.swift\n*** Move to: src/c.swift").fate == "Moved b.swift to c.swift")
+        stats.record(moved)
+        #expect(stats.files.map(\.path) == ["old/a.swift", "new/c.swift"])
+        #expect(try change("*** Delete File: a\n*** Delete File: b").fate == "Deleted 2 files")
+        // A file that comes back is there again.
+        stats.record(try change("*** Add File: old/a.swift\n+one"))
+        #expect(stats.files.map(\.isDeleted) == [false, false])
     }
 
     /// Some tools say only in their result what they changed. Then the patch knows the folder, and the name before it does not.

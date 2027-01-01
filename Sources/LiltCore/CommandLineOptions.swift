@@ -16,7 +16,7 @@ public struct CommandLineOptions: Equatable, Sendable {
     public private(set) var wantsVersion = false
 
     /// Options that take no value.
-    public static let flags: Set<String> = ["quiet", "help", "version", "json", "dry-run", "force"]
+    public static let flags: Set<String> = ["quiet", "help", "version", "json", "dry-run", "force", "listen"]
 
     /// `--help` anywhere it is an option, or `help` / `-h` as the command.
     public var wantsHelp: Bool {
@@ -51,7 +51,7 @@ public struct CommandLineOptions: Equatable, Sendable {
         case ("timer", "list"), ("doctor", _): return ["json"]
         case ("ask", _): return ["button", "subtitle", "symbol", "accent", "timeout"]
         case ("run", _): return ["title", "symbol"]
-        case ("hook", _): return ["agent", "socket"]
+        case ("hook", _): return ["agent", "socket", "listen"]
         case ("statusline", _): return ["then", "socket"]
         case ("agent", "install"), ("agent", "uninstall"): return ["cli", "home", "dry-run"]
         case ("agent", "restore"): return ["home", "dry-run", "force"]

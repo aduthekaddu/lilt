@@ -19,6 +19,8 @@ public struct AgentHookEvent: Equatable, Sendable {
         case interrupted
         case vitals(context: Double?, limits: AgentLimits?)
         case ended
+        /// The turn is over, and this connection waits for words that start the next one.
+        case listens
     }
 
     public var key: AgentSessionKey
@@ -27,6 +29,8 @@ public struct AgentHookEvent: Equatable, Sendable {
     public var model: String?
     /// The agent's own process.
     public var process: Int32?
+    /// What the agent said at the end of its turn, word for word. Nil when it did not come whole.
+    public var answer: String?
     /// The file the agent writes its session to.
     public var transcript: String?
     public var tasks: AgentTaskChange?
@@ -34,6 +38,8 @@ public struct AgentHookEvent: Equatable, Sendable {
     public var isHelper = false
     /// Claude tells that a prompt is still open. A request may have told about it before.
     public var isReminder = false
+    /// The agent reads what its hook writes at this moment, so words the user typed for it can go along.
+    public var canCarryWords = false
     public var kind: Kind
 
     public init(key: AgentSessionKey, folder: String? = nil, place: AgentPlace? = nil, model: String? = nil, process: Int32? = nil,
@@ -49,7 +55,13 @@ public struct AgentHookEvent: Equatable, Sendable {
         self.kind = kind
     }
 
-    public var isBlocking: Bool { if case .asked = kind { true } else { false } }
+    /// The agent, or the hook that listens for it, waits until the user did something.
+    public var isBlocking: Bool {
+        switch kind {
+        case .asked, .listens: true
+        default: false
+        }
+    }
 }
 
 /// Reads what the agents' hooks report, and writes the answers the way each agent reads them.
@@ -66,36 +78,53 @@ public enum AgentHookProtocol {
         guard let name = payload.string("hook_event_name", "hookEventName", "event", "type") ?? root.string("event") else { return nil }
         let agent = AgentKind(rawIdentifier: root.string("agent") ?? payload.string("agent") ?? "claude")
         let folder = payload.string("cwd") ?? payload.strings("workspacePaths").first ?? payload.strings("workspace_roots").first ?? root.string("cwd")
-        // Agents without a session id still have one session per folder.
         let id = payload.id("session_id", "sessionId", "sessionID", "conversation_id", "conversationId")
-            ?? folder ?? "default"
-        let call = toolCall(payload, folder: folder)
-        guard var kind = kind(of: name, payload, agent: agent, call: call, folder: folder, now: now) else { return nil }
+        let process = root.number("pid").flatMap { Int32(exactly: $0) }.flatMap { $0 > 1 ? $0 : nil }
+        let key = AgentSessionKey(agent: agent, session: id, process: process, folder: folder)
+        guard var kind = kind(of: name, payload, agent: agent, folder: folder, now: now) else { return nil }
+        if root.flag("listens") {
+            guard case .finished = kind, key.hearsWords else { return nil }
+            kind = .listens
+        }
         // Allow covers all of a request, so one that did not come whole, or that nobody would read here, is asked in the agent's own window.
         if case .asked(let subject, _) = kind, root.flag("shortened") || payload.flag("shortened") || subject.length > maximumRequest {
             kind = .calling("Asks for something too long to show here")
         }
 
-        var event = AgentHookEvent(key: AgentSessionKey(agent: agent, id: id), folder: folder, kind: kind)
+        var event = AgentHookEvent(key: key, folder: folder, kind: kind)
         event.place = root.object("place").flatMap(AgentPlace.init)
         event.model = model(payload)
-        event.process = root.number("pid").flatMap { Int32(exactly: $0) }.flatMap { $0 > 1 ? $0 : nil }
+        event.process = process
+        // OpenCode's plugin cuts a text at this length without a word about it.
+        if case .finished = kind, !root.flag("shortened"), !payload.flag("shortened"), let words = lastWords(payload), words.utf16.count < 60_000 { event.answer = words }
         event.transcript = payload.string("transcript_path", "transcriptPath")
         event.isHelper = payload.string("agent_id") != nil
         event.isReminder = payload.string("notification_type") == "permission_prompt"
+        // What a helper hears stays with the helper.
+        event.canCarryWords = !event.isHelper && key.hearsWords && carriers[name] != nil && kind != .listens
         switch kind {
-        case .toolStarted, .toolEnded(_, failed: false): event.tasks = tasks(payload, tool: call.name)
+        case .toolStarted(let call), .toolEnded(let call, failed: false): event.tasks = tasks(payload, tool: call.name)
         default: break
         }
         return event
     }
 
+    /// The hooks whose output the agent reads, and what it does with it.
+    private enum Carrier { case beside, instead }
+    private static let carriers: [String: Carrier] = ["PostToolUse": .beside, "PostToolUseFailure": .beside, "Stop": .instead]
+
+    /// Whether this Claude can be woken by a hook that stays after its turn. An older one would wait for it with its prompt.
+    /// `background_tasks` came to the same message later than the way to wake it.
+    public static func canBeWoken(_ payload: Data) -> Bool { AgentFields(payload)?.raw["background_tasks"] != nil }
+
     /// The message `lilt hook` sends: the agent's own words, and where it runs.
-    public static func message(agent: AgentKind, payload data: Data, folder: String, place: [String: String], process: Int32?) -> Data? {
+    /// - Parameter listens: The hook stays until there are words for the agent.
+    public static func message(agent: AgentKind, payload data: Data, folder: String, place: [String: String], process: Int32?, listens: Bool = false) -> Data? {
         guard let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         var root: [String: Any] = ["agent": agent.rawIdentifier, "cwd": folder, "payload": payload]
         if !place.isEmpty { root["place"] = place }
         if let process { root["pid"] = process }
+        if listens { root["listens"] = true }
         // The output of one command can be larger than Lilt takes. The island shows a few lines of it.
         if data.count > maximumBytes / 2 {
             root["payload"] = shortened(payload)
@@ -116,7 +145,7 @@ public enum AgentHookProtocol {
 
     // MARK: - What happened
 
-    private static func kind(of name: String, _ payload: AgentFields, agent: AgentKind, call: AgentToolCall, folder: String?, now: Date) -> AgentHookEvent.Kind? {
+    private static func kind(of name: String, _ payload: AgentFields, agent: AgentKind, folder: String?, now: Date) -> AgentHookEvent.Kind? {
         switch name.lowercased().filter(\.isLetter) {
         case "sessionstart": return .started
         case "userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "prompt", "thinking":
@@ -125,20 +154,27 @@ public enum AgentHookProtocol {
             // Antigravity reports every call of its model. Only the first one of a turn is new work.
             return payload.number("invocationNum") ?? 0 == 0 ? .prompt(payload.string("lastUserInput").map { AgentText.prose($0) }) : nil
 
-        case "pretooluse", "beforetool", "toolstart": return .toolStarted(call)
+        case "pretooluse", "beforetool", "toolstart": return .toolStarted(toolCall(payload, folder: folder))
         case "posttooluse", "aftertool", "toolend":
+            let call = toolCall(payload, folder: folder)
             let failed = payload.flag("is_error", "failed") || payload.string("error") != nil
                 || payload.object("tool_response", "tool_result")?.string("error") != nil
                 || payload.object("tool_result")?.string("result_type") == "failure"
                 || call.work == .run && payload.string("result").map { report($0).failed } == true
             return .toolEnded(ended(call, payload, failed: failed, folder: folder), failed: failed)
         case "posttoolusefailure", "toolfailed", "toolerror":
-            return payload.flag("is_interrupt") ? .interrupted : .toolEnded(ended(call, payload, failed: true, folder: folder), failed: true)
+            return payload.flag("is_interrupt") ? .interrupted : .toolEnded(ended(toolCall(payload, folder: folder), payload, failed: true, folder: folder), failed: true)
 
         case "subagentstart": return .helpers(1)
         case "subagentstop": return .helpers(-1)
 
-        case "permissionrequest", "approvalrequest", "approval": return asked(payload, call: call, agent: agent, folder: folder)
+        case "permissionrequest", "approvalrequest", "approval":
+            // The same lines in both texts count twice, even when the change shows them only once.
+            if let input = toolInput(payload) {
+                guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+                      data.count <= maximumRequest else { return .calling("Asks for something too long to show here") }
+            }
+            return asked(payload, call: toolCall(payload, folder: folder, context: nil), agent: agent, folder: folder)
         case "notification": return notification(payload, agent: agent)
 
         case "stop", "afteragent", "agentstop", "done", "finished", "complete":
@@ -154,7 +190,7 @@ public enum AgentHookProtocol {
             case "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED": return .failed("It reached its limit for one turn.")
             default: break
             }
-            return .finished(payload.string("last_assistant_message", "prompt_response", "message", "summary").map { AgentText.prose($0) })
+            return .finished(lastWords(payload).map { AgentText.prose($0) })
         case "stopfailure", "error", "failed": return .failed(failure(payload))
         case "interrupt", "interrupted": return .interrupted
         case "sessionend", "exit": return .ended
@@ -367,7 +403,7 @@ public enum AgentHookProtocol {
             ?? names.lazy.compactMap { payload.raw[$0] }.first { !($0 is NSNull) } ?? call?.raw["args"]
     }
 
-    private static func toolCall(_ payload: AgentFields, folder: String?) -> AgentToolCall {
+    private static func toolCall(_ payload: AgentFields, folder: String?, context: Int? = 2) -> AgentToolCall {
         let call = payload.object("toolCall")
         let raw = payload.string("tool_name", "toolName", "tool") ?? call?.string("name") ?? "a tool"
         let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
@@ -378,7 +414,7 @@ public enum AgentHookProtocol {
 
         switch work {
         case .edit:
-            let diff = located(diff(input, path: path, isWholeFile: raw.lowercased().contains("write") || raw.lowercased().contains("create")), in: folder)
+            let diff = located(diff(input, path: path, isWholeFile: raw.lowercased().contains("write") || raw.lowercased().contains("create"), context: context), in: folder)
             subject = AgentText.fileName(diff?.path ?? path ?? "")
             stage = diff.map(AgentStage.diff)
         case .run:
@@ -461,10 +497,10 @@ public enum AgentHookProtocol {
     /// Every file a change writes, moves or deletes.
     private static func changedFiles(_ payload: AgentFields) -> [String] {
         let input = AgentFields(toolInput(payload) as? [String: Any] ?? [:])
-        guard let text = patchText(input) else { return input.string(pathKeys).map { [$0] } ?? [] }
-        return text.components(separatedBy: "\n").compactMap { line in
-            ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ", "+++ b/", "--- a/", "rename to "].first(where: line.hasPrefix)
-                .map { line.dropFirst($0.count).trimmingCharacters(in: .whitespaces) }
+        let given = input.string(pathKeys).map { [$0] } ?? [], lines = patchText(input)?.components(separatedBy: "\n") ?? []
+        return given + lines.indices.flatMap { index -> [String] in
+            if let names = header(lines[index], lines.dropFirst(index + 1).first) { return [names.old, names.new].filter { $0 != noFile } }
+            return (fileMarks + ["+++ b/", "--- a/", "rename to "]).first(where: lines[index].hasPrefix).map { [rest(of: lines[index], after: $0)] } ?? []
         }
     }
 
@@ -476,19 +512,19 @@ public enum AgentHookProtocol {
         return diff
     }
 
-    static func diff(_ input: AgentFields, path: String?, isWholeFile: Bool) -> AgentDiff? {
+    private static func diff(_ input: AgentFields, path: String?, isWholeFile: Bool, context: Int?) -> AgentDiff? {
         if let text = patchText(input) { return patch(text, path: path) }
         guard let path else { return nil }
         func change(_ fields: AgentFields) -> AgentDiff? {
             guard let new = fields.text(newTextKeys) else { return nil }
-            return AgentDiff(path: path, old: fields.text(oldTextKeys) ?? "", new: new)
+            return AgentDiff(path: path, old: fields.text(oldTextKeys) ?? "", new: new, context: context)
         }
         if let one = change(input) { return one }
         if let several = input.list("edits", "ReplacementChunks")?.compactMap(change), !several.isEmpty {
             return AgentDiff(path: path, added: several.reduce(0) { $0 + $1.added }, removed: several.reduce(0) { $0 + $1.removed }, lines: several.flatMap(\.lines))
         }
         guard isWholeFile, let content = input.text(contentKeys) else { return nil }
-        return AgentDiff(path: path, old: "", new: content, firstLine: 1)
+        return AgentDiff(path: path, old: "", new: content, firstLine: 1, context: context)
     }
 
     /// What the agent says it changed: with line numbers, and with the lines around it.
@@ -504,25 +540,41 @@ public enum AgentHookProtocol {
         return response?.string("patch").flatMap { (path.contains("/") ? nil : patch($0, path: nil)) ?? patch($0, path: path) }
     }
 
+    /// What stands before the name of a file in the form that Codex writes.
+    static let fileMarks = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "]
+    /// The name a unified diff gives to a file that is not there before or after the change.
+    static let noFile = "/dev/null"
+
+    /// The names of a file before and after the change, from the two lines of a unified diff that name it. Each of them alone could be
+    /// a line of the change.
+    static func header(_ line: String, _ next: String?) -> (old: String, new: String)? {
+        guard line.hasPrefix("--- "), let next, next.hasPrefix("+++ ") else { return nil }
+        return (rest(of: line, after: line.hasPrefix("--- a/") ? "--- a/" : "--- "), rest(of: next, after: next.hasPrefix("+++ b/") ? "+++ b/" : "+++ "))
+    }
+
+    static func rest(of line: String, after mark: String) -> String { line.dropFirst(mark.count).trimmingCharacters(in: .whitespaces) }
+
     /// Reads a unified diff, or the `*** Begin Patch` form Codex writes. Several files count together, and the first one is shown.
     static func patch(_ text: String, path: String?) -> AgentDiff? {
         var file = path
         var isFirst = true
         var hunk: [String] = [], shown: [AgentDiffLine] = []
         var (old, new) = (0, 0)
-        var files: [AgentChangedFile] = [], oldName = ""
+        var files: [AgentChangedFile] = [], oldName = "", lead = 0
         func close() {
-            if isFirst { shown += numbered(hunk, old: old, new: new) }
+            if isFirst, !hunk.isEmpty { (shown, lead) = (shown + numbered(hunk, old: old, new: new), max(0, files.count - 1)) }
             hunk = []
         }
         for line in text.components(separatedBy: "\n") {
             if let mark = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "+++ b/", "+++ "].first(where: line.hasPrefix) {
                 close()
                 var name = String(line.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
+                let isDeleted = name == "/dev/null" || mark.contains("Delete")
                 // A file that is deleted has a name only in the line before.
                 if name == "/dev/null" { name = oldName }
-                if shown.isEmpty { if file == nil || mark.hasPrefix("***") { file = name } } else { isFirst = false }
-                files.append(AgentChangedFile(isFirst ? file ?? name : name))
+                if shown.isEmpty { if file == nil || mark.hasPrefix("***") || !files.isEmpty { file = name } } else { isFirst = false }
+                files.append(AgentChangedFile(files.isEmpty ? file ?? name : name))
+                files[files.count - 1].isDeleted = isDeleted
                 if mark == "+++ b/", !oldName.isEmpty, oldName != name, oldName != "/dev/null" { files[files.count - 1].oldPath = oldName }
                 oldName = ""
                 (old, new) = mark.contains("Add") ? (1, 1) : (0, 0)
@@ -547,7 +599,10 @@ public enum AgentHookProtocol {
         }
         close()
         let added = files.reduce(0) { $0 + $1.added }, removed = files.reduce(0) { $0 + $1.removed }
-        guard added + removed > 0, let file else { return nil }
+        // A file can also go or move without a line of it in the patch.
+        guard !files.isEmpty, let file else { return nil }
+        // The file whose lines are shown leads the list, also after one that went without a line.
+        files.insert(files.remove(at: lead), at: 0)
         return AgentDiff(path: file, added: added, removed: removed, lines: AgentDiff.near(shown, context: 2), files: files)
     }
 
@@ -569,6 +624,8 @@ public enum AgentHookProtocol {
     private static func make(_ lines: [AgentDiffLine], path: String) -> AgentDiff {
         AgentDiff(path: path, added: lines.count { $0.kind == .added }, removed: lines.count { $0.kind == .removed }, lines: AgentDiff.near(lines, context: 2))
     }
+
+    private static func lastWords(_ payload: AgentFields) -> String? { payload.string("last_assistant_message", "prompt_response", "message", "summary") }
 
     // MARK: - The agent's to-do list
 
@@ -607,6 +664,7 @@ public enum AgentHookProtocol {
         case .always: json(["answer": "always"])
         case .deny: json(["answer": "deny"])
         case .answers(let labels): json(["answer": "answers", "labels": labels])
+        case .say(let words): json(["answer": "say", "words": words])
         case .elsewhere: Data()
         }
     }
@@ -618,6 +676,7 @@ public enum AgentHookProtocol {
         case "always": return .always
         case "deny": return .deny
         case "answers": return (fields.raw["labels"] as? [[String]]).map(AgentAnswer.answers) ?? .elsewhere
+        case "say": return fields.string("words").map(AgentAnswer.say) ?? .elsewhere
         default: return .elsewhere
         }
     }
@@ -627,6 +686,12 @@ public enum AgentHookProtocol {
     public static func output(_ answer: AgentAnswer, agent: AgentKind, payload data: Data) -> Data {
         guard answer != .elsewhere, let payload = AgentFields(data) else { return Data() }
         guard agent == .claude || agent == .codex else { return encode(answer) }
+        if case .say(let words) = answer, let name = payload.string("hook_event_name"), let carrier = carriers[name] {
+            return switch carrier {
+            case .beside: json(["hookSpecificOutput": ["hookEventName": name, "additionalContext": note(words)]])
+            case .instead: json(["decision": "block", "reason": note(words)])
+            }
+        }
         var decision: [String: Any] = [:]
         switch answer {
         case .allow, .always, .answers:
@@ -642,10 +707,16 @@ public enum AgentHookProtocol {
         case .deny:
             decision["behavior"] = "deny"
             decision["message"] = payload.string("tool_name") == "ExitPlanMode" ? "The user wants to keep planning." : "The user said no."
+        case .say(let words):
+            decision["behavior"] = "deny"
+            decision["message"] = (payload.string("tool_name") == "ExitPlanMode" ? "The user wants to keep planning, and wrote:\n" : "The user said no, and wrote:\n") + words
         case .elsewhere: break
         }
         return json(["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]])
     }
+
+    /// The user's words, with who they are from. An agent is careful with a text in a hook that only gives orders.
+    public static func note(_ words: String) -> String { "The user wrote this to you in Lilt, the app that shows them your work:\n\(words)" }
 
     private static func json(_ object: [String: Any]) -> Data {
         ((try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data()) + Data("\n".utf8)

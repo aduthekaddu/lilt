@@ -5,8 +5,14 @@ public enum AgentLedgerEvent: Equatable, Sendable {
     /// user already looks at the agent's window.
     case hook(AgentHookEvent, requestID: String?, isInFront: Bool)
     case action(String)
+    /// The user typed this for an agent. `answering` names what it asked when they began (`AgentRequest.asks`).
+    case say(AgentSessionKey, AgentRemark, answering: String?)
+    /// Takes back what the agent has not heard yet.
+    case unsay(AgentSessionKey)
     /// The agent stopped waiting: the user answered in its window, or it is gone.
     case requestGone(String)
+    /// The connection took the reply, so these words no longer need to wait.
+    case delivered(String)
     case processEnded(Int32)
     case branch(AgentSessionKey, String?)
     case limits(AgentLimits)
@@ -19,6 +25,8 @@ public enum AgentLedgerEffect: Equatable, Sendable {
     case publish(Activity, alert: Bool)
     case end
     case reply(requestID: String, AgentAnswer)
+    /// The sessions with words that wait for them. Their next hook that can carry words waits for a reply.
+    case hold(Set<AgentSessionKey>)
     case jump(AgentPlace, folder: String?)
     case sound(SoundCue)
     case companion(CompanionEvent)
@@ -65,7 +73,34 @@ public struct AgentLedger: Equatable, Sendable {
         case .action(let id):
             guard let action = AgentAction(id: id, sessions: sessions) else { return [] }
             perform(action, now: now, &effects)
+        case .say(let key, let remark, let answering):
+            say(remark, to: key, answering: answering, now: now, &effects)
+        case .unsay(let key):
+            edit(key) { $0.notes.removeAll { $0.request == nil } }
+        case .delivered(let id):
+            for index in sessions.indices {
+                sessions[index].notes.removeAll { $0.request == id }
+                if sessions[index].pendingTurn?.request == id { sessions[index].pendingTurn = nil }
+            }
         case .requestGone(let id):
+            for index in sessions.indices {
+                var session = sessions[index]
+                if session.ear == id { session.ear = nil }
+                for note in session.notes.indices where session.notes[note].request == id { session.notes[note].request = nil }
+                if let turn = session.pendingTurn, turn.request == id {
+                    session.pendingTurn = nil
+                    switch turn.recovery {
+                    case .restore(var before):
+                        if session.state == .thinking, session.steps.isEmpty {
+                            before.notes = session.notes
+                            session = before
+                        }
+                    case .finish(let stage, let isInFront):
+                        alert = finish(&session, with: stage, isInFront: isInFront, now: now, &effects)
+                    }
+                }
+                sessions[index] = session
+            }
             edit(requestID: id) { session, index in
                 session.requests.remove(at: index)
                 session.lastEventAt = now
@@ -87,6 +122,8 @@ public struct AgentLedger: Equatable, Sendable {
             watched = []
         }
         chooseFocus()
+        let waiting = Set(sessions.filter { !$0.remarks.isEmpty }.map(\.key))
+        if waiting != Set(before.sessions.filter { !$0.remarks.isEmpty }.map(\.key)) { effects.append(.hold(waiting)) }
         guard self != before || alert else { return effects }
         if let board {
             effects.append(.publish(activity(of: board), alert: alert))
@@ -101,6 +138,9 @@ public struct AgentLedger: Equatable, Sendable {
 
     /// Returns whether the island should show it now.
     private mutating func take(_ hook: AgentHookEvent, requestID: String?, isInFront: Bool, now: Date, _ effects: inout [AgentLedgerEffect]) -> Bool {
+        // A hook that could carry words waits for a reply, also when there are none any more.
+        var words: AgentAnswer = .elsewhere
+        defer { if let requestID, hook.canCarryWords { effects.append(.reply(requestID: requestID, words)) } }
         if case .ended = hook.kind {
             remove(hook.key, &effects)
             return false
@@ -129,6 +169,18 @@ public struct AgentLedger: Equatable, Sendable {
             if watched.insert(process).inserted { effects.append(.watch(process)) }
         }
 
+        func hear() -> Bool {
+            guard let requestID, hook.canCarryWords, !session.remarks.isEmpty else { return false }
+            let heard = session.takeRemarks(for: requestID)
+            words = .say(AgentRemark.told(heard))
+            return true
+        }
+
+        switch hook.kind {
+        case .started, .helpers, .listens, .calling, .vitals, .ended: break
+        default: if !hook.isHelper { session.pendingTurn = nil }
+        }
+        if case .finished = hook.kind { session.answer = hook.answer }
         switch hook.kind {
         case .started:
             // Agents also report this in the middle of a turn, when they shorten their memory or take the next step.
@@ -139,20 +191,10 @@ public struct AgentLedger: Equatable, Sendable {
 
         case .prompt(let words):
             release(&session, &effects)
-            session.state = .thinking
-            session.headline = "Thinking…"
-            // The last turn is over, so none of it is shown as if it were this one's.
-            session.stage = words.map { .prompt($0) } ?? .idle
-            session.steps = []
-            session.diff = AgentDiffStats()
-            if session.tasks?.isDone == true { session.tasks = nil }
-            session.helpers = 0
-            session.turnStartedAt = now
-            session.turnEndedAt = nil
-            session.isQuiet = false
+            begin(&session, with: words, now: now, &effects)
 
         case .toolStarted(let call):
-            resume(&session, now: now)
+            resume(&session, isHelper: hook.isHelper, now: now, &effects)
             session.state = .working
             session.begin(call)
             // What its helpers do shows in the score, and the session keeps saying what it does itself.
@@ -163,7 +205,7 @@ public struct AgentLedger: Equatable, Sendable {
             if let change = hook.tasks { session.tasks = change.applied(to: session.tasks) }
 
         case .toolEnded(let call, let failed):
-            resume(&session, now: now)
+            resume(&session, isHelper: hook.isHelper, now: now, &effects)
             if let answered = session.allowed.firstIndex(where: { $0.isSame(as: call) }) {
                 session.allowed.remove(at: answered)
             } else if let index = session.requests.firstIndex(where: { $0.isAbout(call) }) {
@@ -173,7 +215,7 @@ public struct AgentLedger: Equatable, Sendable {
             session.finish(call, failed: failed)
             if !hook.isHelper {
                 session.state = .thinking
-                session.headline = "Thinking…"
+                session.headline = hear() ? "Read your note" : "Thinking…"
                 session.show(call.stage)
             }
             if let diff = call.diff, !failed { session.diff.record(diff) }
@@ -184,7 +226,7 @@ public struct AgentLedger: Equatable, Sendable {
 
         case .asked(let subject, let allow):
             guard let requestID else { return false }
-            resume(&session, now: now)
+            resume(&session, isHelper: hook.isHelper, now: now, &effects)
             session.requests.append(AgentRequest(id: requestID, subject: subject, allow: allow))
             effects.append(.sound(.approval))
             return true
@@ -195,24 +237,32 @@ public struct AgentLedger: Equatable, Sendable {
             session.state = .calling
             session.headline = words
             session.stage = .message(words)
+            // The card shows these words now, so there is no answer on it to copy.
+            session.answer = nil
             session.isQuiet = false
             guard !isInFront else { return false }
             effects.append(.sound(.approval))
             return true
 
-        case .finished(let words):
+        case .finished(let last) where hear():
+            // It goes on with them instead of stopping. The hook that listens stays until that is certain.
+            if let requestID {
+                session.pendingTurn = .init(request: requestID, recovery: .finish(last.map { .message($0) }, isInFront: isInFront))
+            }
             release(&session, &effects)
-            session.state = .finished
-            session.turnEndedAt = now
-            session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
-            if let words { session.stage = .message(words) }
-            session.settle()
-            session.helpers = 0
-            session.isQuiet = false
-            effects.append(.companion(.agentFinished))
-            guard !isInFront else { return false }
-            effects.append(.sound(.agentDone))
-            return true
+            resume(&session, isHelper: true, now: now, &effects)
+            session.isResting = false
+            session.state = .thinking
+            session.headline = "Read your note"
+
+        case .listens:
+            silence(&session, &effects)
+            session.ear = requestID
+            // The turn ended between the last key and Return.
+            if session.state == .finished, !session.remarks.isEmpty { wake(&session, now: now, &effects) }
+
+        case .finished(let words):
+            return finish(&session, with: words.map { .message($0) }, isInFront: isInFront, now: now, &effects)
 
         case .failed(let words):
             release(&session, &effects)
@@ -250,8 +300,68 @@ public struct AgentLedger: Equatable, Sendable {
         return false
     }
 
-    /// Work after the end of a turn: the agent went on without a new request from the user.
-    private func resume(_ session: inout AgentSession, now: Date) {
+    /// The turn is over. Whether the user should hear of it.
+    private func finish(_ session: inout AgentSession, with stage: AgentStage?, isInFront: Bool, now: Date, _ effects: inout [AgentLedgerEffect]) -> Bool {
+        release(&session, &effects)
+        session.state = .finished
+        session.isResting = true
+        session.turnEndedAt = now
+        session.headline = "Done in \(Self.length(session.turnLength(at: now)))"
+        if let stage { session.stage = stage }
+        session.settle()
+        session.helpers = 0
+        session.isQuiet = false
+        // Words that came too late for the last hook of the turn start the next one, when the hook that listens is there already.
+        guard session.ear == nil || session.remarks.isEmpty else {
+            wake(&session, now: now, &effects)
+            return false
+        }
+        effects.append(.companion(.agentFinished))
+        guard !isInFront else { return false }
+        effects.append(.sound(.agentDone))
+        return true
+    }
+
+    /// A new turn. The last one is over, so none of it is shown as if it were this one's.
+    private func begin(_ session: inout AgentSession, with words: String?, now: Date, _ effects: inout [AgentLedgerEffect]) {
+        silence(&session, &effects)
+        session.isResting = false
+        session.state = .thinking
+        session.headline = "Thinking…"
+        session.stage = words.map { .prompt($0) } ?? .idle
+        session.answer = nil
+        session.steps = []
+        session.diff = AgentDiffStats()
+        if session.tasks?.isDone == true { session.tasks = nil }
+        session.helpers = 0
+        session.turnStartedAt = now
+        session.turnEndedAt = nil
+        session.isQuiet = false
+    }
+
+    /// Starts the next turn with all that waits to be said.
+    private func wake(_ session: inout AgentSession, now: Date, _ effects: inout [AgentLedgerEffect]) {
+        guard let ear = session.ear else { return }
+        let remarks = session.takeRemarks(for: ear), words = remarks.map(\.words).joined(separator: "\n")
+        effects.append(.reply(requestID: ear, .say(AgentRemark.told(remarks))))
+        session.ear = nil
+        session.pendingTurn = .init(request: ear, recovery: .restore(session))
+        begin(&session, with: AgentText.prose(words), now: now, &effects)
+    }
+
+    /// Lets go of the hook that listens for words after a turn.
+    private func silence(_ session: inout AgentSession, _ effects: inout [AgentLedgerEffect]) {
+        if let ear = session.ear { effects.append(.reply(requestID: ear, .elsewhere)) }
+        session.ear = nil
+    }
+
+    /// Work after the end of a turn: the agent went on without a new request from the user. When only a helper works on, the agent
+    /// itself still rests, and can be woken.
+    private func resume(_ session: inout AgentSession, isHelper: Bool, now: Date, _ effects: inout [AgentLedgerEffect]) {
+        if !isHelper {
+            silence(&session, &effects)
+            session.isResting = false
+        }
         session.isQuiet = false
         guard session.turnEndedAt != nil else { return }
         session.turnEndedAt = nil
@@ -309,6 +419,29 @@ public struct AgentLedger: Equatable, Sendable {
         }
     }
 
+    /// Words for an agent answer what it asks, wake it, or wait for the end of its next step.
+    private mutating func say(_ remark: AgentRemark, to key: AgentSessionKey, answering: String?, now: Date, _ effects: inout [AgentLedgerEffect]) {
+        guard !remark.words.isEmpty, let index = index(of: key), key.hearsWords else { return }
+        // Only what they were typed for. A request that came since then is not answered by them.
+        if let answering, let request = sessions[index].requests.first(where: { $0.asks == answering }) {
+            guard case .questions(var questions, var picks, let position) = request.subject else {
+                sessions[index].notes.append(.init(remark: remark, request: request.id))
+                return answer(request.id, .say(remark.told), now: now, &effects)
+            }
+            questions[position].options.append(AgentQuestion.Option(remark.words))
+            let own = questions[position].options.count - 1
+            picks[position] = questions[position].allowsSeveral ? picks[position] + [own] : [own]
+            edit(requestID: request.id) {
+                $0.requests[$1].subject = .questions(questions, picks: picks, position: position)
+                $0.requests[$1].own.append(AgentRemark("My answer to “\(questions[position].text)”: \(remark.words)", line: remark.line))
+            }
+            return nextQuestion(request.id, now: now, &effects)
+        }
+        sessions[index].notes.append(.init(remark: remark))
+        sessions[index].lastEventAt = now
+        if sessions[index].reach == .wake { wake(&sessions[index], now: now, &effects) }
+    }
+
     /// The request whose question on screen is this one.
     private func request(asking asked: String) -> String? { sessions.lazy.flatMap(\.requests).first { $0.asks == asked }?.id }
 
@@ -326,13 +459,16 @@ public struct AgentLedger: Equatable, Sendable {
         edit(requestID: id) { session, index in
             let request = session.requests.remove(at: index)
             effects.append(.reply(requestID: id, answer))
-            effects.append(.sound(answer == .deny ? .deny : .approve))
+            let isNo = if case .say = answer { true } else { answer == .deny }
+            effects.append(.sound(isNo ? .deny : .approve))
+            // If nobody is there to take them any more, the user's own words wait for the next step.
+            session.notes += request.own.map { .init(remark: $0, request: id) }
             session.lastEventAt = now
             session.state = .thinking
             session.headline = "Thinking…"
             if case .permission(let call, _) = request.subject {
                 session.stage = call.stage.shortened
-                if answer == .deny {
+                if isNo {
                     // It never runs, so no hook reports its end.
                     session.finish(call, failed: true)
                 } else {
@@ -351,13 +487,16 @@ public struct AgentLedger: Equatable, Sendable {
             let rest = now.timeIntervalSince(session.lastEventAt)
             if session.phase.isBusy {
                 if session.process == nil, rest >= Self.silence { remove(session.key, &effects) }
-            } else if rest >= Self.finishedLifetime {
+            } else if rest >= Self.finishedLifetime, !waitsForItsAgent(session) {
                 remove(session.key, &effects)
             } else if session.state != .calling, rest >= Self.newsLifetime {
                 edit(session.key) { $0.isQuiet = true }
             }
         }
     }
+
+    /// The user's words wait in it, and its agent still runs. It leaves with the agent and not before, or the words would be lost.
+    private func waitsForItsAgent(_ session: AgentSession) -> Bool { !session.notes.isEmpty && session.process != nil }
 
     private func nextSweep(now: Date) -> TimeInterval? {
         sessions.compactMap { session -> TimeInterval? in
@@ -367,7 +506,9 @@ public struct AgentLedger: Equatable, Sendable {
                 guard session.process == nil else { return nil }
                 lifetime = Self.silence
             } else {
-                lifetime = session.isQuiet || session.state == .calling ? Self.finishedLifetime : Self.newsLifetime
+                let isOld = session.isQuiet || session.state == .calling
+                if isOld, waitsForItsAgent(session) { return nil }
+                lifetime = isOld ? Self.finishedLifetime : Self.newsLifetime
             }
             return max(1, lifetime - now.timeIntervalSince(session.lastEventAt))
         }.min()
@@ -396,7 +537,7 @@ public struct AgentLedger: Equatable, Sendable {
 
     private mutating func makeRoom(_ effects: inout [AgentLedgerEffect]) {
         guard sessions.count >= Self.maximumSessions else { return }
-        let idle = sessions.filter(\.requests.isEmpty)
+        let free = sessions.filter(\.requests.isEmpty), idle = free.contains { $0.notes.isEmpty } ? free.filter(\.notes.isEmpty) : free
         guard let oldest = (idle.filter { !$0.phase.isBusy }.isEmpty ? idle : idle.filter { !$0.phase.isBusy }).min(by: { $0.lastEventAt < $1.lastEventAt }) else { return }
         remove(oldest.key, &effects)
     }
@@ -405,6 +546,7 @@ public struct AgentLedger: Equatable, Sendable {
         guard let index = index(of: key) else { return }
         var session = sessions.remove(at: index)
         release(&session, &effects)
+        silence(&session, &effects)
     }
 
     private func release(_ session: inout AgentSession, _ effects: inout [AgentLedgerEffect]) {

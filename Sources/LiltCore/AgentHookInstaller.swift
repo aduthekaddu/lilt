@@ -255,7 +255,10 @@ public enum AgentHookInstaller {
             switch target {
             case .claude, .codex, .gemini:
                 // Gemini counts in milliseconds.
-                entry = ["matcher": "*", "hooks": [handler(event, scale: target == .gemini ? 1000 : 1)]]
+                var handlers = [handler(event, scale: target == .gemini ? 1000 : 1)]
+                // The second one stays behind when Claude's turn is over, and wakes it with what the user types on the island.
+                if target == .claude, event == "Stop" { handlers.append(["type": "command", "command": command + " --listen", "timeout": patience, "asyncRewake": true]) }
+                entry = ["matcher": "*", "hooks": handlers]
             case .cursor:
                 entry = ["command": command, "timeout": seconds(event)]
             case .antigravity:
@@ -337,7 +340,7 @@ public enum AgentHookInstaller {
 
     /// Only a complete command that runs Lilt and nothing else can go. A single quote in a path is written as '\''.
     static func hookTarget(_ command: String) -> AgentHookTarget? {
-        guard let match = command.wholeMatch(of: /(?:'(?:[^']|'\\'')*\/lilt'|"[^"$`\\]*\/lilt"|(?:[A-Za-z0-9_.\/+-]*\/)?lilt) hook --agent ([a-z]+)/) else { return nil }
+        guard let match = command.wholeMatch(of: /(?:'(?:[^']|'\\'')*\/lilt'|"[^"$`\\]*\/lilt"|(?:[A-Za-z0-9_.\/+-]*\/)?lilt) hook --agent ([a-z]+)(?: --listen)?/) else { return nil }
         return AgentHookTarget.allCases.first { $0.argument == match.1 }
     }
 

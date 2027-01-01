@@ -26,7 +26,7 @@ final class AgentSource: ActivitySource, ActionHandling {
     func start(_ host: ActivityHost) {
         self.host = host
         server.onEvent = { [weak self] event, request in MainActor.assumeIsolated { self?.take(event, request: request) } }
-        server.onGone = { [weak self] request in MainActor.assumeIsolated { self?.send(.requestGone(request)) } }
+        server.onReply = { [weak self] event in self?.send(event) }
         server.start()
     }
 
@@ -46,6 +46,13 @@ final class AgentSource: ActivitySource, ActionHandling {
         guard !(answersRequest && host.buttonsAreNew) else { return }
         send(.action(actionID))
     }
+
+    /// What the user typed for an agent.
+    func say(_ remark: AgentRemark, to key: AgentSessionKey, answering request: String?) {
+        send(.say(key, remark, answering: request))
+    }
+
+    func unsay(_ key: AgentSessionKey) { send(.unsay(key)) }
 
     /// Puts the session in front away, and leaves what it asked to its own window.
     func dismiss(_ activityID: ActivityID) {
@@ -97,6 +104,7 @@ final class AgentSource: ActivitySource, ActionHandling {
             case .publish(let activity, let alert): host?.upsert(activity, alert: alert)
             case .end: host?.end(AgentLedger.activityID)
             case .reply(let request, let answer): server.reply(request, AgentHookProtocol.encode(answer))
+            case .hold(let sessions): server.hold(sessions)
             case .jump(let place, let folder): onJump(place, folder)
             case .sound(let cue): onSound?(cue)
             case .companion(let event): onCompanionEvent?(event)
