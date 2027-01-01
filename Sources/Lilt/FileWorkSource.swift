@@ -56,14 +56,11 @@ final class FileWorkSource: ActivitySource, ActionHandling {
 
     func start(_ host: ActivityHost) { self.host = host }
 
-    /// Lilt quits. What is not finished leaves nothing behind.
+    /// The shelf was turned off, or Lilt quits.
     func stop() {
-        jobs.values.forEach { $0.control?.stop() }
-        jobs = [:]
-        updateAssertion()
-        StagingFolders.shared.removeAll()
+        send(.allOff)
+        latestRead = nil
     }
-
     /// Starts a transform, or finds the one that already does this. `whenDone` gets the result either way, and
     /// `.nothing([])` when it is stopped.
     @discardableResult

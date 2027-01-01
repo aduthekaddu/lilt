@@ -580,6 +580,34 @@ struct FileWorkSourceTests {
         try await bench.until { bench.shown(two.activityID)?.isWorking == false }
     }
 
+    /// The shelf is turned off: what runs leaves nothing, what waits never begins, and what is made stays.
+    @Test func turningTheShelfOffEndsTheWork() async throws {
+        let bench = try Bench(), photo = try bench.file("cat.jpg"), first = try bench.file("a.mov"), second = try bench.file("b.mov")
+        let done = try #require(bench.source.begin(.removeBackground, [photo])), cutout = try bench.file("cat-cutout.png")
+        try await bench.end(.made([try #require(MadeFile(cutout))], summary: "1 KB"))
+        try await bench.until { bench.shown(done.activityID)?.isDone == true }
+
+        var results: [FileTransformResult] = []
+        for (kind, file) in [(FileTransformKind.makeSmaller, first), (.makeGIF, second)] { _ = bench.source.begin(kind, [file]) { results.append($0) } }
+        try await bench.until { bench.runs == 2 && bench.answer != nil }
+        bench.source.stop()
+        #expect(bench.control?.isStopped == true && results == [.nothing([]), .nothing([])])
+        #expect(bench.controller.model.activities.ranked.isEmpty)
+        let late = try bench.file("a-small.mp4")
+        try await bench.end(.made([try #require(MadeFile(late))], summary: "1 KB"))
+        try await bench.until { !bench.exists(late) }
+        #expect(bench.runs == 2 && bench.exists(cutout) && bench.shelf == [cutout.path])
+
+        // On again, the same file can be worked on.
+        bench.source.start(ActivityHost(controller: bench.controller))
+        let again = try #require(bench.source.begin(.makeSmaller, [first]))
+        #expect(again.number > done.number + 2)
+        try await bench.until { bench.runs == 3 }
+        #expect(bench.shown(again.activityID)?.isWorking == true && bench.shown(again.activityID)?.isWaiting == false)
+        bench.source.stop()
+        try await bench.end(.nothing([]))
+    }
+
     /// Dragged to another size, the new copy takes the place of the one before, unless that was worked on since.
     @Test func anotherSizeReplacesTheCopy() async throws {
         let bench = try Bench(), clip = try Film(width: 1920, height: 1080, seconds: 1, rate: 60_000_000).write(to: bench.folder.appendingPathComponent("clip.mov"))
