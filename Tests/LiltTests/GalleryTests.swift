@@ -20,10 +20,11 @@ struct GalleryTests {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for scene in GalleryScene.all + GalleryScene.homeTools { group.addTask { try await scene.draw(to: Self.folder) } }
             for size in OpenSize.allCases where size != .standard {
-                for scene in GalleryScene.all + GalleryScene.homeTools where ["agent-open", "home", "line-"].contains(where: scene.name.hasPrefix) { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
+                for scene in GalleryScene.all + GalleryScene.homeTools where ["agent-open", "home", "line-", "mirror-"].contains(where: scene.name.hasPrefix) { group.addTask { try await scene.draw(to: Self.folder, openSize: size) } }
             }
             group.addTask { try await GalleryScene.drawSettings(to: Self.folder) }
             group.addTask { try await GalleryScene.draw(GalleryScene.faces, canvas: CGSize(width: 780, height: 400), to: Self.folder.appendingPathComponent("faces.png")) }
+            group.addTask { try await GalleryScene.draw(GalleryScene.mirrorControls, canvas: CGSize(width: 1272, height: 249), to: Self.folder.appendingPathComponent("mirror-controls.png")) }
             group.addTask { try await GalleryScene.draw(GalleryScene.cardTools, canvas: CGSize(width: 516, height: 272), to: Self.folder.appendingPathComponent("agent-card-tools.png")) }
             group.addTask { try await GalleryScene.draw(GalleryScene.tuneStrip, canvas: CGSize(width: 990, height: 1430), to: Self.folder.appendingPathComponent("tune-strip.png")) }
             try await group.waitForAll()

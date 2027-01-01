@@ -33,6 +33,16 @@ struct HealthReportTests {
         #expect(outcome.status == 1, "something that is turned on does not work")
     }
 
+    @Test func theMirrorSaysWhetherLiltHasACameraOn() {
+        func check(isRefused: Bool = false, hasCameraOn: Bool = false, tookToStop: TimeInterval? = nil) -> HealthReport.Check { .mirror(isOn: true, isRefused: isRefused, hasCameraOn: hasCameraOn, tookToStop: tookToStop) }
+        #expect(HealthReport.Check.mirror(isOn: false, isRefused: true, hasCameraOn: false, tookToStop: nil).status == .off)
+        #expect(check(isRefused: true).status == .failed)
+        #expect(check(hasCameraOn: true, tookToStop: 0.1).detail == "Lilt has a camera on now, for its mirror.")
+        #expect(check() == .init("mirror", .ok, "Lilt has no camera on."))
+        #expect(check(tookToStop: 0.0612) == .init("mirror", .ok, "Lilt has no camera on. The last one was off 62 ms after its page closed."))
+        #expect(check(tookToStop: 0.31).status == .warning)
+    }
+
     @Test func allIsWell() throws {
         var report = report
         report.checks.removeAll { $0.status == .failed }

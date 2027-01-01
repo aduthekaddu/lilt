@@ -69,6 +69,8 @@ final class IslandActions {
     var performAction: (ActivityID, String) -> Void = { _, _ in }
     /// Pops up the audio output devices at the pointer.
     var showOutputMenu: () -> Void = {}
+    /// Pops up the cameras the mirror can show at the pointer.
+    var showCameraMenu: () -> Void = {}
     /// Activates the app with this bundle identifier (for clicking album artwork or jumping to a terminal).
     var openApp: (String) -> Void = { _ in }
     /// What the user typed for an agent, and what it asked when they began.
@@ -140,6 +142,10 @@ private struct VitalsKey: EnvironmentKey {
     static let defaultValue: VitalsMonitor? = nil
 }
 
+private struct MirrorKey: EnvironmentKey {
+    static let defaultValue: MirrorStage? = nil
+}
+
 private struct ShelfSelectionKey: EnvironmentKey {
     static let defaultValue = ShelfSelection()
 }
@@ -163,6 +169,11 @@ extension EnvironmentValues {
     var vitals: VitalsMonitor? {
         get { self[VitalsKey.self] }
         set { self[VitalsKey.self] = newValue }
+    }
+
+    var mirror: MirrorStage? {
+        get { self[MirrorKey.self] }
+        set { self[MirrorKey.self] = newValue }
     }
 
     var shelfSelection: ShelfSelection {

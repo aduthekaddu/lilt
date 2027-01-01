@@ -104,6 +104,7 @@ extension LiltPart {
         case .stayAwake: "caffeine sleep display amphetamine"
         case .shelf: "files drop tray"
         case .clipboard: "copy paste history scratchpad"
+        case .mirror: "camera webcam selfie hand mirror face video call zoom"
         case .vitals: "cpu processor memory ram gpu graphics network activity monitor busy stats"
         case .battery: "charging power low"
         case .heat: "hot temperature thermal fan slow warning"

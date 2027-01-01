@@ -8,7 +8,7 @@ import Foundation
 /// come with it (docs/architecture.md, "The toolbox").
 public enum LiltPart: String, CaseIterable, Sendable {
     // Those with a page of their own come first, in the order Settings lists them until the user moves one.
-    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals
+    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, mirror, vitals
     case battery, heat, drives, audioOutput, volume, brightness
 
     private struct Facts {
@@ -51,6 +51,9 @@ public enum LiltPart: String, CaseIterable, Sendable {
         case .clipboard:
             Facts(title: "Clipboard and notes", detail: "What you copied, and a page to write on", symbol: "doc.on.clipboard.fill",
                   sources: ["clipboard"], key: "clipboardHistory")
+        case .mirror:
+            Facts(title: "Mirror", detail: "How you look on camera, before a call", symbol: "person.crop.square",
+                  sources: ["mirror"], key: "mirror", isOnAtFirst: false)
         case .vitals:
             Facts(title: "Vitals", detail: "How busy the Mac is, measured while you look", symbol: "waveform.path.ecg",
                   sources: ["vitals"], key: "vitals")
@@ -144,7 +147,7 @@ public enum PageKind: Hashable, Sendable {
 ///
 /// To add one, add a case here and what it draws in `HomeToolButton`.
 public enum HomeTool: String, CaseIterable, Sendable {
-    case focus, stayAwake, timers, clipboard, notes, settings
+    case focus, stayAwake, timers, clipboard, notes, mirror, settings
 
     /// Home's row until the user changes it.
     public static let atFirst: [HomeTool] = [.focus, .stayAwake, .timers]
@@ -155,6 +158,7 @@ public enum HomeTool: String, CaseIterable, Sendable {
         case .focus, .timers: .timers
         case .stayAwake: .stayAwake
         case .clipboard, .notes: .clipboard
+        case .mirror: .mirror
         case .settings: nil
         }
     }
@@ -166,6 +170,7 @@ public enum HomeTool: String, CaseIterable, Sendable {
         case .timers: "Timers"
         case .clipboard: "Clipboard"
         case .notes: "Notes"
+        case .mirror: "Mirror"
         case .settings: "Settings"
         }
     }
@@ -177,6 +182,7 @@ public enum HomeTool: String, CaseIterable, Sendable {
         case .timers: "5, 10 and 25 minutes, or a length you type"
         case .clipboard: "Goes to what you copied"
         case .notes: "Goes to your notes"
+        case .mirror: "Turns on the camera, and shows you to yourself"
         case .settings: "Opens this window"
         }
     }
@@ -188,6 +194,7 @@ public enum HomeTool: String, CaseIterable, Sendable {
         case .timers: "timer"
         case .clipboard: "doc.on.clipboard.fill"
         case .notes: "note.text"
+        case .mirror: "person.crop.square"
         case .settings: "gearshape.fill"
         }
     }

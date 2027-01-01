@@ -126,7 +126,7 @@ private struct PieceContent: View {
         case .timer(let timer): TimerPiece(piece: piece, timer: timer, commands: commands)
         case .agents(let board): AgentPiece(piece: piece, board: board, commands: commands, actions: actions)
         case .generic(let generic): GenericPiece(piece: piece, generic: generic, commands: commands)
-        case .battery, .shelf, .clipboard, .vitals, .files: EmptyView()
+        case .battery, .shelf, .clipboard, .vitals, .files, .mirror: EmptyView()
         }
     }
 }

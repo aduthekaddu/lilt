@@ -79,6 +79,7 @@ struct ExpandedView: View {
                 case .clipboard(let clip): ClipboardExpanded(content: clip, width: width, send: send)
                 case .files(let work): FileWorkExpanded(activity: shownActivity, work: work, send: send)
                 case .vitals: VitalsExpanded()
+                case .mirror(let mirror): MirrorExpanded(activity: shownActivity, content: mirror)
                 }
             } else if shownPage == .line, let line = actions?.line {
                 QuickLineExpanded(line: line, width: width, send: send)
