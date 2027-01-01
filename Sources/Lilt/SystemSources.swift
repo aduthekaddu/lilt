@@ -778,7 +778,7 @@ enum KeyboardBacklight {
 /// Keyboard backlight hardware interface as `KeyboardBrightnessSource` needs it. Tests replace it.
 struct KeyboardBacklights {
     var builtIn: () -> UInt64? = KeyboardBacklight.builtInKeyboard
-    var read: @Sendable (UInt64) -> Float? = KeyboardBacklight.get
+    var read: @Sendable (UInt64) -> Float? = { KeyboardBacklight.get($0) }
     var register: (UInt64, @escaping @Sendable (Float?) -> Void) -> (() -> Void)? = KeyboardBacklight.register
 }
 
