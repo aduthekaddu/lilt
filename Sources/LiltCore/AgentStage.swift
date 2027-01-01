@@ -15,6 +15,36 @@ public struct AgentDiffLine: Equatable, Sendable {
     }
 }
 
+/// A file an agent changed, and how many lines came and went.
+public struct AgentChangedFile: Equatable, Sendable {
+    public var path: String
+    /// Where it was before this change moved it.
+    public var oldPath: String?
+    public var added: Int
+    public var removed: Int
+
+    public init(_ path: String, added: Int = 0, removed: Int = 0) {
+        self.path = path
+        self.added = added
+        self.removed = removed
+    }
+
+    public var name: String { AgentText.fileName(path) }
+
+    /// The folder it is in, from the project's folder. Empty for a file right in it.
+    public func place(in folder: String?) -> String {
+        let whole = AgentText.path(path, in: folder)
+        return whole.contains("/") ? (whole as NSString).deletingLastPathComponent : ""
+    }
+
+    /// Where it is on the disk. Some agents write paths from the folder they work in.
+    public static func location(of path: String, in folder: String?) -> String? {
+        if path.hasPrefix("/") { return path }
+        if path.hasPrefix("~/") { return (path as NSString).expandingTildeInPath }
+        return folder.map { ($0 as NSString).appendingPathComponent(path) }
+    }
+}
+
 /// A change to one file, as far as the island shows it.
 public struct AgentDiff: Equatable, Sendable {
     /// More lines than any open size shows of work that goes on. A request keeps them all.
@@ -24,12 +54,15 @@ public struct AgentDiff: Equatable, Sendable {
     public var added: Int
     public var removed: Int
     public var lines: [AgentDiffLine]
+    /// All files of a change to several. `path` and `lines` are the first one's.
+    public var files: [AgentChangedFile]
 
-    public init(path: String, added: Int, removed: Int, lines: [AgentDiffLine]) {
+    public init(path: String, added: Int, removed: Int, lines: [AgentDiffLine], files: [AgentChangedFile] = []) {
         self.path = path
         self.added = added
         self.removed = removed
         self.lines = lines
+        self.files = files.isEmpty ? [AgentChangedFile(path, added: added, removed: removed)] : files
     }
 
     /// The new lines are what the work is about, so the old ones above them take at most half of the page's six rows.
@@ -40,10 +73,12 @@ public struct AgentDiff: Equatable, Sendable {
             rest = rest.dropFirst(run.count)
             short += kind == .removed && rest.first?.kind == .added ? run.prefix(3) : run
         }
-        return AgentDiff(path: path, added: added, removed: removed, lines: Array(short.prefix(Self.maximumLines)))
+        return AgentDiff(path: path, added: added, removed: removed, lines: Array(short.prefix(Self.maximumLines)), files: files)
     }
 
     public var file: String { AgentText.fileName(path) }
+    /// The line of the file where the change starts, when the agent said where it is.
+    public var firstLine: Int? { lines.first { $0.kind != .context && $0.number != nil }?.number }
     /// Whether a request has the path in a line of its own. A short name in the project's own folder is in the title already.
     public var showsPath: Bool { path != file || path.count > 30 }
 
@@ -196,11 +231,14 @@ public struct AgentStep: Equatable, Sendable, Identifiable {
 
 /// Lines and files changed in a session.
 public struct AgentDiffStats: Equatable, Sendable {
+    static let maximumFiles = 200
+
     public var added = 0
     public var removed = 0
-    public var files: Set<String> = []
+    /// In the order of their first change, so nothing moves under the pointer.
+    public var files: [AgentChangedFile] = []
 
-    public init(added: Int = 0, removed: Int = 0, files: Set<String> = []) {
+    public init(added: Int = 0, removed: Int = 0, files: [AgentChangedFile] = []) {
         self.added = added
         self.removed = removed
         self.files = files
@@ -211,7 +249,15 @@ public struct AgentDiffStats: Equatable, Sendable {
     mutating func record(_ diff: AgentDiff) {
         added += diff.added
         removed += diff.removed
-        if !diff.path.isEmpty, files.count < 500 { files.insert(diff.path) }
+        for file in diff.files where !file.path.isEmpty {
+            if let old = file.oldPath, let known = files.firstIndex(where: { $0.path == old }) { files[known].path = file.path }
+            if let known = files.firstIndex(where: { $0.path == file.path }) {
+                files[known].added += file.added
+                files[known].removed += file.removed
+            } else if files.count < Self.maximumFiles {
+                files.append(AgentChangedFile(file.path, added: file.added, removed: file.removed))
+            }
+        }
     }
 }
 

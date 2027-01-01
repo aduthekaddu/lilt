@@ -27,6 +27,8 @@ final class IslandViewState {
     var slide: PageSlide?
     /// The same for the agents on their page.
     var agentSlide: AgentSlide?
+    /// What the user has open on the agents' page.
+    @ObservationIgnored let agentDesk = AgentDesk()
     var pages: [PageLabel] = []
     /// Whether the header has the split button (`IslandModel.canShowDuo`).
     var canShowDuo = false
