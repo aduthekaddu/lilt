@@ -163,6 +163,18 @@ struct MirrorSourceTests {
         #expect(await until { cameras[\.isOn] })
     }
 
+    /// It runs, and nothing comes: a lid that is closed, or a camera that another app has to itself.
+    @Test func aCameraWithoutAPictureIsGivenUp() async {
+        controller.send(.pageShortcut(.activity(IslandModel.mirrorID)))
+        #expect(await until { cameras[\.isOn] && sight == .opening })
+        // The page answers all the while, so the lease does not end.
+        for _ in 0..<4 {
+            clock.withLock { $0 += 1.5 }
+            _ = await until { false }
+        }
+        #expect(await until { !cameras[\.isOn] && sight == .fault(.silent) })
+    }
+
     @Test func anotherCameraFromTheMenuTakesOver() async throws {
         await open()
         let (menu, target) = mirror.menu()

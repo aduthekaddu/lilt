@@ -38,10 +38,15 @@ final class CameraRunner: @unchecked Sendable {
     /// The look that is wanted. The main thread writes it at once, so a camera that has yet to start stays off, however
     /// long the queue was busy.
     private let wanted = OSAllocatedUnfairLock<Int?>(initialState: nil)
-    // These two belong to the queue.
+    // These belong to the queue.
     private var lease: MirrorLease?
+    /// When the camera started, until its first picture comes.
+    private var waitsSince: TimeInterval?
+    private var hasPicture = false
     private var watch: DispatchSourceTimer?
     private let asksEvery: TimeInterval
+    /// A camera that runs for this long without a picture gives none.
+    private static let patience: TimeInterval = 5
 
     init(_ hardware: CameraHardware, asksEvery: TimeInterval = MirrorLease.asksEvery,
          clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
@@ -89,7 +94,7 @@ final class CameraRunner: @unchecked Sendable {
         guard isWanted(look) else { return }
         let (all, preferred) = hardware.cameras()
         guard let camera = all.first(where: { $0.id == id ?? preferred }) ?? all.first else { return onMain { page.report(.failed(.noCamera)) } }
-        guard let layer = hardware.prepare(camera, isChosen: id != nil, tell: { report in onMain { page.report(report) } }) else {
+        guard let layer = hardware.prepare(camera, isChosen: id != nil, tell: { report in self.queue.async { self.pass(report, look, page) } }) else {
             turnOff()
             return onMain { page.report(.failed(.silent)) }
         }
@@ -106,6 +111,7 @@ final class CameraRunner: @unchecked Sendable {
         }
         guard isWanted(look) else { return turnOff() }
         lease = MirrorLease(at: clock())
+        if !hasPicture { waitsSince = clock() }
         let watch = DispatchSource.makeTimerSource(queue: queue)
         watch.setEventHandler { [weak self] in self?.lookAfter(look, page) }
         watch.schedule(deadline: .now() + asksEvery, repeating: asksEvery, leeway: .milliseconds(Int(asksEvery * 100)))
@@ -113,13 +119,22 @@ final class CameraRunner: @unchecked Sendable {
         self.watch = watch
     }
 
+    /// What the camera says by itself.
+    private func pass(_ report: MirrorLens.Report, _ look: Int, _ page: Page) {
+        guard isWanted(look) else { return }
+        if report == .shows { (hasPicture, waitsSince) = (true, nil) }
+        onMain { page.report(report) }
+    }
+
     /// Whether the page is still there is the main thread's to say. Without an answer the camera goes off by itself.
     private func lookAfter(_ look: Int, _ page: Page) {
         guard isWanted(look), let lease, !lease.isOver(at: clock()) else { return lapse(look, page) }
+        if let waitsSince, clock() - waitsSince > Self.patience {
+            turnOff()
+            return onMain { page.report(.failed(.silent)) }
+        }
         onMain {
             let isThere = page.isStillThere()
-            // It runs for a second by now. If macOS has not said that the picture is there, the page goes by that.
-            if isThere { page.report(.shows) }
             self.queue.async { if isThere, self.isWanted(look) { self.lease?.extend(at: self.clock()) } else { self.lapse(look, page) } }
         }
     }
@@ -133,7 +148,7 @@ final class CameraRunner: @unchecked Sendable {
 
     private func turnOff() {
         watch?.cancel()
-        (watch, lease) = (nil, nil)
+        (watch, lease, waitsSince, hasPicture) = (nil, nil, nil, false)
         hardware.turnOff()
     }
 }
@@ -309,7 +324,8 @@ private final class CameraMenuTarget: NSObject {
 final class MacCameras: CameraHardware, @unchecked Sendable {
     private var session: AVCaptureSession?
     private var layer: AVCaptureVideoPreviewLayer?
-    private var watches: [NSKeyValueObservation] = []
+    private var sharing: NSKeyValueObservation?
+    private var first: FirstPicture?
     private var faults: NSObjectProtocol?
 
     func access() -> CameraAccess {
@@ -348,6 +364,14 @@ final class MacCameras: CameraHardware, @unchecked Sendable {
         session.addInput(input)
         // Sharp at twice the size of the page, and less work for the camera than all it has.
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+        // macOS does not say when the layer has something to show. A second way out of the camera does.
+        let output = AVCaptureVideoDataOutput(), first = FirstPicture { tell(.shows) }
+        if session.canAddOutput(output) {
+            output.setSampleBufferDelegate(first, queue: first.queue)
+            session.addOutput(output)
+        } else {
+            tell(.shows)
+        }
         session.commitConfiguration()
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspectFill
@@ -355,11 +379,8 @@ final class MacCameras: CameraHardware, @unchecked Sendable {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = true
         }
-        (self.session, self.layer) = (session, layer)
-        watches = [
-            layer.observe(\.isPreviewing, options: .new) { layer, _ in if layer.isPreviewing { tell(.shows) } },
-            device.observe(\.isInUseByAnotherApplication, options: [.initial, .new]) { device, _ in tell(.shared(device.isInUseByAnotherApplication)) },
-        ]
+        (self.session, self.layer, self.first) = (session, layer, first)
+        sharing = device.observe(\.isInUseByAnotherApplication, options: [.initial, .new]) { device, _ in tell(.shared(device.isInUseByAnotherApplication)) }
         faults = NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { _ in tell(.failed(.silent)) }
         return layer
     }
@@ -370,14 +391,30 @@ final class MacCameras: CameraHardware, @unchecked Sendable {
     }
 
     func turnOff() {
-        watches.forEach { $0.invalidate() }
-        watches = []
+        sharing?.invalidate()
+        (sharing, first) = (nil, nil)
         faults.map(NotificationCenter.default.removeObserver)
         faults = nil
         guard let session else { return }
         session.stopRunning()
         session.inputs.forEach(session.removeInput)
+        session.outputs.forEach(session.removeOutput)
         layer?.session = nil
         (self.session, layer) = (nil, nil)
+    }
+}
+
+/// Says once that a picture came, and takes no other. It looks at nothing in it.
+private final class FirstPicture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    let queue = DispatchQueue(label: "dev.lilt.mirror.first")
+    private var came: (() -> Void)?
+
+    init(_ came: @escaping () -> Void) { self.came = came }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        // Rather than to switch the connection off, which can make the picture on the page stop for a moment.
+        (output as? AVCaptureVideoDataOutput)?.setSampleBufferDelegate(nil, queue: nil)
+        came?()
+        came = nil
     }
 }
