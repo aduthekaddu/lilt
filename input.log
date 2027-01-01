@@ -1,0 +1,53 @@
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2027-01-01 02:18:09.515.
+Test Suite 'LiltPackageTests.xctest' started at 2027-01-01 02:18:09.529.
+Test Suite 'LiltPackageTests.xctest' passed at 2027-01-01 02:18:09.529.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 02:18:09.529.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.014) seconds
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite "Input probe" started.
+◇ Test letters() started.
+PROBE plain: key window true, composes false
+PROBE plain: key 40 'k' on the page, kept true, draft 'k'
+PROBE plain: key 0 'a' on the page, kept true, draft 'ka'
+PROBE plain: field 'ka' marked false, draft 'ka'
+PROBE plain: field 'ka' marked false, draft 'ka'
+PROBE plain: field 'ka' marked false, draft 'ka'
+PROBE plain: field 'ka' marked false, draft 'ka'
+PROBE plain: field 'ka' marked false, draft 'ka'
+PROBE plain: after one more a: 'kaa' marked false, draft 'kaa'
+PROBE accent: key window true, composes false
+PROBE accent: key 14 '' on the page, kept true, draft ''
+PROBE accent: key 14 'e' on the page, kept true, draft ''
+PROBE accent: field 'e' marked false, draft 'e'
+PROBE accent: field 'e' marked false, draft 'e'
+PROBE accent: field 'e' marked false, draft 'e'
+PROBE accent: field 'e' marked false, draft 'e'
+PROBE accent: field 'e' marked false, draft 'e'
+PROBE accent: after one more a: 'ea' marked false, draft 'ea'
+PROBE com.apple.inputmethod.Kotoeri.RomajiTyping: enable 0, select -50
+PROBE com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese: enable 0, select 0
+PROBE current source: com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese
+PROBE japanese, both on the page: key window true, composes true
+PROBE japanese, both on the page: key 40 'k' on the page, kept true, draft ''
+PROBE japanese, both on the page: key 0 'a' on the page, kept true, draft ''
+PROBE japanese, both on the page: field 'ka' marked false, draft 'ka'
+PROBE japanese, both on the page: field 'ka' marked false, draft 'ka'
+PROBE japanese, both on the page: field 'ka' marked false, draft 'ka'
+PROBE japanese, both on the page: field 'ka' marked false, draft 'ka'
+PROBE japanese, both on the page: field 'ka' marked false, draft 'ka'
+PROBE japanese, both on the page: after one more a: 'kaa' marked false, draft 'kaa'
+PROBE japanese, one on the page: key window true, composes true
+PROBE japanese, one on the page: key 40 'k' on the page, kept true, draft ''
+PROBE japanese, one on the page: field 'k' marked false, draft 'k'
+PROBE japanese, one on the page: field 'k' marked false, draft 'k'
+PROBE japanese, one on the page: field 'k' marked false, draft 'k'
+PROBE japanese, one on the page: field 'k' marked false, draft 'k'
+PROBE japanese, one on the page: field 'k' marked false, draft 'k'
+PROBE japanese, one on the page: after one more a: 'ka' marked false, draft 'ka'
+✔ Test letters() passed after 13.563 seconds.
+✔ Suite "Input probe" passed after 13.563 seconds.
+✔ Test run with 1 test in 1 suite passed after 13.564 seconds.
