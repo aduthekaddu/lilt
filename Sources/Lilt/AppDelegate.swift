@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let companion = CompanionModel()
     private var controller: IslandController!
     private var window: IslandWindow!
+    private var pieces: PieceController!
     private var host: ActivityHost!
     private lazy var parts = PartSources { [unowned self] in sources(of: $0) }
     private let timers = TimerSource()
@@ -73,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let placement { window.place(placement, canvas: controller.canvasSize) }
         window.onSeenChange = { [weak self] in if let self { self.lookAtPages(of: self.controller.model) } }
         window.show()
+        pieces = PieceController(controller: controller, actions: actions, artwork: artwork)
+        wirePieces()
 
         host = ActivityHost(controller: controller)
         controller.state.vitals = vitals
@@ -226,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func go(to activity: ActivityID, orSay title: String, _ reason: String) {
         guard controller.model.activities[activity] != nil else { return warn(title, reason, source: Self.noticeSource) }
-        controller.send(.pageShortcut(.activity(activity)))
+        if !pieces.show(activity) { controller.send(.pageShortcut(.activity(activity))) }
     }
 
     /// The history and the notes share a page. The keys of the one lead there from the other.
@@ -298,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.brightnessDisplay = brightness.keyDisplay
         }
         controller.onModelChange = { [weak self] model in
+            self?.pieces.sync(model)
             let visible = model.showsHUD
             tap.updateSnapshot { if $0.hudVisible != visible { $0.hudVisible = visible } }
             if let self {
@@ -310,6 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.updateCompanionContext(model: model)
             }
         }
+        // The timers of the last launch are there by now, and those that floated do so again.
+        pieces.sync(controller.model)
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
         brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
         // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
@@ -355,7 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.controller.send(.selectPage(.activity(id)))
         }
         actions.advanceFocus = { [weak self] id in
-            guard let self, let next = self.timers.advanceFocus(id) else { return }
+            guard let self else { return }
+            let piece = self.pieces.entry(of: id)
+            guard let next = self.timers.advanceFocus(id), !self.pieces.pass(to: next, from: piece) else { return }
             self.controller.send(.selectPage(.activity(next)))
         }
         timers.onFocusCompleted = { [weak self] in
@@ -436,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         actions.performAction = { [weak self] id, action in
-            guard let self, let target = ActivityActionRouting.resolve(self.controller.model.shown(id), action: action)
+            guard let self, let target = ActivityActionRouting.resolve(self.controller.model.shown(id, offering: action), action: action)
             else { return }
             self.actionHandlers[target.source]?.perform(target.action.id, on: target.activity)
         }
@@ -601,8 +609,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateVisualizerMode()
     }
 
+    private func wirePieces() {
+        pieces.islandFrame = { [weak self] in self.flatMap { $0.placement == nil ? nil : $0.window.panel.frame } }
+        window.host.onPress = { [weak self] id, click in self?.pieces.pressed(id, click: click) }
+        window.host.onFloat = { [weak self] id in
+            if let id { self?.pieces.float(id) } else { self?.pieces.dockAll() }
+        }
+        controller.onPieceAlert = { [weak self] id, kind in self?.pieces.alert(id, kind) }
+    }
+
+    @objc private func floatActivity(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { pieces.float(ActivityID(id)) }
+    }
+
+    @objc private func dockPieces() { pieces.dockAll() }
+
     private func makeIslandMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(withTitle: "", action: #selector(floatActivity(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Put All Back in the Notch", action: #selector(dockPieces), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Arrange Pages…", action: #selector(arrangePages), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Hide This Page", action: #selector(hidePage(_:)), keyEquivalent: "").target = self
@@ -674,7 +699,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// It would only show the time passing, which is no reason to draw once a second on a low battery.
-    private func updateProgressLine() { controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode) }
+    private func updateProgressLine() {
+        controller.updateProgressLine(preferences.progressLine && !power.isLowPowerMode)
+        pieces.showsProgress = !power.isLowPowerMode
+    }
 
     /// "auto" keeps the bars moving at ~24 fps on power and holds them still in Low Power Mode.
     /// Reduce Motion, Lilt's own or the system's, always holds them still.
@@ -741,6 +769,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateNotch(placement.notch)
         window.place(placement, canvas: controller.canvasSize)
         self.placement = placement
+        pieces.screensChanged()
     }
 
     // MARK: - Menu bar
@@ -766,6 +795,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// follows the island each time a menu opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHidden(_:)) { item.title = isHiddenByUser ? "Show Island" : "Hide Island" }
+        if item.action == #selector(floatActivity(_:)) {
+            let activity = controller.model.pullable(from: .inside).flatMap { controller.model.activities[$0] }
+            item.isHidden = activity == nil
+            item.title = activity.map { "Float \(PageLabel(page: .activity($0.id), activity: $0).title)" } ?? ""
+            item.representedObject = activity?.id.rawValue
+        }
+        if item.action == #selector(dockPieces) { item.isHidden = pieces.pieces.isEmpty }
         if item.action == #selector(ignorePlayer(_:)) {
             item.isHidden = nowPlaying.player == nil
             item.title = nowPlaying.player.map { "Never Show \($0.name) Here" } ?? ""

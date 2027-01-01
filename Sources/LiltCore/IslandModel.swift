@@ -244,6 +244,10 @@ public enum IslandEvent: Equatable, Sendable {
     case escape
     case upsert(Activity, alert: Bool)
     case end(ActivityID)
+    /// The activity was pulled out of the island and floats now (`PieceMotion`).
+    case float(ActivityID)
+    /// It is back in.
+    case dock(ActivityID)
     case hud(HUDState)
     case timerFired(TimerToken)
     case suppress(Suppression, Bool)
@@ -306,6 +310,9 @@ public enum IslandEffect: Equatable, Sendable {
     case endEditing
     /// The keyboard pressed this action of this activity.
     case performAction(ActivityID, String)
+    /// An activity that floats has news, which its piece shows instead of a peek, and what is felt and heard of it if
+    /// the piece is not hidden.
+    case alertPiece(ActivityID, HapticKind?)
     /// A horizontal swipe on the closed Now Playing wings requested next or previous track.
     case mediaSkip(next: Bool)
 }
@@ -405,7 +412,7 @@ public struct IslandModel: Equatable, Sendable {
     /// Two activities to show side by side. One whose page is hidden is not half of a page either.
     private var duoPair: (primary: Activity, secondary: Activity)? {
         guard !behavior.toolbox.hidden.isEmpty else { return activities.duoPair }
-        return ActivityStore(activities.ranked.filter { !behavior.toolbox.hidesPage(of: $0) }).duoPair
+        return ActivityStore(activities.housed.filter { !behavior.toolbox.hidesPage(of: $0) }).duoPair
     }
 
     public var isDuo: Bool {
@@ -420,7 +427,7 @@ public struct IslandModel: Equatable, Sendable {
 
     /// Pages the expanded island can show, in display order.
     public var pages: [ExpandedPage] {
-        openPages ?? behavior.toolbox.pages(of: activities.ranked)
+        openPages ?? behavior.toolbox.pages(of: activities.housed)
     }
 
     /// The pages two fingers go through. Two activities side by side are in the place of the first one, also while they
@@ -600,7 +607,7 @@ public struct IslandModel: Equatable, Sendable {
             guard !isDragging, !isSuppressed else { break }
             if case .expanded(let current, let origin) = expansion {
                 if case .duo(let primary, _) = current {
-                    view(activities[primary] != nil ? .activity(primary) : firstPage, origin: origin)
+                    view(activities.houses(primary) ? .activity(primary) : firstPage, origin: origin)
                     effects.append(.feedback(.pageTurn))
                 } else if let pair = duoPair {
                     view(.duo(pair.primary.id, pair.secondary.id), origin: origin)
@@ -622,9 +629,8 @@ public struct IslandModel: Equatable, Sendable {
             if activities[activity.id] == nil, activities.count >= Self.maximumActivities { return [] }
             let (stored, previous) = activities.upsert(activity)
             if case .agents(let old)? = previous?.content, case .agents(let new) = stored.content { keepViewedAgent(from: old, to: new) }
-            if previous == nil, openPages != nil, !behavior.toolbox.hidesPage(of: stored) {
-                if behavior.toolbox.order.isEmpty { openPages?.append(.activity(stored.id)) } else { openPages = row(with: hiddenOpenPages) }
-            }
+            let isLoose = activities.loose.contains(stored.id)
+            if previous == nil, !isLoose { giveOpenPage(to: stored) }
             if let expiresAt = stored.expiresAt {
                 schedule(.expiry(stored.id), after: max(0, expiresAt.timeIntervalSince(now)), &effects)
             } else if timers[.expiry(stored.id)] != nil {
@@ -632,7 +638,7 @@ public struct IslandModel: Equatable, Sendable {
             }
             // A background activity that starts quietly is not news: the shelf does at launch, and
             // when a file check finds its files again.
-            if !isExpanded, alert || (previous == nil && stored.priority > .background) {
+            if !isExpanded, !isLoose, alert || (previous == nil && stored.priority > .background) {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
@@ -643,8 +649,10 @@ public struct IslandModel: Equatable, Sendable {
                 if peek == stored.id { clearPeek(&effects) }
             }
             let isSeen = seenAsks[stored.id].map { $0.asks == stored.content.asks && $0.waiting >= stored.content.waiting } ?? false
-            if alert, stored.holdsPeek, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
-            if alert, !isSuppressed, !isDragging {
+            if alert, stored.holdsPeek, !isLoose, !isSeen, !heldPeeks.contains(stored.id) { heldPeeks.append(stored.id) }
+            if alert, isLoose {
+                effects.append(.alertPiece(stored.id, stored.priority == .urgent ? stored.content.hasOwnSound ? .voicedAlert : .alert : nil))
+            } else if alert, !isSuppressed, !isDragging {
                 if isExpanded, page?.contains(stored.id) != true {
                     includeInRing(stored, now: now)
                     headerID = stored.id
@@ -663,6 +671,28 @@ public struct IslandModel: Equatable, Sendable {
 
         case .end(let id):
             removeActivity(id, &effects)
+
+        case .float(let id):
+            // One that there is only one of can also be told to before it is live.
+            guard activities[id]?.canFloat ?? Activity.standing.contains(id), !activities.loose.contains(id) else { break }
+            activities.release(id)
+            openPages?.removeAll { $0 == .activity(id) }
+            newActivities.remove(id)
+            heldPeeks.removeAll { $0 == id }
+            if deferredPeek == id { deferredPeek = nil }
+            if headerID == id { headerID = nil }
+            if peek == id { clearPeek(&effects) }
+            // The page went with it.
+            if expansion.page?.contains(id) == true { collapse(now: now, &effects) }
+
+        case .dock(let id):
+            guard activities.loose.contains(id) else { break }
+            activities.house(id)
+            guard let activity = activities[id] else { break }
+            giveOpenPage(to: activity)
+            if !isExpanded { newActivities.insert(id) }
+            // It waits for an answer, now below the notch again.
+            if activity.holdsPeek, !heldPeeks.contains(id) { heldPeeks.append(id) }
 
         case .hud(let state):
             // Nobody would see it, and the haptic would come out of nowhere.
@@ -915,9 +945,9 @@ public struct IslandModel: Equatable, Sendable {
     /// the highest-ranked activity that also shows on the closed island, or Home.
     private var firstPage: ExpandedPage {
         let toolbox = behavior.toolbox
-        let arranged = toolbox.pages(of: activities.ranked)
+        let arranged = toolbox.pages(of: activities.housed)
         guard toolbox.order.isEmpty else { return arranged[0] }
-        if let top = activities.ranked.first(where: { $0.showsWhenClosed && !toolbox.hidesPage(of: $0) }) { return .activity(top.id) }
+        if let top = activities.housed.first(where: { $0.showsWhenClosed && !toolbox.hidesPage(of: $0) }) { return .activity(top.id) }
         return arranged.contains(.home) ? .home : arranged[0]
     }
 
@@ -933,12 +963,18 @@ public struct IslandModel: Equatable, Sendable {
         if openPages?.contains(page) == false { openPages?.append(page) }
     }
 
+    /// An activity that has just come to the island while it is open gets its page, unless the user hides that one.
+    private mutating func giveOpenPage(to activity: Activity) {
+        guard openPages != nil, !behavior.toolbox.hidesPage(of: activity) else { return }
+        if behavior.toolbox.order.isEmpty { openPages?.append(.activity(activity.id)) } else { openPages = row(with: hiddenOpenPages) }
+    }
+
     /// The hidden pages that have a place because they were opened from somewhere else.
     private var hiddenOpenPages: [ExpandedPage] { (openPages ?? []).filter(isHidden) }
 
     /// The pages in their places, and at the end those hidden ones that keep one until the island closes.
     private func row(with hidden: [ExpandedPage]) -> [ExpandedPage] {
-        let row = behavior.toolbox.pages(of: activities.ranked)
+        let row = behavior.toolbox.pages(of: activities.housed)
         return row + hidden.filter { !row.contains($0) && pageExists($0) }
     }
 
@@ -947,6 +983,17 @@ public struct IslandModel: Equatable, Sendable {
         guard var activity = activities[id] else { return nil }
         if isExpanded, let viewedAgent, case .agents(let board) = activity.content, board.sessions.contains(where: { $0.key == viewedAgent }) {
             activity.content = .agents(board.showing(viewedAgent))
+        }
+        return activity
+    }
+
+    /// The activity as it is where `action` was pressed. The piece of agents that float has a pick of its own; an action
+    /// names the session or the request it is for, so it is never another one's.
+    public func shown(_ id: ActivityID, offering action: String) -> Activity? {
+        guard var activity = shown(id) else { return nil }
+        if activities.loose.contains(id), case .agents(let board) = activity.content {
+            let boards = board.sessions.map { board.showing($0.key) }
+            activity.content = .agents(boards.first { $0.actions.contains { $0.id == action } || $0.answerElsewhere?.id == action } ?? board)
         }
         return activity
     }
@@ -1004,29 +1051,18 @@ public struct IslandModel: Equatable, Sendable {
         if case .activity(let id)? = expansion.page { effects.append(.performAction(id, AgentAction.focus(agent).id)) }
     }
 
-    /// A new request comes to the front, but not in place of one the user may be about to answer. Once that one is
-    /// answered, the next that waits comes.
+    /// Another agent comes into view as `AgentBoard.stillViewed` says, but not while the user writes to the one in view.
     private mutating func keepViewedAgent(from old: AgentBoard, to new: AgentBoard) {
         guard let viewed = viewedAgent else { return }
-        func asks(_ key: AgentSessionKey, in board: AgentBoard) -> String? { board.sessions.first { $0.key == key }?.request?.asks }
-        guard new.sessions.contains(where: { $0.key == viewed }) else {
-            viewedAgent = nil
-            return
+        if let session = new.sessions.first(where: { $0.key == viewed }) {
+            if session.request != nil || new.front.request == nil {
+                writtenToWhileAsked = nil
+            } else if isEditing {
+                if new.front.request?.asks != old.front.request?.asks { writtenToWhileAsked = viewed }
+                return
+            }
         }
-        guard asks(viewed, in: new) == nil, let next = new.front.request?.asks else {
-            writtenToWhileAsked = nil
-            return
-        }
-        guard !isEditing else {
-            if next != old.front.request?.asks { writtenToWhileAsked = viewed }
-            return
-        }
-        if asks(viewed, in: old) != nil || next != old.front.request?.asks {
-            viewedAgent = nil
-        } else if let asking = new.sessions.first(where: { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }) {
-            // The ledger keeps the one that has waited longest in front, and the user has just gone from that one.
-            viewedAgent = asking.key
-        }
+        viewedAgent = new.stillViewed(viewed, since: old)
     }
 
     /// Keeps the swipes in step with everything else that happened: pages slide only on the island and
@@ -1134,8 +1170,8 @@ public struct IslandModel: Equatable, Sendable {
     private func pageExists(_ page: ExpandedPage) -> Bool {
         switch page {
         case .home: true
-        case .activity(let id): activities[id] != nil
-        case .duo(let first, let second): activities[first] != nil && activities[second] != nil
+        case .activity(let id): activities.houses(id)
+        case .duo(let first, let second): activities.houses(first) && activities.houses(second)
         case .dropZone: false
         }
     }
@@ -1143,7 +1179,7 @@ public struct IslandModel: Equatable, Sendable {
     /// What the closed island opens on (docs/architecture.md, "Opening the island").
     private func openingPage(now: Date) -> ExpandedPage {
         if let peek, activities[peek] != nil { return .activity(peek) }
-        let new = activities.ranked.first { newActivities.contains($0.id) && !behavior.toolbox.hidesPage(of: $0) }
+        let new = activities.housed.first { newActivities.contains($0.id) && !behavior.toolbox.hidesPage(of: $0) }
         let page = new.map { .activity($0.id) } ?? rememberedPage(now: now) ?? firstPage
         guard behavior.autoDuo, case .activity(let id) = page, activities[id]?.asksSomething == false,
               let pair = duoPair, pair.primary.id == id || pair.secondary.id == id else { return page }
@@ -1284,6 +1320,7 @@ public struct IslandModel: Equatable, Sendable {
 
     private mutating func removeActivity(_ id: ActivityID, _ effects: inout [IslandEffect]) {
         guard activities.remove(id) != nil else { return }
+        if !Activity.standing.contains(id) { activities.house(id) }
         openPages?.removeAll { $0 == .activity(id) }
         newActivities.remove(id)
         heldPeeks.removeAll { $0 == id }
@@ -1294,7 +1331,7 @@ public struct IslandModel: Equatable, Sendable {
             expansion = .expanded(page: firstPage, origin: origin)
         } else if case .expanded(.duo(let first, let second), let origin) = expansion, first == id || second == id {
             let survivor = first == id ? second : first
-            expansion = .expanded(page: activities[survivor] != nil ? .activity(survivor) : firstPage, origin: origin)
+            expansion = .expanded(page: activities.houses(survivor) ? .activity(survivor) : firstPage, origin: origin)
         }
     }
 

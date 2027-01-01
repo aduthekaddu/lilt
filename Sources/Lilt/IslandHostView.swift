@@ -100,9 +100,11 @@ final class IslandHostView: NSView {
         controller.everyFrame = { [weak self] in self?.everyFrame($0) }
         // These events only reach this app while the pointer is over the island's pixels, so a
         // local monitor is free the rest of the time.
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseUp]) { [weak self] event in
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if event.type == .leftMouseUp {
+            if event.type == .leftMouseDown {
+                self.pressedCover(at: self.convert(event.locationInWindow, from: nil))
+            } else if event.type == .leftMouseUp {
                 // A press opens the island, and AppKit does not track an area installed during a press:
                 // a pointer that then jumped out (a pen, screen sharing) was never seen leaving.
                 self.updateTrackingAreas()
@@ -564,11 +566,27 @@ final class IslandHostView: NSView {
             window?.makeFirstResponder(hosting)
             return
         }
-        switch part(at: point) {
-        case .onBubble: controller.send(.clickedBubble)
-        case .onLeftBubble: controller.send(.clickedLeftBubble)
-        default: controller.send(.clicked)
+        let part = part(at: point), wasExpanded = controller.model.isExpanded
+        let pulled = controller.model.pullable(from: part, isLeadingHalf: point.x < bounds.midX)
+        let click: IslandEvent = switch part {
+        case .onBubble: .clickedBubble
+        case .onLeftBubble: .clickedLeftBubble
+        default: .clicked
         }
+        controller.send(click)
+        if let pulled { onPress?(pulled, wasExpanded ? nil : click) }
+    }
+
+    /// The mouse went down on an activity that can be pulled out (`PieceController.pressed`), and what that opened.
+    var onPress: ((ActivityID, IslandEvent?) -> Void)?
+
+    /// The cover on the open page is a button, so its press does not come here by itself.
+    private func pressedCover(at point: NSPoint) {
+        guard case .expanded(_, let activity?, nil) = controller.state.presentation, case .nowPlaying = activity.content else { return }
+        let size = controller.layout.openSize, side = MorphMetrics.size(.artwork, template: .nowPlaying, stage: .expanded, openSize: size).width
+        let cover = NSRect(x: islandRect.minX + target.topRadius + size.scale(IslandLayout.pageInset),
+                           y: bounds.maxY - controller.layout.notch.height - size.scale(IslandLayout.pageTop) - side, width: side, height: side)
+        if cover.contains(point) { onPress?(activity.id, nil) }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -578,6 +596,45 @@ final class IslandHostView: NSView {
         // output menu report, moving onto a row closes the island under this menu.
         // Settings, Hide and Quit run inside the loop, before the close is reported.
         trackMenu { runContextMenu(menu, event, self) }
+    }
+
+    /// The keyboard and VoiceOver can float the activity or put all pieces back with nil.
+    var onFloat: ((ActivityID?) -> Void)?
+
+    override func isAccessibilityElement() -> Bool { controller.model.isExpanded }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Lilt" }
+
+    /// The open island keeps the actions within reach even when a floating window cannot take the keyboard.
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let model = controller.model
+        guard model.isExpanded, !model.isEditing, onFloat != nil else { return nil }
+        var actions: [NSAccessibilityCustomAction] = []
+        if let id = model.pullable(from: .inside) {
+            actions.append(NSAccessibilityCustomAction(name: "Float Activity") { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let onFloat = self.onFloat, self.controller.model.isExpanded, !self.controller.model.isEditing,
+                          self.controller.model.pullable(from: .inside) == id else { return false }
+                    onFloat(id)
+                    return true
+                }
+            })
+        }
+        if hasPieces {
+            actions.append(NSAccessibilityCustomAction(name: "Put All Back") { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let onFloat = self.onFloat, self.controller.model.isExpanded, !self.controller.model.isEditing, self.hasPieces else { return false }
+                    onFloat(nil)
+                    return true
+                }
+            })
+        }
+        return actions
+    }
+
+    private var hasPieces: Bool {
+        let activities = controller.model.activities
+        return activities.loose.contains { activities[$0] != nil }
     }
 
     /// A press on the closed island from an accessibility client opens it. Child controls
@@ -772,7 +829,7 @@ private final class FootholdView: NSView {
 
 /// Turns a display link's frames into the time since they began. The link keeps it alive.
 @MainActor
-private final class FrameClock: NSObject {
+final class FrameClock: NSObject {
     private let draw: (TimeInterval) -> Void
     private var start: TimeInterval?
 

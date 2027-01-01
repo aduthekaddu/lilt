@@ -170,9 +170,9 @@ struct AgentDeskTests {
         now += 2
         try rig.press("\u{1B}", code: 53)
         #expect(await until(looks: 200) { rig.desk.writingTo == nil && !rig.controller.model.isEditing })
-        #expect(rig.host.buttonsAreNew)
+        #expect(!rig.host.canAnswer(AgentLedger.activityID))
         now += 0.5
-        #expect(!rig.host.buttonsAreNew)
+        #expect(rig.host.canAnswer(AgentLedger.activityID))
     }
 
     /// Two agents are on the page. The buttons of the second were behind its field, and nobody has read what they answer.
@@ -188,9 +188,9 @@ struct AgentDeskTests {
         rig.hook(Self.ask, session: "t")
         #expect(rig.ledger.board?.front.key.id == "s")
         now += 2
-        #expect(!rig.host.buttonsAreNew)
+        #expect(rig.host.canAnswer(AgentLedger.activityID))
         rig.desk.stopWriting()
-        #expect(rig.host.buttonsAreNew)
+        #expect(!rig.host.canAnswer(AgentLedger.activityID))
     }
 
     @Test func escapeKeepsTheWordsForTheNextTime() async throws {

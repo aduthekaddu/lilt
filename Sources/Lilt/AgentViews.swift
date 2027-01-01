@@ -164,7 +164,7 @@ private struct AgentCard: View {
     private func press(in session: AgentSession) -> AgentLinePress? {
         var stage = session.stage
         if case .permission(let call, _) = session.request?.subject { stage = call.stage }
-        guard isFront, session.reach != nil, let desk, case .diff(let diff) = stage, let file = diff.files.first else { return nil }
+        guard isFront, session.reach != nil, let desk, desk.takesWords, case .diff(let diff) = stage, let file = diff.files.first else { return nil }
         return AgentLinePress(chosen: desk.writingTo == session.key ? desk.draft(for: session.key).line : nil, file: file.path(in: session.folder)) { desk.write(to: session, about: $0) }
     }
 

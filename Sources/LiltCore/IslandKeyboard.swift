@@ -90,6 +90,16 @@ public struct IslandKeyChord: Equatable, Sendable {
         code == 2 && command && !shift && !control && !option
     }
 
+    /// Command-T tears the open page's activity off the island, so that it floats.
+    public var isFloat: Bool {
+        code == 17 && command && !shift && !control && !option
+    }
+
+    /// Shift-Command-T puts everything that floats back.
+    public var isDockAll: Bool {
+        code == 17 && command && shift && !control && !option
+    }
+
     /// Command-P pins or unpins the open island so it stays visible while working in other apps.
     public var isPinToggle: Bool {
         code == 35 && command && !shift && !control && !option

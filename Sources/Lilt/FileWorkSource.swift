@@ -101,7 +101,7 @@ final class FileWorkSource: ActivitySource, ActionHandling {
     func perform(_ action: String, on id: ActivityID) {
         guard let number = FileWork.number(of: id), let work = ledger.work(number), let action = FileWork.Action(rawValue: action) else { return }
         // The work ended just as Stop was to be pressed, and Open stands there now. Stop itself is never late.
-        guard action == .stop || host?.buttonsAreNew != true else { return }
+        guard action == .stop || host?.canAnswer(id) != false else { return }
         switch action {
         case .stop: send(.dismiss(number))
         case .copy: copy(work)

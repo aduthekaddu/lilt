@@ -9,6 +9,11 @@ import SwiftUI
 final class AgentDesk {
     enum List: String { case tasks, files }
 
+    /// Whether the user can write here. A piece never takes the keyboard, so its page offers no reply.
+    let takesWords: Bool
+
+    init(takesWords: Bool = true) { self.takesWords = takesWords }
+
     /// The list that covers the work in one agent's card.
     private(set) var list: List?
     private var agent: AgentSessionKey?

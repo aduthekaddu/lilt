@@ -57,6 +57,10 @@ final class IslandWindow {
                 if !chord.isRepeat { controller.send(.toggleDuo) }
                 return true
             }
+            if controller.model.isExpanded, !controller.model.isEditing, chord.isFloat || chord.isDockAll {
+                if chord.isDockAll { self?.host.onFloat?(nil) } else if !chord.isRepeat, let id = controller.model.pullable(from: .inside) { self?.host.onFloat?(id) }
+                return true
+            }
             if let self, controller.handleShelfKey(chord, actions: actions, panel: self.panel) { return true }
             if !controller.model.pageActions.isEmpty, let event = chord.actionEvent {
                 if !chord.isHeldPress { controller.send(event) }

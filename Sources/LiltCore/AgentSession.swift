@@ -191,6 +191,19 @@ public struct AgentBoard: Equatable, Sendable {
     public func showing(_ key: AgentSessionKey) -> AgentBoard {
         AgentBoard(sessions: sessions, focus: key, limits: limits, tunes: tunes, playback: playback?.agent == key ? playback : nil)
     }
+
+    /// The session to view after one was picked, now that the board has changed; nil for the one in front. A new request
+    /// comes into view, but not in place of one the user may be about to answer. Once that one is answered, the next that
+    /// waits comes.
+    public func stillViewed(_ viewed: AgentSessionKey, since old: AgentBoard) -> AgentSessionKey? {
+        func asks(_ key: AgentSessionKey, in board: AgentBoard) -> String? { board.sessions.first { $0.key == key }?.request?.asks }
+        guard sessions.contains(where: { $0.key == viewed }) else { return nil }
+        guard asks(viewed, in: self) == nil, let next = front.request?.asks else { return viewed }
+        if asks(viewed, in: old) != nil || next != old.front.request?.asks { return nil }
+        // The ledger keeps the one that has waited longest in front, and the user has just gone from that one.
+        return sessions.first { $0.request != nil && $0.request?.asks != asks($0.key, in: old) }?.key ?? viewed
+    }
+
     public var showsWhenClosed: Bool { playback != nil || sessions.contains { !$0.isQuiet } }
     public var waiting: Int { sessions.reduce(0) { $0 + $1.requests.count } }
     public var busy: Int { sessions.count { $0.phase.isBusy } }

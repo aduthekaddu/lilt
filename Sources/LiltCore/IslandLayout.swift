@@ -242,6 +242,9 @@ public struct IslandLayout: Equatable, Sendable {
     /// The words of a song, five or six lines of them, with the gap above.
     public static let lyricsRowHeight = 178.0
 
+    /// The agents' page, which an agent's piece shows whole.
+    static var agentPage: (width: Double, body: Double) { openPage(for: .agents) }
+
     /// How wide a page is, and how tall its body is laid out.
     private static func openPage(for template: ActivityContent.Template?) -> (width: Double, body: Double) {
         switch template {

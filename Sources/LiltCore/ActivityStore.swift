@@ -4,6 +4,8 @@ import Foundation
 /// Updating an activity keeps its start time, so a busy source cannot reorder the island.
 public struct ActivityStore: Equatable, Sendable {
     private var byID: [ActivityID: Activity] = [:]
+    /// The activities that float outside the island (`PieceMotion`), also ones that are not live now but keep their place.
+    public private(set) var loose: Set<ActivityID> = []
 
     public init(_ activities: [Activity] = []) {
         for activity in activities { byID[activity.id] = activity }
@@ -30,6 +32,16 @@ public struct ActivityStore: Equatable, Sendable {
         byID.removeValue(forKey: id)
     }
 
+    mutating func release(_ id: ActivityID) { loose.insert(id) }
+    mutating func house(_ id: ActivityID) { loose.remove(id) }
+
+    /// The ranked activities that are in the island. One that floats is not there as well.
+    public var housed: [Activity] { loose.isEmpty ? ranked : ranked.filter { !loose.contains($0.id) } }
+
+    /// Whether it is live and in the island.
+    func houses(_ id: ActivityID) -> Bool { byID[id] != nil && !loose.contains(id) }
+
+    /// All of them, wherever they are.
     public var ranked: [Activity] {
         byID.values.sorted { a, b in
             if a.priority != b.priority { return a.priority > b.priority }
@@ -39,21 +51,21 @@ public struct ActivityStore: Equatable, Sendable {
     }
 
     /// The highest-ranked activity the closed island may show.
-    public var primary: Activity? { ranked.first(where: \.showsWhenClosed) }
+    public var primary: Activity? { housed.first(where: \.showsWhenClosed) }
 
     /// The highest-ranked one other than `shown`: the one beside it in the closed island.
-    public func next(to shown: ActivityID) -> Activity? { ranked.first { $0.id != shown && $0.showsWhenClosed } }
+    public func next(to shown: ActivityID) -> Activity? { housed.first { $0.id != shown && $0.showsWhenClosed } }
 
     /// The highest-ranked activity other than `first` and `second`, shown in the left bubble when three run.
     public func third(besides first: ActivityID, and second: ActivityID) -> Activity? {
-        ranked.first { $0.id != first && $0.id != second && $0.showsWhenClosed }
+        housed.first { $0.id != first && $0.id != second && $0.showsWhenClosed }
     }
 
     /// Top two distinct live activities suitable for Duo split view, preferring visible closed-island activities.
     public var duoPair: (primary: Activity, secondary: Activity)? {
-        let visible = ranked.filter(\.showsWhenClosed)
+        let visible = housed.filter(\.showsWhenClosed)
         if visible.count >= 2 { return (visible[0], visible[1]) }
-        let eligible = ranked.filter { activity in
+        let eligible = housed.filter { activity in
             switch activity.content {
             case .shelf(let shelf): return !shelf.isEmpty
             case .timer(let timer): return !timer.isStopped

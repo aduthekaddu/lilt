@@ -55,9 +55,12 @@ final class ActivityHost {
         controller.model.peek == id || controller.model.expansion.page == .activity(id)
     }
 
-    /// The buttons on the island came so recently that a press was aimed at what was there before: the
-    /// second half of a double click must not answer the next question.
-    var buttonsAreNew: Bool { controller.buttonsAreNew }
+    /// A second click must not answer a new question. Each piece and the island keep their own half second.
+    func canAnswer(_ id: ActivityID) -> Bool {
+        let since = controller.model.activities.loose.contains(id) ? controller.pieceOfferedSince(id) : controller.offeredSince
+        guard let since else { return false }
+        return uptime() - since >= 0.5
+    }
 
     /// Tells one source, after every event, what the island holds. Nil ends it.
     func follow(_ onChange: ((IslandModel) -> Void)?) { controller.onFollow = onChange }

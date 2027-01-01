@@ -4,7 +4,7 @@ import LiltCore
 /// How often each of Lilt's own clocks wants to draw. All of them are display links that exist only while
 /// something moves.
 enum FramePace {
-    /// Pages and agents under the fingers, and as they settle.
+    /// Pages and agents under the fingers and pieces in the hand, and as they settle.
     case glide
     /// The bars beside the notch while music plays.
     case bars

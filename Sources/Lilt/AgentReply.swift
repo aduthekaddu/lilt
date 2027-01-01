@@ -9,10 +9,12 @@ struct AgentReplyButton: View {
     @Environment(\.agentDesk) private var desk
 
     var body: some View {
-        Button { if desk?.writingTo == session.key { desk?.stopWriting() } else { desk?.write(to: session) } } label: { Image(systemName: "text.bubble").font(.system(size: size * 0.42, weight: .semibold)) }
-            .buttonStyle(AgentButtonStyle(isMain: false, isDanger: false, height: size, size: size * 0.42, fills: false, isRound: true))
-            .help(AgentReplyWords.title(session))
-            .accessibilityLabel(Text(AgentReplyWords.title(session)))
+        if let desk, desk.takesWords {
+            Button { if desk.writingTo == session.key { desk.stopWriting() } else { desk.write(to: session) } } label: { Image(systemName: "text.bubble").font(.system(size: size * 0.42, weight: .semibold)) }
+                .buttonStyle(AgentButtonStyle(isMain: false, isDanger: false, height: size, size: size * 0.42, fills: false, isRound: true))
+                .help(AgentReplyWords.title(session))
+                .accessibilityLabel(Text(AgentReplyWords.title(session)))
+        }
     }
 }
 
