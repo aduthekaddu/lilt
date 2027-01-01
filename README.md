@@ -74,7 +74,7 @@ Needs macOS 14 or later on Apple silicon. The app is arm64 only. Lilt is designe
 
 Lilt ships as a zip on the repository's [GitHub Releases](https://github.com/aduthekaddu/lilt/releases) page. Open the zip to get `Lilt.app`, then move it to `/Applications`.
 
-Lilt is ad hoc signed and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
+Lilt is signed with a certificate of its own and not notarized, because there is no paid Apple Developer account. macOS blocks Lilt the first time you open it.
 
 Open System Settings > Privacy & Security. Find the message about Lilt. Click Open Anyway, then confirm.
 
@@ -99,7 +99,9 @@ Deleting the app leaves its files on your Mac, and with them what you copied and
 - `~/Library/Application Support/dev.lilt.Lilt` holds one empty lock file.
 - The `dev.lilt.Lilt` defaults domain holds your settings, your timers and the list of files on the shelf. `defaults delete dev.lilt.Lilt` removes them.
 
-There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. macOS treats the new version as a new app: allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again, if you use them.
+There is no auto-update. Download the new zip from [Releases](https://github.com/aduthekaddu/lilt/releases). Quit Lilt and replace the old `Lilt.app`; settings and the shelf stay. Releases from 1.2.0-rc.5 on are all signed with the same certificate, so macOS should keep the permissions you gave Lilt.
+
+Coming from 1.2.0-rc.4 or older, macOS treats the new version as a new app, one last time. If you use them, allow Accessibility again for the volume and brightness keys, and turn Upcoming events on again.
 
 ## Build and run
 
