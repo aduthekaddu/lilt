@@ -220,14 +220,14 @@ struct CompactLeading: View {
             SharedSlot(activity: activity, role: .ring, stage: stage)
         case .battery, .generic, .agents:
             SharedSlot(activity: activity, role: .symbol, stage: stage)
+        case .devices(let board):
+            DeviceSymbol(board: board)
         case .shelf:
             ShelfSymbol()
         case .clipboard:
             Image(systemName: "doc.on.clipboard.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(LiltStyle.secondary)
         case .files:
             SharedSlot(activity: activity, role: .picture, stage: stage)
-        case .devices(let board):
-            DeviceSymbol(board: board)
         case .vitals:
             // Never in the closed island (`Activity.showsWhenClosed`).
             EmptyView()
@@ -250,6 +250,8 @@ struct CompactTrailing: View {
             Text("\(Int((battery.level * 100).rounded()))%")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(BatteryGlyph.color(for: battery))
+        case .devices(let board):
+            if let battery = board.frontBattery { Text("\(battery.percent)%").font(LiltStyle.monoDigits).foregroundStyle(battery.color) }
         case .shelf(let shelf):
             Text("\(shelf.items.count)")
                 .font(LiltStyle.monoDigits)
@@ -258,8 +260,6 @@ struct CompactTrailing: View {
             Text("\(clip.items.count)")
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(LiltStyle.secondary)
-        case .devices(let board):
-            if let battery = board.frontBattery { Text("\(battery.percent)%").font(LiltStyle.monoDigits).foregroundStyle(battery.color) }
         case .vitals:
             EmptyView()
         case .generic(let generic):

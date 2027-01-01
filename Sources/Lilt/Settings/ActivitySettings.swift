@@ -183,20 +183,20 @@ struct ActivitySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Batteries of connected devices", isOn: $preferences[.devices])
-            } header: {
-                Text("Devices")
-            } footer: {
-                Text("Shows the batteries of AirPods, headphones, mice and keyboards as they connect, and says once when one is low. While any of them is connected, a page has them all. macOS tells Lilt when something changes, and it asks for no permission.")
-                    .foregroundStyle(.secondary)
-            }
-            Section {
                 Toggle("Vitals page", isOn: $preferences[.vitals])
                 Toggle("Warn when the Mac gets hot", isOn: $preferences[.heat])
             } header: {
                 Text("Your Mac")
             } footer: {
                 Text("Shows how busy the processor, memory and network are, and which apps use the most. Lilt measures only while you look at the page.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Batteries of connected devices", isOn: $preferences[.devices])
+            } header: {
+                Text("Devices")
+            } footer: {
+                Text("Shows the batteries of AirPods, headphones, mice and keyboards as they connect, and says once when one is low. While any of them is connected, a page has them all. macOS tells Lilt when something changes, and it asks for no permission.")
                     .foregroundStyle(.secondary)
             }
         }

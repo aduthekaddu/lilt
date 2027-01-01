@@ -48,9 +48,9 @@ public struct Activity: Equatable, Sendable, Identifiable {
     public var showsWhenClosed: Bool {
         switch content {
         case .shelf(let shelf): !shelf.items.isEmpty
+        case .devices(let board): board.news != nil
         case .timer(let timer): !timer.isStopped
         case .agents(let board): board.showsWhenClosed
-        case .devices(let board): board.news != nil
         case .clipboard, .vitals: false
         case .nowPlaying, .battery, .generic, .files: true
         }
@@ -63,11 +63,11 @@ public enum ActivityContent: Equatable, Sendable {
     case timer(TimerContent)
     case battery(BatteryContent)
     case generic(GenericContent)
+    /// The devices around the Mac with their batteries.
+    case devices(DeviceBoard)
     case agents(AgentBoard)
     case clipboard(ClipboardContent)
     case files(FileWork)
-    /// The devices around the Mac with their batteries.
-    case devices(DeviceBoard)
     /// How the Mac is doing. The figures change every second and are no news to the island, so they are not here.
     case vitals
 
@@ -78,10 +78,10 @@ public enum ActivityContent: Equatable, Sendable {
         case .timer: .timer
         case .battery: .battery
         case .generic: .generic
+        case .devices: .devices
         case .agents: .agents
         case .clipboard: .clipboard
         case .files: .files
-        case .devices: .devices
         case .vitals: .vitals
         }
     }
@@ -89,8 +89,9 @@ public enum ActivityContent: Equatable, Sendable {
     /// Its source plays a sound with its alerts, so the island does not play another.
     var hasOwnSound: Bool {
         switch self {
+        case .devices: false
         case .agents, .timer: true
-        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .files, .vitals, .devices: false
+        case .nowPlaying, .shelf, .battery, .generic, .clipboard, .files, .vitals: false
         }
     }
 
@@ -103,7 +104,8 @@ public enum ActivityContent: Equatable, Sendable {
     public var waiting: Int { if case .agents(let board) = self { board.waiting } else { 0 } }
 
     public enum Template: String, Sendable, CaseIterable {
-        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals, devices
+        case devices
+        case nowPlaying, shelf, timer, battery, generic, agents, clipboard, files, vitals
     }
 }
 

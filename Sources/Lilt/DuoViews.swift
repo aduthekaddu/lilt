@@ -78,6 +78,9 @@ private struct DuoPane: View {
             DuoTimerPane(activity: activity, timer: timer)
         case .agents(let board):
             DuoAgentsPane(activity: activity, board: board, send: send)
+        case .devices:
+            // Never half of a pair either.
+            EmptyView()
         case .battery(let battery):
             DuoBatteryPane(battery: battery)
         case .generic(let generic):
@@ -87,7 +90,7 @@ private struct DuoPane: View {
         case .files(let work):
             DuoGenericPane(activity: activity, content: GenericContent(title: work.title, subtitle: work.detail, symbol: work.symbol, progress: work.progress), send: send)
                 .viewsFileWork(activity.id)
-        case .clipboard, .vitals, .devices:
+        case .clipboard, .vitals:
             // Never half of a pair (`ActivityStore.duoPair`).
             EmptyView()
         }

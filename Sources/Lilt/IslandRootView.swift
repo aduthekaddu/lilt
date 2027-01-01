@@ -31,14 +31,14 @@ struct IslandRootView: View {
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
         case .timer(let timer):
             return LiltStyle.tint(for: timer)
+        case .devices(let board):
+            return board.frontBattery?.color ?? LiltStyle.defaultAccent
         case .battery(let battery):
             return BatteryGlyph.color(for: battery)
         case .generic(let generic):
             return LiltStyle.accent(generic.accent)
         case .agents(let board):
             return LiltStyle.accent(board.focus.agent.tint)
-        case .devices(let board):
-            return board.frontBattery?.color ?? LiltStyle.defaultAccent
         case .shelf, .clipboard, .vitals:
             return LiltStyle.defaultAccent
         case .files(let work):
