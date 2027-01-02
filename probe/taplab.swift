@@ -357,5 +357,44 @@ case "duplex":    // duplex <seconds>: a tone through the default output from a 
         for k in 0..<Int(o.mDataByteSize) / 4 / ch { phase += 2 * .pi * 440 / 48000; for c in 0..<ch { y[k * ch + c] = 0.15 * Float(sin(phase)) } }
     }
     say("start \(AudioDeviceStart(out, proc))"); RunLoop.current.run(until: Date() + Double(args[1])!); AudioDeviceStop(out, proc)
+case "sweep":     // sweep <pid> <times> <way>…: many short sessions, each at another moment of the device's cycle
+    let out = defaultOutput(), uid = str(out, kAudioDevicePropertyDeviceUID), object = processObject(pid_t(args[1])!)
+    func made(_ dev: Bool, _ muted: Bool) -> (AudioObjectID, UUID) {
+        let d = dev ? CATapDescription(processes: [object], deviceUID: uid, stream: 0) : CATapDescription(stereoMixdownOfProcesses: [object])
+        d.isPrivate = true; d.muteBehavior = muted ? .muted : .unmuted; var id: AudioObjectID = 0; AudioHardwareCreateProcessTap(d, &id); return (id, d.uuid)
+    }
+    func hold(_ tap: UUID, _ withOut: Bool) -> AudioObjectID {
+        var w: [String: Any] = [kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString, kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tap.uuidString, kAudioSubTapDriftCompensationKey: true]]]
+        if withOut { w[kAudioAggregateDeviceMainSubDeviceKey] = uid; w[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: uid]] }
+        var id: AudioObjectID = 0; AudioHardwareCreateAggregateDevice(w as CFDictionary, &id); return id
+    }
+    for way in args[3...] {
+        var bad = 0, holes = 0, longest = 0, deaf = 0
+        for _ in 0..<Int(args[2])! {
+            var silencer: (AudioObjectID, UUID)?, holder: AudioObjectID = 0, tap: (AudioObjectID, UUID)
+            switch way {
+            case "mix-first": silencer = made(false, true); holder = hold(silencer!.1, false); tap = made(true, false)
+            case "mix-last": tap = made(true, false)
+            case "dev-first": silencer = made(true, true); holder = hold(silencer!.1, false); tap = made(true, false)
+            case "dev-last": tap = made(true, false)
+            default: tap = made(true, true)   // alone
+            }
+            let agg = hold(tap.1, true)
+            var a = addr(kAudioDevicePropertyBufferFrameSize), v: UInt32 = 512; AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v)
+            if way == "mix-last" { silencer = made(false, true); holder = hold(silencer!.1, false) }
+            if way == "dev-last" { silencer = made(true, true); holder = hold(silencer!.1, false) }
+            var run = 0, heard = 0, h = 0, l = 0, proc: AudioDeviceIOProcID?
+            AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, input, _, output, _ in
+                let i = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).last!, x = i.mData!.assumingMemoryBound(to: Float.self), ch = Int(i.mNumberChannels), n = Int(i.mDataByteSize) / 4 / ch
+                for k in 0..<n { if x[k * ch] == 0 { run += 1 } else { if run >= 16, heard > 4800 { h += 1; l = max(l, run) }; run = 0; heard += 1 } }
+            }
+            AudioDeviceStart(agg, proc); usleep(260_000 + UInt32.random(in: 0..<11_000)); AudioDeviceStop(agg, proc)
+            if h > 0 { bad += 1; holes += h; longest = max(longest, l) }; if heard < 4800 { deaf += 1 }
+            AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap.0)
+            if holder != 0 { AudioHardwareDestroyAggregateDevice(holder) }; if let silencer { AudioHardwareDestroyProcessTap(silencer.0) }
+        }
+        say("\(way): \(bad) of \(args[2]) sessions with holes, \(holes) holes, longest \(longest) samples, \(deaf) heard too little")
+    }
 default: print("?")
 }
