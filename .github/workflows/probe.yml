@@ -17,10 +17,7 @@ jobs:
           persist-credentials: false
       - name: Build
         run: |
-          sed -i '' 's/let tap = (AudioDevices.hasOneOutputStream(device) ?/let tap = (getenv("LILT_SLOW") == nil \&\& AudioDevices.hasOneOutputStream(device) ?/' Sources/Lilt/TapHands.swift; grep -c LILT_SLOW Sources/Lilt/TapHands.swift
           swiftc -O probe/taplab.swift -o taplab 2>&1 | grep error || true
           brew install --cask blackhole-2ch >brew.log 2>&1 &
-          swiftc -O -wmo -emit-module -parse-as-library -emit-library -static -module-name LiltCore -swift-version 6 -o libLiltCore.a -emit-module-path LiltCore.swiftmodule $(find Sources/LiltCore -name '*.swift') 2>&1 | grep error: || true
-          swiftc -O -wmo -module-name Lilt -swift-version 5 -I . -L . -lLiltCore $(find Sources/Lilt -name '*.swift' ! -name main.swift) probe/main.swift -o E2E 2>&1 | grep error: || true
-          wait; ls -la E2E
-      - run: bash probe/e2e3.sh
+          wait
+      - run: bash probe/try8.sh

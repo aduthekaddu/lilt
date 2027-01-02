@@ -306,8 +306,15 @@ case "tones":     // tones <device> <seconds> <hz> <hz>: how loud each of two to
 case "holes":     // holes <pid> <frames> <mono|dev> <out|alone> <latency key> <safety> <seconds>: counts what is missing in the tapped sound itself
     let out = defaultOutput(), uid = str(out, kAudioDevicePropertyDeviceUID), object = processObject(pid_t(args[1])!)
     let d = args[3] == "dev" ? CATapDescription(processes: [object], deviceUID: uid, stream: 0) : CATapDescription(stereoMixdownOfProcesses: [object])
-    d.name = "TapLab"; d.isPrivate = true; d.muteBehavior = args[4] == "out" ? .muted : .unmuted
-    var tap: AudioObjectID = 0, agg: AudioObjectID = 0
+    let two = args.count > 8 && args[8] == "two"
+    d.name = "TapLab"; d.isPrivate = true; d.muteBehavior = args[4] == "out" && !two ? .muted : .unmuted
+    var tap: AudioObjectID = 0, agg: AudioObjectID = 0, other: AudioObjectID = 0, holder: AudioObjectID = 0
+    if two {
+        let m = CATapDescription(stereoMixdownOfProcesses: [object]); m.name = "TapLab"; m.isPrivate = true; m.muteBehavior = .muted
+        AudioHardwareCreateProcessTap(m, &other)
+        AudioHardwareCreateAggregateDevice([kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString, kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: m.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]]] as CFDictionary, &holder)
+    }
     let e1 = AudioHardwareCreateProcessTap(d, &tap)
     var sub: [String: Any] = [kAudioSubTapUIDKey: d.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]
     if args[5] != "0" { sub[kAudioSubTapExtraInputLatencyKey] = Int(args[5])! }
@@ -333,7 +340,7 @@ case "holes":     // holes <pid> <frames> <mono|dev> <out|alone> <latency key> <
     }
     let e3 = AudioDeviceStart(agg, proc)
     RunLoop.current.run(until: Date() + Double(args[7])!)
-    say("\(args[2...6].joined(separator: " ")): errors \(e1) \(e2) \(e3)\(said), heard \(heard), HOLES \(holes) longest \(longest), jumps \(jumps), input \(String(format: "%.1f", age)) ms old, longest wait \(String(format: "%.1f", slow)) ms, safety in \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput) ?? 0) out \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0); device safety \(u32(out, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0) buffer \(u32(out, kAudioDevicePropertyBufferFrameSize) ?? 0)")
+    say("\(args[2...6].joined(separator: " ")) \(two ? "two" : "one"): errors \(e1) \(e2) \(e3)\(said), heard \(heard), HOLES \(holes) longest \(longest), jumps \(jumps), input \(String(format: "%.1f", age)) ms old, longest wait \(String(format: "%.1f", slow)) ms, safety in \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput) ?? 0) out \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0); device safety \(u32(out, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0) buffer \(u32(out, kAudioDevicePropertyBufferFrameSize) ?? 0)")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
 case "duplex":    // duplex <seconds>: a tone through the default output from a proc that reads its input too, and no tap at all
     let out = defaultOutput(); var phase = 0.0, proc: AudioDeviceIOProcID?
