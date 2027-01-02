@@ -251,7 +251,7 @@ struct CompactTrailing: View {
                 .font(LiltStyle.monoDigits)
                 .foregroundStyle(BatteryGlyph.color(for: battery))
         case .devices(let board):
-            if let battery = board.frontBattery { Text("\(battery.percent)%").font(LiltStyle.monoDigits).foregroundStyle(battery.color) }
+            if let battery = board.frontBattery { Text("\(battery.percent)%").font(LiltStyle.monoDigits).foregroundStyle(battery.isLow ? LiltStyle.warning : LiltStyle.primary) }
         case .shelf(let shelf):
             Text("\(shelf.items.count)")
                 .font(LiltStyle.monoDigits)

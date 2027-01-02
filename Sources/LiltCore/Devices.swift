@@ -121,12 +121,15 @@ public struct ConnectedDevice: Equatable, Sendable, Identifiable {
         (batteries.filter { $0.part != .case }.min { $0.level < $1.level }) ?? batteries.first
     }
 
-    /// Its name without whose it is, as macOS puts that in front: "Sam’s Magic Mouse". The others around are the same person's.
+    /// Its name without whose it is, as macOS puts that in front: "Sam’s Magic Mouse". The others around are the same
+    /// person's. Nor does a keyboard say which keys it has, as Apple's do: "Magic Keyboard with Touch ID".
     public var shortName: String {
+        var short = name[...]
         for mark in ["’s ", "'s "] {
-            if let cut = name.range(of: mark), cut.upperBound != name.endIndex { return String(name[cut.upperBound...]) }
+            if let cut = short.range(of: mark), cut.upperBound != short.endIndex { short = short[cut.upperBound...] }
         }
-        return name
+        if short.hasPrefix("Magic Keyboard with ") { short = "Magic Keyboard" }
+        return String(short)
     }
 
     /// "Left 80 percent, case 40 percent and charging", for VoiceOver.
@@ -282,9 +285,6 @@ public struct DeviceReadings: Equatable, Sendable {
         }
         .sorted { ($0.output == nil ? 1 : 0, $0.name.lowercased(), $0.id) < ($1.output == nil ? 1 : 0, $1.name.lowercased(), $1.id) }
     }
-
-    /// Whether System Information should be asked too: something is connected whose level nobody else tells.
-    public var lacksLevels: Bool { devices.contains { $0.batteries.isEmpty } }
 }
 
 // MARK: - What is news
@@ -416,7 +416,7 @@ public enum ListeningMode: String, Sendable, CaseIterable {
         case "Normal": self = .off
         case "AudioTransparency": self = .transparency
         case "ActiveNoiseCancellation": self = .noiseCancellation
-        case "Automatic", "AutoANC", "Adaptive": self = .adaptive
+        case "Automatic": self = .adaptive
         default: return nil
         }
     }
