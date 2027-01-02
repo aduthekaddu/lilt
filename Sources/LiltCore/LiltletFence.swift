@@ -74,9 +74,9 @@ public struct LiltletFence: Equatable, Sendable {
     }
 
     /// Paths go in as parameters and never as part of the text, so no folder's name can change a rule. The last rule that fits counts.
+    /// What `LiltletFolder` passes over in the Liltlet's folder can change without anybody being asked, so it cannot be read there.
     public var profile: String {
-        let own = ["CODE", "DATA"] + folders.indices.map { "FOLDER\($0)" }
-        func all(_ format: (String) -> String) -> String { own.map(format).joined(separator: " ") }
+        let others = ["DATA"] + folders.indices.map { "FOLDER\($0)" }
         var rules = """
             (version 1)
             (deny default)
@@ -92,8 +92,10 @@ public struct LiltletFence: Equatable, Sendable {
               (subpath "/private/var/root") (subpath "/private/var/db") (subpath "/private/var/log") (subpath "/private/var/run") (subpath "/Library/Keychains")
               (subpath "/Library/Logs") (subpath "/Library/Application Support") (subpath (param "HOME")))
             (allow file-read* (subpath "/private/var/db/timezone"))
-            (allow file-read-metadata (literal "/private/var/db") \(all { "(path-ancestors (param \"\($0)\"))" }))
-            (allow file-read* file-map-executable \(all { "(subpath (param \"\($0)\"))" }))
+            (allow file-read-metadata (literal "/private/var/db") \((["CODE"] + others).map { "(path-ancestors (param \"\($0)\"))" }.joined(separator: " ")))
+            (allow file-read* file-map-executable (subpath (param "CODE")))
+            (deny file-read* file-map-executable (regex #"/\\.(git|DS_Store)(/|$)"))
+            (allow file-read* file-map-executable \(others.map { "(subpath (param \"\($0)\"))" }.joined(separator: " ")))
             (allow file-write* (subpath (param "DATA")))
             (allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
             (allow file-ioctl (literal "/dev/dtracehelper"))

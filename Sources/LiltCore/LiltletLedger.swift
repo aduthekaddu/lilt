@@ -254,7 +254,7 @@ public struct LiltletLedger: Equatable, Sendable {
             return [.tell(.open)]
         case .running: return [.tell(.open)]
         case .ending:
-            phase = .ending(.open)
+            if failures < Self.mostFailures { phase = .ending(.open) }
             return []
         case .starting: return []
         }

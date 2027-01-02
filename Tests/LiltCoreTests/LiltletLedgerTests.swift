@@ -142,6 +142,22 @@ struct LiltletLedgerTests {
         #expect(run.send(.tryAgain) == [.start(.open), .wake(run.now + LiltletLedger.startsWithin)])
     }
 
+    /// The third failure stops the program, and a look at its page before it has ended is no way around that.
+    @Test func alsoALookWhileItEndsTriesNoFourthTime() {
+        var run = Run.open
+        for _ in 0..<2 {
+            #expect(run.send(.broke(.tooMuch)).first == .end)
+            _ = run.send(.shown(false))
+            _ = run.send(.shown(true))
+            #expect(run.send(.ended(.signaled(9), lastWords: nil)).first == .start(.open))
+        }
+        _ = run.send(.broke(.tooMuch))
+        _ = run.send(.shown(false))
+        _ = run.send(.shown(true))
+        #expect(run.send(.ended(.signaled(9), lastWords: nil)) == [])
+        #expect(run.ledger.page.status == .failed(.tooMuch))
+    }
+
     @Test func aScriptThatShowsItsCardAndEndsIsFine() {
         var run = Run.open
         #expect(run.send(.ended(.exited(0), lastWords: nil)) == [])
