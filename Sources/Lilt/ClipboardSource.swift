@@ -138,6 +138,11 @@ final class ClipboardSource: ActivitySource {
         }
         return copied
     }
+    /// What a text clip becomes (`TextTurn`), copied as Lilt's own: the clip stays as it was, and the result is no new clip.
+    func copyTurned(_ id: UUID, _ turn: TextTurn) -> Bool {
+        guard let item = content.items.first(where: { $0.id == id }), item.kind.takesTurns, let text = turn.turned(item.text) else { return false }
+        return copyOwn(text)
+    }
     func togglePin(_ id: UUID) { send(.togglePin(id)) }
     func remove(_ id: UUID) { send(.remove(id)) }
     func clearUnpinned() {

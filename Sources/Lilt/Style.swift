@@ -81,6 +81,8 @@ final class IslandActions {
     /// Goes to an app of the vitals page, or to Activity Monitor for what has no window to show.
     var showUse: (AppUse) -> Void = { _ in }
     var copyClipboardItem: (UUID) -> Bool = { _ in false }
+    /// Copies what a text clip becomes (`TextTurn`), and tells whether it is on the pasteboard now.
+    var copyTurnedClip: (UUID, TextTurn) -> Bool = { _, _ in false }
     var togglePinClipboardItem: (UUID) -> Void = { _ in }
     var removeClipboardItem: (UUID) -> Void = { _ in }
     var clearClipboard: () -> Void = {}

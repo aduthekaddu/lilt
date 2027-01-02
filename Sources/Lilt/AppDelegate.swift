@@ -424,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         actions.undoShelf = { [weak self] in self?.shelf.undo() }
         actions.revalidateShelf = { [weak self] in self?.shelf.revalidate() }
         actions.copyClipboardItem = { [weak self] id in self?.clipboard.copy(id) ?? false }
+        actions.copyTurnedClip = { [weak self] id, turn in self?.clipboard.copyTurned(id, turn) ?? false }
         actions.togglePinClipboardItem = { [weak self] id in self?.clipboard.togglePin(id) }
         actions.removeClipboardItem = { [weak self] id in self?.clipboard.remove(id) }
         actions.clearClipboard = { [weak self] in self?.clipboard.clearUnpinned() }
