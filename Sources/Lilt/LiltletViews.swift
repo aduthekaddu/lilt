@@ -115,6 +115,7 @@ private struct LiltletHeading: View {
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(.accessibility, Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text([title, subtitle].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityAddTraits(.isStaticText)

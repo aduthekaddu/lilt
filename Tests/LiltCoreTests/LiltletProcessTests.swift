@@ -71,7 +71,8 @@ struct LiltletProcessTests {
         #expect(kill(child, 0) == 0)
         run.stop()
         #expect(await run.wait { run.end != nil })
-        #expect(run.end == .ended(.signaled(SIGKILL), lastWords: nil))
+        // SIGKILL, or the SIGHUP that macOS sends to a group that stands still when the last process around it goes.
+        #expect([.ended(.signaled(SIGKILL), lastWords: nil), .ended(.signaled(SIGHUP), lastWords: nil)].contains(run.end), "\(run.reports)")
         #expect(await run.wait { kill(child, 0) != 0 }, "What it left behind still runs")
     }
 

@@ -21,3 +21,13 @@
 (allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
 (allow file-ioctl (literal "/dev/dtracehelper"))
 
+
+(allow system-socket)
+(allow network-outbound (remote ip4 "*:*") (literal "/private/var/run/mDNSResponder"))
+(deny network-outbound (remote ip "localhost:*"))
+(allow file-read-metadata (literal "/private/var/run"))
+(allow file-read* (literal "/private/var/run/mDNSResponder") (literal "/private/var/run/resolv.conf"))
+(allow mach-lookup
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.networkd") (global-name "com.apple.dnssd.service"))
+
