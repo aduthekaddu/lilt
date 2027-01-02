@@ -4,8 +4,8 @@ import LiltletKit
 /// How a Liltlet's program is started, and what macOS keeps it from.
 ///
 /// The fence is macOS's own sandbox. Everything is refused that is not named here, so a Liltlet, and every program it
-/// starts, can read macOS and installed tools, its own folder, the folders that the user agreed to, and write only in the
-/// one folder it is given. It cannot reach other apps, the clipboard, the keychain, the screen or a service on this Mac.
+/// starts, can read macOS and installed tools but not the data of those tools, its own folder, the folders that the user
+/// agreed to, and write only in the one folder it is given. It cannot reach other apps, the clipboard, the keychain, the screen or a service on this Mac.
 public struct LiltletFence: Equatable, Sendable {
     /// Its folder, which it can read and not change.
     public var code: URL
@@ -88,11 +88,11 @@ public struct LiltletFence: Equatable, Sendable {
             (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))
             (allow file-read* file-map-executable)
             (deny file-read* file-map-executable
-              (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")
-              (subpath "/private/var/root") (subpath "/private/var/db") (subpath "/private/var/log") (subpath "/private/var/run") (subpath "/Library/Keychains")
-              (subpath "/Library/Logs") (subpath "/Library/Application Support") (subpath (param "HOME")))
-            (allow file-read* (subpath "/private/var/db/timezone"))
-            (allow file-read-metadata (literal "/private/var/db") \((["CODE"] + others).map { "(path-ancestors (param \"\($0)\"))" }.joined(separator: " ")))
+              (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/System/Volumes/Data") (subpath "/private/tmp") (subpath "/private/var")
+              (subpath "/Library/Keychains") (subpath "/Library/Logs") (subpath "/Library/Application Support") (regex #"^/(opt/homebrew|opt/local|usr/local)/var(/|$)")
+              (subpath (param "HOME")))
+            (allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/select") (literal "/private/var/db/xcode_select_link"))
+            (allow file-read-metadata (literal "/private/var") (literal "/private/var/db") \((["CODE"] + others).map { "(path-ancestors (param \"\($0)\"))" }.joined(separator: " ")))
             (allow file-read* file-map-executable (subpath (param "CODE")))
             (deny file-read* file-map-executable (regex #"/\\.(git|DS_Store)(/|$)"))
             (allow file-read* file-map-executable \(others.map { "(subpath (param \"\($0)\"))" }.joined(separator: " ")))

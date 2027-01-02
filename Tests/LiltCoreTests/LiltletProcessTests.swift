@@ -126,11 +126,18 @@ struct LiltletProcessTests {
             }
         }
         #expect(port != 0)
+        let facts = try FileManager.default.attributesOfItem(atPath: secret.path)
+        let number = "\((facts[.systemNumber] as? NSNumber)?.intValue ?? 0)/\((facts[.systemFileNumber] as? NSNumber)?.intValue ?? 0)"
         let run = try Run(#"""
             did=""
             try() { name=$1; shift; "$@" >/dev/null 2>&1 && did="$did $name"; }
             write() { echo x > "$1"; }
             try read-file cat "$1"
+            try read-by-another-name cat "/System/Volumes/Data$1"
+            try read-by-number cat "/.vol/$(stat -f %d/%i "$1" 2>/dev/null || echo "$5")"
+            try link ln "$1" "$LILT_DATA/hard"
+            try follow sh -c 'ln -s "$0" "$LILT_DATA/soft" && cat "$LILT_DATA/soft"' "$1"
+            try read-var ls /private/var/log
             try read-home ls "$2"
             try read-library ls "$2/Library/Preferences"
             try stat-home stat "$2/Library"
@@ -156,8 +163,10 @@ struct LiltletProcessTests {
             write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] || did="$did cannot-keep-a-file"
             [ "$HOME" = "$LILT_DATA" ] || did="$did home"
             [ "$(date +%z)" = +0530 ] || did="$did time-zone"
+            # The one that comes with Apple's tools asks where they are.
+            [ ! -x /Library/Developer/CommandLineTools/usr/bin/python3 ] || [ "$(/usr/bin/python3 -c 'print(6 * 7)' 2>&1)" = 42 ] || did="$did no-python"
             echo "{\"card\":{\"title\":\"done$did\"}}"
-            """#, [secret.path, NSHomeDirectory(), "\(getpid())", "\(port)"], access: access)
+            """#, [secret.path, NSHomeDirectory(), "\(getpid())", "\(port)", number], access: access)
         #expect(await run.wait { run.end != nil })
         #expect(run.titles == ["done"], "It could do more than it should, or less: \(run.reports)")
     }
