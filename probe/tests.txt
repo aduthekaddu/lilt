@@ -1,1 +1,1 @@
-Mixer|GainTests|SoundListener|SoundBars|Visualizer|PartSources|EverySetting|SettingsSearch|ObservedState|PageLabel|ToolboxTests|IslandModelTests
+Mixer desk|MixerDeskTests|GainTests|SoundListener|Visualizer

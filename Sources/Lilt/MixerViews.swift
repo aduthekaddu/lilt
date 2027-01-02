@@ -36,7 +36,7 @@ struct MixerExpanded: View {
             VStack(spacing: openSize.scale(shown.count > 3 ? 4 : Self.gap)) {
                 ForEach(shown) { app in
                     MixerAppRow(app: app, desk: desk)
-                        .frame(maxHeight: openSize.scale(38))
+                        .frame(maxHeight: openSize.scale(56))
                         .transition(.opacity)
                 }
                 if all.count > shown.count {
@@ -158,7 +158,7 @@ private struct MixerAppRow: View {
                 if let icon { Image(nsImage: icon).resizable().interpolation(.high) } else { Image(systemName: "app.fill").resizable().foregroundStyle(LiltStyle.track) }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: openSize.scale(24), maxHeight: openSize.scale(24))
+            .frame(maxWidth: openSize.scale(32), maxHeight: openSize.scale(32))
             .saturation(app.isMuted ? 0.15 : 1)
             Text(app.name).opacity(app.isPlaying ? 1 : 0.6)
         }
@@ -226,7 +226,7 @@ private struct MixerSlider<Label: View>: View {
 
     private func bar(_ size: CGSize) -> some View {
         let place = CGFloat(held ?? level ?? 0), colour = isMuted ? LiltStyle.neutralTint : tint, isHeld = held != nil
-        let shape = RoundedRectangle(cornerRadius: min(openSize.scale(10), size.height * 0.36), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: min(openSize.scale(14), size.height * 0.34), style: .continuous)
         return ZStack(alignment: .leading) {
             Rectangle().fill(colour.opacity(isNear || isHeld ? 0.19 : 0.14))
             filling(colour)
@@ -380,12 +380,12 @@ final class LevelMeterView: SeenView {
 
     static func height(of peak: Float) -> Double { peak <= 0 ? 0 : min(1, max(0, 1 + 20 * log10(Double(peak)) / range)) }
 
-    /// Clear under the name and brightest at its end, so the words stay easy to read.
+    /// Clear under the name and brightest near its end, so the words stay easy to read.
     private func recolour() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        light.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(0.16).cgColor, tint.withAlphaComponent(0.6).cgColor]
-        light.locations = [0, 0.55, 1]
+        light.colors = [0, 0.16, 0.6, 0].map { tint.withAlphaComponent($0).cgColor }
+        light.locations = [0, 0.5, 0.94, 1]
         CATransaction.commit()
     }
 
