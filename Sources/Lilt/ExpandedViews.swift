@@ -61,8 +61,11 @@ struct ExpandedView: View {
         let size = IslandLayout.expandedSize(for: shownPage, activity: shownActivity, notch: notch, openSize: openSize)
         let inset = openSize.scale(IslandLayout.pageInset)
         let width = size.width - 2 * inset
-        // Its words come and go below. What is above them must not move with the growing page.
-        let hangsFromTop = if case .nowPlaying? = shownActivity?.content { true } else { false }
+        // Its words or blocks come and go below. What is above them must not move with the growing page.
+        let hangsFromTop = switch shownActivity?.content {
+        case .nowPlaying?, .liltlet?: true
+        default: false
+        }
         return Group {
             if case .duo = shownPage, let primary = shownActivity, let second = shown.secondary {
                 DuoExpandedView(primary: primary, secondary: second, send: send)

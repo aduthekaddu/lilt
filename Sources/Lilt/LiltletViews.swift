@@ -114,8 +114,10 @@ private struct LiltletHeading: View {
                 }
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text([title, subtitle].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityAddTraits(.isStaticText)
             if let failure {
                 if failure == .changed {
                     Button("Look at It") { actions?.liltlet(.settings, activity.id) }.buttonStyle(PillButtonStyle(tint: LiltStyle.timer)).fixedSize()

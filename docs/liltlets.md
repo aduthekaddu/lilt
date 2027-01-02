@@ -95,7 +95,7 @@ Ask for as little as you can: everything in `access` is shown before somebody tu
 
 **On the closed island.** With `"stays": true` in the manifest a card can have `"live": {"symbol": "…", "text": "3m", "progress": 0.4}`. As long as the last card has it, the program goes on when its page is closed. `text` has up to 7 letters, and `progress` is a ring.
 
-**How tall.** The island is as tall as the card, and a card may take up to 288 points: 42 for the heading, 12 above each block, and then 24 for a row, 32 for gauges, 26 for buttons, 28 for an input, 17 for a line of text, and 44 for a chart with 16 more for its label and 14 for its marks. `lilt plugin check` says how tall yours is. Words that do not fit end in "…".
+**How tall.** The island is as tall as the card, and a card may take up to 288 points: 42 for the heading, 12 above each block, and then 24 for a row, 32 for gauges, 26 for buttons, 28 for an input, 17 for a line of text, and 44 for a chart with 16 more for its label and 14 for its marks. Text at the very end takes 4 less. `lilt plugin check` says how tall yours is. Words that do not fit end in "…".
 
 A name that Lilt does not know is passed over, and `lilt plugin check` tells you about it. A value that it cannot read is a mistake: the page says where it is, as in `card.body[0].rows[1].title: is missing`.
 
