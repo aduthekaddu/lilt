@@ -61,10 +61,8 @@ final class TapHands: MixerHands, @unchecked Sendable {
                 app.gain.target = 1
                 queue.asyncAfter(deadline: .now() + Self.lingers) { [self] in
                     guard self.plans[id] == nil, apps[id] === app else { return }
-                    app.giveBack()
-                    queue.asyncAfter(deadline: .now() + Self.pause) { [self] in
-                        if self.plans[id] == nil, apps[id] === app { letGo(id) }
-                    }
+                    app.gain.fadeOut()
+                    letGo(id)
                 }
             }
         }
@@ -100,7 +98,7 @@ private final class TurnedDownApp {
     let processes: [UInt32]
     let gain = Gain()
     /// Keeps the app off every speaker while Lilt does not play it: when it is muted or paused, and while the output
-    /// changes. Otherwise the player's own tap does, as two that silence one app at a time leave small holes in its
+    /// changes. At other times the player's own tap does. Two that silence one app at once can leave small holes in its
     /// sound. A device has to hold the tap for that. It never runs.
     private let silencer: SoundTap, holder: SoundTapDevice
     private let frames: UInt32
@@ -135,25 +133,30 @@ private final class TurnedDownApp {
             if wanted != output { self.player = nil }
         }
         guard Self.isHeard(plan) else { return silencer.setSilences(true) }
-        guard !isRunning else {
+        if isRunning {
             gain.target = plan.gain
             return true
         }
-        guard let wanted, let player = player ?? makePlayer(on: wanted) else { return false }
+        guard let wanted else { return false }
+        // A player silences the app as soon as it is made, and its first sound comes a tenth of a second later. That would
+        // be missing from a song that is heard now. So another one, which silences nothing, plays meanwhile.
+        let meanwhile = Gain(), bridge = silencer.silences ? nil : makePlayer(on: wanted, with: meanwhile, silences: false)
+        if let bridge, bridge.start(), meanwhile.hasBegun() { meanwhile.target = plan.gain }
+        guard let player = player ?? makePlayer(on: wanted, with: gain, silences: true) else { return false }
         self.player = player
         output = wanted
         gain.target = 0
         isRunning = player.start() && gain.hasBegun()
-        // First the one comes and then the other goes. In between a tenth of a second would be missing from the song.
         gain.target = plan.gain
-        return isRunning && player.tap.setSilences(true) && silencer.setSilences(false)
+        if bridge != nil { meanwhile.fadeOut() }
+        return isRunning && silencer.setSilences(false)
     }
 
-    private func makePlayer(on device: AudioObjectID) -> SoundTapDevice? {
+    private func makePlayer(on device: AudioObjectID, with gain: Gain, silences: Bool) -> SoundTapDevice? {
         guard let uid = AudioDevices.uid(of: device) else { return nil }
         gain.channels = AudioDevices.stereoChannels(of: device)
-        let tap = (AudioDevices.hasOneOutputStream(device) ? SoundTap(.playing(processes, on: uid), silences: false) : nil) ?? SoundTap(.these(processes), silences: false)
-        return tap.flatMap { SoundTapDevice(reading: $0, output: uid, frames: frames) { [gain] in gain.render($0, $1) } }
+        let tap = (AudioDevices.hasOneOutputStream(device) ? SoundTap(.playing(processes, on: uid), silences: silences) : nil) ?? SoundTap(.these(processes), silences: silences)
+        return tap.flatMap { SoundTapDevice(reading: $0, output: uid, frames: frames) { gain.render($0, $1) } }
     }
 
     /// The Mac plays through another device from now on, and the app follows in a moment. The player's tap knows only the
@@ -163,14 +166,6 @@ private final class TurnedDownApp {
     /// It did not follow, as it plays on a device of its own choice.
     func outputStays() {
         if isRunning { _ = silencer.setSilences(false) }
-    }
-
-    /// The app is heard again by itself as Lilt fades out. The other way round both would be heard for a moment.
-    func giveBack() {
-        gain.target = 0
-        usleep(10_000)
-        _ = player?.tap.setSilences(false)
-        _ = silencer.setSilences(false)
     }
 }
 
