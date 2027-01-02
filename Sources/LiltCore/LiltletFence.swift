@@ -75,6 +75,7 @@ public struct LiltletFence: Equatable, Sendable {
 
     /// Paths go in as parameters and never as part of the text, so no folder's name can change a rule. The last rule that fits counts.
     /// What `LiltletFolder` passes over in the Liltlet's folder can change without anybody being asked, so it cannot be read there.
+    /// TrustEvaluationAgent is whom Apple's own curl and Python ask whether a server's certificate is good.
     /// The sandbox does not take ::ffff:127.0.0.1 for this Mac, so there is no IPv6. Nearly everything has an IPv4 address too,
     /// and on a network with IPv6 alone macOS can translate.
     public var profile: String {
@@ -113,7 +114,8 @@ public struct LiltletFence: Equatable, Sendable {
                 (allow file-read* (literal "/private/var/run/mDNSResponder") (literal "/private/var/run/resolv.conf"))
                 (allow mach-lookup
                   (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd")
-                  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.networkd") (global-name "com.apple.dnssd.service"))
+                  (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent")
+                  (global-name "com.apple.networkd") (global-name "com.apple.dnssd.service"))
 
                 """
         }

@@ -201,6 +201,9 @@ struct LiltletFolderTests {
         }
         #expect(try !profile(LiltletAccess()).contains("network"))
         #expect(try profile(LiltletAccess(internet: true)).contains("(deny network-outbound (remote ip \"localhost:*\"))"))
+        // Without it curl and the Python that come with macOS refuse every https page.
+        #expect(try profile(LiltletAccess(internet: true)).contains("com.apple.TrustEvaluationAgent"))
+        #expect(try !profile(LiltletAccess()).contains("TrustEvaluationAgent"))
         #expect(try profile(LiltletAccess()).hasPrefix("(version 1)\n(deny default)\n"))
     }
 
