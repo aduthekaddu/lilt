@@ -208,7 +208,7 @@ struct OpenPageVoiceOverTests {
         case .clipboard: ["Keep island open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
                           "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "Colour #5C9EFF"]
         case .files: ["Keep island open", "Cut Out", "Home", "Dismiss Background removed", "Copy", "Show", "Undo"]
-        case .liltlet: ["Keep island open", "Tea Time", "Home", "Green tea, morning, 1", "Earl Grey, 2", "Add another tea", "Add a cup", "Copy", "Start over"]
+        case .liltlet: ["Keep island open", "Tea Time", "Home", "Green tea, morning, 1", "Earl Grey, 2", "Remove, Earl Grey", "Add another tea", "Add a cup", "Copy", "Start over"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])

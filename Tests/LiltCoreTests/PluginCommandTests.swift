@@ -26,14 +26,14 @@ struct PluginCommandTests {
         let program = folder.appendingPathComponent("tea")
         try Data(#require(starter.files["tea"]).utf8).write(to: program)
 
-        let process = Process(), input = Pipe(), output = Pipe()
+        let events = folder.appendingPathComponent("events")
+        try Data([LiltletEvent.open, .press("undo"), .press("drink"), .press("drink"), .press("undo"), .close].map(\.line).joined()).write(to: events)
+        let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [language == .sh ? "sh" : "python3", program.path]
         process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "LILT_DATA": folder.path]
-        (process.standardInput, process.standardOutput) = (input, output)
+        (process.standardInput, process.standardOutput) = (try FileHandle(forReadingFrom: events), output)
         try process.run()
-        for event in [LiltletEvent.open, .press("undo"), .press("drink"), .press("drink"), .press("undo"), .close] { input.fileHandleForWriting.write(event.line) }
-        try input.fileHandleForWriting.close()
         let lines = output.fileHandleForReading.readDataToEndOfFile().split(separator: 0x0A)
         process.waitUntilExit()
 

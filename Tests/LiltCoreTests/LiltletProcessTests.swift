@@ -137,7 +137,7 @@ struct LiltletProcessTests {
             try clipboard sh -c 'pbpaste | grep -q .'
             try copy sh -c 'echo x | pbcopy'
             try open open -g "$2"
-            try script osascript -e 'tell application "Finder" to get name'
+            try script osascript -e 'tell application "Finder" to get name of home'
             try defaults defaults read com.apple.finder
             try keychain security find-generic-password -a x
             try list-keychains sh -c 'security dump-keychain | grep -q .'
@@ -145,7 +145,9 @@ struct LiltletProcessTests {
             try signal kill -0 "$3"
             try local nc -z -G 2 127.0.0.1 "$4"
             try screen screencapture -x "$LILT_DATA/screen.png"
-            try launchd launchctl print "gui/$(id -u)"
+            try launchd-submit launchctl submit -l dev.lilt.test -- /usr/bin/true
+            try launchd-kill launchctl kill TERM "gui/$(id -u)/com.apple.Finder"
+            try launchd-environment launchctl setenv LILTLET_TEST 1
             # What it may do.
             write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] || did="$did cannot-keep-a-file"
             [ "$HOME" = "$LILT_DATA" ] || did="$did home"

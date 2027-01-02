@@ -173,13 +173,18 @@ private struct LiltletSetting: View {
 
     private var words: (text: String, isProblem: Bool) {
         switch folder.content {
-        case .broken(let problem): (problem.description, true)
+        case .broken(let problem): (problem.inFile, true)
         case .ready(let manifest, _):
             if standing == .changed { ("Its files have changed, so it is off until you look at it again.", true) }
             else if standing == .on, let failure { ("\(failure.title). \(failure.detail)", true) }
             else { (manifest.detail, false) }
         }
     }
+}
+
+private extension LiltletProblem {
+    /// A place is one in the manifest. What has none says itself what is wrong.
+    var inFile: String { place.isEmpty ? reason : "In \(LiltletManifest.fileName), \(description)" }
 }
 
 extension LiltletFolder {
@@ -208,14 +213,14 @@ struct LiltletSheet: View {
             }
             switch folder.content {
             case .broken(let problem):
-                warning(problem.description)
+                warning(problem.inFile)
             case .ready(let manifest, _):
                 Text(folder.origin == .lilt ? manifest.detail : "Its author says: “\(manifest.detail)”").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if standing == .changed { warning("It is not the one you turned on. Its files have changed since then.") }
                 if let failure, standing == .on { warning("\(failure.title). \(failure.detail)") }
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 14) {
                     if !manifest.access.words.isEmpty { list(manifest.access.words, head: "It may", tint: .orange) }
-                    list(manifest.access.limits, head: manifest.access.words.isEmpty ? "It only shows its page" : "It may not", tint: .green)
+                    list(manifest.access.limits, head: "It cannot", tint: .green)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -34,7 +34,7 @@ struct LiltletExpanded: View {
 
     private func blocks(of card: LiltletCard, accent: Color) -> some View {
         ForEach(Array(LiltletLayout.lines(of: card.body).enumerated()), id: \.offset) { _, line in
-            HStack(alignment: .top, spacing: openSize.scale(LiltletLayout.halfGap)) {
+            HStack(alignment: line.allSatisfy(\.isOneControl) ? .center : .top, spacing: openSize.scale(LiltletLayout.halfGap)) {
                 ForEach(Array(line.enumerated()), id: \.offset) { _, block in
                     LiltletBlockView(block: block, page: page, accent: accent, send: send)
                         .frame(height: openSize.scale(LiltletLayout.height(of: block)), alignment: .top)
@@ -43,6 +43,16 @@ struct LiltletExpanded: View {
                 if line.count == 1, line[0].isHalf { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
             }
             .padding(.top, openSize.scale(LiltletLayout.gap))
+        }
+    }
+}
+
+private extension LiltletBlock {
+    /// Buttons and a field beside each other are not equally tall.
+    var isOneControl: Bool {
+        switch kind {
+        case .buttons, .input: true
+        case .rows, .gauges, .chart, .text: false
         }
     }
 }
@@ -191,11 +201,8 @@ private struct LiltletRowView: View {
                 .help(action.title)
                 .accessibilityLabel(Text("\(action.title), \(row.title)"))
                 .opacity(showsAction ? 1 : 0)
-                // VoiceOver has no pointer. It finds the action on the row.
-                .accessibilityHidden(true)
             }
         }
-        .accessibilityActions { if let action = row.action { Button(action.title) { press(action.target) } } }
         .frame(height: openSize.scale(LiltletLayout.row))
         .background {
             RoundedRectangle(cornerRadius: openSize.scale(7), style: .continuous).fill(Color.white.opacity(hovering && (row.target != nil || row.action != nil) ? 0.09 : 0))
@@ -217,13 +224,12 @@ private struct LiltletRowView: View {
                     .frame(width: openSize.scale(16))
             }
             if let symbol = row.symbol {
-                Image(systemName: symbol).symbolRenderingMode(.hierarchical).font(.system(size: openSize.scale(11.5), weight: .semibold))
+                Image(systemName: symbol).font(.system(size: openSize.scale(11.5), weight: .semibold))
                     .foregroundStyle(LiltletInk.accent(row.accent, or: LiltStyle.secondary))
                     .frame(width: openSize.scale(16))
             }
-            Text(row.title).foregroundStyle(dims ? LiltStyle.secondary : LiltStyle.primary).truncationMode(.tail).layoutPriority(1)
-            if let detail = row.detail { Text(detail).font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary) }
-            Spacer(minLength: openSize.scale(4))
+            title(dims: dims)
+            Spacer(minLength: 0)
             if isWaiting {
                 WaitRing(color: LiltStyle.secondary).frame(width: openSize.scale(11), height: openSize.scale(11)).transition(.opacity)
             } else if let value = row.value {
@@ -241,6 +247,21 @@ private struct LiltletRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text([row.title, row.detail, row.value].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityAddTraits(row.isOn == true ? .isSelected : [])
+    }
+
+    /// The detail stands beside the title while there is room for a word or two of it, and otherwise not at all.
+    private func title(dims: Bool) -> some View {
+        let title = Text(row.title).foregroundStyle(dims ? LiltStyle.secondary : LiltStyle.primary)
+        return ViewThatFits(in: .horizontal) {
+            if let detail = row.detail {
+                HStack(spacing: openSize.scale(8)) {
+                    title.fixedSize()
+                    Text(detail).font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary)
+                        .frame(minWidth: openSize.scale(44), idealWidth: openSize.scale(44), maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            title
+        }
     }
 
     private func press(_ target: LiltletTarget) { if let ask { actions?.liltlet(.press(target), ask.id) } }

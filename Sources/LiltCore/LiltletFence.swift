@@ -20,12 +20,11 @@ public struct LiltletFence: Equatable, Sendable {
 
     /// Nil words why it cannot be fenced in as its manifest says.
     public init(_ manifest: LiltletManifest, code: URL, data: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws(LiltletProblem) {
-        func real(_ url: URL) -> URL { URL(fileURLWithPath: url.resolvingSymlinksInPath().path.withCString { realpath($0, nil).map { pointer in defer { free(pointer) }; return String(cString: pointer) } } ?? url.path) }
-        (self.manifest, self.home, self.code, self.data) = (manifest, real(home), real(code), real(data))
+        (self.manifest, self.home, self.code, self.data) = (manifest, Self.real(home), Self.real(code), Self.real(data))
         let inHome = self.home.path + "/"
         folders = []
         for (index, folder) in manifest.access.folders.enumerated() {
-            let place = real(self.home.appendingPathComponent(String(folder.dropFirst(2))))
+            let place = Self.real(self.home.appendingPathComponent(String(folder.dropFirst(2))))
             // A link can lead to what the manifest may not name.
             let steps = place.path.hasPrefix(inHome) ? place.path.dropFirst(inHome.count).split(separator: "/") : []
             guard let first = steps.first, first.lowercased() != "library", !steps.contains(where: { $0.hasPrefix(".") }) else {
@@ -33,6 +32,16 @@ public struct LiltletFence: Equatable, Sendable {
             }
             folders.append(place)
         }
+    }
+
+    /// The sandbox knows a place only by its real path, without links. What is not there yet is in a place that may be reached by one.
+    private static func real(_ url: URL) -> URL {
+        if let path = realpath(url.path, nil) {
+            defer { free(path) }
+            return URL(fileURLWithPath: String(cString: path))
+        }
+        let place = url.deletingLastPathComponent()
+        return place.path == url.path ? url : real(place).appendingPathComponent(url.lastPathComponent)
     }
 
     public static let sandbox = "/usr/bin/sandbox-exec"
@@ -93,7 +102,8 @@ public struct LiltletFence: Equatable, Sendable {
                 (allow system-socket)
                 (allow network-outbound (remote ip "*:*") (literal "/private/var/run/mDNSResponder"))
                 (deny network-outbound (remote ip "localhost:*"))
-                (allow file-read-metadata (literal "/private/var/run") (literal "/private/var/run/mDNSResponder"))
+                (allow file-read-metadata (literal "/private/var/run"))
+                (allow file-read* (literal "/private/var/run/mDNSResponder") (literal "/private/var/run/resolv.conf"))
                 (allow mach-lookup
                   (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd")
                   (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.networkd") (global-name "com.apple.dnssd.service"))
@@ -115,12 +125,12 @@ extension LiltletAccess {
         return words
     }
 
-    /// The same for what it cannot do.
+    /// What it cannot do, to go on from "It cannot".
     public var limits: [(symbol: String, text: String)] {
         var limits: [(String, String)] = []
-        if !internet { limits.append(("network.slash", "It cannot use the internet.")) }
-        limits.append(("lock", folders.isEmpty ? "It cannot read your files, your clipboard, your passwords or other apps." : "It cannot read anything else of yours, such as your clipboard, your passwords or other apps."))
-        if !stays { limits.append(("moon.zzz", "It runs only while its page is open.")) }
+        if !internet { limits.append(("network.slash", "Use the internet.")) }
+        limits.append(("lock", folders.isEmpty ? "Read your files, your clipboard, your passwords or other apps." : "Read anything else of yours, such as your clipboard, your passwords or other apps."))
+        if !stays { limits.append(("moon.zzz", "Run while its page is closed.")) }
         return limits
     }
 }

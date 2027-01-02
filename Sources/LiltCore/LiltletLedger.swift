@@ -30,7 +30,7 @@ public enum LiltletFailure: Error, Equatable, Sendable {
     public var detail: String {
         switch self {
         case .notStarted(let reason): reason
-        case .changed: "Its files are not those you agreed to. Look at it in Settings."
+        case .changed: "Its files are not those you agreed to."
         case .silent: "Lilt waited and then stopped it."
         case .unreadable(let problem): problem.description
         case .tooMuch: "It wrote without a pause, so Lilt stopped it."
