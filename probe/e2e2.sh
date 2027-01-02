@@ -35,6 +35,8 @@ go Rec hear BlackHole 14; sleep 0.5; go Lilt mixer Play 0.5,output:Virtual,wait:
 sleep 9; kill $(pid "Play.app"); sleep 6; show
 run "one app of two: a tone of 440 Hz and one of 1000 Hz"
 $T tone high.wav 20 1000 0.25; go Play play $W/tone.wav 15; go Deaf play $W/high.wav 15; sleep 0.5; go Rec tones BlackHole 13 440 1000; sleep 1.5; go Lilt mixer Play 0.5,0.25,mute,mute,1; sleep 8; go Lilt mixer Deaf 0.5; sleep 5; show | grep -v 'mixer: unknown\|granted'
+run "an app quits while it is turned down, and is opened again"
+go Play play $W/tone.wav 20; go Rec hear BlackHole 12; sleep 1; go Lilt mixer Play 0.5,wait:9; sleep 3; kill $(pid "Play.app"); echo "$(now) -- quits" >> o.x; sleep 1; go Play play $W/tone.wav 5; sleep 7; show
 run "a song that goes on while bars come and go"
 go Play play $W/tone.wav 9; sleep 1; go Rec hear BlackHole 7; sleep 1; go Lilt blink dev.lilt.probe.play 3; sleep 7; show
 run "the bars follow a song"
