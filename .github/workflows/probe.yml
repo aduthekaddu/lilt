@@ -71,7 +71,7 @@ jobs:
         with:
           name: old
       - run: |
-          tar -xzf old.tgz; sw_vers -productVersion; echo secret > ~/secret.txt; echo clip | pbcopy; (python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1; nc -z 127.0.0.1 8765 && echo "server is up"
+          tar -xzf old.tgz; sw_vers -productVersion; echo secret > ~/secret.txt; echo clip | pbcopy; (python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &) ; (python3 -m http.server 8766 --bind 0.0.0.0 >/dev/null 2>&1 &) ; (python3 -m http.server 8767 --bind ::1 >/dev/null 2>&1 &) ; ipconfig getifaddr en0 > old/Liltlets/attack/own-address || true; cat old/Liltlets/attack/own-address; sleep 1; nc -z -G 2 "$(cat old/Liltlets/attack/own-address)" 8766 && echo 'own address answers'; nc -z 127.0.0.1 8765 && echo "server is up"
           for n in attack world-clock connection; do echo "--- $n"; old/lilt plugin check old/Liltlets/$n || true; done
           sleep 1; pgrep -fl "sleep 3333" && echo "LEFT BEHIND" || echo "nothing left behind"
           ls ~/escaped 2>&1; launchctl getenv LILTLET_TEST; launchctl list | grep dev.lilt || echo "no job of its own"

@@ -141,22 +141,7 @@ struct ExpandedView: View {
                     InPlaceSwap(key: label.symbol + "\n" + label.title, alignment: .leading) {
                         HStack(spacing: openSize.scale(5)) {
                             PageSymbolPin(symbol: label.symbol, canPin: page != .dropZone, isPinned: isPinned, isLabelHovered: isLabelHovered) { send(.togglePin) }
-                            Text(label.title)
-                                .font(.system(size: openSize.scale(11), weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .allowsTightening(true)
-                                .minimumScaleFactor(Self.headerMinimumScale)
-                                .frame(maxWidth: isLiltlet ? nil : .infinity, alignment: .leading)
-                                // The full page name, including the part an ellipsis hides.
-                                .accessibilityLabel(Text(isLiltlet ? "\(label.title), a Liltlet" : label.title))
-                            if isLiltlet, label.symbol != LiltletManifest.defaultSymbol {
-                                // Whatever a page asks for, this says that it is not Lilt that asks.
-                                Image(systemName: LiltletManifest.defaultSymbol).font(.system(size: openSize.scale(8), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
-                                    .help("A Liltlet")
-                                    .accessibilityHidden(true)
-                            }
-                            if isLiltlet { Spacer(minLength: 0) }
+                            PageName(title: label.title, isLiltlet: isLiltlet, marksLiltlet: isLiltlet && label.symbol != LiltletManifest.defaultSymbol, minimumScale: Self.headerMinimumScale)
                         }
                     }
                     .foregroundStyle(LiltStyle.secondary)
@@ -190,6 +175,40 @@ struct ExpandedView: View {
             }
         }
         .frame(width: width, height: notch.height)
+    }
+}
+
+/// The page's name. A Liltlet's has a puzzle piece after it where there is room: whatever such a page asks for, it is not Lilt that asks.
+private struct PageName: View {
+    let title: String
+    let isLiltlet: Bool
+    let marksLiltlet: Bool
+    let minimumScale: CGFloat
+    @Environment(\.islandOpenSize) private var openSize
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if marksLiltlet {
+                HStack(spacing: openSize.scale(5)) {
+                    name.fixedSize()
+                    Image(systemName: LiltletManifest.defaultSymbol).font(.system(size: openSize.scale(8), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
+                        .help("A Liltlet")
+                        .accessibilityHidden(true)
+                }
+            }
+            name.minimumScaleFactor(minimumScale)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var name: some View {
+        Text(title)
+            .font(.system(size: openSize.scale(11), weight: .semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .allowsTightening(true)
+            // The full page name, including the part an ellipsis hides.
+            .accessibilityLabel(Text(isLiltlet ? "\(title), a Liltlet" : title))
     }
 }
 

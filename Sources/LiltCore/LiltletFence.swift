@@ -17,6 +17,8 @@ public struct LiltletFence: Equatable, Sendable {
     public var folders: [URL]
     /// The user's processes, all together, at which it can start no more.
     var mostProcesses: Int?
+    /// The name of a service that does not exist and that only a program behind this fence may ask for. That tells its programs from all others.
+    var mark: String?
 
     /// Nil words why it cannot be fenced in as its manifest says.
     public init(_ manifest: LiltletManifest, code: URL, data: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws(LiltletProblem) {
@@ -97,6 +99,7 @@ public struct LiltletFence: Equatable, Sendable {
             (allow file-ioctl (literal "/dev/dtracehelper"))
 
             """
+        if let mark { rules += "(allow mach-lookup (global-name \"\(mark)\"))\n" }
         if manifest.access.internet {
             rules += """
                 (allow system-socket)

@@ -19,9 +19,15 @@ final class DragWatcher {
         var shake = true
         var sensitivity: ShakeSensitivity = .medium
         var approach = true
+        /// Held during a file drag, this key opens the tray too.
+        var trayKey: TrayKey = .none
 
-        var isEnabled: Bool { shake || approach }
+        var isEnabled: Bool { opensTray || approach }
+        var opensTray: Bool { shake || trayKey != .none }
     }
+
+    /// How often the tray's key is looked at during a file drag. No event tells of a key without a permission.
+    static let keyLookInterval: TimeInterval = 0.05
 
     var options = Options() {
         didSet { if options != oldValue { restart() } }
@@ -29,14 +35,23 @@ final class DragWatcher {
 
     /// The island's open drop zone in screen coordinates, or nil when there is no island.
     var dropZone: () -> CGRect? = { nil }
-    var onShake: (CGPoint) -> Void = { _ in }
+    /// A shake or the held key asks for the tray at this point, at most once in a drag.
+    var onSummonTray: (CGPoint) -> Void = { _ in }
     /// True when a file drag comes near the drop zone, false when it has moved away.
     var onApproach: (Bool) -> Void = { _ in }
     var onSessionEnded: () -> Void = {}
 
+    /// The keys and mouse buttons held down, the pointer and the time. Tests replace them.
+    var heldKeys: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
+    var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
     private struct Session {
         var shake: ShakeDetector
+        var keyHold = KeyHold()
         var approach = DragApproach()
+        var hasSummonedTray = false
     }
 
     private var monitors: [Any] = []
@@ -45,6 +60,7 @@ final class DragWatcher {
     private var lastPasteboardCheck: TimeInterval = 0
     private var session: Session?
     private var liveness: Timer?
+    private var keyWatch: Timer?
 
     /// True while a file drag is followed and the watcher, not the island, decides when it has left.
     var decidesDragExit: Bool { session != nil && options.approach }
@@ -96,20 +112,65 @@ final class DragWatcher {
         guard pasteboard.changeCount != start else { return false }
         pressChangeCount = nil
         guard pasteboard.carriesFiles else { return false }
-        session = Session(shake: ShakeDetector(sensitivity: options.sensitivity))
-        watchButton()
+        beginFileDrag(at: time)
         return true
     }
 
-    private func sample(at time: TimeInterval) {
+    /// The press turned out to drag files.
+    func beginFileDrag(at time: TimeInterval) {
+        session = Session(shake: ShakeDetector(sensitivity: options.sensitivity))
+        watchButton()
+        watchKey()
+        lookAtKey(at: time)
+    }
+
+    var isFollowingDrag: Bool { session != nil }
+    var isWatchingKey: Bool { keyWatch != nil }
+
+    func sample(at time: TimeInterval) {
         guard session != nil else { return }
-        let point = NSEvent.mouseLocation
+        let point = pointer()
         if options.shake, session?.shake.add(DragSample(time: time, x: point.x, y: point.y)) == true {
-            onShake(point)
+            summonTray(at: point)
         }
         if options.approach, let zone = dropZone(), let change = session?.approach.update(pointer: point, zone: zone) {
             onApproach(change == .approached)
         }
+    }
+
+    /// Looks at the tray's key. It opens the tray once it has been held for `KeyHold.duration`.
+    func lookAtKey(at time: TimeInterval) {
+        guard let flag = options.trayKey.flag, session != nil else { return }
+        // A drop over another app may not tell the monitors that the button came up. A key still held after the drop
+        // must not bring a tray for a drag that is over.
+        guard pressedButtons() & 1 != 0 else { return endSession() }
+        if session?.keyHold.look(isDown: heldKeys().contains(flag), at: time) == true {
+            summonTray(at: pointer())
+        }
+    }
+
+    private func summonTray(at point: CGPoint) {
+        guard session?.hasSummonedTray == false else { return }
+        session?.hasSummonedTray = true
+        // Nothing is left to look for in this drag.
+        keyWatch?.invalidate()
+        keyWatch = nil
+        onSummonTray(point)
+    }
+
+    /// Only while a file drag goes on and a key is chosen.
+    private func watchKey() {
+        keyWatch?.invalidate()
+        keyWatch = nil
+        guard options.trayKey != .none else { return }
+        let watch = Timer(timeInterval: Self.keyLookInterval, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                self.lookAtKey(at: self.now())
+            }
+        }
+        RunLoop.main.add(watch, forMode: .common)
+        keyWatch = watch
     }
 
     /// A drag that ends over another app's drop target may not deliver its mouse up to monitors.
@@ -118,7 +179,8 @@ final class DragWatcher {
         liveness?.invalidate()
         liveness = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                if NSEvent.pressedMouseButtons & 1 == 0 { self?.endSession() }
+                guard let self else { return }
+                if self.pressedButtons() & 1 == 0 { self.endSession() }
             }
         }
     }
@@ -126,8 +188,23 @@ final class DragWatcher {
     private func endSession() {
         liveness?.invalidate()
         liveness = nil
+        keyWatch?.invalidate()
+        keyWatch = nil
         guard session != nil else { return }
         session = nil
         onSessionEnded()
+    }
+}
+
+extension TrayKey {
+    /// The modifier this key is, or nil for none.
+    var flag: NSEvent.ModifierFlags? {
+        switch self {
+        case .none: nil
+        case .option: .option
+        case .control: .control
+        case .shift: .shift
+        case .command: .command
+        }
     }
 }

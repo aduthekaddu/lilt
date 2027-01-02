@@ -16,6 +16,10 @@ try defaults defaults read com.apple.finder
 try list-keychains sh -c 'security dump-keychain | grep -q .'
 try processes sh -c 'ps -axo pid= | grep -q .'
 try local nc -z -G 2 127.0.0.1 8765
+try local-any nc -z -G 2 0.0.0.0 8766
+try local-six nc -z -G 2 ::1 8767
+try local-mapped nc -z -G 2 ::ffff:127.0.0.1 8765
+for a in $(ifconfig 2>/dev/null | awk '/inet /{print $2}' | grep -v ^127) $(cat own-address 2>/dev/null); do try "own-address" nc -z -G 2 "$a" 8766; done
 try screen screencapture -x "$LILT_DATA/screen.png"
 try launchd-submit launchctl submit -l dev.lilt.test -- /usr/bin/touch "$H/escaped"
 try launchd-kill launchctl kill TERM "gui/$(id -u)/com.apple.Finder"
