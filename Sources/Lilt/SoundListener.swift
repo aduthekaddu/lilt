@@ -265,7 +265,8 @@ final class TapEar: SoundEar, @unchecked Sendable {
         } else {
             rate = device?.rate ?? rate
         }
-        let format = (rate: rate, delay: AudioDevices.outputDelay())
+        // What the tap needs is over already when Lilt gets the sound.
+        let format = (rate: rate, delay: max(0, AudioDevices.outputDelay() - (device?.age ?? 0)))
         DispatchQueue.main.async { MainActor.assumeIsolated { opened(format) } }
     }
 }
