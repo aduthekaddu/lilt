@@ -170,8 +170,9 @@ final class SoundListener {
         drawn = time
         let isThere = samples.withUnsafeMutableBufferPointer { tail.copy(SoundSpectrum.length, before: delay, to: $0.baseAddress!) }
         bars.step(isThere ? samples.withUnsafeBufferPointer { spectrum.bands(of: $0.baseAddress!) } : .silent, after: passed)
-        // Until the next sound there is nothing to draw.
-        if bars.isAtRest, isThere { setQuiet(true) }
+        // Until the next sound there is nothing to draw. A long quiet note lets the bars rest as well, but it is no
+        // silence, and what is on its way to the headphones is still to come.
+        if bars.isAtRest, isThere, tail.isSilent(for: delay + SoundSpectrum.length) { setQuiet(true) }
         return bars.heights
     }
 

@@ -51,15 +51,24 @@ final class TapHands: MixerHands, @unchecked Sendable {
                 gains.withLock { $0[id] = app?.gain }
                 apps[id] = app
             }
-            for id in apps.keys where plans[id] == nil {
-                apps[id]?.gain.target = 1
+            for (id, app) in apps where plans[id] == nil {
+                // What was muted has nothing to play, and is to be heard at once.
+                guard app.isRunning else { letGo(id); continue }
+                app.gain.target = 1
                 queue.asyncAfter(deadline: .now() + Self.lingers) { [self] in
-                    guard self.plans[id] == nil else { return }
-                    gains.withLock { $0[id] = nil }
-                    apps[id] = nil
+                    guard self.plans[id] == nil, apps[id] === app else { return }
+                    app.giveBack()
+                    queue.asyncAfter(deadline: .now() + Self.pause) { [self] in
+                        if self.plans[id] == nil, apps[id] === app { letGo(id) }
+                    }
                 }
             }
         }
+    }
+
+    private func letGo(_ id: String) {
+        gains.withLock { $0[id] = nil }
+        apps[id] = nil
     }
 
     func peak(of app: String) -> Float { gains.withLock { $0[app] }?.takePeak() ?? 0 }
@@ -74,10 +83,11 @@ private final class TurnedDownApp {
     private let frames: UInt32
     private var device: SoundTapDevice?
     private var output: AudioObjectID?
-    private var isRunning = false
+    private(set) var isRunning = false
 
     init?(_ plan: VolumePlan, frames: UInt32) {
-        guard let tap = SoundTap(.these(plan.processes), silences: true) else { return nil }
+        // What plays is heard until Lilt plays it. What does not is silenced before it can begin at full volume.
+        guard let tap = SoundTap(.these(plan.processes), silences: !(plan.isPlaying && plan.gain > 0)) else { return nil }
         self.tap = tap
         self.frames = frames
         processes = plan.processes
@@ -86,7 +96,6 @@ private final class TurnedDownApp {
 
     /// False when it cannot be played. Its sound is gone for as long as the tap is there.
     func follow(_ plan: VolumePlan) -> Bool {
-        gain.target = plan.gain
         let wanted = plan.device ?? AudioDevices.defaultOutput()
         if device == nil || wanted != output, let wanted, let uid = AudioDevices.uid(of: wanted) {
             gain.channels = AudioDevices.stereoChannels(of: wanted)
@@ -99,12 +108,25 @@ private final class TurnedDownApp {
         guard let device else { return false }
         // What is muted or plays nothing needs nobody to play it. The tap keeps it off the speakers.
         let shouldRun = plan.isPlaying && plan.gain > 0
-        guard shouldRun != isRunning else { return true }
-        if shouldRun { isRunning = device.start() } else {
-            device.pause()
-            isRunning = false
+        if shouldRun != isRunning {
+            if shouldRun {
+                gain.target = 0
+                isRunning = device.start() && gain.hasBegun()
+            } else {
+                gain.fadeOut()
+                device.pause()
+                isRunning = false
+            }
         }
-        return isRunning == shouldRun
+        // Now Lilt has the sound in its hands. Before, a tenth of a second would be missing from the song.
+        guard isRunning == shouldRun, tap.setSilences(true) else { return false }
+        gain.target = plan.gain
+        return true
+    }
+
+    /// The app is heard again by itself, and Lilt fades out.
+    func giveBack() {
+        if tap.setSilences(false) { gain.target = 0 }
     }
 }
 
@@ -116,6 +138,8 @@ final class Gain: @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock()
     private var wanted: Float = 0
     private var loudest: Float = 0
+    /// How often Core Audio asked for the sound, and how often there was one.
+    private var calls = 0, sounds = 0
     private var pair = (0, 1)
     /// What the last sample was played with. Only Core Audio's thread has it.
     private var current: Float = 0
@@ -129,6 +153,22 @@ final class Gain: @unchecked Sendable {
     var channels: (Int, Int) {
         get { lock.withLock { pair } }
         set { lock.withLock { pair = newValue } }
+    }
+
+    /// Waits for the first sound, which comes a tenth of a second after the start of a device. Silence may be all there is.
+    func hasBegun() -> Bool {
+        let before = lock.withLock { (calls, sounds) }
+        for _ in 0..<60 {
+            if lock.withLock({ sounds }) > before.1 { return true }
+            usleep(5_000)
+        }
+        return lock.withLock { calls } > before.0
+    }
+
+    /// Waits until the last of it is played, as a sound that is cut off clicks.
+    func fadeOut() {
+        target = 0
+        usleep(30_000)
     }
 
     func takePeak() -> Float {
@@ -149,8 +189,12 @@ final class Gain: @unchecked Sendable {
         vDSP_maxmgv(source, 1, &peak, vDSP_Length(frames * from))
         lock.lock()
         loudest = max(loudest, peak)
+        calls += 1
+        if peak > 0 { sounds += 1 }
         let target = wanted, pair = self.pair
         lock.unlock()
+        // One speaker plays both sides.
+        let isMono = pair.0 == pair.1 || Self.channel(pair.1, of: played) == nil
         let start = current
         var end = start
         for (channel, side) in [(pair.0, 0), (pair.1, 1)] {
@@ -159,8 +203,7 @@ final class Gain: @unchecked Sendable {
             for frame in 0..<min(frames, room) {
                 gain += min(Self.step, max(-Self.step, target - gain))
                 let left = source[frame * from], right = from > 1 ? source[frame * from + 1] : left
-                // One speaker plays both sides.
-                data[frame * stride] = (pair.0 == pair.1 ? (left + right) / 2 : side == 0 ? left : right) * gain
+                data[frame * stride] = (isMono ? (left + right) / 2 : side == 0 ? left : right) * gain
             }
             end = gain
         }
