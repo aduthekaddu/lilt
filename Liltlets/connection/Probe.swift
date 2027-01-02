@@ -16,13 +16,12 @@ struct Server: Equatable, Sendable {
     /// nothing is sent. Nil when none is made in time.
     func delay(within limit: Double) -> Double? {
         var hints = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
-        hints.ai_family = AF_UNSPEC
+        hints.ai_family = AF_INET
         #if canImport(Darwin)
         hints.ai_socktype = SOCK_STREAM
         #else
         hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
         #endif
-        // On a network with IPv6 alone this gives the address through which the number is reached there.
         guard getaddrinfo(address, "443", &hints, &found) == 0, let place = found else { return nil }
         defer { freeaddrinfo(found) }
         let socket = socket(place.pointee.ai_family, place.pointee.ai_socktype, place.pointee.ai_protocol)
