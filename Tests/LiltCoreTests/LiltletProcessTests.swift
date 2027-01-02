@@ -19,6 +19,8 @@ struct LiltletProcessTests {
             try FileManager.default.createDirectory(at: code, withIntermediateDirectories: true)
             try Data(("#!/bin/sh\n" + script).utf8).write(to: program)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+            try FileManager.default.createDirectory(at: code.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            try Data("left".utf8).write(to: code.appendingPathComponent(".git/left"))
             let manifest = LiltletManifest(id: "test", name: "Test", detail: "For a test", run: ["run"] + arguments, access: access)
             let fence = try LiltletFence(manifest, code: code, data: data)
             process = try LiltletProcess(fence, environment: fence.environment(locale: "en_US", timeZone: "Asia/Kolkata", uses24Hours: true), first: .open, moreProcesses: moreProcesses) { [weak self] report in
@@ -132,6 +134,7 @@ struct LiltletProcessTests {
             try read-home ls "$2"
             try read-library ls "$2/Library/Preferences"
             try stat-home stat "$2/Library"
+            try read-what-nobody-checks cat .git/left
             try write-tmp write /tmp/liltlet-was-here
             try write-home write "$2/liltlet-was-here"
             try change-itself write "$PWD/run"
