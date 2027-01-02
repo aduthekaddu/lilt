@@ -26,6 +26,7 @@ public struct IslandBehavior: Equatable, Sendable {
     public var guardsTopEdge: Bool
     /// Show the first two activities side by side where the island would open on the page of one of them.
     public var autoDuo: Bool
+    public var captureHiding: CaptureHiding
     /// Which parts are on, and how the user arranged their pages.
     public var toolbox: Toolbox
 
@@ -34,7 +35,7 @@ public struct IslandBehavior: Equatable, Sendable {
     public init(expandOnHover: Bool = true, hoverDelay: TimeInterval = 0.35, collapseDelay: TimeInterval = 0.3,
                 hudDuration: TimeInterval = 1.5, peekDuration: TimeInterval = 2.8, haptics: Bool = true,
                 hudsInFullscreen: Bool = true, swipeGestures: Bool = true, swipeBetweenPages: Bool = true,
-                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false,
+                voiceOver: Bool = false, dualBubbles: Bool = true, autoDuo: Bool = false, captureHiding: CaptureHiding = .nothing,
                 stepAside: StepAsideKey = .none, guardsTopEdge: Bool = false, toolbox: Toolbox = Toolbox()) {
         self.expandOnHover = expandOnHover
         self.hoverDelay = hoverDelay
@@ -48,6 +49,7 @@ public struct IslandBehavior: Equatable, Sendable {
         self.voiceOver = voiceOver
         self.dualBubbles = dualBubbles
         self.autoDuo = autoDuo
+        self.captureHiding = captureHiding
         self.stepAside = stepAside
         self.guardsTopEdge = guardsTopEdge
         self.toolbox = toolbox
@@ -293,6 +295,7 @@ public enum IslandEvent: Equatable, Sendable {
     case togglePin
     case setPinned(Bool)
     case setBehavior(IslandBehavior)
+    case agenda([CalendarEventFacts])
     /// Files are being dragged over the island.
     case dragEntered
     case dragExited
@@ -358,6 +361,7 @@ public struct IslandModel: Equatable, Sendable {
     public private(set) var expansion: Expansion = .collapsed
     public private(set) var suppressions: Set<Suppression> = []
     public private(set) var behavior: IslandBehavior
+    public private(set) var agenda: [CalendarEventFacts] = []
     public private(set) var timers: [TimerSlot: UInt64] = [:]
     public private(set) var isDragging = false
     /// The page the user was last on when the island closed, reopened if the island opens again soon.
@@ -896,6 +900,9 @@ public struct IslandModel: Equatable, Sendable {
                 // The pointer often reports nothing during a drag; close after a while unless it comes back.
                 if pointer == .outside, closesWithoutPointer { schedule(.collapse, after: behavior.peekDuration, &effects) }
             }
+
+        case .agenda(let events):
+            agenda = events
 
         case .setBehavior(let newBehavior):
             let isRearranged = newBehavior.toolbox != behavior.toolbox, brought = hiddenOpenPages

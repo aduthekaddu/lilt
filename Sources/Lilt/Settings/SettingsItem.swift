@@ -45,6 +45,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .dualBubbles, .island, "Show a third live activity beside the left wing", "bubble left"),
         SettingsItem(key: .autoDuo, .island, "Open in Duo split view when two activities run", "side by side two"),
         SettingsItem(key: .haptics, .island, "Haptic feedback", "vibration trackpad tick"),
+        SettingsItem(key: .captureHiding, .island, "In pictures and calls, others see", "screenshots screen sharing recording capture hide private privacy"),
         SettingsItem(key: .stepAside, .island, "Step aside while I hold", "hide key modifier option control command click menu bar under"),
         SettingsItem(key: .guardsTopEdge, .island, "Rest longer after the pointer hits the top of the screen", "hover browser tabs by accident edge"),
         SettingsItem(key: .shakeForTray, .island, "Shake while dragging to open a tray", "files drop airdrop"),
