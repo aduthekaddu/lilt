@@ -13,6 +13,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
         case .nowPlaying: [.artwork, .bars]
         case .timer: [.ring, .remaining]
         case .battery, .generic, .agents: [.symbol]
+        case .devices: []
         case .files: [.picture]
         case .shelf, .clipboard, .vitals: []
         }
@@ -21,6 +22,7 @@ public enum MorphRole: String, Hashable, Sendable, CaseIterable {
     /// Templates whose peek and open island show the same title.
     public static func titleTravels(for template: ActivityContent.Template) -> Bool {
         switch template {
+        case .devices: false
         case .nowPlaying, .generic: true
         case .timer, .battery, .shelf, .agents, .clipboard, .files, .vitals: false
         }

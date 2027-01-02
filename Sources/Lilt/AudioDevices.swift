@@ -45,6 +45,15 @@ enum AudioDevices {
         }
     }
 
+    /// The Bluetooth devices that sound can go to, with what tells them from others of the same name.
+    static func bluetoothOutputs() -> [DeviceReadings.Sound] { list(kAudioHardwarePropertyDevices).compactMap(bluetoothOutput) }
+
+    /// Nil for a device that is not one.
+    static func bluetoothOutput(_ id: AudioObjectID) -> DeviceReadings.Sound? {
+        guard !isHidden(id), let device = device(id), device.transport == .bluetooth, hasOutputStreams(id) else { return nil }
+        return DeviceReadings.Sound(output: id, name: device.name, uid: string(id, kAudioDevicePropertyDeviceUID))
+    }
+
     /// Whether a helper of this app has its sound open. Browsers such as Chrome play through one, and close the sound
     /// 10 s after the last tab stops. An app that plays by itself says nothing here: VLC keeps its sound open while it is paused.
     static func helperPlays(_ bundleID: String) -> Bool {

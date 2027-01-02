@@ -62,6 +62,9 @@ public struct PageLabel: Equatable, Sendable {
         case .clipboard(let clip):
             title = clip.mode == .scratchpad ? "Notes" : "Clipboard"
             symbol = clip.mode == .scratchpad ? "note.text" : "doc.on.clipboard.fill"
+        case .devices(let board):
+            title = "Batteries"
+            symbol = (board.fronts.first ?? board.devices.first)?.kind.symbol ?? LiltPart.devices.symbol
         case .files(let work):
             title = work.kind.shortTitle
             symbol = work.symbol

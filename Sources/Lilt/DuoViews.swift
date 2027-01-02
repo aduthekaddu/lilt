@@ -78,6 +78,9 @@ private struct DuoPane: View {
             DuoTimerPane(activity: activity, timer: timer)
         case .agents(let board):
             DuoAgentsPane(activity: activity, board: board, send: send)
+        case .devices:
+            // Never half of a pair either.
+            EmptyView()
         case .battery(let battery):
             DuoBatteryPane(battery: battery)
         case .generic(let generic):

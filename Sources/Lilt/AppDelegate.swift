@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
+    private lazy var devices = DeviceSource(peekDuration: preferences.behavior.peekDuration)
     private lazy var audioOutput = AudioOutputSource(peekDuration: preferences.behavior.peekDuration)
     private let calendar = CalendarSource()
     private let questions = QuestionSource()
@@ -41,6 +42,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var wasExpanded = false
     /// The upcoming-events setting as last applied, so access is asked for only when it turns on.
     private var upcomingEventsApplied = false
+    /// Whether the page with the batteries is in front of somebody. The Mac's own is one of them.
+    private var showsBatteries = false {
+        didSet {
+            guard showsBatteries != oldValue else { return }
+            devices.setWatched(showsBatteries)
+            watchPower()
+        }
+    }
     private let dragWatcher = DragWatcher()
     private let tray = FloatingTray()
     private let hotKeys = HotKeys()
@@ -94,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         applySourcePreferences(atLaunch: true)
         power.onChange = { [weak self] previous, current in
             self?.battery.powerChanged(from: previous, to: current)
+            self?.devices.macChanged(current)
             self?.updateVisualizerMode()
         }
         power.onLowPowerModeChange = { [weak self] in
@@ -335,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// What works only while somebody looks at its page: open, in front, and not covered or behind the lock screen.
     private func lookAtPages(of model: IslandModel) {
         let isSeen = window.isSeen
+        showsBatteries = isSeen && model.showsPage(of: IslandModel.devicesID)
+        devices.isHidden = model.isSuppressed
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
     }
@@ -466,6 +478,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onResize = { [weak self] id, bytes in self?.actions.resizeFile(id, bytes) }
         controller.onMediaSkip = { [weak self] next in self?.nowPlaying.send(next ? .next : .previous) }
         actions.showOutputMenu = { [weak self] in self?.showOutputMenu() }
+        actions.playThrough = { [weak self] id in self?.audioOutput.select(id) }
+        actions.listen = { [weak self] mode in self?.devices.listen(mode) }
+        // One pop-up for one connection. This one has the batteries too.
+        audioOutput.isAnnounced = { [weak self] id in self?.devices.announces(id) ?? false }
         actions.openApp = { bundleID in
             AppJump.activate(bundleID)
         }
@@ -522,12 +538,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .clipboard: [clipboard]
         case .vitals: [vitalsPage]
         case .battery: [battery]
+        case .devices: [devices]
         case .heat: [heat]
         case .drives: [drives]
         case .audioOutput: [audioOutput]
         case .volume: [volume]
         case .brightness: [brightness]
         }
+    }
+
+    /// Every report of the battery wakes Lilt, so they come only while something shows them.
+    private func watchPower() {
+        power.watchesBattery = preferences[.battery] || showsBatteries
+        devices.macChanged(power.snapshot)
     }
 
     /// Starts and stops the parts as the toolbox says, and passes on the settings of each. Safe to repeat.
@@ -539,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         timers.playsSound = preferences.timerSound
         keepAwake.playsSound = preferences.timerSound
         parts.follow(preferences.toolbox, host: host)
-        power.watchesBattery = preferences[.battery]
+        watchPower()
 
         let wantsEvents = preferences[.calendar]
         guard wantsEvents != upcomingEventsApplied else { return }

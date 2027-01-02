@@ -31,6 +31,8 @@ struct IslandRootView: View {
             return artwork.flatMap { $0.tint(of: $0.face) } ?? LiltStyle.defaultAccent
         case .timer(let timer):
             return LiltStyle.tint(for: timer)
+        case .devices(let board):
+            return board.frontBattery?.color ?? LiltStyle.defaultAccent
         case .battery(let battery):
             return BatteryGlyph.color(for: battery)
         case .generic(let generic):

@@ -43,6 +43,7 @@ Lilt turns the MacBook notch into a Dynamic Island. Music, timers, charging, vol
   - `Tab` finishes a word and goes to the next meaning. `=` closes a sum and goes on from its answer. The up arrow brings back the last answers. `Option-Return` copies an answer with its unit. What the line did can be undone.
 - **Clipboard history and notes.** What you copied stands in the open island as cards (`lilt clipboard`): a colour fills its card, a picture too, a link leads with its site. A click copies it again. Point at a card to pin it, delete it or add it to the queue, which "Copy next" then goes through in order. Search with Return to copy the first match. Notes, beside the history, is one page of text that is saved as you type, up to 50,000 characters. A clip longer than 200,000 characters is not kept. Concealed, transient and password-manager pasteboard items are skipped automatically, and local files use `0600` permissions.
 - **Battery moments.** Plugged in, unplugged, low, critical, full and Low Power Mode each peek once.
+- **Device batteries.** AirPods, headphones, a mouse or a keyboard connects, and a short pop-up shows what it is with a ring for each of its batteries: left, right and case. Devices that connect together share one pop-up. When a battery falls to 20 %, the island says so once. It needs no permission. While anything is connected, the Batteries page has all of them beside the Mac's own. Click headphones there to play sound through them. Where macOS lets Lilt, a switch below sets Noise Cancellation, Adaptive or Transparency.
 - **Volume and brightness HUDs** in the island; optionally in place of the system's (needs Accessibility). Pressing past 100 % or 0 % stretches the bar.
 - **Vitals.** A page that shows how busy the processor, the graphics, memory and the network are, each with its last minute, and the three apps that use the most. Click the CPU or Memory meter to rank the apps by it, and an app to go to it. Below are the watts the Mac draws, the battery's health and cycles, and the heat. Lilt measures once a second while you look at the page, and not at all otherwise. When the Mac gets so hot that macOS slows it down, the island says so.
 - **Drives.** A USB stick or external disk peeks as it connects, with its free space and an Eject button; the island says when it is safe to remove, or why it could not be ejected.
@@ -287,7 +288,7 @@ Lilt asks for none at launch. Upcoming events asks for calendar access when you 
 
 ## Roadmap
 
-- Focus and Bluetooth device activities.
+- Focus activities.
 - Lock Screen presence.
 - Multiple displays: an island on each.
 

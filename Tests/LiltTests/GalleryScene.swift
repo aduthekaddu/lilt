@@ -518,6 +518,25 @@ extension GalleryScene {
         shelf("shelf-group", selection: [.toggle("/tmp/gallery/Brief.rtf"), .extend("/tmp/gallery/Artwork")]),
         shelf("shelf-focus", selection: [.move(forward: true, row: ShelfRow(width: 386, tile: 64, gap: 8))]),
         shelf("shelf-all", selection: []),
+        devices("devices-connected", .peek, DeviceBoard(devices: [pods], news: .connected(["pods"]), output: 5)),
+        devices("devices-connected-low", .peek, DeviceBoard(devices: [headset(0.12)], news: .connected(["headset"]))),
+        devices("devices-connected-unknown", .peek, DeviceBoard(devices: [headset(nil)], news: .connected(["headset"]))),
+        devices("devices-connected-several", .peek, DeviceBoard(devices: [pods, keyboard, mouse], news: .connected(["pods", "keyboard", "mouse"]))),
+        devices("devices-low", .peek, DeviceBoard(devices: [mouse], news: .low("mouse", .whole))),
+        devices("devices-low-case", .peek, DeviceBoard(devices: [ConnectedDevice(id: "pods", name: "Alexandria’s Longest AirPods Pro Name", kind: .airPodsPro, batteries: [DeviceBattery(.left, 0.72), DeviceBattery(.right, 0.7), DeviceBattery(.case, 0.18)])], news: .low("pods", .case))),
+        devices("devices-compact", .compact, DeviceBoard(devices: [pods], news: .connected(["pods"]))),
+        devices("devices-page", .open(IslandModel.devicesID), DeviceBoard(devices: [pods, keyboard, mouse], mac: DeviceBattery(.whole, 0.64), output: 5)),
+        devices("devices-page-modes", .open(IslandModel.devicesID), DeviceBoard(devices: [pods, mouse], mac: DeviceBattery(.whole, 0.64, isCharging: true), output: 5,
+                                                                                listening: ListeningControl(device: "pods", modes: ListeningMode.allCases, current: .transparency))),
+        devices("devices-page-one", .open(IslandModel.devicesID), DeviceBoard(devices: [mouse])),
+        devices("devices-page-unknown", .open(IslandModel.devicesID), DeviceBoard(devices: [headset(nil), keyboard], mac: DeviceBattery(.whole, 1, isCharging: true), output: 73)),
+        devices("devices-page-many", .open(IslandModel.devicesID), DeviceBoard(devices: [pods, headset(0.4), keyboard, mouse] + more, mac: DeviceBattery(.whole, 0.2))),
+        devices("devices-page-too-many", .open(IslandModel.devicesID), DeviceBoard(devices: [pods, headset(0.4), keyboard, mouse] + more + more.map { ConnectedDevice(id: $0.id + "2", name: $0.name, kind: $0.kind, batteries: $0.batteries) },
+                                                                                   mac: DeviceBattery(.whole, 0.8), listening: ListeningControl(device: "pods", modes: ListeningMode.allCases, current: .off))),
+        GalleryScene(name: "devices-header", look: .peek) { rig in
+            rig.controller.send(.command(.expand))
+            rig.host.upsert(Activity(id: IslandModel.devicesID, source: DeviceSource.source, priority: .ambient, content: .devices(DeviceBoard(devices: [pods], news: .connected(["pods"]))), startedAt: rig.clock), alert: true)
+        },
         GalleryScene(name: "timers-pair", look: .peek) { ring(["Rice", "Pasta"], in: $0) },
         GalleryScene(name: "timers-three", look: .peek) { ring(["Rice", "Pasta", "Tea"], in: $0) },
         GalleryScene(name: "timers-header", look: .peek) { rig in
@@ -635,6 +654,23 @@ extension GalleryScene {
             rig.companion.updateContext(CompanionContext(isPlayingMusic: true))
         },
     ]
+
+    // The devices of somebody who does not exist.
+    private static let pods = ConnectedDevice(id: "pods", name: "Alex’s AirPods Pro", kind: .airPodsPro,
+                                              batteries: [DeviceBattery(.left, 0.81), DeviceBattery(.right, 0.78), DeviceBattery(.case, 0.4, isCharging: true)], output: 5)
+    private static let mouse = ConnectedDevice(id: "mouse", name: "Alex’s Magic Mouse", kind: .mouse, batteries: [DeviceBattery(.whole, 0.17)])
+    private static let keyboard = ConnectedDevice(id: "keyboard", name: "Alex’s Magic Keyboard with Touch ID", kind: .keyboard, batteries: [DeviceBattery(.whole, 0.93, isCharging: true)])
+    private static func headset(_ level: Double?) -> ConnectedDevice {
+        ConnectedDevice(id: "headset", name: "WH-1000XM5", kind: .headphones, batteries: level.map { [DeviceBattery(.whole, $0)] } ?? [], output: 6)
+    }
+    private static let more = [("trackpad", "Magic Trackpad", DeviceKind.trackpad, 0.55), ("pad", "DualSense Wireless Controller", .gamepad, 0.3), ("speaker", "Kitchen Speaker", .speaker, 0.71), ("other", "Thing", .other, 1)]
+        .map { ConnectedDevice(id: $0.0, name: $0.1, kind: $0.2, batteries: [DeviceBattery(.whole, $0.3)]) }
+
+    private static func devices(_ name: String, _ look: Look, _ board: DeviceBoard) -> GalleryScene {
+        GalleryScene(name: name, look: look) { rig in
+            rig.host.upsert(Activity(id: IslandModel.devicesID, source: DeviceSource.source, priority: board.news == nil ? .background : .ambient, content: .devices(board), startedAt: rig.clock), alert: board.news != nil)
+        }
+    }
 
     /// Every face of Pip at the size of a page, and in the closed island.
     static var faces: some View {

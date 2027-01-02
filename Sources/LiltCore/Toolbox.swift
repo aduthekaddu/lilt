@@ -10,6 +10,8 @@ public enum LiltPart: String, CaseIterable, Sendable {
     // Those with a page of their own come first, in the order Settings lists them until the user moves one.
     case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals
     case battery, heat, drives, audioOutput, volume, brightness
+    /// Has a page while something is connected.
+    case devices
 
     private struct Facts {
         var title: String
@@ -57,6 +59,9 @@ public enum LiltPart: String, CaseIterable, Sendable {
         case .battery:
             Facts(title: "Battery", detail: "Plugged in, low and full", symbol: "battery.75percent",
                   sources: ["battery"], key: "batteryMoments", hasPage: false)
+        case .devices:
+            Facts(title: "Device batteries", detail: "AirPods, mice and keyboards, as they connect and run low", symbol: "airpodspro",
+                  sources: ["devices"], key: "deviceBatteries")
         case .heat:
             Facts(title: "Heat", detail: "When the Mac gets so hot that macOS slows it down", symbol: "thermometer.high",
                   sources: ["heat"], key: "heatWarning", hasPage: false)

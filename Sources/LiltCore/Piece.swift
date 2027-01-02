@@ -32,6 +32,8 @@ extension Activity {
     public var canFloat: Bool {
         switch content {
         case .nowPlaying, .agents: true
+        // A place, as the shelf is one.
+        case .devices: false
         case .timer(let timer): !timer.isStopped
         case .generic: expiresAt == nil && !holdsPeek
         case .battery, .shelf, .clipboard, .vitals, .files: false

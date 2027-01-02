@@ -673,6 +673,8 @@ public struct IslandModel: Equatable, Sendable {
                 newActivities.insert(stored.id)
             }
             if peek == stored.id, !stored.showsWhenClosed { clearPeek(&effects) }
+            // Its pop-up is over, as if it had been an activity of its own.
+            if case .devices = stored.content, !stored.showsWhenClosed { newActivities.remove(stored.id) }
             if let page = expansion.page, page.contains(stored.id) { see(stored.id, on: page) }
             if !stored.holdsPeek, heldPeeks.contains(stored.id) {
                 // It was answered, here or elsewhere, so it no longer waits on the island.
@@ -972,6 +974,7 @@ public struct IslandModel: Equatable, Sendable {
         return shelf
     }
 
+    public static let devicesID: ActivityID = "devices"
     public static let shelfID: ActivityID = "shelf"
     public static let clipboardID: ActivityID = "clipboard"
     public static let vitalsID: ActivityID = "vitals"

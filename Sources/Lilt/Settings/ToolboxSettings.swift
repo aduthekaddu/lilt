@@ -169,6 +169,7 @@ extension LiltPart {
         case .clipboard: .cyan
         case .vitals: .purple
         case .battery: .green
+        case .devices: .mint
         case .heat: .red
         case .drives: .gray
         case .audioOutput: .purple

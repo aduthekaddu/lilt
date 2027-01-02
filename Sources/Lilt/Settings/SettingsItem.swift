@@ -107,6 +107,7 @@ extension LiltPart {
         case .clipboard: "copy paste history scratchpad"
         case .vitals: "cpu processor memory ram gpu graphics network activity monitor busy stats"
         case .battery: "charging power low"
+        case .devices: "airpods bluetooth headphones earbuds magic mouse keyboard trackpad battery level charge noise cancellation"
         case .heat: "hot temperature thermal fan slow warning"
         case .drives: "usb disk eject external"
         case .audioOutput: "airpods speakers headphones sound"
