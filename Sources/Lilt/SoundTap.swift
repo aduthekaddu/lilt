@@ -42,7 +42,7 @@ final class SoundTap {
 
     deinit { AudioHardwareDestroyProcessTap(id) }
 
-    /// Whether the programs are kept off the speakers. It can change while the tap is read.
+    /// Whether the programs are kept off the speakers. Whoever reads the tap misses 22 ms when this changes.
     var silences: Bool { description.muteBehavior == .muted }
 
     func setSilences(_ silences: Bool) -> Bool {
@@ -73,7 +73,7 @@ final class SoundTapDevice {
     /// How the names of these devices begin, so that no list of outputs offers them.
     static let prefix = "dev.lilt.tap."
 
-    let tap: SoundTap
+    private let tap: SoundTap
     var rate: Double? { tap.rate }
     /// Seconds from a sound in the tap until `work` gets it.
     var age: TimeInterval { AudioDevices.delay(of: id, scope: kAudioDevicePropertyScopeInput) }
