@@ -112,9 +112,11 @@ final class SoundListenerTests {
         open(delay: 0.25)
         ear.play(80, for: 1)
         ear.play(80, 0, for: 0.15)
-        #expect(try #require(draw(6))[0] > 0.3)
+        let before = try #require(draw(6))
+        #expect(before[0] > 0.3)
         ear.play(80, 0, for: 0.25)
-        #expect(try #require(draw(20))[0] < 0.1)
+        let after = try #require(draw(20))
+        #expect(after[0] < 0.1)
     }
 
     @Test func theyMoveByThemselvesWhileNothingCanBeHeard() {
@@ -211,7 +213,7 @@ final class SoundListenerTests {
         var copy = [Float](repeating: -1, count: 4)
         #expect(!tail.hasHeard && !tail.copy(4, before: 0, to: &copy))
         // More than there is room for, so it goes round.
-        tail.hear((0..<100_000).flatMap { [Float($0), Float($0) + 2] })
+        tail.hear((0..<100_000).flatMap { (frame: Int) -> [Float] in [Float(frame), Float(frame) + 2] })
         #expect(tail.hasHeard && tail.copy(4, before: 10, to: &copy))
         #expect(copy == [99_987, 99_988, 99_989, 99_990])
         #expect(!tail.copy(4, before: 70_000, to: &copy))
