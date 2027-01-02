@@ -78,7 +78,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .ignoredPlayers, .nowPlaying, "Apps that never show", "browser block ignore music video"),
         SettingsItem(key: .timerSound, .activities, "Play a sound when a timer finishes", "alarm ring audio"),
         SettingsItem(key: .focusSoundscape, .activities, "Sound during a Focus block", "soundscape ambient noise brown pink rain pad pomodoro music concentrate"),
-        SettingsItem(key: .soundscapeVolume, .activities, "Soundscape volume", "focus noise loud quiet"),
+        SettingsItem(key: .soundscapeVolume, .activities, "Volume during a Focus block", "soundscape noise loud quiet"),
         SettingsItem(key: .replaceSystemHUD, .activities, "Replace the system volume and brightness HUD", "overlay osd accessibility keys"),
         SettingsItem(id: "snippets", .quickLine, "Add Snippet", "quick line text signature address expand copy snippets"),
         SettingsItem(id: "commands", .quickLine, "Add Command", "quick line shell script terminal run commands"),
