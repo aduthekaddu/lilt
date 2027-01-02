@@ -73,7 +73,7 @@ final class SoundTapDevice {
     /// How the names of these devices begin, so that no list of outputs offers them.
     static let prefix = "dev.lilt.tap."
 
-    private let tap: SoundTap
+    let tap: SoundTap
     var rate: Double? { tap.rate }
     /// Seconds from a sound in the tap until `work` gets it.
     var age: TimeInterval { AudioDevices.delay(of: id, scope: kAudioDevicePropertyScopeInput) }

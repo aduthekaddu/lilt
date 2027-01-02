@@ -13,11 +13,14 @@ final class TapHands: MixerHands, @unchecked Sendable {
     private static let patience = 30, pause = DispatchTimeInterval.milliseconds(50)
     /// A slider that is dragged over its end comes back. Taking the tap down and up would be heard as a gap each time.
     private static let lingers = DispatchTimeInterval.milliseconds(600)
+    /// An app has followed to another output by then, or it does not.
+    private static let follows = DispatchTimeInterval.milliseconds(1500)
 
     /// Everything that waits for Core Audio, and the apps, belong to this queue.
     private let queue = DispatchQueue(label: "dev.lilt.mixer", qos: .userInitiated)
     private var apps: [String: TurnedDownApp] = [:]
     private var plans: [String: VolumePlan] = [:]
+    private var outputListener: AudioObjectPropertyListenerBlock?
     /// The gains by app, for whoever asks how loud one is without waiting for the queue.
     private let gains = OSAllocatedUnfairLock<[String: Gain]>(initialState: [:])
 
@@ -51,6 +54,7 @@ final class TapHands: MixerHands, @unchecked Sendable {
                 gains.withLock { $0[id] = app?.gain }
                 apps[id] = app
             }
+            listenToOutput(!plans.isEmpty)
             for (id, app) in apps where plans[id] == nil {
                 // What was muted has nothing to play, and is to be heard at once.
                 guard app.isRunning else { letGo(id); continue }
@@ -63,6 +67,22 @@ final class TapHands: MixerHands, @unchecked Sendable {
                     }
                 }
             }
+        }
+    }
+
+    private func listenToOutput(_ listens: Bool) {
+        var address = AudioDevices.defaultOutputAddress
+        if listens, outputListener == nil {
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                guard let self else { return }
+                apps.values.forEach { $0.outputChanges() }
+                queue.asyncAfter(deadline: .now() + Self.follows) { [weak self] in self?.apps.values.forEach { $0.outputStays() } }
+            }
+            outputListener = listener
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
+        } else if !listens, let listener = outputListener {
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
+            outputListener = nil
         }
     }
 
@@ -79,8 +99,9 @@ final class TapHands: MixerHands, @unchecked Sendable {
 private final class TurnedDownApp {
     let processes: [UInt32]
     let gain = Gain()
-    /// Keeps the app off the speakers, whichever it plays on, so that it is not loud for a moment when they change. A
-    /// device has to hold the tap for that. It never runs.
+    /// Keeps the app off every speaker while Lilt does not play it: when it is muted or paused, and while the output
+    /// changes. Otherwise the player's own tap does, as two that silence one app at a time leave small holes in its
+    /// sound. A device has to hold the tap for that. It never runs.
     private let silencer: SoundTap, holder: SoundTapDevice
     private let frames: UInt32
     private var player: SoundTapDevice?
@@ -101,10 +122,11 @@ private final class TurnedDownApp {
     /// What is muted or plays nothing needs nobody to play it.
     private static func isHeard(_ plan: VolumePlan) -> Bool { plan.isPlaying && plan.gain > 0 }
 
-    /// False when it cannot be played. Its sound is gone for as long as the silencer is there.
+    /// False when it cannot be played. Its sound is gone for as long as the taps are there.
     func follow(_ plan: VolumePlan) -> Bool {
         let wanted = plan.device ?? AudioDevices.defaultOutput()
         if let player, !Self.isHeard(plan) || wanted != output {
+            guard silencer.setSilences(true) else { return false }
             if isRunning {
                 gain.fadeOut()
                 player.pause()
@@ -112,17 +134,19 @@ private final class TurnedDownApp {
             isRunning = false
             if wanted != output { self.player = nil }
         }
-        if Self.isHeard(plan), !isRunning {
-            guard let wanted, let player = player ?? makePlayer(on: wanted) else { return false }
-            self.player = player
-            output = wanted
-            gain.target = 0
-            isRunning = player.start() && gain.hasBegun()
-            guard isRunning else { return false }
+        guard Self.isHeard(plan) else { return silencer.setSilences(true) }
+        guard !isRunning else {
+            gain.target = plan.gain
+            return true
         }
+        guard let wanted, let player = player ?? makePlayer(on: wanted) else { return false }
+        self.player = player
+        output = wanted
+        gain.target = 0
+        isRunning = player.start() && gain.hasBegun()
         // First the one comes and then the other goes. In between a tenth of a second would be missing from the song.
         gain.target = plan.gain
-        return silencer.setSilences(true)
+        return isRunning && player.tap.setSilences(true) && silencer.setSilences(false)
     }
 
     private func makePlayer(on device: AudioObjectID) -> SoundTapDevice? {
@@ -132,10 +156,20 @@ private final class TurnedDownApp {
         return tap.flatMap { SoundTapDevice(reading: $0, output: uid, frames: frames) { [gain] in gain.render($0, $1) } }
     }
 
+    /// The Mac plays through another device from now on, and the app follows in a moment. The player's tap knows only the
+    /// old one, so the app would be loud on the new one until Lilt plays it there.
+    func outputChanges() { _ = silencer.setSilences(true) }
+
+    /// It did not follow, as it plays on a device of its own choice.
+    func outputStays() {
+        if isRunning { _ = silencer.setSilences(false) }
+    }
+
     /// The app is heard again by itself as Lilt fades out. The other way round both would be heard for a moment.
     func giveBack() {
         gain.target = 0
         usleep(10_000)
+        _ = player?.tap.setSilences(false)
         _ = silencer.setSilences(false)
     }
 }
