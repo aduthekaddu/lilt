@@ -20,8 +20,9 @@ run() { echo "######## $1"; rm -f o.*; }
 show() { cat o.* | sort -s -n | awk '{ if ($0 != p) print; p = $0 }' | cut -c1-200; }
 pid() { pgrep -n -f "$1" ; }
 now() { python3 -c 'import time;print("%8.3f" % ((time.time()-978307200)%10000))'; }
-probe() { # probe <device>: each way five times, begun at different moments
-for d in "$@"; do $T default "$d"; run "$d"; go Play play $W/tone.wav 100; sleep 1.5; P=$(pid "Play.app"); [ "$d" = BlackHole ] && { go Rec hear BlackHole 95; }; sleep 1
-for v in "512 mono out 0 0" "512 dev out 0 0" "512 dev alone 0 0" "1024 dev out 0 0" "256 dev out 0 0" "512 dev out 512 0" "512 dev out 0 256"; do for k in 1 2 3 4 5; do go Ear holes $P $v 1.6; sleep 2.$((RANDOM % 9 + 1)); done; done
-sleep 1; show | grep -v ' Hz,\|click'| sed 's/hear: gap of/     at the speakers: gap of/' | awk '/gap of/ {g++; if (g<4) print; next} {if (g>3) print "      … " g " gaps"; g=0; print}' | cut -c1-260; kill $(pid "Play.app"); sleep 1; done; }
-probe BlackHole Virtual
+# the recorder begins at another moment each time, as its place in the cycle of the device may be what matters
+count() { awk -v n="$1" '/gap of/ {split($0,a,"gap of "); v=a[2]+0; if (v<9) s++; else b++} END {print n ": " s+0 " holes under 9 ms, " b+0 " longer"}' o.*; }
+go Play play $W/tone.wav 105; sleep 1; P=$(pid "Play.app")
+for k in 1 2 3 4 5 6 7 8; do for v in "512 mono out 0 0" "512 dev out 0 0" "1024 dev out 0 0"; do rm -f o.*; go Ear holes $P $v 2.6; sleep 0.$((RANDOM % 9 + 1)); go Rec hear BlackHole 1; sleep 2.7; count "$v"; done; done
+kill $P; sleep 1
+for k in 1 2 3 4 5 6 7 8; do rm -f o.*; go Deaf duplex 2.6; sleep 0.$((RANDOM % 9 + 1)); go Rec hear BlackHole 1; sleep 2.7; count "no tap, a duplex client"; done

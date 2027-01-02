@@ -335,5 +335,12 @@ case "holes":     // holes <pid> <frames> <mono|dev> <out|alone> <latency key> <
     RunLoop.current.run(until: Date() + Double(args[7])!)
     say("\(args[2...6].joined(separator: " ")): errors \(e1) \(e2) \(e3)\(said), heard \(heard), HOLES \(holes) longest \(longest), jumps \(jumps), input \(String(format: "%.1f", age)) ms old, longest wait \(String(format: "%.1f", slow)) ms, safety in \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput) ?? 0) out \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0); device safety \(u32(out, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0) buffer \(u32(out, kAudioDevicePropertyBufferFrameSize) ?? 0)")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+case "duplex":    // duplex <seconds>: a tone through the default output from a proc that reads its input too, and no tap at all
+    let out = defaultOutput(); var phase = 0.0, proc: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&proc, out, nil) { _, _, _, output, _ in
+        let o = UnsafeMutableAudioBufferListPointer(output)[0], y = o.mData!.assumingMemoryBound(to: Float.self), ch = Int(o.mNumberChannels)
+        for k in 0..<Int(o.mDataByteSize) / 4 / ch { phase += 2 * .pi * 440 / 48000; for c in 0..<ch { y[k * ch + c] = 0.15 * Float(sin(phase)) } }
+    }
+    say("start \(AudioDeviceStart(out, proc))"); RunLoop.current.run(until: Date() + Double(args[1])!); AudioDeviceStop(out, proc)
 default: print("?")
 }
