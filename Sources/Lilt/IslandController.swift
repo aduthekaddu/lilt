@@ -102,6 +102,7 @@ final class IslandViewState {
 final class IslandController {
     private(set) var model: IslandModel
     let state: IslandViewState
+    let capture = PanelCapture()
     private(set) var layout: IslandLayout
     private var timers: [TimerSlot: (serial: UInt64, work: DispatchWorkItem)] = [:]
     /// Starts reporting clicks outside Lilt and returns what stops it. Tests replace it, so a click
@@ -139,6 +140,11 @@ final class IslandController {
         state.motion = motion
         state.openSize = openSize
         state.homeTools = behavior.toolbox.homeTools
+        capture.update(behavior.captureHiding, isPrivate: false, motion: motion, after: after)
+        capture.whenStill = { [weak self] show in
+            guard let self, self.isShapeMoving else { return show() }
+            self.afterShape = show
+        }
         state.agentDesk.onWritingChange = { [weak self] in self?.updateOffer() }
     }
 
@@ -205,11 +211,15 @@ final class IslandController {
             onEvent?(next)
             if next.isTurn { state.agentDesk.leaveWord() }
             let wasExpanded = model.isExpanded
-            let effects = model.reduce(next, now: Date())
+            let now = Date()
+            let effects = model.reduce(next, now: now)
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
-            updateOffer()
-            perform(effects)
-            render()
+            capture.update(model.behavior.captureHiding, isPrivate: model.showsPrivateContent(at: now), motion: state.motion, after: after) {
+                if case .agenda(let events) = next { state.agenda = events }
+                updateOffer()
+                perform(effects)
+                render()
+            }
             onModelChange?(model)
             onFollow?(model)
         }
@@ -278,6 +288,7 @@ final class IslandController {
     /// The silhouette's springs that SwiftUI still draws. One begins with its first frame, which on a busy Mac can be
     /// later than the timers of a swipe allow for.
     private var shapeSprings = 0
+    private var afterShape: (() -> Void)?
     var isShapeMoving: Bool { shapeSprings > 0 }
 
     var canvasSize: CGSize {
@@ -475,7 +486,11 @@ final class IslandController {
         } completion: { [weak self] in
             guard let self else { return }
             self.shapeSprings -= 1
-            if !self.isShapeMoving { self.onGeometryTarget?(self.layout.restingGeometry(for: self.model)) }
+            if !self.isShapeMoving {
+                self.afterShape?()
+                self.afterShape = nil
+                self.onGeometryTarget?(self.layout.restingGeometry(for: self.model))
+            }
         }
         if state.pages != pages { state.pages = pages }
         shapeSettles(after: state.motion.spring(token).settlingTime())

@@ -1,1 +1,1 @@
-Liltlet|Plugin|SigningTests
+Liltlet|Plugin|CaptureHiding|PanelCapture|SettingsSearch|ToolboxTests
