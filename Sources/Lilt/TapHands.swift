@@ -132,9 +132,10 @@ private final class TurnedDownApp {
         return tap.flatMap { SoundTapDevice(reading: $0, output: uid, frames: frames) { [gain] in gain.render($0, $1) } }
     }
 
-    /// The app is heard again by itself, and Lilt fades out.
+    /// The app is heard again by itself as Lilt fades out. The other way round both would be heard for a moment.
     func giveBack() {
-        if silencer.setSilences(false) { gain.target = 0 }
+        gain.target = 0
+        _ = silencer.setSilences(false)
     }
 }
 

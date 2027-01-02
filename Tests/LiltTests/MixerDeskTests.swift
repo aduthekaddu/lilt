@@ -79,6 +79,7 @@ struct MixerDeskTests {
 
     @Test func anAppStaysTurnedDownWhileThePageIsClosed() {
         desk.toggleMute(of: Self.music)
+        desk.took([SoundProcess(id: 1, owner: Self.music, isPlaying: true, device: 5), SoundProcess(id: 2, owner: Self.browser, isPlaying: false)])
         desk.setWatching(false)
         #expect(desk.ledger.apps.map(\.id) == [Self.music] && hands.plans.count == 1)
         // It is still looked after: another helper of it opens the sound.
