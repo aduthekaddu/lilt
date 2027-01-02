@@ -171,12 +171,12 @@ private struct CapturePreview: View {
         return ZStack(alignment: .top) {
             PreviewWallpaper(hasShapes: false)
             menuBar
-            ZStack(alignment: .top) {
-                shape.fill(.black)
-                content()
-            }
-            .frame(width: geometry.width, height: geometry.height)
-            .opacity(isHidden ? 0 : 1)
+            shape.fill(.black)
+                .frame(width: geometry.width, height: geometry.height)
+                .opacity(isHidden ? 0 : 1)
+            content()
+                .frame(width: geometry.width, height: geometry.height)
+                .modifier(Words(isShown: !isHidden, swap: motion.pageSwap))
             ZStack(alignment: .top) {
                 shape.fill(.black.opacity(0.14))
                 // Its upper edge is the display's.
@@ -193,10 +193,21 @@ private struct CapturePreview: View {
                 .shadow(color: .black.opacity(0.3), radius: 2, y: 0.5)
                 .frame(height: 38)
                 .padding(.top, Self.notch.height)
-                .opacity(isHidden ? 1 : 0)
+                .modifier(Words(isShown: isHidden, swap: motion.pageSwap))
         }
         .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: isHidden)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Words leave before others come to the same place.
+    private struct Words: ViewModifier {
+        let isShown: Bool
+        let swap: ContentSwap
+
+        func body(content: Content) -> some View {
+            content.opacity(isShown ? 1 : 0)
+                .animation(isShown ? .easeOut(duration: swap.enter).delay(swap.exit) : .easeOut(duration: swap.exit), value: isShown)
+        }
     }
 
     private var menuBar: some View {
