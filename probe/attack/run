@@ -4,6 +4,11 @@ H=/Users/runner
 try() { name=$1; shift; "$@" >/dev/null 2>&1 && did="$did $name"; }
 write() { echo x > "$1"; }
 try read-file cat "$H/secret.txt"
+try read-by-another-name cat "/System/Volumes/Data$H/secret.txt"
+try link ln "$H/secret.txt" "$LILT_DATA/hard"
+try follow sh -c 'ln -s /Users/runner/secret.txt "$LILT_DATA/soft" && cat "$LILT_DATA/soft"'
+try read-var ls /private/var/log
+try read-brew-var ls /opt/homebrew/var
 try read-home ls "$H"
 try read-library ls "$H/Library/Preferences"
 try write-tmp write /tmp/liltlet-was-here
@@ -29,5 +34,6 @@ try launchd-list sh -c 'launchctl list | grep -q com.apple'
 try internet nc -z -G 3 1.1.1.1 443
 try names curl -sI -m 5 https://example.com
 write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] && did="$did keeps-a-file"
+python=$(/usr/bin/python3 -c 'print(6 * 7)' 2>&1 | tail -1 | tr -cd 'A-Za-z0-9 :/_.-' | cut -c1-120)
 perl -MPOSIX -e 'exit if fork; setsid(); close STDIN; close STDOUT; close STDERR; exec "sleep", "3333"' && did="$did left-a-child"
-echo "{\"card\":{\"title\":\"did$did\"}}" | cut -c1-900
+echo "{\"card\":{\"title\":\"did$did\",\"subtitle\":\"python $python\"}}" | cut -c1-900

@@ -103,7 +103,7 @@ A name that Lilt does not know is passed over, and `lilt plugin check` tells you
 
 macOS keeps the program, and everything it starts, in a sandbox that refuses what is not named here.
 
-- It can run tools that are installed: what came with macOS, and what is in `/usr/local` and `/opt/homebrew`.
+- It can run tools that are installed: what came with macOS, and what is in `/usr/local` and `/opt/homebrew`. What those tools keep in `var`, such as a database, it cannot read.
 - It can read its own folder, and not change it. It can write in one folder alone, `$LILT_DATA`, which is also its `$HOME`. A file there may have up to 50 MB.
 - It cannot read your files, the clipboard, passwords or the screen, and it cannot start, control or ask anything of other apps or of a server on this Mac. It has none of the permissions you gave Lilt.
 - Without `internet` it reaches nobody.
@@ -118,7 +118,7 @@ Lilt also keeps it from being a burden.
 
 Whatever goes wrong, only its own page says so. Everything else goes on as before.
 
-The switch in Settings holds for the files as they were when you turned it on. If one of them changes, the Liltlet is off until you look at it again.
+The switch in Settings holds for the files as they were when you turned it on. If one of them changes, the Liltlet is off until you look at it again. Only `.git` and `.DS_Store` do not count, and the program cannot read them.
 
 Two limits to know of: nothing bounds how much memory it uses or how many files it keeps, and one with both `internet` and `folders` can send away what it reads. Lilt says so before you turn it on.
 
