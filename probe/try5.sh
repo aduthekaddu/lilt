@@ -23,4 +23,4 @@ now() { python3 -c 'import time;print("%8.3f" % ((time.time()-978307200)%10000))
 run "delay"
 $T clickfile click.wav 60; go Play play $W/click.wav 55; sleep 1; go Rec hear BlackHole 50; sleep 2; P=$(pid "Play.app")
 for v in "512 1 mono" "512 0 mono" "256 1 mono" "256 0 mono" "128 1 mono" "1024 1 mono" "512 1 dev" "512 0 dev" "256 0 dev"; do echo "$(now) -- $v" >> o.v; go Ear delay $P $v 3; sleep 4; done
-sleep 2; show | awk '/click/ { if ($6 == last) next; last = $6 } { print }' | grep -v ' Hz,'
+sleep 2; show | awk '/click/ { if ($5 == last) next; last = $5 } { print }' | grep -v ' Hz,'
