@@ -42,7 +42,14 @@ final class DeviceSource: ActivitySource {
     /// not behind a fullscreen film.
     private var waiting: [DeviceBoard.News] = []
     /// The island is hidden, or the Mac sleeps.
-    var isHidden = false { didSet { if !isHidden, oldValue { showNext() } } }
+    var isHidden = false {
+        didSet {
+            guard isHidden != oldValue else { return }
+            guard isHidden else { return showNext() }
+            // A connection is old by then.
+            waiting.removeAll { if case .connected = $0 { true } else { false } }
+        }
+    }
     private var hasLooked = false, isWatched = false
     private var macBattery: DeviceBattery?
     private var nextLook: Task<Void, Never>?, secondLook: Task<Void, Never>?, checkOfListening: Task<Void, Never>?, endOfNews: Task<Void, Never>?

@@ -174,6 +174,19 @@ struct DeviceSourceTests {
         #expect(await until { peek?.words.title == "Magic Keyboard" })
     }
 
+    @Test func aConnectionIsNotToldLater() async {
+        await start(with: [FakeDevices.mouse(21)])
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(20), FakeDevices.keyboard(80)] }
+        #expect(await until { peek != nil })
+        wait(0.5)
+        // Behind the warning, or not yet announced: a film begins in between.
+        _ = await until(looks: 50) { false }
+        source.isHidden = true
+        #expect(await until { board?.news == nil })
+        source.isHidden = false
+        #expect(board?.news == nil && controller.model.presentation == .dormant)
+    }
+
     /// System Information is a process of its own, so it is asked only for what nobody else tells, and once.
     @Test func systemInformationIsAskedOnlyForWhatIsMissing() async throws {
         await start(with: [FakeDevices.mouse(64)])
