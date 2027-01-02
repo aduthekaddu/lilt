@@ -209,13 +209,14 @@ private struct ChangedSetting: View {
         case .number(let number):
             switch Preferences.Key(rawValue: entry.key) {
             case .pausedLinger: MediaSettings.name(ofLinger: number)
-            case .soundVolume: number.formatted(.percent.precision(.fractionLength(0)))
+            case .soundVolume, .soundscapeVolume: number.formatted(.percent.precision(.fractionLength(0)))
             default: String(format: "%.2f s", number)
             }
         case .text(let text):
             switch text {
             case "ticked": "Efficient"
             case AccentMode.fixed.rawValue: "Fixed color"
+            case _ where entry.key == Preferences.Key.focusSoundscape.rawValue: FocusSoundscape(rawValue: text)?.title ?? text
             default: IslandShortcut(stored: text)?.title ?? text.prefix(1).uppercased() + text.dropFirst()
             }
         case .list(let list): names(list).isEmpty ? "None" : names(list).joined(separator: ", ")

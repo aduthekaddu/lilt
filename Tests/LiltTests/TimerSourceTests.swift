@@ -43,6 +43,25 @@ struct TimerSourceTests {
         #expect(second.controller.model.peek == nil)
     }
 
+    /// The focus soundscape hears when a Focus block runs: not during a pause, and no longer once timers are off.
+    @Test func theSoundscapeIsToldWhenAFocusBlockRuns() throws {
+        let launches = Launches()
+        let first = launches.launch()
+        var heard: [Bool] = []
+        first.timers.onFocusing = { heard.append($0) }
+        first.timers.startTimer(duration: 300, label: "Tea")
+        #expect(heard.isEmpty)
+        let block = try #require(first.timers.startFocus())
+        first.timers.toggle(block)
+        first.timers.toggle(block)
+        #expect(heard == [true, false, true])
+        first.timers.cancel(block)
+        #expect(heard == [true, false, true, false])
+        first.timers.startFocus()
+        first.timers.stop()
+        #expect(heard == [true, false, true, false, true, false])
+    }
+
     @Test func aCrashLosesNothing() throws {
         let launches = Launches()
         // No `stop`: a process that is killed never gets to it.

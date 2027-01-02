@@ -12,7 +12,7 @@ final class Preferences {
         case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, trayKey, openShelfOnApproach
-        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
+        case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound, focusSoundscape, soundscapeVolume
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
@@ -88,6 +88,10 @@ final class Preferences {
     /// One of `NowPlayingRules.pausedLingers`.
     var pausedLinger: Double { didSet { save(.pausedLinger, pausedLinger) } }
     var timerSound: Bool { didSet { save(.timerSound, timerSound) } }
+    /// A `FocusSoundscape` raw value: what plays while a Focus block runs.
+    var focusSoundscapeName: String { didSet { save(.focusSoundscape, focusSoundscapeName) } }
+    /// From 0.1 to 1.
+    var soundscapeVolume: Double { didSet { save(.soundscapeVolume, soundscapeVolume) } }
     /// Why upcoming events are off when the user wanted them on (access denied). Not saved.
     var calendarNote: String?
     /// A `SurfaceStyle` raw value.
@@ -157,6 +161,8 @@ final class Preferences {
             Key.lyricsServer.rawValue: LyricsLibrary.defaultServer,
             Key.pausedLinger.rawValue: NowPlayingRules().pausedLinger,
             Key.timerSound.rawValue: true,
+            Key.focusSoundscape.rawValue: FocusSoundscape.off.rawValue,
+            Key.soundscapeVolume.rawValue: 0.5,
             Key.surfaceStyle.rawValue: SurfaceStyle.black.rawValue,
             Key.accentMode.rawValue: AccentMode.artwork.rawValue,
             Key.accentColor.rawValue: Preferences.defaultAccentHex,
@@ -215,6 +221,8 @@ final class Preferences {
         let linger = defaults.double(forKey: Key.pausedLinger.rawValue)
         pausedLinger = NowPlayingRules.pausedLingers.contains(linger) ? linger : NowPlayingRules().pausedLinger
         timerSound = defaults.bool(forKey: Key.timerSound.rawValue)
+        focusSoundscapeName = defaults.string(forKey: Key.focusSoundscape.rawValue) ?? FocusSoundscape.off.rawValue
+        soundscapeVolume = min(1, max(0.1, defaults.double(forKey: Key.soundscapeVolume.rawValue)))
         surfaceStyle = defaults.string(forKey: Key.surfaceStyle.rawValue) ?? SurfaceStyle.black.rawValue
         accentMode = defaults.string(forKey: Key.accentMode.rawValue) ?? AccentMode.artwork.rawValue
         accentHex = defaults.string(forKey: Key.accentColor.rawValue) ?? Self.defaultAccentHex
@@ -245,6 +253,9 @@ final class Preferences {
     }
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
+
+    /// A name this version does not know, say from a newer Lilt, plays nothing.
+    var focusSoundscape: FocusSoundscape { FocusSoundscape(rawValue: focusSoundscapeName) ?? .off }
 
     /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {

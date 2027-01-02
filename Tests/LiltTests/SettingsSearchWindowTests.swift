@@ -99,9 +99,9 @@ struct SettingsFileTests {
         for entry in Preferences.entries {
             let other: SettingsBackup.Value = switch entry.read(preferences) {
             case .flag(let isOn): .flag(!isOn)
-            case .number: .number(["hoverDelay": 0.6, "collapseDelay": 1.1, "soundVolume": 0.5, "pausedLinger": 0][entry.key]!)
+            case .number: .number(["hoverDelay": 0.6, "collapseDelay": 1.1, "soundVolume": 0.5, "pausedLinger": 0, "soundscapeVolume": 0.8][entry.key]!)
             case .text: .text(["motionPreset": MotionPreset.all.last!.name, "visualizer": "still", "shakeSensitivity": "high", "trayKey": "shift", "surfaceStyle": "glass", "accentMode": "fixed",
-                               "accentColor": "#FF8800", "openSize": "large", "stepAside": "control", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
+                               "accentColor": "#FF8800", "openSize": "large", "stepAside": "control", "focusSoundscape": "rain", "companionSkin": CompanionSkin.allCases.last!.rawValue][entry.key] ?? "option+\(12 + (Preferences.entries.firstIndex { $0.key == entry.key } ?? 0) % 20)")
             case .list: .list(["pageOrder": PageKind.all.reversed().map { $0 == .home ? "home" : "\($0)".components(separatedBy: ".").last!.replacingOccurrences(of: ")", with: "") },
                                "hiddenPages": ["shelf"], "homeTools": ["notes", "focus"], "ignoredPlayers": ["com.example.player"]][entry.key]!)
             }

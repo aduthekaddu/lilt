@@ -243,6 +243,11 @@ public struct TimerLedger: Sendable {
 
     public var ids: [ActivityID] { timers.map(\.id) }
 
+    /// Whether a Focus block runs now, so the focus soundscape plays (`FocusSoundscape.plays(during:)`).
+    public var isFocusing: Bool {
+        FocusSoundscape.plays(during: entries.map { TimerContent(label: $0.timer.label, duration: $0.timer.duration, phase: $0.phase, focus: $0.timer.focus) })
+    }
+
     /// The timer Undo would bring back.
     private var offered: [Entry] { undo.removed.map { [$0] } ?? [] }
 

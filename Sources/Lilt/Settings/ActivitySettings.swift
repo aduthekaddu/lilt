@@ -144,12 +144,48 @@ private struct IgnoredPlayer: View {
 struct ActivitySettings: View {
     @Bindable var preferences: Preferences
     let hudReplacement: SystemHUDReplacement
+    /// Plays the chosen soundscape for a few seconds.
+    var hear: @MainActor () -> Void = { SoundscapePlayer.shared.preview() }
+
+    /// Choosing a soundscape lets it be heard: without that, Rain is only a word until a Focus block runs. A name this
+    /// version does not know shows as what it plays, nothing.
+    var soundscape: Binding<String> {
+        Binding {
+            preferences.focusSoundscape.rawValue
+        } set: { name in
+            guard name != preferences.focusSoundscapeName else { return }
+            preferences.focusSoundscapeName = name
+            if preferences.focusSoundscape != .off { hear() }
+        }
+    }
 
     var body: some View {
         Form {
-            Section("Timers") {
+            Section {
                 Toggle("Play a sound when a timer finishes", isOn: $preferences.timerSound).item(.timerSound)
                     .disabled(!preferences[.timers] && !preferences[.stayAwake])
+                Picker("Sound during a Focus block", selection: soundscape) {
+                    ForEach(FocusSoundscape.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice.rawValue)
+                    }
+                }
+                .disabled(!preferences[.timers])
+                .item(.focusSoundscape)
+                LabeledContent("Volume during a Focus block") {
+                    Slider(value: $preferences.soundscapeVolume, in: 0.1...1)
+                        .frame(width: 180)
+                        .accessibilityLabel(Text("Volume during a Focus block"))
+                    Button("Preview") { hear() }
+                        .controlSize(.small)
+                }
+                .disabled(!preferences[.timers] || preferences.focusSoundscape == .off)
+                .item(.soundscapeVolume)
+            } header: {
+                Text("Timers")
+            } footer: {
+                Text("The sound of a Focus block fades in as the block starts, and out at a break, a pause or the end.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 Toggle("Replace the system volume and brightness HUD", isOn: $preferences.replaceSystemHUD).item(.replaceSystemHUD)

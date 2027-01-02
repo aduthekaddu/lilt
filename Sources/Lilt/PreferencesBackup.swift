@@ -54,6 +54,8 @@ extension Preferences {
         list(Key.ignoredPlayers.rawValue) { $0.ignoredPlayers } set: { $0.ignoredPlayers = $1 },
         number(.pausedLinger, \.pausedLinger) { NowPlayingRules.pausedLingers.contains($0) },
         flag(.timerSound, \.timerSound),
+        text(.focusSoundscape, \.focusSoundscapeName) { FocusSoundscape(rawValue: $0) != nil },
+        number(.soundscapeVolume, \.soundscapeVolume) { (0.1...1).contains($0) },
         text(.surfaceStyle, \.surfaceStyle) { SurfaceStyle(rawValue: $0) != nil },
         text(.accentMode, \.accentMode) { AccentMode(rawValue: $0) != nil },
         text(.accentColor, \.accentHex) { ActivityColor(hex: $0) != nil },

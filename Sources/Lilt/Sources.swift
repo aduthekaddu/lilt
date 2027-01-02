@@ -82,6 +82,9 @@ final class TimerSource: ActivitySource {
     var playsSound = true
     /// Fires when a Focus Studio focus block finishes so Pip can celebrate.
     var onFocusCompleted: (() -> Void)?
+    /// Fires when a Focus block starts or stops running (`TimerLedger.isFocusing`), for the focus soundscape.
+    var onFocusing: ((Bool) -> Void)?
+    private var isFocusing = false
     /// Counts the starts, so that the deadline of an earlier one's Undo does not end the Undo of this one.
     private var run = 0
     /// Does something after a length of time on screen, which pauses while the Mac sleeps.
@@ -110,6 +113,7 @@ final class TimerSource: ActivitySource {
         for id in ledger.ids { host?.end(id) }
         ledger = TimerLedger()
         host = nil
+        noteFocusing()
     }
 
     var hasRoom: Bool { ledger.nextID != nil }
@@ -171,6 +175,13 @@ final class TimerSource: ActivitySource {
         // While Timers is off the saved ones stay as they are.
         guard host != nil else { return }
         for effect in ledger.reduce(event, now: Date()) { perform(effect) }
+        noteFocusing()
+    }
+
+    private func noteFocusing() {
+        guard ledger.isFocusing != isFocusing else { return }
+        isFocusing = ledger.isFocusing
+        onFocusing?(isFocusing)
     }
 
     private func perform(_ effect: TimerEffect) {

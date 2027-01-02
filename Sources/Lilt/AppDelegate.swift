@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var host: ActivityHost!
     private lazy var parts = PartSources { [unowned self] in sources(of: $0) }
     private let timers = TimerSource()
+    private let soundscape = SoundscapePlayer.shared
     private lazy var nowPlaying = NowPlayingSource(artwork: artwork, lyrics: LyricsSource(look: LyricsLibrary(server: preferences.lyricsServer).look))
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
@@ -383,6 +384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         timers.onFocusCompleted = { [weak self] in
             self?.companion.agentFinished()
         }
+        timers.onFocusing = { [weak self] focusing in
+            self?.soundscape.isFocusing = focusing
+        }
         actions.toggleKeepAwake = { [weak self] in self?.keepAwake.toggle() }
         actions.startKeepAwake = { [weak self] duration in self?.keepAwake.startAwake(duration: duration) }
         keepAwake.onActiveChange = { [weak self] active in
@@ -538,6 +542,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // A timer that ended while Lilt was closed finishes, with its sound, as the source starts.
         timers.playsSound = preferences.timerSound
         keepAwake.playsSound = preferences.timerSound
+        soundscape.soundscape = preferences.focusSoundscape
+        soundscape.volume = preferences.soundscapeVolume
         parts.follow(preferences.toolbox, host: host)
         power.watchesBattery = preferences[.battery]
 
@@ -765,6 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         fullscreen.lookAgain()
         hudReplacement.refresh()
         nowPlaying.refresh()
+        soundscape.lookAgain()
         clipboard.setResting(false)
         dragWatcher.start()
         controller.send(.suppress(.asleep, false))
