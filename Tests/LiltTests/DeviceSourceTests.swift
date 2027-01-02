@@ -127,6 +127,21 @@ struct DeviceSourceTests {
         #expect(await until { controller.model.presentation == .dormant })
     }
 
+    @Test func aLowBatteryWaitsForTheIslandToBeThere() async {
+        await start(with: [FakeDevices.keyboard(30), FakeDevices.mouse(30)])
+        source.isHidden = true
+        devices.change { $0.readings.accessories = [FakeDevices.keyboard(10), FakeDevices.mouse(10)] }
+        #expect(await until { board?.devices.first?.batteries.first?.percent == 10 })
+        #expect(board?.news == nil)
+        // The keyboard was charged during the film.
+        devices.change { $0.readings.accessories = [FakeDevices.keyboard(90), FakeDevices.mouse(10)] }
+        #expect(await until { board?.devices.first?.batteries.first?.percent == 90 })
+        source.isHidden = false
+        #expect(peek?.fronts.first?.name == "Magic Mouse")
+        #expect(await until { controller.model.presentation == .dormant })
+        #expect(board?.news == nil)
+    }
+
     @Test func oneThatComesWhileAnotherPopsUpJoinsIt() async {
         await start()
         devices.change { $0.readings.accessories = [FakeDevices.mouse(64)] }

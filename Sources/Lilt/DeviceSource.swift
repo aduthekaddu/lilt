@@ -38,8 +38,11 @@ final class DeviceSource: ActivitySource {
     /// What System Information said last, and the devices it was asked about. Each is asked about once, and again when
     /// its page opens.
     private var listed: [DeviceReadings.Listed] = [], asked: Set<ConnectedDevice.ID> = []
-    /// Batteries that are low, and wait for the pop-up that is up.
+    /// Batteries that are low, and wait for the pop-up that is up or for the island to be there. Each is said only once, so
+    /// not behind a fullscreen film.
     private var waiting: [DeviceBoard.News] = []
+    /// The island is hidden, or the Mac sleeps.
+    var isHidden = false { didSet { if !isHidden, oldValue { showNext() } } }
     private var hasLooked = false, isWatched = false
     private var macBattery: DeviceBattery?
     private var nextLook: Task<Void, Never>?, secondLook: Task<Void, Never>?, checkOfListening: Task<Void, Never>?, endOfNews: Task<Void, Never>?
@@ -162,7 +165,6 @@ final class DeviceSource: ActivitySource {
                 if !Task.isCancelled { self?.decide() }
             }
         }
-        waiting.removeAll { news in if case .low(let id, _) = news { !board.devices.contains { $0.id == id } } else { false } }
         for news in news {
             guard case .connected(let ids) = news else {
                 waiting.append(news)
@@ -171,10 +173,22 @@ final class DeviceSource: ActivitySource {
             // One that comes while another's pop-up is up joins it.
             if case .connected(let earlier)? = board.news { tell(.connected(earlier + ids)) } else { tell(news) }
         }
-        if board.news == nil, !waiting.isEmpty { tell(waiting.removeFirst()) } else { publish() }
+        publish()
+        showNext()
     }
 
     // MARK: - Showing
+
+    /// The next low battery, unless somebody charged it meanwhile or took it away.
+    private func showNext() {
+        guard host != nil, board.news == nil, !isHidden else { return }
+        while !waiting.isEmpty {
+            let news = waiting.removeFirst()
+            guard case .low(let id, let part) = news, let device = board.devices.first(where: { $0.id == id }),
+                  device.batteries.contains(where: { $0.part == part && $0.isLow }) else { continue }
+            return tell(news)
+        }
+    }
 
     private func tell(_ news: DeviceBoard.News) {
         board.news = news
@@ -186,8 +200,8 @@ final class DeviceSource: ActivitySource {
             guard !Task.isCancelled, let self else { return }
             self.board.news = nil
             self.publish()
-            // After that the island is as it was, and the next one is an event of its own.
-            if !self.waiting.isEmpty { self.tell(self.waiting.removeFirst()) }
+            // The island is as it was now, and the next one is an event of its own.
+            self.showNext()
         }
     }
 

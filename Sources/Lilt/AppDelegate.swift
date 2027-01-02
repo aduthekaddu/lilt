@@ -346,6 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func lookAtPages(of model: IslandModel) {
         let isSeen = window.isSeen
         showsBatteries = isSeen && model.showsPage(of: IslandModel.devicesID)
+        devices.isHidden = model.isSuppressed
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
     }
