@@ -113,21 +113,43 @@ struct DevToolsMonitorTests {
         #expect(monitor.copiedID == port.id)
 
         monitor.connectSSH(host)
-        #expect(connectedHosts == ["prod"])
+        #expect(await until { connectedHosts == ["prod"] && monitor.statusBanner?.text == "Opened prod" })
 
-        // Never signals own PID or PID <= 1.
+        monitor.copySSHCommand(SSHHostEntry(alias: "#weird"))
+        #expect(copiedTexts.last == "ssh -- '#weird'")
+
+        // Never signals own PID, PID <= 1, or unlisted stale entries.
         monitor.stopProcess(LocalPortEntry(pid: 7777, port: 8000, processName: "Lilt"))
         monitor.stopProcess(LocalPortEntry(pid: 1, port: 80, processName: "launchd"))
         #expect(signals.recorded.isEmpty)
 
-        // Sends SIGTERM for valid user server and refreshes once.
-        await counter.set(DevToolsSnapshot(ports: [], sshHosts: [host]))
+        // If the server ignores SIGTERM and stays listening, Stop clears stoppingPIDs so it can be retried.
         monitor.stopProcess(port)
         #expect(signals.recorded.count == 1)
         #expect(signals.recorded[0].0 == 5555 && signals.recorded[0].1 == SIGTERM)
-        #expect(await until { monitor.ports.isEmpty })
-        #expect(await counter.count == 2)
+        #expect(await until { monitor.stoppingPIDs.isEmpty && monitor.statusBanner?.text == "Still running :5173" })
 
+        // Once the server actually exits on SIGTERM, the row clears and banner reports Stopped.
+        await counter.set(DevToolsSnapshot(ports: [], sshHosts: [host]))
+        monitor.stopProcess(port)
+        #expect(await until { monitor.ports.isEmpty && monitor.statusBanner?.text == "Stopped :5173" })
+
+        // Closing clears cached ports so reopening cannot signal stale PIDs.
+        monitor.setWatching(false)
+        #expect(monitor.ports.isEmpty)
+        #expect(!monitor.hasLoaded)
+    }
+
+    @Test func failedAsyncSSHLaunchShowsWarningInsteadOfOpened() async {
+        let host = SSHHostEntry(alias: "prod", hostName: "10.0.1.4")
+        let monitor = DevToolsMonitor(
+            load: { DevToolsSnapshot(ports: [], sshHosts: [host]) },
+            openSSHHost: { _ in false }
+        )
+        monitor.setWatching(true)
+        #expect(await until { monitor.hasLoaded })
+        monitor.connectSSH(host)
+        #expect(await until { monitor.statusBanner == DevToolsMonitor.StatusBanner(kind: .warning, text: "Could not open prod") })
         monitor.setWatching(false)
     }
 }

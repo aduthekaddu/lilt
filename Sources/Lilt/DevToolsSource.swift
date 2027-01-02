@@ -188,7 +188,7 @@ actor DevToolsProbe {
 /// Launches an SSH host alias inside the user's running or preferred macOS terminal app without Automation prompts.
 @MainActor
 enum TerminalLauncher {
-    static func openSSH(_ host: SSHHostEntry, preferredBundleID: String? = nil) -> Bool {
+    static func openSSH(_ host: SSHHostEntry, preferredBundleID: String? = nil) async -> Bool {
         guard SSHConfigParser.isSafeConcreteAlias(host.alias) else { return false }
         let workspace = NSWorkspace.shared
         var installedURLs: [String: URL] = [:]
@@ -228,12 +228,13 @@ enum TerminalLauncher {
 
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        workspace.open([scriptURL], withApplicationAt: appURL, configuration: config) { _, error in
-            if error != nil {
-                try? FileManager.default.removeItem(at: scriptURL)
-            }
+        do {
+            _ = try await workspace.open([scriptURL], withApplicationAt: appURL, configuration: config)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: scriptURL)
+            return false
         }
-        return true
     }
 }
 
@@ -263,13 +264,14 @@ final class DevToolsMonitor {
     @ObservationIgnored private var userSelectedTab = false
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var stopFollowUpTask: Task<Void, Never>?
+    @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
 
     @ObservationIgnored private let load: @Sendable () async -> DevToolsSnapshot
     @ObservationIgnored private let openURL: @MainActor (URL) -> Bool
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let signalProcess: @Sendable (Int32, Int32) -> Int32
-    @ObservationIgnored private let openSSHHost: @MainActor (SSHHostEntry) -> Bool
+    @ObservationIgnored private let openSSHHost: @MainActor (SSHHostEntry) async -> Bool
     @ObservationIgnored private let ownPID: Int32
     @ObservationIgnored private let refreshAfterStopDelay: Duration
     @ObservationIgnored private let bannerDuration: Duration
@@ -282,7 +284,7 @@ final class DevToolsMonitor {
             NSPasteboard.general.setString(text, forType: .string)
         },
         signalProcess: @escaping @Sendable (Int32, Int32) -> Int32 = { pid, sig in Darwin.kill(pid, sig) },
-        openSSHHost: @escaping @MainActor (SSHHostEntry) -> Bool = { TerminalLauncher.openSSH($0) },
+        openSSHHost: @escaping @MainActor (SSHHostEntry) async -> Bool = { await TerminalLauncher.openSSH($0) },
         ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
         refreshAfterStopDelay: Duration = .milliseconds(350),
         bannerDuration: Duration = .milliseconds(1800)
@@ -310,8 +312,13 @@ final class DevToolsMonitor {
             refreshTask = nil
             stopFollowUpTask?.cancel()
             stopFollowUpTask = nil
+            connectTask?.cancel()
+            connectTask = nil
             bannerTask?.cancel()
             bannerTask = nil
+            // Clear cached port rows on close so reopening never displays stale PIDs before the fresh scan completes.
+            ports = []
+            hasLoaded = false
             isRefreshing = false
             stoppingPIDs = []
             statusBanner = nil
@@ -327,6 +334,10 @@ final class DevToolsMonitor {
     }
 
     func refreshNow() {
+        refresh(afterStopping: nil)
+    }
+
+    private func refresh(afterStopping stoppedEntry: LocalPortEntry?) {
         refreshTask?.cancel()
         isRefreshing = true
         refreshTask = Task { [weak self, load] in
@@ -337,8 +348,16 @@ final class DevToolsMonitor {
             self.sshHosts = snapshot.sshHosts
             self.hasLoaded = true
             self.isRefreshing = false
-            let livePIDs = Set(snapshot.ports.map(\.pid))
-            self.stoppingPIDs = self.stoppingPIDs.intersection(livePIDs)
+            // Always clear stopping state after a scan so a server that ignored SIGTERM can be retried.
+            self.stoppingPIDs.removeAll()
+            if let stoppedEntry {
+                let stillListening = snapshot.ports.contains { $0.pid == stoppedEntry.pid && $0.port == stoppedEntry.port }
+                if stillListening {
+                    self.showBanner(.warning, "Still running :\(stoppedEntry.port)")
+                } else {
+                    self.showBanner(.success, "Stopped :\(stoppedEntry.port)")
+                }
+            }
             if wasFirstLoad, !self.userSelectedTab, snapshot.ports.isEmpty, !snapshot.sshHosts.isEmpty {
                 self.selectedTab = .ssh
             }
@@ -361,13 +380,14 @@ final class DevToolsMonitor {
     }
 
     func copySSHCommand(_ host: SSHHostEntry) {
-        let command = "ssh \(host.alias)"
+        let command = TerminalApp.sshCLICommand(for: host.alias)
         copyText(command)
         copiedID = host.id
         showBanner(.success, "Copied \(command)")
     }
 
     func stopProcess(_ entry: LocalPortEntry) {
+        guard !isRefreshing, ports.contains(where: { $0.id == entry.id }) else { return }
         guard entry.pid > 1, entry.pid != ownPID else {
             showBanner(.warning, "Cannot stop this process")
             return
@@ -375,12 +395,12 @@ final class DevToolsMonitor {
         stoppingPIDs.insert(entry.pid)
         let status = signalProcess(entry.pid, SIGTERM)
         if status == 0 {
-            showBanner(.warning, "Stopped :\(entry.port)")
+            showBanner(.warning, "Stopping :\(entry.port)…")
             stopFollowUpTask?.cancel()
             stopFollowUpTask = Task { [weak self, refreshAfterStopDelay] in
                 try? await Task.sleep(for: refreshAfterStopDelay)
                 guard !Task.isCancelled, let self, self.isWatching else { return }
-                self.refreshNow()
+                self.refresh(afterStopping: entry)
             }
         } else {
             stoppingPIDs.remove(entry.pid)
@@ -389,10 +409,15 @@ final class DevToolsMonitor {
     }
 
     func connectSSH(_ host: SSHHostEntry) {
-        if openSSHHost(host) {
-            showBanner(.success, "Opened \(host.alias)")
-        } else {
-            showBanner(.warning, "Could not open \(host.alias)")
+        connectTask?.cancel()
+        connectTask = Task { [weak self, openSSHHost] in
+            let opened = await openSSHHost(host)
+            guard !Task.isCancelled, let self, self.isWatching else { return }
+            if opened {
+                self.showBanner(.success, "Opened \(host.alias)")
+            } else {
+                self.showBanner(.warning, "Could not open \(host.alias)")
+            }
         }
     }
 

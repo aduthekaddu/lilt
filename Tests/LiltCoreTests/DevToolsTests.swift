@@ -95,13 +95,8 @@ struct LocalPortParserTests {
 
 @Suite("SSH config parsing")
 struct SSHConfigParserTests {
-    @Test func parsesConcreteHostsSkipsWildcardsAndAppliesDefaults() {
+    @Test func parsesConcreteHostsSkipsWildcardsAndAppliesFallbackDefaults() {
         let config = """
-        # Global defaults
-        Host *
-            User default-user
-            IdentityFile "~/.ssh/id_ed25519"
-
         Host prod prod-backup *.prod.internal !prod-bad
             HostName 10.0.1.4 # primary box
             User=deploy
@@ -118,6 +113,11 @@ struct SSHConfigParserTests {
         Match exec "test -f /tmp/foo"
             User overridden
             Port 9999
+
+        # Fallback defaults at bottom (OpenSSH first-match-wins)
+        Host *
+            User default-user
+            IdentityFile "~/.ssh/id_ed25519"
         """
 
         let hosts = SSHConfigParser.parse(config)
@@ -133,11 +133,61 @@ struct SSHConfigParserTests {
         #expect(hosts[1].hostName == "10.0.1.4")
         #expect(hosts[1].user == "deploy")
 
-        // Inherits User from Host *, keeps Port 22 hidden in subtitle, ignores Match block below.
+        // Inherits User from Host *, keeps Port 22 hidden in subtitle, ignores Match block above.
         #expect(hosts[2].hostName == "staging.example.com")
         #expect(hosts[2].user == "default-user")
         #expect(hosts[2].port == 22)
         #expect(hosts[2].subtitle == "default-user@staging.example.com")
+    }
+
+    @Test func followsOpenSSHFirstMatchWinsAcrossTopLevelWildcardsNegationsAndProxyJumpNone() {
+        let config = """
+        # Directives before first Host apply first to every host.
+        IdentityFile ~/.ssh/global_key
+
+        Host *
+            User global-first
+
+        Host *.internal !bastion.internal
+            Port 2202
+            ProxyJump jumpbox
+
+        Host api.internal
+            User deploy
+            Port 2222
+
+        Host direct.internal
+            ProxyJump none
+
+        Host bastion.internal
+            HostName 198.51.100.10
+        """
+        let hosts = SSHConfigParser.parse(config)
+        #expect(hosts.map(\.alias) == ["api.internal", "direct.internal", "bastion.internal"])
+
+        // Earlier Host * wins User over later Host api.internal, and earlier *.internal wins Port and ProxyJump.
+        #expect(hosts[0].user == "global-first")
+        #expect(hosts[0].port == 2202)
+        #expect(hosts[0].proxyJump == "jumpbox")
+        #expect(hosts[0].identityFile == "~/.ssh/global_key")
+
+        // Negated pattern !bastion.internal prevents *.internal from matching bastion.internal.
+        #expect(hosts[2].user == "global-first")
+        #expect(hosts[2].port == nil)
+        #expect(hosts[2].proxyJump == nil)
+
+        // ProxyJump none placed BEFORE a wildcard blocks the later ProxyJump.
+        let noneConfig = """
+        Host localbox
+            HostName 127.0.0.1
+            ProxyJump none
+
+        Host *
+            ProxyJump bastion
+        """
+        let noneHosts = SSHConfigParser.parse(noneConfig)
+        #expect(noneHosts.count == 1)
+        #expect(noneHosts[0].proxyJump == nil)
     }
 
     @Test func firstWinsWhenHostAppearsTwice() {
@@ -200,6 +250,9 @@ struct TerminalAppTests {
         let script = TerminalApp.sshCommandScript(for: "prod-api")
         #expect(script == "#!/bin/sh\nrm -f -- \"$0\"\nexec /usr/bin/ssh -- 'prod-api'\n")
         #expect(TerminalApp.shellQuote("a'b") == "'a'\\''b'")
+        #expect(TerminalApp.sshCLICommand(for: "prod-api") == "ssh prod-api")
+        #expect(TerminalApp.sshCLICommand(for: "#hashbox") == "ssh -- '#hashbox'")
+        #expect(TerminalApp.sshCLICommand(for: "a'b") == "ssh -- 'a'\\''b'")
         #expect(TerminalApp.sshCommandScript(for: "-oProxyCommand=id") == nil)
         #expect(TerminalApp.sshCommandScript(for: "host with space") == nil)
         #expect(TerminalApp.sshCommandScript(for: "host\ninjected") == nil)

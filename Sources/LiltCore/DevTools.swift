@@ -321,33 +321,47 @@ public enum SSHConfigParser {
         var hostName: String?
         var user: String?
         var port: Int?
+        /// `""` marks an explicit `ProxyJump none` so later wildcards cannot fill it.
         var proxyJump: String?
         var identityFile: String?
     }
 
+    private struct Rule {
+        var patterns: [String]
+        var draft = HostDraft()
+    }
+
     private struct ParseContext {
         var order: [String] = []
-        var hosts: [String: HostDraft] = [:]
-        var wildcard = HostDraft()
-        var currentAliases: [String] = []
-        var applyingToWildcard = false
+        var seenAliases: Set<String> = []
+        /// Directives before the first `Host` or `Match` apply unconditionally (implicit `Host *`).
+        var rules: [Rule] = [Rule(patterns: ["*"])]
         var visitedIncludes: Set<String> = []
     }
 
-    /// Parses OpenSSH config text, optionally resolving `Include` patterns via `includeResolver`.
+    /// Parses OpenSSH config text using OpenSSH first-match-wins precedence across global
+    /// directives, wildcard blocks, negations, and concrete `Host` entries.
     /// `includeResolver` receives the raw include pattern and returns `(key, contents)` pairs for cycle-safe expansion.
     public static func parse(_ text: String, includeResolver: ((String) -> [(key: String, contents: String)])? = nil) -> [SSHHostEntry] {
         var context = ParseContext()
         parseLines(of: text, depth: 0, context: &context, includeResolver: includeResolver)
-        return context.order.compactMap { alias in
-            guard let draft = context.hosts[alias] else { return nil }
+        return context.order.map { alias in
+            var resolved = HostDraft()
+            for rule in context.rules where matches(alias: alias, patterns: rule.patterns) {
+                if resolved.hostName == nil { resolved.hostName = rule.draft.hostName }
+                if resolved.user == nil { resolved.user = rule.draft.user }
+                if resolved.port == nil { resolved.port = rule.draft.port }
+                if resolved.proxyJump == nil { resolved.proxyJump = rule.draft.proxyJump }
+                if resolved.identityFile == nil { resolved.identityFile = rule.draft.identityFile }
+            }
+            let proxyJump = resolved.proxyJump.flatMap { $0.isEmpty ? nil : $0 }
             return SSHHostEntry(
                 alias: alias,
-                hostName: draft.hostName,
-                user: draft.user ?? context.wildcard.user,
-                port: draft.port ?? context.wildcard.port,
-                proxyJump: draft.proxyJump ?? context.wildcard.proxyJump,
-                identityFile: draft.identityFile ?? context.wildcard.identityFile
+                hostName: resolved.hostName,
+                user: resolved.user,
+                port: resolved.port,
+                proxyJump: proxyJump,
+                identityFile: resolved.identityFile
             )
         }
     }
@@ -369,34 +383,26 @@ public enum SSHConfigParser {
             switch keyword.lowercased() {
             case "include":
                 guard depth < maxIncludeDepth, let includeResolver else { continue }
+                let outerPatterns = context.rules.last?.patterns ?? ["*"]
                 for pattern in tokenize(value) {
                     for included in includeResolver(pattern) {
                         guard context.visitedIncludes.insert(included.key).inserted else { continue }
+                        context.rules.append(Rule(patterns: outerPatterns))
                         parseLines(of: included.contents, depth: depth + 1, context: &context, includeResolver: includeResolver)
                     }
                 }
+                context.rules.append(Rule(patterns: outerPatterns))
             case "host":
                 let tokens = tokenize(value)
-                var concrete: [String] = []
-                var isWildcard = false
-                for token in tokens {
-                    if token == "*" {
-                        isWildcard = true
-                        continue
-                    }
-                    guard isSafeConcreteAlias(token) else { continue }
-                    if context.hosts[token] == nil {
+                for token in tokens where isSafeConcreteAlias(token) {
+                    if context.seenAliases.insert(token).inserted {
                         context.order.append(token)
-                        context.hosts[token] = HostDraft()
                     }
-                    concrete.append(token)
                 }
-                context.currentAliases = concrete
-                context.applyingToWildcard = isWildcard && concrete.isEmpty
+                context.rules.append(Rule(patterns: tokens))
             case "match":
-                // Options inside Match blocks are conditional and should not bleed onto the preceding Host block.
-                context.currentAliases = []
-                context.applyingToWildcard = false
+                // Conditional Match blocks are skipped so their options never bleed onto concrete hosts.
+                context.rules.append(Rule(patterns: []))
             case "hostname":
                 apply(value: unquote(value), to: &context) { draft, val in
                     if draft.hostName == nil { draft.hostName = val }
@@ -413,10 +419,9 @@ public enum SSHConfigParser {
                 }
             case "proxyjump":
                 let val = unquote(value)
-                if val.lowercased() != "none" {
-                    apply(value: val, to: &context) { draft, jump in
-                        if draft.proxyJump == nil { draft.proxyJump = jump }
-                    }
+                let stored = val.lowercased() == "none" ? "" : val
+                apply(value: stored, to: &context) { draft, jump in
+                    if draft.proxyJump == nil { draft.proxyJump = jump }
                 }
             case "identityfile":
                 apply(value: unquote(value), to: &context) { draft, file in
@@ -429,16 +434,52 @@ public enum SSHConfigParser {
     }
 
     private static func apply<T>(value: T, to context: inout ParseContext, update: (inout HostDraft, T) -> Void) {
-        if context.applyingToWildcard {
-            update(&context.wildcard, value)
-            return
-        }
-        for alias in context.currentAliases {
-            if var draft = context.hosts[alias] {
-                update(&draft, value)
-                context.hosts[alias] = draft
+        guard !context.rules.isEmpty else { return }
+        let lastIndex = context.rules.index(before: context.rules.endIndex)
+        guard !context.rules[lastIndex].patterns.isEmpty else { return }
+        update(&context.rules[lastIndex].draft, value)
+    }
+
+    /// Evaluates an OpenSSH `Host` pattern list: requires at least one positive match and zero negated (`!`) matches.
+    private static func matches(alias: String, patterns: [String]) -> Bool {
+        var matched = false
+        for pattern in patterns {
+            if pattern.hasPrefix("!") {
+                if globMatch(pattern: String(pattern.dropFirst()), text: alias) {
+                    return false
+                }
+            } else if globMatch(pattern: pattern, text: alias) {
+                matched = true
             }
         }
+        return matched
+    }
+
+    /// Wildcard glob matcher supporting OpenSSH `*` and `?` tokens without exponential backtracking.
+    private static func globMatch(pattern: String, text: String) -> Bool {
+        let p = Array(pattern), t = Array(text)
+        var pi = 0, ti = 0
+        var starIndex: Int?
+        var matchIndex = 0
+
+        while ti < t.count {
+            if pi < p.count && (p[pi] == "?" || p[pi] == t[ti]) {
+                pi += 1
+                ti += 1
+            } else if pi < p.count && p[pi] == "*" {
+                starIndex = pi
+                matchIndex = ti
+                pi += 1
+            } else if let star = starIndex {
+                pi = star + 1
+                matchIndex += 1
+                ti = matchIndex
+            } else {
+                return false
+            }
+        }
+        while pi < p.count && p[pi] == "*" { pi += 1 }
+        return pi == p.count
     }
 
     /// Rejects wildcard patterns, negations, leading hyphens (CLI option injection), and whitespace/control chars.
@@ -564,6 +605,24 @@ public struct TerminalApp: Equatable, Hashable, Sendable {
     /// POSIX single-quote escaping for safe `.command` script generation.
     public static func shellQuote(_ value: String) -> String {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    /// Returns a shell-safe `ssh` command string for clipboard copy, quoting aliases containing shell metacharacters.
+    public static func sshCLICommand(for alias: String) -> String {
+        if isPlainShellToken(alias) {
+            return "ssh \(alias)"
+        }
+        return "ssh -- \(shellQuote(alias))"
+    }
+
+    private static func isPlainShellToken(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.hasPrefix("-"), !value.hasPrefix("#") else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "a" && scalar <= "z")
+                || (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "." || scalar == "_" || scalar == "-" || scalar == ":" || scalar == "@" || scalar == "+"
+        }
     }
 
     /// Generates a self-cleaning `.command` script that execs `ssh -- <alias>` without shell interpretation of `alias`.
