@@ -11,7 +11,7 @@ import Quartz
 /// clicks to whatever is underneath (menu bar items included), and the island's own opaque
 /// pixels receive them. `ignoresMouseEvents` is deliberately never set, because setting it
 /// to either value turns that per-pixel behaviour off.
-final class IslandPanel: NSPanel {
+final class IslandPanel: NSPanel, CapturedByRule {
     /// True only while this panel has asked to be key. AppKit must not pick it on its own,
     /// or closing Settings could hand it the keyboard after a hover open.
     private var wantsKey = false

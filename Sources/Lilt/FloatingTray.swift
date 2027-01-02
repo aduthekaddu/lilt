@@ -138,6 +138,9 @@ final class FloatingTray {
 
     private let state = TrayState()
     private var panel: TrayPanel?
+    var captureHiding = CaptureHiding.nothing {
+        didSet { panel?.hideFromCapture(captureHiding.hides(isPrivate: true)) }
+    }
     /// Each summon is a new presentation; late UI work from an earlier one is ignored, but its
     /// accepted drops still complete.
     private var drops = TrayDrops()
@@ -372,6 +375,7 @@ final class FloatingTray {
     private func makePanel() -> TrayPanel {
         let size = CGSize(width: Self.cardSize.width + 2 * Self.margin, height: Self.cardSize.height + 2 * Self.margin)
         let panel = TrayPanel(frame: NSRect(origin: .zero, size: size))
+        panel.hideFromCapture(captureHiding.hides(isPrivate: true))
         let view = FloatingTrayView(state: state) { [weak self] action, providers in
             self?.drop(action, providers) ?? false
         }
@@ -428,7 +432,7 @@ final class URLCollector {
 }
 
 /// Borderless, non-activating and above ordinary windows, like the island's panel.
-final class TrayPanel: NSPanel {
+final class TrayPanel: NSPanel, CapturedByRule {
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false

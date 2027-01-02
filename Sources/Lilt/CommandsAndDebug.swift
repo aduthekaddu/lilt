@@ -32,6 +32,7 @@ final class CommandReceiver: NSObject {
     /// `lilt plugin` changed the folder of Liltlets.
     var showLiltlets: () -> Void = {}
     var openClipboard: () -> Void = {}
+    var setCaptureHiding: (CaptureHiding) -> Void = { _ in }
     var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
     /// Whether a part is on. A command for one that is off is refused.
     var isOn: (LiltPart) -> Bool = { _ in true }
@@ -82,6 +83,11 @@ final class CommandReceiver: NSObject {
             default: controller.send(.command(.togglePin))
             }
         case "clipboard": openClipboard()
+        case "capture-hide":
+            guard command.hasPrefix("capture-hide:"), let mode = CaptureHiding(argument: String(command.dropFirst("capture-hide:".count))) else {
+                return .refused(reason: CaptureHiding.usage)
+            }
+            setCaptureHiding(mode)
         case "awake": return keepAwake(parts.dropFirst().first)
         case "settings": openSettings()
         case "liltlets": showLiltlets()
@@ -197,6 +203,7 @@ final class DebugInterface: NSObject {
         case .pressAction: name = "pressAction"
         case .togglePin: name = "togglePin"
         case .setPinned: name = "setPinned"
+        case .agenda: name = "agenda"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"
