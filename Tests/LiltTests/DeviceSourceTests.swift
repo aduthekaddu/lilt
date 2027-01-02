@@ -174,6 +174,17 @@ struct DeviceSourceTests {
         #expect(await until { peek?.words.title == "Magic Keyboard" })
     }
 
+    @Test func thoseThatWaitBehindAWarningPopUpTogether() async {
+        await start(with: [FakeDevices.mouse(21)])
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(20), FakeDevices.keyboard(80)] }
+        #expect(await until { peek?.news == .low("111111111111", .whole) })
+        wait(0.5)
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(20), FakeDevices.keyboard(80)] + FakeDevices.pods }
+        #expect(await until { board?.devices.count == 3 })
+        wait(0.5)
+        #expect(await until { peek?.fronts.count == 2 })
+    }
+
     @Test func aConnectionIsNotToldLater() async {
         await start(with: [FakeDevices.mouse(21)])
         devices.change { $0.readings.accessories = [FakeDevices.mouse(20), FakeDevices.keyboard(80)] }

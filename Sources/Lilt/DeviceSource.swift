@@ -180,7 +180,11 @@ final class DeviceSource: ActivitySource {
             case (.connected(let ids), .connected(let earlier)?): tell(.connected(earlier + ids))
             // Nobody sees it now, and later it is old.
             case (.connected, _) where isHidden: break
-            default: waiting.append(news)
+            case (.connected(let ids), _):
+                // The same for those that wait.
+                let earlier = waiting.firstIndex { if case .connected = $0 { true } else { false } }
+                if let earlier, case .connected(let others) = waiting[earlier] { waiting[earlier] = .connected(others + ids) } else { waiting.append(news) }
+            case (.low, _): waiting.append(news)
             }
         }
         publish()
