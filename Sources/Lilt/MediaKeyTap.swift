@@ -300,8 +300,14 @@ private final class TapSession: @unchecked Sendable {
             break
         }
         guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue),
-              let system = NSEvent(cgEvent: event),
-              let press = MediaKeyPress(subtype: Int(system.subtype.rawValue), data1: system.data1) else { return false }
+              let system = NSEvent(cgEvent: event) else { return false }
+        let subtype = Int(system.subtype.rawValue), data1 = system.data1
+        guard let press = MediaKeyPress(subtype: subtype, data1: data1) else {
+            if MediaKeyPress.isKeyboardBacklightToggle(subtype: subtype, data1: data1) {
+                keyboardPasses?.record(MediaKeyTap.now)
+            }
+            return false
+        }
         // What the listeners saw since the last key resolves or clears Lilt's pending writes first.
         for observation in observations?.drain() ?? [] { keys.observe(observation) }
         let snapshot = tap.currentSnapshot()

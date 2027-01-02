@@ -35,6 +35,12 @@ struct MediaKeysTests {
         for code in [23, 16, 17, 18, 19, 20] {
             #expect(MediaKeyPress(subtype: 8, data1: data1(code, state: 0xA)) == nil)
         }
+        // Illumination toggle is passed to macOS, and recognized so the tap can record the keyboard pass.
+        #expect(MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0xA)))
+        #expect(MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0xB)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0x5)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(16, state: 0xA)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 7, data1: data1(23, state: 0xA)))
         // Other system-defined subtypes (e.g. 7, mouse buttons) and unknown key states.
         #expect(MediaKeyPress(subtype: 7, data1: data1(0, state: 0xA)) == nil)
         #expect(MediaKeyPress(subtype: 8, data1: data1(0, state: 0x5)) == nil)

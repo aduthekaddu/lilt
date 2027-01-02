@@ -236,6 +236,42 @@ struct OutputDevice {
         return value as String
     }
 
+    /// True when this output is the Mac's built-in internal speakers in any system language.
+    /// External devices (AirPods, USB, HDMI, AirPlay) and wired headphones return false.
+    func isBuiltInSpeaker() -> Bool {
+        var transportAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                          mScope: kAudioObjectPropertyScopeGlobal,
+                                                          mElement: kAudioObjectPropertyElementMain)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &transportAddress, 0, nil, &size, &transport) == noErr,
+              transport == kAudioDeviceTransportTypeBuiltIn else {
+            return false
+        }
+        var sourceAddress = address(kAudioDevicePropertyDataSource, kAudioObjectPropertyElementMain)
+        var dataSource: UInt32 = 0
+        var sourceSize = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectHasProperty(id, &sourceAddress),
+           AudioObjectGetPropertyData(id, &sourceAddress, 0, nil, &sourceSize, &dataSource) == noErr {
+            let internalSpeakers: UInt32 = 0x6973706B // 'ispk'
+            return dataSource == internalSpeakers
+        }
+        var jackAddress = address(kAudioDevicePropertyJackIsConnected, kAudioObjectPropertyElementMain)
+        var jackConnected: UInt32 = 0
+        var jackSize = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectHasProperty(id, &jackAddress),
+           AudioObjectGetPropertyData(id, &jackAddress, 0, nil, &jackSize, &jackConnected) == noErr,
+           jackConnected != 0 {
+            return false
+        }
+        return true
+    }
+
+    /// Target label for the HUD: `nil` for built-in internal speakers regardless of macOS locale.
+    func hudTargetName() -> String? {
+        isBuiltInSpeaker() ? nil : name()
+    }
+
     /// The level is read last, so it is the newest when it is shown.
     func reading(name: String?) -> Reading {
         let controls = MediaKeySnapshot.Output(device: id, name: name, elements: volumeElements(),
@@ -310,7 +346,7 @@ final class VolumeSource: ActivitySource {
         detach()
         guard let device = defaultOutput() else { return }
         self.device = device
-        let name = device.name(), reading = device.reading(name: name)
+        let name = device.hudTargetName(), reading = device.reading(name: name)
         controlsChanged(to: reading.controls)
         lastLevel = reading.level
         lastMuted = reading.isMuted
@@ -506,7 +542,8 @@ enum DisplayBrightness {
 
     @MainActor
     static func displayName(_ display: CGDirectDisplayID) -> String? {
-        NSScreen.screens.first {
+        guard CGDisplayIsBuiltin(display) == 0 else { return nil }
+        return NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
         }?.localizedName
     }

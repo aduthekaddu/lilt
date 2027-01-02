@@ -52,6 +52,20 @@ public struct MediaKeyPress: Equatable, Sendable {
         self.key = key
         isRepeat = data1 & 0x1 != 0
     }
+
+    /// `NX_KEYTYPE_ILLUMINATION_TOGGLE`: keyboard backlight on/off toggle, passed through to macOS.
+    public static let keyboardBacklightToggleKeyCode = 23
+
+    /// True when a system-defined event is a keyboard illumination toggle press or release.
+    /// The tap passes it through untouched to macOS and records a keyboard pass so the resulting
+    /// hardware notification still surfaces a HUD.
+    public static func isKeyboardBacklightToggle(subtype: Int, data1: Int) -> Bool {
+        guard subtype == Self.mediaKeySubtype, ((data1 >> 16) & 0xFFFF) == keyboardBacklightToggleKeyCode else {
+            return false
+        }
+        let state = (data1 >> 8) & 0xFF
+        return state == 0xA || state == 0xB
+    }
 }
 
 /// Modifier keys held with a media key.
