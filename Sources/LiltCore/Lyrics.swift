@@ -30,6 +30,8 @@ public struct SyncedLyrics: Equatable, Sendable {
 
     /// In the order they are sung.
     public let lines: [Line]
+    /// How many characters a second this song gets through, breaths included: see `middlePace(of:)`.
+    let pace: Double
     /// Longer than any song.
     static let maximumLines = 600
     static let maximumLineLength = 200
@@ -67,6 +69,7 @@ public struct SyncedLyrics: Equatable, Sendable {
     init?(sorted lines: [Line]) {
         guard lines.contains(where: { !$0.text.isEmpty }) else { return nil }
         self.lines = lines
+        pace = Self.middlePace(of: lines)
     }
 
     static func isInOrder(_ cues: [Cue]) -> Bool { zip(cues, cues.dropFirst()).allSatisfy { $0.time <= $1.time } }
@@ -118,8 +121,32 @@ public struct SyncedLyrics: Equatable, Sendable {
 
     // MARK: - The light that runs through a line
 
-    /// Without the words' own moments, the light goes ahead of the voice rather than behind it: few sing this fast.
+    /// The rest of a line whose last word has no moment of its own is lit this fast.
     static let charactersPerSecond = 17.0
+
+    /// Without the words' own moments, a line is sung until the next one begins, less a breath: the light has gone through
+    /// the line by this share of the time.
+    static let sung = 0.85
+    /// A line that the next one follows only much later is not sung much slower than the rest of the song.
+    static let slack = 1.5
+    /// The song's pace is taken from the lines that another follows within this time. A longer wait is more likely a solo
+    /// than slow words.
+    static let closeBy: TimeInterval = 10
+    /// For a song with no such line.
+    static let usualPace = 12.0
+    static let likelyPaces = 4.0...24.0
+
+    /// The characters of a line over the time until the next one, for the middle one of the song's lines.
+    static func middlePace(of lines: [Line]) -> Double {
+        let paces = zip(lines, lines.dropFirst()).compactMap { (line, next) -> Double? in
+            let room = next.time - line.time
+            return line.text.isEmpty || room <= 0 || room > closeBy ? nil : Double(line.text.count) / room
+        }.sorted()
+        guard !paces.isEmpty else { return usualPace }
+        let middle = paces.count / 2
+        let pace = paces.count.isMultiple(of: 2) ? (paces[middle - 1] + paces[middle]) / 2 : paces[middle]
+        return min(likelyPaces.upperBound, max(likelyPaces.lowerBound, pace))
+    }
 
     /// When the light starts on the line and when it has reached the end.
     public func light(of index: Int) -> ClosedRange<TimeInterval> {
@@ -129,8 +156,13 @@ public struct SyncedLyrics: Equatable, Sendable {
             let end = last.characters < line.text.count ? last.time + Double(line.text.count - last.characters) / Self.charactersPerSecond : last.time
             return min(first.time, line.time)...max(end, line.time)
         }
-        let start = line.time - Self.lead, room = index + 1 < lines.count ? lines[index + 1].time - line.time : .infinity
-        return start...(start + min(max(0.35, Double(line.text.count) / Self.charactersPerSecond), max(0, room) * 0.75))
+        // An empty line after it says where the singer stops, however short the words. Otherwise they take a breath before
+        // the next line.
+        let next = index + 1 < lines.count ? lines[index + 1] : nil
+        let room = next.map { max(0, $0.time - line.time) } ?? .infinity
+        let sung = next?.text.isEmpty == true ? room : min(room * Self.sung, Double(line.text.count) / pace * Self.slack)
+        let start = line.time - Self.lead
+        return start...(start + max(sung, min(0.35, room * Self.sung)))
     }
 
     /// How many of the line's characters are lit at `position`, as a share of them all.

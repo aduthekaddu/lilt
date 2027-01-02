@@ -263,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
-    /// Drags of files from other apps: a shake summons the tray, and coming near the notch
+    /// Drags of files from other apps: a shake or a held key summons the tray, and coming near the notch
     /// opens the drop zone before the drag reaches the top edge, where macOS would open
     /// Mission Control. While the watcher follows a drag it, not the island's own drag exit,
     /// decides when the drag has left; without its events the island behaves as before.
@@ -285,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let frame = self.window.panel.frame
             return self.controller.layout.dropZoneFrame(centerX: frame.midX, top: frame.maxY)
         }
-        dragWatcher.onShake = { [weak self] point in self?.tray.show(at: point) }
+        dragWatcher.onSummonTray = { [weak self] point in self?.tray.show(at: point) }
         dragWatcher.onApproach = { [weak self] near in self?.controller.send(near ? .dragEntered : .dragExited) }
         dragWatcher.onSessionEnded = { [weak self] in
             self?.controller.send(.dragEnded)
@@ -608,7 +608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         syncFullscreenWatcher()
         dragWatcher.options = preferences.dragOptions
-        if !preferences.dragOptions.shake { tray.hide() }
+        if !preferences.dragOptions.opensTray { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()

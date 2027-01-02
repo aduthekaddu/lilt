@@ -11,7 +11,7 @@ final class Preferences {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case dualBubbles, autoDuo, stepAside, guardsTopEdge
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
-        case shakeForTray, shakeSensitivity, openShelfOnApproach
+        case shakeForTray, shakeSensitivity, trayKey, openShelfOnApproach
         case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
         case surfaceStyle, accentMode, accentColor, ambientGlow, progressLine, openSize, menuBarBackdrop, menuBarRoundedCorners
         case showCompanion, companionSkin, companionTracksPointer
@@ -75,6 +75,8 @@ final class Preferences {
     var shakeForTray: Bool { didSet { save(.shakeForTray, shakeForTray) } }
     /// A `ShakeSensitivity` raw value.
     var shakeSensitivity: String { didSet { save(.shakeSensitivity, shakeSensitivity) } }
+    /// A `TrayKey` raw value: the key that opens the tray when it is held during a file drag.
+    var trayKey: String { didSet { save(.trayKey, trayKey) } }
     var openShelfOnApproach: Bool { didSet { save(.openShelfOnApproach, openShelfOnApproach) } }
     var nowPlayingPeeks: Bool { didSet { save(.nowPlayingPeeks, nowPlayingPeeks) } }
     /// Whether Lilt may ask the lyrics server about songs. Off until the user allows it.
@@ -152,6 +154,7 @@ final class Preferences {
             Key.visualizer.rawValue: "auto",
             Key.shakeForTray.rawValue: true,
             Key.shakeSensitivity.rawValue: ShakeSensitivity.medium.rawValue,
+            Key.trayKey.rawValue: TrayKey.none.rawValue,
             Key.openShelfOnApproach.rawValue: true,
             Key.nowPlayingPeeks.rawValue: true,
             Key.looksUpLyrics.rawValue: false,
@@ -209,6 +212,7 @@ final class Preferences {
         visualizer = defaults.string(forKey: Key.visualizer.rawValue) ?? "auto"
         shakeForTray = defaults.bool(forKey: Key.shakeForTray.rawValue)
         shakeSensitivity = defaults.string(forKey: Key.shakeSensitivity.rawValue) ?? ShakeSensitivity.medium.rawValue
+        trayKey = defaults.string(forKey: Key.trayKey.rawValue) ?? TrayKey.none.rawValue
         openShelfOnApproach = defaults.bool(forKey: Key.openShelfOnApproach.rawValue)
         nowPlayingPeeks = defaults.bool(forKey: Key.nowPlayingPeeks.rawValue)
         looksUpLyrics = defaults.bool(forKey: Key.looksUpLyrics.rawValue)
@@ -268,8 +272,9 @@ final class Preferences {
 
     /// Without the shelf there is nowhere to keep a file, so no drag is followed.
     var dragOptions: DragWatcher.Options {
-        DragWatcher.Options(shake: shakeForTray && self[.shelf], sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
-                            approach: openShelfOnApproach && self[.shelf])
+        let key = TrayKey(rawValue: trayKey) ?? TrayKey.none
+        return DragWatcher.Options(shake: shakeForTray && self[.shelf], sensitivity: ShakeSensitivity(rawValue: shakeSensitivity) ?? .medium,
+                                   approach: openShelfOnApproach && self[.shelf], trayKey: self[.shelf] ? key : TrayKey.none)
     }
 
     /// Lilt's own toggle, or the Mac's Reduce Motion setting.
