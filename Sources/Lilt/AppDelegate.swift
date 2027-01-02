@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var host: ActivityHost!
     private lazy var parts = PartSources { [unowned self] in sources(of: $0) }
     private let timers = TimerSource()
-    private let soundscape = SoundscapePlayer()
+    private let soundscape = SoundscapePlayer.shared
     private lazy var nowPlaying = NowPlayingSource(artwork: artwork, lyrics: LyricsSource(look: LyricsLibrary(server: preferences.lyricsServer).look))
     private let power = PowerMonitor()
     private lazy var battery = BatterySource(monitor: power, peekDuration: preferences.behavior.peekDuration)
@@ -771,6 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         fullscreen.lookAgain()
         hudReplacement.refresh()
         nowPlaying.refresh()
+        soundscape.lookAgain()
         clipboard.setResting(false)
         dragWatcher.start()
         controller.send(.suppress(.asleep, false))

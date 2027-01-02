@@ -90,7 +90,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   FileReading                    what was read in a picture or PDF: rows of words, codes, and how a tall picture is cut to be read
   PictureFile                    whether a picture file is all there, or ends too soon
   SoundCue / SoundSynthesizer    procedural 16-bit PCM WAV micro-sounds (zero bundled audio files)
-  FocusSoundscape                brown noise, pink noise, rain and a pad made sample by sample; the mixer fades them in, out and from one to another
+  FocusSoundscape                brown noise, pink noise, rain and a pad made sample by sample for each ear; the mixer fades them in, out and from one to another
+  SoundscapeOutput               when the engine behind them starts, stops, and is tried again after it failed
   CompanionEngine                Pip's moods: what each event does to it, and when a mood is over
   AgentHookProtocol              what each agent's hook says -> one AgentHookEvent, and the answer in the agent's own form
   AgentLedger                    every agent session: events in, effects out; which one is in front and what it waits for
@@ -125,7 +126,7 @@ Lilt (app)
   MediaShrinker                  AVFoundation: writes a video or sound again as a MediaPlan says, or as a GIF
   PictureCutout, TextReader      Vision: a subject without its background; words, QR codes and barcodes
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
-  SoundscapePlayer               AVAudioEngine with a source node for the focus soundscape, running only while a Focus block runs and its fade out
+  SoundscapePlayer               AVAudioEngine with a source node for the focus soundscape, on a queue of its own; it runs only during a Focus block or a preview, and the fade after it
   TunePlayer, TunePicture        plays one tune and lets go of it; draws it at any moment, for the page and for pictures
   AppJump                        brings an app, a terminal's tab or a tmux pane in front
   ClipboardShelf                 Command-V to shelf files

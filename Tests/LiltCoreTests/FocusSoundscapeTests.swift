@@ -16,6 +16,12 @@ struct FocusSoundscapeTests {
         (samples.reduce(0) { $0 + Double($1) * Double($1) } / Double(samples.count)).squareRoot()
     }
 
+    private static func ears(of mixer: inout SoundscapeMixer, seconds: Double) -> (left: [Float], right: [Float]) {
+        var left = [Float](repeating: 0, count: Int(seconds * mixer.sampleRate)), right = left
+        left.withUnsafeMutableBufferPointer { left in right.withUnsafeMutableBufferPointer { mixer.fill(left: left, right: $0) } }
+        return (left, right)
+    }
+
     /// How often the sound crosses zero in a second: more for a brighter sound.
     private static func crossings(_ samples: [Float], seconds: Double = 2) -> Double {
         Double(zip(samples, samples.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count) / seconds
@@ -40,6 +46,29 @@ struct FocusSoundscapeTests {
         #expect(Self.samples(.off, seconds: 0.1).allSatisfy { $0 == 0 })
     }
 
+    /// A drop of rain that is cut off at full scale is a crackle, and the loudest moment is long in coming.
+    @Test func nothingIsCutOffAtFullScale() {
+        for soundscape in Self.sounds {
+            let loudest = Self.samples(soundscape, seconds: 30).reduce(0) { max($0, abs($1)) }
+            #expect(loudest < 0.7, "\(soundscape) goes up to \(loudest)")
+        }
+    }
+
+    /// The same sound in both ears is in the middle of the head. In two of its own it is all around.
+    @Test func eachEarHearsItsOwn() {
+        for soundscape in Self.sounds {
+            var mixer = SoundscapeMixer(sampleRate: Self.rate)
+            (mixer.wanted, mixer.volume) = (soundscape, 1)
+            _ = Self.ears(of: &mixer, seconds: SoundscapeMixer.fadeSeconds)
+            let (left, right) = Self.ears(of: &mixer, seconds: 4)
+            #expect((0.05...0.2).contains(Self.rms(left)) && (0.05...0.2).contains(Self.rms(right)), "\(soundscape)")
+            let both = zip(left, right).reduce(0) { $0 + Double($1.0) * Double($1.1) } / Double(left.count)
+            let alike = both / (Self.rms(left) * Self.rms(right))
+            // The pad's tones are the same, as two that differ would cancel each other out in a room. Only their swell differs.
+            #expect(soundscape == .warmPad ? (0.5...0.99).contains(alike) : abs(alike) < 0.1, "\(soundscape): \(alike)")
+        }
+    }
+
     @Test func eachSoundscapeHasItsOwnCharacter() {
         let brown = Self.crossings(Self.samples(.brownNoise))
         let pink = Self.crossings(Self.samples(.pinkNoise))
@@ -56,10 +85,9 @@ struct FocusSoundscapeTests {
         for soundscape in Self.sounds {
             #expect(Self.samples(soundscape, seconds: 0.2) == Self.samples(soundscape, seconds: 0.2), "\(soundscape)")
         }
-        for soundscape in [FocusSoundscape.brownNoise, .pinkNoise, .rain] {
+        for soundscape in Self.sounds {
             #expect(Self.samples(soundscape, seconds: 0.2, seed: 1) != Self.samples(soundscape, seconds: 0.2, seed: 2), "\(soundscape)")
         }
-        #expect(Self.samples(.warmPad, seconds: 0.2, seed: 1) == Self.samples(.warmPad, seconds: 0.2, seed: 2))
     }
 
     @Test func itPlaysOnlyWhileAFocusBlockRuns() {
@@ -105,15 +133,13 @@ struct FocusSoundscapeTests {
 
     @Test func theMixerFadesInAndOut() {
         var mixer = SoundscapeMixer(sampleRate: Self.rate)
-        #expect(mixer.isSilent)
-        #expect(mixer.next() == 0)
+        #expect(mixer.next() == .zero)
 
         mixer.wanted = .brownNoise
-        #expect(!mixer.isSilent)
         let fade = Int(SoundscapeMixer.fadeSeconds * Self.rate)
-        var first: [Float] = []
+        var first: [SIMD2<Float>] = []
         for _ in 0..<fade { first.append(mixer.next()) }
-        #expect(first.prefix(100).allSatisfy { abs($0) < 0.001 }, "It starts from silence.")
+        #expect(first.prefix(100).allSatisfy { abs($0.x) < 0.001 && abs($0.y) < 0.001 }, "It starts from silence.")
         #expect(mixer.gain > 0.99 && mixer.gain <= 1)
         _ = mixer.next()
         _ = mixer.next()
@@ -131,8 +157,8 @@ struct FocusSoundscapeTests {
             if steps > fade + 10 { break }
         }
         #expect(abs(steps - fade) <= 2, "It fades out in \(steps) samples.")
-        #expect(mixer.isSilent)
-        #expect(mixer.next() == 0)
+        #expect(mixer.gain == 0)
+        #expect(mixer.next() == .zero)
     }
 
     @Test func anotherSoundscapeComesInOnlyOnceTheFirstIsGone() {
@@ -167,9 +193,7 @@ struct FocusSoundscapeTests {
             mixer.volume = volume
             mixer.wanted = .pinkNoise
             for _ in 0..<Int(SoundscapeMixer.fadeSeconds * Self.rate) + 10 { _ = mixer.next() }
-            var samples = [Float](repeating: 0, count: Int(Self.rate))
-            samples.withUnsafeMutableBufferPointer { mixer.fill($0) }
-            return Self.rms(samples)
+            return Self.rms(Self.ears(of: &mixer, seconds: 1).left)
         }
         let full = level(1)
         let half = level(0.5)
