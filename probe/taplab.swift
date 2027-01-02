@@ -303,5 +303,37 @@ case "tones":     // tones <device> <seconds> <hz> <hz>: how loud each of two to
         }
         say(String(format: "%.0f Hz %.3f, %.0f Hz %.3f", hertz[0], levels[0], hertz[1], levels[1]))
     }
+case "holes":     // holes <pid> <frames> <mono|dev> <out|alone> <latency key> <safety> <seconds>: counts what is missing in the tapped sound itself
+    let out = defaultOutput(), uid = str(out, kAudioDevicePropertyDeviceUID), object = processObject(pid_t(args[1])!)
+    let d = args[3] == "dev" ? CATapDescription(processes: [object], deviceUID: uid, stream: 0) : CATapDescription(stereoMixdownOfProcesses: [object])
+    d.name = "TapLab"; d.isPrivate = true; d.muteBehavior = args[4] == "out" ? .muted : .unmuted
+    var tap: AudioObjectID = 0, agg: AudioObjectID = 0
+    let e1 = AudioHardwareCreateProcessTap(d, &tap)
+    var sub: [String: Any] = [kAudioSubTapUIDKey: d.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]
+    if args[5] != "0" { sub[kAudioSubTapExtraInputLatencyKey] = Int(args[5])! }
+    var whole: [String: Any] = [kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString, kAudioAggregateDeviceIsPrivateKey: true,
+        kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapListKey: [sub]]
+    if args[4] == "out" { whole[kAudioAggregateDeviceMainSubDeviceKey] = uid; whole[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: uid]] }
+    let e2 = AudioHardwareCreateAggregateDevice(whole as CFDictionary, &agg)
+    var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(args[2])!; AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v)
+    var said = ""
+    if args[6] != "0" { var b = addr(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput), w = UInt32(args[6])!; said = " set safety \(AudioObjectSetPropertyData(agg, &b, 0, nil, 4, &w))" }
+    var holes = 0, longest = 0, run = 0, heard = 0, jumps = 0, next = -1.0, age = 0.0, slow = 0.0, before: UInt64 = 0
+    var info = mach_timebase_info_data_t(); mach_timebase_info(&info); let ms = Double(info.numer) / Double(info.denom) / 1e6
+    var proc: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { now, input, inTime, output, _ in
+        let i = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).last!, x = i.mData!.assumingMemoryBound(to: Float.self), ch = Int(i.mNumberChannels), n = Int(i.mDataByteSize) / 4 / ch
+        for k in 0..<n {
+            if x[k * ch] == 0 { run += 1 } else { if run >= 16, heard > 0 { holes += 1; longest = max(longest, run) }; run = 0; heard += 1 }
+        }
+        if let o = UnsafeMutableAudioBufferListPointer(output).first, let y = o.mData?.assumingMemoryBound(to: Float.self) { for k in 0..<min(Int(o.mDataByteSize), Int(i.mDataByteSize)) / 4 { y[k] = x[k] * 0.3 } }
+        if next >= 0, abs(inTime.pointee.mSampleTime - next) > 0.5 { jumps += 1 }
+        next = inTime.pointee.mSampleTime + Double(n); age = (Double(now.pointee.mHostTime) - Double(inTime.pointee.mHostTime)) * ms
+        if before > 0 { slow = max(slow, Double(now.pointee.mHostTime - before) * ms) }; before = now.pointee.mHostTime
+    }
+    let e3 = AudioDeviceStart(agg, proc)
+    RunLoop.current.run(until: Date() + Double(args[7])!)
+    say("\(args[2...6].joined(separator: " ")): errors \(e1) \(e2) \(e3)\(said), heard \(heard), HOLES \(holes) longest \(longest), jumps \(jumps), input \(String(format: "%.1f", age)) ms old, longest wait \(String(format: "%.1f", slow)) ms, safety in \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput) ?? 0) out \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0); device safety \(u32(out, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0) buffer \(u32(out, kAudioDevicePropertyBufferFrameSize) ?? 0)")
+    AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
 default: print("?")
 }
