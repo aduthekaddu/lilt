@@ -13,8 +13,6 @@ public enum CommandURL {
     public static let commands: Set<String> = ["open", "expand", "close", "collapse", "toggle", "pin", "timer", "awake", "clipboard", "settings"]
     /// Longer addresses are not read.
     public static let longest = 1024
-    /// As many letters as the island shows of a timer's name.
-    public static let longestLabel = 40
 
     private static let usage = "lilt:// addresses: open, close, toggle, pin[/on|/off], timer/<duration>[/<label>], timer/cancel/<id>, "
         + "awake[/<duration>|/indefinite|/off], clipboard, settings"
@@ -46,17 +44,24 @@ public enum CommandURL {
             throw refusal("an address cannot show the list of timers; lilt timer list does")
         }
         if command == "timer", words.count > 1, words.first != "cancel" {
-            let label = words.dropFirst().joined(separator: " ")
-            guard label.count <= longestLabel else { throw refusal("a timer's name has \(longestLabel) letters at most") }
+            let label = words.dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces.union(joiners))
+            let longest = TimerLedger.maximumNameLength
+            guard label.count <= longest else { throw refusal("a timer's name has \(longest) letters at most") }
+            words = [words[0]] + (label.isEmpty ? [] : [label])
         }
         let delivery = try LiltCommand.delivery(for: [command] + words, options: [:], now: now, usage: usage)
         guard delivery.name == LiltCommand.notificationName, let object = delivery.object else { throw refusal(usage) }
         return object
     }
 
-    /// No control or format characters, which could hide what a name says.
+    /// What joins two signs to one, as a woman and a laptop to a woman at her laptop, or keeps them apart. Persian and
+    /// Hindi words are spelled with them.
+    private static let joiners = CharacterSet(charactersIn: "\u{200C}\u{200D}")
+
+    /// No control characters, and no format characters but the joiners, as they could hide what a name says.
     private static func isShown(_ c: Unicode.Scalar) -> Bool {
         switch c.properties.generalCategory {
+        case .format where joiners.contains(c): true
         case .control, .format, .unassigned, .privateUse, .surrogate, .lineSeparator, .paragraphSeparator: false
         default: true
         }

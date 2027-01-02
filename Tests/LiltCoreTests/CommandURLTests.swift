@@ -47,6 +47,15 @@ struct CommandURLTests {
         #expect(try command("lilt://timer/10m/In%2FOut") == "timer:600:In/Out")
         #expect(try command("lilt://timer/10m/Tea/break") == "timer:600:Tea break")
         #expect(try command("lilt://timer/5m/caf%C3%A9") == "timer:300:café")
+        // A joiner makes one sign of two: a woman, a joiner and a laptop.
+        #expect(try command("lilt://timer/5m/%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB%20Code") == "timer:300:\u{1F469}\u{200D}\u{1F4BB} Code")
+    }
+
+    /// A timer's row would stand there without a word.
+    @Test func aBlankNameIsNoName() throws {
+        #expect(try command("lilt://timer/5m/%20") == "timer:300:Timer")
+        #expect(try command("lilt://timer/5m/%E2%80%8D%20%E2%80%8C") == "timer:300:Timer")
+        #expect(try command("lilt://timer/5m/%20Tea%20") == "timer:300:Tea")
     }
 
     /// What is not harmless from any web page stays with the `lilt` command, which only this Mac's own programs run.
@@ -64,7 +73,7 @@ struct CommandURLTests {
         #expect(refusal("lilt://pin/maybe")?.contains("pin takes on, off") == true)
         #expect(refusal("lilt://awake/tomorrow") != nil)
         #expect(refusal("lilt://clipboard/now") != nil)
-        #expect(refusal("lilt://timer/5m/" + String(repeating: "a", count: CommandURL.longestLabel + 1))?.contains("40 letters") == true)
+        #expect(refusal("lilt://timer/5m/" + String(repeating: "a", count: TimerLedger.maximumNameLength + 1))?.contains("40 letters") == true)
     }
 
     /// An address carries a command and its words and nothing that another reader could take another way.

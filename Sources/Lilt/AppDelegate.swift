@@ -359,9 +359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// wrong key gets, since nobody reads a reason there.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let commands else { return waitingAddresses += urls }
-        for url in urls {
-            if case .refused = commands.open(url) { NSSound.beep() }
-        }
+        let outcomes = urls.map(commands.open)
+        if outcomes.contains(where: { if case .refused = $0 { true } else { false } }) { NSSound.beep() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
