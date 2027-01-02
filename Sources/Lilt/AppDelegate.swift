@@ -685,6 +685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SoundEngine.shared.enabled = preferences.soundsEnabled
         SoundEngine.shared.uiSoundsEnabled = preferences.uiSoundsEnabled
         SoundEngine.shared.volume = Float(preferences.soundVolume)
+        SoundEngine.shared.palette = preferences.soundPalette
         agents.tunes.volume = Float(preferences.soundVolume)
         agents.tuneRules = AgentTuneRules(isOn: preferences.soundsEnabled, playsWhenDone: preferences.playsTurns)
     }

@@ -8,7 +8,7 @@ import Observation
 @MainActor @Observable
 final class Preferences {
     enum Key: String, CaseIterable {
-        case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
+        case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, soundPalette, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
         case dualBubbles, autoDuo, stepAside, guardsTopEdge, captureHiding
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, trayKey, openShelfOnApproach
@@ -52,6 +52,8 @@ final class Preferences {
     var soundsEnabled: Bool { didSet { save(.soundsEnabled, soundsEnabled) } }
     var uiSoundsEnabled: Bool { didSet { save(.uiSoundsEnabled, uiSoundsEnabled) } }
     var soundVolume: Double { didSet { save(.soundVolume, soundVolume) } }
+    /// A `SoundPalette` raw value.
+    var soundPaletteName: String { didSet { save(.soundPalette, soundPaletteName) } }
     /// The last bars of an agent's turn play in place of the chime when it ends.
     var playsTurns: Bool { didSet { save(.playsTurns, playsTurns) } }
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
@@ -135,6 +137,7 @@ final class Preferences {
             Key.soundsEnabled.rawValue: true,
             Key.uiSoundsEnabled.rawValue: true,
             Key.soundVolume.rawValue: 0.25,
+            Key.soundPalette.rawValue: SoundPalette.lilt.rawValue,
             Key.playsTurns.rawValue: false,
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
@@ -192,6 +195,7 @@ final class Preferences {
         soundsEnabled = defaults.bool(forKey: Key.soundsEnabled.rawValue)
         uiSoundsEnabled = defaults.bool(forKey: Key.uiSoundsEnabled.rawValue)
         soundVolume = min(0.8, max(0.05, defaults.double(forKey: Key.soundVolume.rawValue)))
+        soundPaletteName = defaults.string(forKey: Key.soundPalette.rawValue) ?? SoundPalette.lilt.rawValue
         playsTurns = defaults.bool(forKey: Key.playsTurns.rawValue)
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
@@ -248,6 +252,9 @@ final class Preferences {
     }
 
     var openSize: OpenSize { OpenSize(rawValue: openSizeName) ?? .standard }
+
+    /// A name this version does not know, say from a newer Lilt, plays the usual tones.
+    var soundPalette: SoundPalette { SoundPalette(rawValue: soundPaletteName) ?? .lilt }
 
     /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {
