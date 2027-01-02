@@ -297,6 +297,11 @@ public enum LiltCommand {
                 throw Refusal(message: "clipboard takes no arguments", status: usageStatus)
             }
             return Delivery(name: notificationName, object: "clipboard")
+        case "capture-hide":
+            guard positional.count == 2, CaptureHiding(argument: positional[1].lowercased()) != nil else {
+                throw Refusal(message: CaptureHiding.usage, status: usageStatus)
+            }
+            return Delivery(name: notificationName, object: "capture-hide:\(positional[1].lowercased())")
         case "awake":
             if positional.count == 1 {
                 return Delivery(name: notificationName, object: "awake")

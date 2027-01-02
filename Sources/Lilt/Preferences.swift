@@ -9,7 +9,7 @@ import Observation
 final class Preferences {
     enum Key: String, CaseIterable {
         case expandOnHover, hoverDelay, collapseDelay, haptics, soundsEnabled, uiSoundsEnabled, soundVolume, motionPreset, reduceMotion, swipeGestures, swipeBetweenPages
-        case dualBubbles, autoDuo, stepAside, guardsTopEdge
+        case dualBubbles, autoDuo, stepAside, guardsTopEdge, captureHiding
         case hudsInFullscreen, hideInFullscreen, replaceSystemHUD, showMenuBarIcon, visualizer
         case shakeForTray, shakeSensitivity, trayKey, openShelfOnApproach
         case nowPlayingPeeks, looksUpLyrics, lyricsServer, ignoredPlayers, pausedLinger, timerSound
@@ -20,8 +20,8 @@ final class Preferences {
         case debugInterface = "LiltDebugInterface"
 
         /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics.
-        /// A file must not give that for the person at the other Mac.
-        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer].contains(self) }
+        /// A file must not grant access or turn off capture hiding on this Mac.
+        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer, .captureHiding].contains(self) }
     }
 
     private let defaults: UserDefaults
@@ -57,6 +57,7 @@ final class Preferences {
     var swipeGestures: Bool { didSet { save(.swipeGestures, swipeGestures) } }
     var swipeBetweenPages: Bool { didSet { save(.swipeBetweenPages, swipeBetweenPages) } }
     var dualBubbles: Bool { didSet { save(.dualBubbles, dualBubbles) } }
+    var captureHiding: CaptureHiding { didSet { save(.captureHiding, captureHiding.rawValue) } }
     var autoDuo: Bool { didSet { save(.autoDuo, autoDuo) } }
     /// A `StepAsideKey` raw value.
     var stepAside: String { didSet { save(.stepAside, stepAside) } }
@@ -138,6 +139,7 @@ final class Preferences {
             Key.swipeGestures.rawValue: true,
             Key.swipeBetweenPages.rawValue: true,
             Key.dualBubbles.rawValue: true,
+            Key.captureHiding.rawValue: CaptureHiding.nothing.rawValue,
             Key.autoDuo.rawValue: false,
             Key.stepAside.rawValue: StepAsideKey.none.rawValue,
             Key.guardsTopEdge.rawValue: false,
@@ -194,6 +196,7 @@ final class Preferences {
         swipeGestures = defaults.bool(forKey: Key.swipeGestures.rawValue)
         swipeBetweenPages = defaults.bool(forKey: Key.swipeBetweenPages.rawValue)
         dualBubbles = defaults.bool(forKey: Key.dualBubbles.rawValue)
+        captureHiding = CaptureHiding(stored: defaults.string(forKey: Key.captureHiding.rawValue))
         autoDuo = defaults.bool(forKey: Key.autoDuo.rawValue)
         stepAside = defaults.string(forKey: Key.stepAside.rawValue) ?? StepAsideKey.none.rawValue
         guardsTopEdge = defaults.bool(forKey: Key.guardsTopEdge.rawValue)
@@ -253,7 +256,7 @@ final class Preferences {
                               collapseDelay: max(0.1, min(3, collapseDelay)), haptics: haptics,
                               hudsInFullscreen: hudsInFullscreen, swipeGestures: swipeGestures,
                               swipeBetweenPages: swipeBetweenPages, voiceOver: NSWorkspace.shared.isVoiceOverEnabled,
-                              dualBubbles: dualBubbles, autoDuo: autoDuo,
+                              dualBubbles: dualBubbles, autoDuo: autoDuo, captureHiding: captureHiding,
                               stepAside: StepAsideKey(rawValue: stepAside) ?? .none, guardsTopEdge: guardsTopEdge, toolbox: toolbox)
     }
 
