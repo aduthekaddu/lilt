@@ -256,5 +256,31 @@ case "hear":     // hear <device> <seconds>: the pitch, the level, and when with
     }
     AudioDeviceStart(d, proc)
     for _ in 0..<Int(args[2])! { RunLoop.current.run(until: Date() + 1); let r = rises, t = top; rises = 0; top = 0; if t > 0 { say(String(format: "%d Hz, level %.3f", r, t)) } }
+case "delay":     // delay <pid> <frames> <drift 0|1> <mono|dev> <seconds>: how late the sound comes back
+    let out = defaultOutput(), uid = str(out, kAudioDevicePropertyDeviceUID), object = processObject(pid_t(args[1])!)
+    let d = args[4] == "dev" ? CATapDescription(processes: [object], deviceUID: uid, stream: 0) : CATapDescription(stereoMixdownOfProcesses: [object])
+    d.name = "TapLab"; d.isPrivate = true; d.muteBehavior = .muted
+    var tap: AudioObjectID = 0, agg: AudioObjectID = 0
+    let e1 = AudioHardwareCreateProcessTap(d, &tap)
+    let sub: [String: Any] = args[3] == "1" ? [kAudioSubTapUIDKey: d.uuid.uuidString, kAudioSubTapDriftCompensationKey: true] : [kAudioSubTapUIDKey: d.uuid.uuidString]
+    let e2 = AudioHardwareCreateAggregateDevice([kAudioAggregateDeviceNameKey: "TapLab", kAudioAggregateDeviceUIDKey: "dev.taplab." + UUID().uuidString, kAudioAggregateDeviceIsPrivateKey: true,
+        kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceMainSubDeviceKey: uid, kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: uid]], kAudioAggregateDeviceTapListKey: [sub]] as CFDictionary, &agg)
+    var a = addr(kAudioDevicePropertyBufferFrameSize), v = UInt32(args[2])!; AudioObjectSetPropertyData(agg, &a, 0, nil, 4, &v)
+    var times = (0.0, 0.0), calls = 0, first = 0.0
+    let began = CFAbsoluteTimeGetCurrent()
+    var info = mach_timebase_info_data_t(); mach_timebase_info(&info); let ms = Double(info.numer) / Double(info.denom) / 1e6
+    var proc: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { now, input, inTime, output, outTime in
+        let i = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).last!, o = UnsafeMutableAudioBufferListPointer(output)[0]
+        memcpy(o.mData!, i.mData!, Int(min(i.mDataByteSize, o.mDataByteSize)))
+        let x = o.mData!.assumingMemoryBound(to: Float.self); for k in 0..<Int(o.mDataByteSize) / 4 { x[k] *= 0.3 }
+        times = ((Double(now.pointee.mHostTime) - Double(inTime.pointee.mHostTime)) * ms, (Double(outTime.pointee.mHostTime) - Double(now.pointee.mHostTime)) * ms); calls += 1
+        if first == 0 { first = CFAbsoluteTimeGetCurrent() - began }
+    }
+    let e3 = AudioDeviceStart(agg, proc)
+    RunLoop.current.run(until: Date() + Double(args[5])!)
+    func all(_ id: AudioObjectID) -> String { [("latency", kAudioDevicePropertyLatency), ("safety", kAudioDevicePropertySafetyOffset), ("buffer", kAudioDevicePropertyBufferFrameSize)].map { "\($0.0) \(u32(id, $0.1, kAudioObjectPropertyScopeOutput) ?? 0)/\(u32(id, $0.1, kAudioObjectPropertyScopeInput) ?? 0)" }.joined(separator: " ") }
+    say("\(args[2]) frames, drift \(args[3]), \(args[4]): errors \(e1) \(e2) \(e3), calls \(calls), first after \(Int(first * 1000)) ms, input is \(Int(times.0)) ms old, output due in \(Int(times.1)) ms; aggregate \(all(agg)); device \(all(out)); \(format(tap))")
+    AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
 default: print("?")
 }

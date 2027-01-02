@@ -51,7 +51,7 @@ struct MixerDeskTests {
         desk.setVolume(0.5, of: Self.music)
         hands.answer?(false)
         #expect(hands.plans.isEmpty && desk.ledger.access == .refused && leave.state == .missing)
-        #expect(desk.ledger.apps.allSatisfy(\.isUntouched))
+        #expect(desk.ledger.apps.allSatisfy { $0.isUntouched })
         desk.setVolume(0.5, of: Self.music)
         #expect(hands.asked.count == 2)
     }
@@ -152,6 +152,7 @@ struct GainTests {
     }
 
     private let steady = [Float](repeating: 1, count: 2_000)
+    private let sides: [Float] = [[Float]](repeating: [0.2, 0.8], count: 100).flatMap { $0 }
 
     private func settled(_ target: Float) -> Gain {
         let gain = Gain()
@@ -173,7 +174,6 @@ struct GainTests {
 
     @Test func leftStaysLeft() {
         let gain = settled(1)
-        let sides = (0..<100).flatMap { _ in [Float(0.2), 0.8] }
         #expect(render(gain, sides, into: [2])[0] == sides)
         // A device with a buffer for each channel.
         #expect(render(gain, sides, into: [1, 1]).map { $0[50] } == [0.2, 0.8])
@@ -183,7 +183,7 @@ struct GainTests {
     @Test(arguments: [0, 1]) func oneSpeakerPlaysBothSides(right: Int) {
         let gain = settled(1)
         gain.channels = (0, right)
-        let sound = render(gain, (0..<100).flatMap { _ in [Float(0.2), 0.8] }, into: [1])[0]
+        let sound = render(gain, sides, into: [1])[0]
         #expect(sound.allSatisfy { abs($0 - 0.5) < 1e-6 })
     }
 
