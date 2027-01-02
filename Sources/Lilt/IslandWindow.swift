@@ -33,6 +33,7 @@ final class IslandWindow {
     init(controller: IslandController, actions: IslandActions, artwork: ArtworkProvider, companion: CompanionModel? = nil) {
         let size = controller.canvasSize
         panel = IslandPanel(frame: NSRect(origin: .zero, size: size))
+        controller.capture.apply = { [weak panel] in panel?.hideFromCapture($0) }
         host = IslandHostView(controller: controller, actions: actions, artwork: artwork, companion: companion)
         panel.contentView = host
         occlusion = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: nil) { [weak self] _ in

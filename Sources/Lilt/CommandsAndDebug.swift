@@ -30,6 +30,7 @@ final class CommandReceiver: NSObject {
     private let timers: TimerSource
     var openSettings: () -> Void = {}
     var openClipboard: () -> Void = {}
+    var setCaptureHiding: (CaptureHiding) -> Void = { _ in }
     var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
     /// Whether a part is on. A command for one that is off is refused.
     var isOn: (LiltPart) -> Bool = { _ in true }
@@ -80,6 +81,11 @@ final class CommandReceiver: NSObject {
             default: controller.send(.command(.togglePin))
             }
         case "clipboard": openClipboard()
+        case "capture-hide":
+            guard command.hasPrefix("capture-hide:"), let mode = CaptureHiding(argument: String(command.dropFirst("capture-hide:".count))) else {
+                return .refused(reason: CaptureHiding.usage)
+            }
+            setCaptureHiding(mode)
         case "awake": return keepAwake(parts.dropFirst().first)
         case "settings": openSettings()
         case "timer":
@@ -194,6 +200,7 @@ final class DebugInterface: NSObject {
         case .pressAction: name = "pressAction"
         case .togglePin: name = "togglePin"
         case .setPinned: name = "setPinned"
+        case .agenda: name = "agenda"
         case .setBehavior: name = "setBehavior"
         case .dragEntered: name = "dragEntered"
         case .dragExited: name = "dragExited"

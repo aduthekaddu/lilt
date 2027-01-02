@@ -73,9 +73,19 @@ struct LiltCommandTests {
         Script(name: "close", arguments: ["close"], object: "collapse"),
         Script(name: "collapse", arguments: ["collapse"], object: "collapse"),
         Script(name: "toggle", arguments: ["toggle"], object: "toggle"),
+        Script(name: "capture-hide on", arguments: ["capture-hide", "on"], object: "capture-hide:on"),
+        Script(name: "capture-hide private", arguments: ["capture-hide", "private"], object: "capture-hide:private"),
+        Script(name: "capture-hide off", arguments: ["capture-hide", "off"], object: "capture-hide:off"),
         Script(name: "settings", arguments: ["settings"], object: "settings"),
         Script(name: "state", arguments: ["state"], object: "state", needsAnswer: true),
     ]
+
+    @Test(arguments: [[], ["unknown"], ["private", "off"]])
+    func captureHidingRequiresOneKnownChoice(_ arguments: [String]) {
+        let outcome = Self.run(["capture-hide"] + arguments, lookup: .known([8]))
+        #expect(outcome.sent.isEmpty)
+        #expect(outcome.refusal?.status == LiltCommand.usageStatus)
+    }
 
     @Test func theTwoFailuresUseDifferentStatuses() {
         #expect(LiltCommand.usageStatus == 2)
