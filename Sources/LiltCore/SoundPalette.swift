@@ -41,7 +41,8 @@ public enum SoundPalette: String, CaseIterable, Sendable {
         var decay: Double = 4.8
         /// What rings. Nil keeps the note's own second and third harmonics.
         var partials: [Partial]?
-        /// Times the note's loudness.
+        /// Times the note's loudness, so that a cue is about as loud to the ear in every palette: a higher note sounds louder,
+        /// a shorter one quieter.
         var gain: Double = 1
     }
 
@@ -52,11 +53,11 @@ public enum SoundPalette: String, CaseIterable, Sendable {
         case .glass:
             // A struck glass: partials that are not whole multiples of the note, an octave up, ringing a little longer.
             Voice(pitch: 2, time: 1.5, glide: 0.5, attack: 0.002, decay: 6,
-                  partials: Self.ring((1, 1), (2.76, 0.32), (5.40, 0.12)), gain: 0.9)
+                  partials: Self.ring((1, 1), (2.76, 0.32), (5.40, 0.12)), gain: 0.64)
         case .woodblock:
             // Dry and short: the note is gone almost as soon as it starts, and hardly glides.
             Voice(pitch: 1.6, time: 0.7, glide: 0.3, attack: 0.0015, decay: 11,
-                  partials: Self.ring((1, 1), (2.57, 0.18), (4.03, 0.05)))
+                  partials: Self.ring((1, 1), (2.57, 0.18), (4.03, 0.05)), gain: 1.25)
         case .softSynth:
             // Round and lower: odd harmonics that fall away fast, a slow start and a long, gentle fade.
             Voice(pitch: 0.75, time: 1.3, attack: 0.018, decay: 2.6,
@@ -64,7 +65,7 @@ public enum SoundPalette: String, CaseIterable, Sendable {
         case .crispClick:
             // High, square-edged and brief.
             Voice(pitch: 2, time: 0.45, attack: 0.001, decay: 9,
-                  partials: Self.ring((1, 1), (3, 0.3), (5, 0.12)), gain: 0.8)
+                  partials: Self.ring((1, 1), (3, 0.3), (5, 0.12)), gain: 1.25)
         }
     }
 
