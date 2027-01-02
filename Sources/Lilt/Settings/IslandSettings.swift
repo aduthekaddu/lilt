@@ -3,6 +3,8 @@ import SwiftUI
 
 struct IslandSettings: View {
     @Bindable var preferences: Preferences
+    /// Plays a cue once another palette is chosen.
+    var hear: @MainActor () -> Void = { SoundEngine.shared.play(.approve) }
 
     var body: some View {
         Form {
@@ -113,16 +115,14 @@ struct IslandSettings: View {
     }
 
     /// Choosing a palette plays a cue in it, as choosing an alert sound does in System Settings. A name this
-    /// version does not know shows as the palette that plays, Lilt.
-    private var palette: Binding<String> {
+    /// version does not know shows as the palette that plays, Lilt, and choosing Lilt then replaces that name.
+    var palette: Binding<String> {
         Binding {
             preferences.soundPalette.rawValue
         } set: { name in
-            guard name != preferences.soundPalette.rawValue else { return }
+            guard name != preferences.soundPaletteName else { return }
             preferences.soundPaletteName = name
-            SoundEngine.shared.volume = Float(preferences.soundVolume)
-            SoundEngine.shared.palette = preferences.soundPalette
-            SoundEngine.shared.play(.approve)
+            hear()
         }
     }
 }

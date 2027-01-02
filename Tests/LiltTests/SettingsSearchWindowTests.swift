@@ -142,6 +142,22 @@ struct SettingsFileTests {
         #expect(preferences.backup(app: "") == before)
     }
 
+    /// A newer Lilt stored a palette this one does not have. Lilt is what plays and what the picker shows, and choosing
+    /// it says so in the next backup, which would otherwise hold a name that is left out when it is restored.
+    @Test func choosingTheShownPaletteReplacesAnUnknownOne() {
+        preferences.soundPaletteName = "marimba"
+        var heard = 0
+        let page = IslandSettings(preferences: preferences, hear: { heard += 1 })
+        #expect(page.palette.wrappedValue == "lilt")
+        page.palette.wrappedValue = "lilt"
+        #expect(preferences.soundPaletteName == "lilt" && heard == 1)
+        page.palette.wrappedValue = "glass"
+        #expect(preferences.soundPalette == .glass && heard == 2)
+        // SwiftUI can write what is there already. That is no choice.
+        page.palette.wrappedValue = "glass"
+        #expect(heard == 2)
+    }
+
     @Test func onlyTheLatestBackupRequestCanChangeSettings() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
