@@ -135,6 +135,7 @@ private final class TurnedDownApp {
     /// The app is heard again by itself as Lilt fades out. The other way round both would be heard for a moment.
     func giveBack() {
         gain.target = 0
+        usleep(10_000)
         _ = silencer.setSilences(false)
     }
 }
