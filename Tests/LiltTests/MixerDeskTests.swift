@@ -51,7 +51,7 @@ struct MixerDeskTests {
         desk.setVolume(0.5, of: Self.music)
         hands.answer?(false)
         #expect(hands.plans.isEmpty && desk.ledger.access == .refused && leave.state == .missing)
-        #expect(desk.ledger.apps.allSatisfy(\.isUntouched))
+        #expect(desk.ledger.apps.allSatisfy { $0.isUntouched })
         desk.setVolume(0.5, of: Self.music)
         #expect(hands.asked.count == 2)
     }
