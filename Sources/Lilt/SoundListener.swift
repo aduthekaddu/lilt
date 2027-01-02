@@ -115,6 +115,11 @@ final class SoundListener {
         open(player)
     }
 
+    /// Another try where it gave up, as the user may have allowed it since.
+    func songChanged() {
+        if phase == .deaf(since: .infinity) { open(player) }
+    }
+
     private func close(after wait: TimeInterval) {
         closing?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.close() } }
@@ -186,7 +191,7 @@ final class SoundListener {
                 leave.heard(false)
                 phase = leave.state == .given ? .hearing : .deaf(since: time)
             } else if case .deaf(let since) = phase, time - since > Self.tries {
-                // Enough. The next song, or the next look at the bars, is another try.
+                // Enough. The next song (`songChanged`), or the next look at the bars, is another try.
                 ear.close()
                 phase = .deaf(since: .infinity)
             }
@@ -204,14 +209,14 @@ final class SoundListener {
             let source = DispatchSource.makeUserDataAddSource(queue: .main)
             source.setEventHandler { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.isQuiet else { return }
-                    self.setQuiet(false)
-                    self.followers.values.forEach { $0.view?.soundChanged() }
+                    if let self, self.isQuiet { self.setQuiet(false) }
                 }
             }
             source.activate()
             wake = source
             tail.callOnce(source)
+        } else {
+            followers.values.forEach { $0.view?.soundChanged() }
         }
     }
 }

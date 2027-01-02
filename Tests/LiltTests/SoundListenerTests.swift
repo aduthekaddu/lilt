@@ -128,11 +128,17 @@ final class SoundListenerTests {
         #expect(draw(10) == nil && !listener.isDeaf)
         #expect(draw(50) == nil && listener.isDeaf && leave.state == .missing)
         // Nothing changes that, so it stops listening in vain.
-        #expect(ear.closes == 0)
+        listener.songChanged()
+        #expect(ear.closes == 0 && ear.players.count == 1)
         draw(400)
         #expect(ear.closes == 1)
         draw(400)
         #expect(ear.closes == 1)
+        // The next song is another try, as the user may have allowed it since.
+        listener.songChanged()
+        ear.answer?((48_000, 0))
+        ear.play(80, for: 0.3)
+        #expect(ear.players == ["player", "player"] && draw(6) != nil && leave.state == .given)
     }
 
     @Test func aSoundThatComesLateIsHeardAfterAll() {
@@ -164,6 +170,18 @@ final class SoundListenerTests {
         ear.play(80, for: 0.1)
         #expect(await until { follower.calls == 1 })
         #expect(!listener.isQuiet)
+    }
+
+    /// The new player may play already, and nobody else would tell the bars.
+    @Test func anotherPlayerWakesBarsThatRest() {
+        open()
+        ear.play(80, for: 0.3)
+        draw(6)
+        ear.play(80, 0, for: 0.5)
+        draw(40)
+        #expect(listener.isQuiet)
+        listener.join(follower, player: "another")
+        #expect(!listener.isQuiet && follower.calls == 1)
     }
 
     /// The bars come to rest in it, but it is no silence: to call it one would wake them again with the next samples.
