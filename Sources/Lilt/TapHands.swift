@@ -61,7 +61,7 @@ final class TapHands: MixerHands, @unchecked Sendable {
                 app.gain.target = 1
                 queue.asyncAfter(deadline: .now() + Self.lingers) { [self] in
                     guard self.plans[id] == nil, apps[id] === app else { return }
-                    app.gain.fadeOut()
+                    app.giveBack()
                     letGo(id)
                 }
             }
@@ -150,6 +150,17 @@ private final class TurnedDownApp {
         gain.target = plan.gain
         if bridge != nil { meanwhile.fadeOut() }
         return isRunning && silencer.setSilences(false)
+    }
+
+    /// The app is heard by itself again. The player has to be gone for that, which takes as long as its start, and so
+    /// the other one plays meanwhile here too.
+    func giveBack() {
+        let meanwhile = Gain(), bridge = output.flatMap { makePlayer(on: $0, with: meanwhile, silences: false) }
+        if let bridge, bridge.start(), meanwhile.hasBegun() { meanwhile.target = 1 }
+        gain.fadeOut()
+        meanwhile.target = 0
+        player = nil
+        withExtendedLifetime(bridge) { meanwhile.fadeOut() }
     }
 
     private func makePlayer(on device: AudioObjectID, with gain: Gain, silences: Bool) -> SoundTapDevice? {
