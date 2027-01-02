@@ -174,13 +174,14 @@ public final class LiltletProcess: @unchecked Sendable {
     /// Ends the program and whatever it started, also what has left its process group. No process gets out of a sandbox, so
     /// whatever is behind this program's fence comes from it.
     private func endAll() {
-        // First it stands still, so it neither starts another nor complains of the ones it loses.
-        Darwin.kill(pid, SIGSTOP)
+        // First all of it stands still, so none of them starts another or complains of the ones it loses.
+        Darwin.kill(-pid, SIGSTOP)
         defer { Darwin.kill(-pid, SIGKILL) }
         // One that starts others as fast as it can has a few new ones after each look.
         for _ in 0..<20 {
             let left = Self.processes().filter { $0 != pid && isBehindTheFence($0) }
             if left.isEmpty { break }
+            left.forEach { Darwin.kill($0, SIGSTOP) }
             left.forEach { Darwin.kill($0, SIGKILL) }
         }
     }

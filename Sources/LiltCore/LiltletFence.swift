@@ -75,6 +75,8 @@ public struct LiltletFence: Equatable, Sendable {
 
     /// Paths go in as parameters and never as part of the text, so no folder's name can change a rule. The last rule that fits counts.
     /// What `LiltletFolder` passes over in the Liltlet's folder can change without anybody being asked, so it cannot be read there.
+    /// The sandbox does not take ::ffff:127.0.0.1 for this Mac, so there is no IPv6. Everything has an IPv4 address too, and
+    /// where a network has only IPv6, macOS translates.
     public var profile: String {
         let others = ["DATA"] + folders.indices.map { "FOLDER\($0)" }
         var rules = """
@@ -105,7 +107,7 @@ public struct LiltletFence: Equatable, Sendable {
         if manifest.access.internet {
             rules += """
                 (allow system-socket)
-                (allow network-outbound (remote ip "*:*") (literal "/private/var/run/mDNSResponder"))
+                (allow network-outbound (remote ip4 "*:*") (literal "/private/var/run/mDNSResponder"))
                 (deny network-outbound (remote ip "localhost:*"))
                 (allow file-read-metadata (literal "/private/var/run"))
                 (allow file-read* (literal "/private/var/run/mDNSResponder") (literal "/private/var/run/resolv.conf"))
@@ -123,7 +125,7 @@ extension LiltletAccess {
     /// What the user agrees to, in Lilt's words and not in the Liltlet's.
     public var words: [(symbol: String, text: String)] {
         var words: [(String, String)] = []
-        if internet { words.append(("network", "Use the internet. Lilt does not see whom it asks or what it sends.")) }
+        if internet { words.append(("network", "Use the internet and your network. Lilt does not see whom it asks or what it sends.")) }
         if !folders.isEmpty { words.append(("folder", "Read everything in \(folders.formatted(.list(type: .and))). It can change nothing there.")) }
         if internet, !folders.isEmpty { words.append(("exclamationmark.triangle", "With both, it could send what it reads to someone.")) }
         if stays { words.append(("infinity", "Go on working after you close its page, and then show on the closed island.")) }
