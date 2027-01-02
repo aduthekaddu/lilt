@@ -211,9 +211,10 @@ final class IslandController {
             onEvent?(next)
             if next.isTurn { state.agentDesk.leaveWord() }
             let wasExpanded = model.isExpanded
-            let effects = model.reduce(next, now: Date())
+            let now = Date()
+            let effects = model.reduce(next, now: now)
             if !wasExpanded, model.isExpanded { expansionCount += 1 }
-            capture.update(model.behavior.captureHiding, isPrivate: model.showsPrivateContent, motion: state.motion, after: after) {
+            capture.update(model.behavior.captureHiding, isPrivate: model.showsPrivateContent(at: now), motion: state.motion, after: after) {
                 if case .agenda(let events) = next { state.agenda = events }
                 updateOffer()
                 perform(effects)

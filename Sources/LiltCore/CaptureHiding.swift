@@ -40,8 +40,8 @@ extension Activity {
             case .calendar, .scripts, .agents, .clipboard: true
             case .nowPlaying, .timers, .battery, .shelf, .vitals, .heat, .drives, .audioOutput, .stayAwake, .volume, .brightness: false
             case nil:
-                // A command can show its output. The quick line's own receipt cannot. What is of no known part is private.
-                id != LineAct.receiptID && ![WelcomeStep.source, Self.noticeSource, Self.fullShelfSource].contains(source)
+                // The quick line's receipt can repeat a note, and a command shows its output. What is of no known part is private.
+                ![WelcomeStep.source, Self.noticeSource, Self.fullShelfSource].contains(source)
             }
         }
     }
@@ -59,7 +59,7 @@ extension Activity {
 }
 
 extension IslandModel {
-    public var showsPrivateContent: Bool {
+    public func showsPrivateContent(at now: Date) -> Bool {
         switch presentation {
         case .hidden, .dormant, .hud: false
         case .compact(let first, let second, let third):
@@ -69,18 +69,22 @@ extension IslandModel {
             first.isPrivate || [second, third].contains { $0?.isPrivateWhenClosed == true }
         case .expanded(let page, let first, let second):
             (hud == nil && headerAlert?.isPrivate == true)
-                || isPrivate(page, first, second)
-                || pageSlide?.beside.contains { isPrivate($0.page, $0.activity, $0.secondary) } == true
+                || isPrivate(page, first, second, at: now)
+                || pageSlide?.beside.contains { isPrivate($0.page, $0.activity, $0.secondary, at: now) } == true
         }
     }
 
-    private func isPrivate(_ page: ExpandedPage, _ first: Activity?, _ second: Activity?) -> Bool {
+    private func isPrivate(_ page: ExpandedPage, _ first: Activity?, _ second: Activity?, at now: Date) -> Bool {
         switch page {
-        case .line, .dropZone: true
-        case .activity, .duo: first?.isPrivate == true || second?.isPrivate == true
+        case .line, .dropZone: return true
+        case .activity, .duo: return first?.isPrivate == true || second?.isPrivate == true
         case .home:
-            // Home can start naming an event on a minute tick without another calendar read.
-            agenda.contains { $0.start != nil && !$0.isAllDay && !$0.isDeclined }
+            // Home goes by the minute. It can start to name an event without another calendar read, so a later day's counts too.
+            let minute = Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+            return agenda.contains { event in
+                guard let start = event.start, !event.isAllDay, !event.isDeclined else { return false }
+                return start > minute
+            }
         }
     }
 }

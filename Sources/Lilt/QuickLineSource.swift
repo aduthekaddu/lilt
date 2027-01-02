@@ -5,8 +5,8 @@ import LiltCore
 /// and commands and the tape of answers in one file that only the user can read.
 @MainActor
 final class QuickLineSource: ActionHandling {
-    static let source = LineAct.source
-    private static let receiptID = LineAct.receiptID
+    static let source = "line"
+    private static let receiptID: ActivityID = "line"
     private static let undoAction = "undo", stopAction = "stop", copyAction = "copy"
 
     /// What of Lilt a line can reach.
