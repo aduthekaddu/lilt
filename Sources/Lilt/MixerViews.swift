@@ -380,12 +380,12 @@ final class LevelMeterView: SeenView {
 
     static func height(of peak: Float) -> Double { peak <= 0 ? 0 : min(1, max(0, 1 + 20 * log10(Double(peak)) / range)) }
 
-    /// Clear under the name and brightest at its end, so the words stay easy to read.
+    /// Clear under the name and brightest near its end, so the words stay easy to read.
     private func recolour() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        light.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(0.16).cgColor, tint.withAlphaComponent(0.6).cgColor]
-        light.locations = [0, 0.55, 1]
+        light.colors = [0, 0.16, 0.6, 0].map { tint.withAlphaComponent($0).cgColor }
+        light.locations = [0, 0.5, 0.94, 1]
         CATransaction.commit()
     }
 
