@@ -133,7 +133,8 @@ final class DeviceSource: ActivitySource {
             }
         }
         decide()
-        let lacking = Set(readings.devices.filter(\.batteries.isEmpty).map(\.id))
+        // `now` is without System Information.
+        let lacking = Set(now.devices.filter(\.batteries.isEmpty).map(\.id))
         defer { asked = lacking }
         // At the start nobody waits for the levels.
         guard !isFirst, !lacking.isSubset(of: asked) else { return }

@@ -34,10 +34,10 @@ struct BatteryRing: View {
                     .rotationEffect(.degrees(-90))
                     .animation(spring.map { .spring(response: $0.response * 1.6, dampingFraction: $0.dampingRatio).delay(Double(place) * 0.07) }, value: level)
             }
-            Image(systemName: symbol)
-                .font(.system(size: side * 0.38, weight: .medium))
+            // One bud is narrow and a keyboard is flat, so they are fitted rather than set in the same size.
+            Image(systemName: symbol).resizable().scaledToFit().fontWeight(.medium)
                 .foregroundStyle(battery == nil ? LiltStyle.secondary : LiltStyle.primary)
-                .frame(width: side - 3 * width, height: side - 3 * width)
+                .frame(width: side * 0.48, height: side * 0.45)
         }
         .padding(width / 2)
         .frame(width: side, height: side)
@@ -118,16 +118,17 @@ struct DevicesExpanded: View {
 
     var body: some View {
         let (rows, left) = board.rows
-        let cells = rows.map { $0.reduce(0) { $0 + max(1, $1.batteries.count) } }.max() ?? 1
+        let cells = rows.map { $0.reduce(0) { $0 + max(1, $1.batteries.count) } }.max() ?? 1, columns = max(1, left > 0 ? DeviceBoard.ringsInRow : cells)
         let room = IslandLayout.expandedSize(for: .devices, notch: NotchMetrics(width: 0, height: 0, hasNotch: true)).width - 2 * IslandLayout.pageInset
-        let cell = min(Self.widest, room / Double(max(1, cells + (left > 0 && cells < DeviceBoard.ringsInRow ? 1 : 0))))
-        VStack(alignment: .leading, spacing: openSize.scale(IslandLayout.deviceRowGap)) {
+        let cell = min(Self.widest, (room + Self.gap) / Double(columns))
+        // With a few rings the cards are narrower than the page, and the switch may need more room than they do.
+        let wide = cell * Double(columns) - Self.gap
+        VStack(spacing: openSize.scale(IslandLayout.deviceRowGap)) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                HStack(spacing: 0) {
+                HStack(spacing: openSize.scale(Self.gap)) {
                     ForEach(row) { device in
                         DeviceCard(device: device, isPlaying: device.output != nil && device.output == board.output)
                             .frame(width: openSize.scale(cell * Double(max(1, device.batteries.count)) - Self.gap))
-                            .padding(.trailing, openSize.scale(Self.gap))
                     }
                     if left > 0, index == rows.count - 1 {
                         Text("+\(left)").font(.system(size: openSize.scale(13), weight: .semibold, design: .rounded)).foregroundStyle(LiltStyle.secondary)
@@ -135,14 +136,12 @@ struct DevicesExpanded: View {
                             .accessibilityLabel(Text("\(left) more devices"))
                     }
                 }
-                .frame(height: openSize.scale(IslandLayout.deviceRowHeight))
+                .frame(width: openSize.scale(wide), height: openSize.scale(IslandLayout.deviceRowHeight), alignment: .leading)
             }
             if let listening = board.listening {
-                ListeningSwitch(control: listening).frame(height: openSize.scale(IslandLayout.listeningRowHeight - IslandLayout.deviceRowGap))
+                ListeningSwitch(control: listening).frame(width: openSize.scale(max(wide, 350)), height: openSize.scale(IslandLayout.listeningRowHeight - IslandLayout.deviceRowGap))
             }
         }
-        // The last card needs no space after it.
-        .padding(.trailing, openSize.scale(-Self.gap))
         .frame(maxWidth: .infinity)
     }
 }
@@ -181,10 +180,10 @@ private struct DeviceCard: View {
             }
             VStack(spacing: openSize.scale(0.5)) {
                 Text(device.shortName).font(.system(size: openSize.scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.primary)
-                    .lineLimit(note == nil ? 2 : 1).multilineTextAlignment(.center)
+                    .lineLimit(note == nil ? 2 : 1).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                 if let note { Text(note).font(.system(size: openSize.scale(9.5), weight: .medium)).foregroundStyle(color).lineLimit(1) }
             }
-            .padding(.horizontal, openSize.scale(4))
+            .padding(.horizontal, openSize.scale(3))
             .frame(height: openSize.scale(27))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,7 +250,6 @@ private struct ListeningSwitch: View {
         .background(Capsule().fill(Color.white.opacity(0.08)))
         .jumpsWithReduceMotion()
         .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: control.current)
-        .padding(.trailing, openSize.scale(7))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Listening mode"))
     }

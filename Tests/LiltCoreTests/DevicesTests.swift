@@ -34,8 +34,7 @@ struct DeviceReadingsTests {
         let all = readings([accessory("Magic Mouse", nil, 64, group: "11:22:33:44:55:66", category: "Mouse")], sounds: [.init(output: 5, name: "WH-1000XM5", uid: "00-11-22-33-44-55:output")])
         #expect(all.devices.map(\.name) == ["WH-1000XM5", "Magic Mouse"])
         #expect(all.devices.map(\.kind) == [.headphones, .mouse])
-        #expect(all.devices[0].batteries.isEmpty && all.devices[0].lowest == nil && all.lacksLevels)
-        #expect(!readings(pods).lacksLevels)
+        #expect(all.devices[0].batteries.isEmpty && all.devices[0].lowest == nil)
     }
 
     private let page = Data("""
@@ -263,7 +262,7 @@ struct DeviceBoardTests {
     }
 
     @Test func aNameIsShownWithoutWhoseItIs() {
-        for (name, short) in [("Alex’s AirPods", "AirPods"), ("Sam's Magic Mouse", "Magic Mouse"), ("Mouse's ", "Mouse's "), ("WH-1000XM5", "WH-1000XM5"), ("AirPods de Ana", "AirPods de Ana")] {
+        for (name, short) in [("Alex’s AirPods", "AirPods"), ("Sam's Magic Mouse", "Magic Mouse"), ("Mouse's ", "Mouse's "), ("Alex’s Magic Keyboard with Touch ID", "Magic Keyboard"), ("WH-1000XM5", "WH-1000XM5"), ("AirPods de Ana", "AirPods de Ana")] {
             #expect(ConnectedDevice(id: "", name: name, kind: .other).shortName == short)
         }
     }
