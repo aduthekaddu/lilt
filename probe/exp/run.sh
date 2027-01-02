@@ -12,6 +12,7 @@ go apple-python /Library/Developer/CommandLineTools/usr/bin/python3 -c 'import u
 go brew-python python3 -c 'import urllib.request; print(urllib.request.urlopen("https://example.com", timeout=8).status)'
 go node node -e 'fetch("https://example.com").then(r => console.log(r.status), e => console.log(String(e.cause || e)))'
 go ruby ruby -ropen-uri -e 'puts URI.open("https://example.com").status[0]'
+for bad in expired.badssl.com self-signed.badssl.com wrong.host.badssl.com; do go "bad-cert $bad" /usr/bin/curl -Ss -m 8 -o /dev/null https://$bad; done
 go swift-time /bin/date
 echo "== outside"; curl -SsI -m 5 https://example.com | head -3; echo "$?"
 sleep 1; sudo log show --last 40s --style compact --predicate 'sender == "Sandbox"' 2>/dev/null | grep -i "deny" | sed 's/.*Sandbox: //; s/([0-9]*)//' | sort | uniq -c | sort -rn | head -50
