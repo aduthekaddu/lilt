@@ -106,7 +106,7 @@ macOS keeps the program, and everything it starts, in a sandbox that refuses wha
 - It can run tools that are installed: what came with macOS, and what is in `/usr/local` and `/opt/homebrew`. What those tools keep in `var`, such as a database, it cannot read.
 - It can read its own folder, and not change it. It can write in one folder alone, `$LILT_DATA`, which is also its `$HOME`. A file there may have up to 50 MB.
 - It cannot read your files, the clipboard, passwords or the screen, and it cannot start, control or ask anything of other apps or of a server on this Mac. It has none of the permissions you gave Lilt.
-- Without `internet` it reaches nobody.
+- Without `internet` it reaches nobody. With it, it also reaches other devices in the same network, and uses IPv4 alone.
 - What it puts on a card is data. Lilt draws it in its own way, without letters that are invisible or turn the line around, and marks the page as a Liltlet's with a puzzle piece where there is room for one.
 
 Lilt also keeps it from being a burden.

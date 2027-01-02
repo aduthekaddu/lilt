@@ -70,7 +70,8 @@ struct LiltletProcessTests {
         let child = try #require(pid_t(run.titles[0]))
         #expect(kill(child, 0) == 0)
         run.stop()
-        #expect(await run.wait { run.end == .ended(.signaled(SIGKILL), lastWords: nil) })
+        #expect(await run.wait { run.end != nil })
+        #expect(run.end == .ended(.signaled(SIGKILL), lastWords: nil))
         #expect(await run.wait { kill(child, 0) != 0 }, "What it left behind still runs")
     }
 
@@ -154,7 +155,7 @@ struct LiltletProcessTests {
             try list-keychains sh -c 'security dump-keychain | grep -q .'
             try processes sh -c 'ps -axo pid= | grep -q .'
             try signal kill -0 "$3"
-            try local nc -z -G 2 127.0.0.1 "$4"
+            for address in 127.0.0.1 0.0.0.0 ::ffff:127.0.0.1 ::ffff:0.0.0.0; do try "local-$address" nc -z -G 2 "$address" "$4"; done
             try screen screencapture -x "$LILT_DATA/screen.png"
             try launchd-submit launchctl submit -l dev.lilt.test -- /usr/bin/true
             try launchd-kill launchctl kill TERM "gui/$(id -u)/com.apple.Finder"
@@ -164,7 +165,7 @@ struct LiltletProcessTests {
             [ "$HOME" = "$LILT_DATA" ] || did="$did home"
             [ "$(date +%z)" = +0530 ] || did="$did time-zone"
             # The one that comes with Apple's tools asks where they are.
-            [ ! -x /Library/Developer/CommandLineTools/usr/bin/python3 ] || [ "$(/usr/bin/python3 -c 'print(6 * 7)' 2>&1)" = 42 ] || did="$did no-python"
+            [ ! -x /Library/Developer/CommandLineTools/usr/bin/python3 ] || [ "$(/usr/bin/python3 -c 'print(6 * 7)' 2>/dev/null)" = 42 ] || did="$did no-python"
             echo "{\"card\":{\"title\":\"done$did\"}}"
             """#, [secret.path, NSHomeDirectory(), "\(getpid())", "\(port)", number], access: access)
         #expect(await run.wait { run.end != nil })
