@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build Lilt.app from the Swift package: the app, the media bridge helper and the CLI.
+# Build Lilt.app from the Swift package: the app, the media bridge helper, the CLI and the Liltlets that come with it.
 # usage: scripts/build-app.sh [debug|release]   (default: release)
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -23,6 +23,8 @@ cd "$root"
 swift build -c "$config" --product Lilt
 swift build -c "$config" --product LiltMediaBridge
 swift build -c "$config" --product LiltCLI
+swift build -c "$config" --product WorldClock
+swift build -c "$config" --product Connection
 bin=$(swift build -c "$config" --show-bin-path)
 
 app="$root/build/Lilt.app"
@@ -81,6 +83,14 @@ cat > "$bridge/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# Each is a folder as a Liltlet of the user's own is: its manifest and its program.
+for liltlet in WorldClock:world-clock Connection:connection; do
+    folder="$app/Contents/Resources/Liltlets/${liltlet#*:}"
+    mkdir -p "$folder"
+    cp "$root/Liltlets/${liltlet#*:}/liltlet.json" "$folder/liltlet.json"
+    cp "$bin/${liltlet%%:*}" "$folder/${liltlet#*:}"
+done
 
 if [ -f "$root/Resources/AppIcon.icns" ]; then
     cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"

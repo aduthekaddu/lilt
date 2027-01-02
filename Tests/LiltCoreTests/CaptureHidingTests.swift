@@ -1,4 +1,5 @@
 import Foundation
+import LiltletKit
 import Testing
 @testable import LiltCore
 
@@ -25,7 +26,8 @@ struct CaptureHidingTests {
         for item in [activity("agents", .agents(board)), activity("clipboard", .clipboard(ClipboardContent())),
                      activity("shelf", .shelf(ShelfContent(items: []))), question, calendar, command, receipt,
                      activity("external:cli"), activity("external:build"), activity("a source of tomorrow"),
-                     activity("transform", .files(FileWork(number: 1, kind: .copyText, files: ["a"])))] {
+                     activity("transform", .files(FileWork(number: 1, kind: .copyText, files: ["a"]))),
+                     activity("liltlet", .liltlet(LiltletPage(manifest: LiltletManifest(id: "tea", name: "Tea", detail: "Counts cups", run: ["tea"]))))] {
             #expect(item.isPrivate, "\(item.source)")
         }
     }

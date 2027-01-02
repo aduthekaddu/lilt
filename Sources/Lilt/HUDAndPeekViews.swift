@@ -257,6 +257,7 @@ struct PeekDetail: View {
         case .clipboard(let c): (c.summary, c.items.first?.preview)
         case .files(let work): (work.title, work.detail)
         case .vitals: ("Vitals", nil)
+        case .liltlet(let page): (page.manifest.name, page.card?.title)
         }
     }
 

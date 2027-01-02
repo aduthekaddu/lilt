@@ -33,11 +33,12 @@ extension Activity {
 
     public var isPrivate: Bool {
         switch content {
-        case .agents, .clipboard, .shelf, .files: true
+        // Lilt does not know what a Liltlet shows.
+        case .agents, .clipboard, .shelf, .files, .liltlet: true
         case .nowPlaying, .timer, .battery, .vitals: false
         case .generic:
             switch part {
-            case .calendar, .scripts, .agents, .clipboard: true
+            case .calendar, .scripts, .agents, .clipboard, .liltlets: true
             case .nowPlaying, .timers, .battery, .shelf, .vitals, .heat, .drives, .audioOutput, .stayAwake, .volume, .brightness: false
             case nil:
                 // The quick line's receipt can repeat a note, and a command shows its output. What is of no known part is private.
@@ -53,7 +54,7 @@ extension Activity {
     var isPrivateWhenClosed: Bool {
         switch content {
         case .shelf, .clipboard: false
-        case .nowPlaying, .timer, .battery, .generic, .agents, .files, .vitals: isPrivate
+        case .nowPlaying, .timer, .battery, .generic, .agents, .files, .vitals, .liltlet: isPrivate
         }
     }
 }

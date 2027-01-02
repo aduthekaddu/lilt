@@ -1,4 +1,5 @@
 import Foundation
+import LiltletKit
 
 extension GenericContent {
     /// The open island shows at most this many action pills; more would crowd out the title.
@@ -19,6 +20,7 @@ extension Activity {
         case .generic(let generic): return generic.shownActions
         case .agents(let board): return board.actions
         case .files(let work): return work.actions
+        case .liltlet(let page): return page.actions
         default: return []
         }
     }
@@ -26,7 +28,12 @@ extension Activity {
     /// The actions VoiceOver finds on the closed island, which reads only the activity's title. An agent's request
     /// is read on the pop-up or the page, and answered there.
     public var closedActions: [ActivityAction] {
-        if case .agents(let board) = content, board.front.request != nil { [] } else { actions }
+        switch content {
+        case .agents(let board) where board.front.request != nil: []
+        // Its words stand on its page.
+        case .liltlet: []
+        default: actions
+        }
     }
 
     /// Whether it asks something. Allow and every other answer is offered only where all of it is shown: on its page or its pop-up.

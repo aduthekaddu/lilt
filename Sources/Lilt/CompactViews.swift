@@ -159,6 +159,14 @@ private struct BubbleContent: View {
         case .vitals:
             // Never in the closed island (`Activity.showsWhenClosed`).
             EmptyView()
+        case .liltlet(let page):
+            if let progress = page.live?.progress {
+                ProgressRing(progress: progress, color: accent ?? LiltletInk.accent(page.accent), lineWidth: 2.5)
+                    .frame(width: side, height: side)
+                    .overlay { Image(systemName: page.live?.symbol ?? page.symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(LiltletInk.accent(page.accent)) }
+            } else {
+                SharedElement(activity: activity, role: .symbol, stage: .compact)
+            }
         }
     }
 }
@@ -202,7 +210,7 @@ struct CompactLeading: View {
             SharedSlot(activity: activity, role: .artwork, stage: stage)
         case .timer:
             SharedSlot(activity: activity, role: .ring, stage: stage)
-        case .battery, .generic, .agents:
+        case .battery, .generic, .agents, .liltlet:
             SharedSlot(activity: activity, role: .symbol, stage: stage)
         case .shelf:
             ShelfSymbol()
@@ -258,6 +266,8 @@ struct CompactTrailing: View {
             }
         case .agents(let board):
             AgentCompactTrailing(board: board)
+        case .liltlet(let page):
+            LiltletMark(page: page)
         case .files(let work):
             FileWorkMark(work: work, tint: accent ?? LiltStyle.defaultAccent)
         }
@@ -373,6 +383,7 @@ enum ActivityText {
         case .clipboard(let c): "Clipboard, \(c.items.count) \(c.items.count == 1 ? "clip" : "clips")"
         case .generic(let g): g.subtitle.map { "\(g.title), \($0)" } ?? g.title
         case .vitals: "Vitals"
+        case .liltlet(let page): [page.manifest.name, page.card?.title, page.live?.text].compactMap { $0 }.joined(separator: ", ")
         case .agents(let board): AgentWords.spoken(board)
         case .files(let work): "\(work.title), \(work.detail)"
         }

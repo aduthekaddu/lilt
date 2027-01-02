@@ -12,7 +12,8 @@ struct SigningTests {
     private final class Bundle {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-sign-\(UUID().uuidString)")
         var app: URL { folder.appendingPathComponent("Lilt.app") }
-        var parts: [URL] { [app, app.appendingPathComponent("Contents/Helpers/lilt"), app.appendingPathComponent("Contents/Helpers/LiltMediaBridge.app")] }
+        var parts: [URL] { ["", "Contents/Helpers/lilt", "Contents/Helpers/LiltMediaBridge.app"].map { $0.isEmpty ? app : app.appendingPathComponent($0) } + liltlets }
+        var liltlets: [URL] { ["world-clock", "connection"].map { app.appendingPathComponent("Contents/Resources/Liltlets/\($0)/\($0)") } }
 
         init() throws {
             for (bundle, name, id) in [("Lilt.app", "Lilt", "dev.lilt.test"), ("Lilt.app/Contents/Helpers/LiltMediaBridge.app", "LiltMediaBridge", "com.apple.lilt.media-bridge")] {
@@ -23,6 +24,10 @@ struct SigningTests {
                     .write(to: contents.appendingPathComponent("Info.plist"))
             }
             try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: app.appendingPathComponent("Contents/Helpers/lilt").path)
+            for liltlet in liltlets {
+                try FileManager.default.createDirectory(at: liltlet.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: liltlet.path)
+            }
         }
 
         deinit { try? FileManager.default.removeItem(at: folder) }
@@ -72,6 +77,8 @@ struct SigningTests {
         #expect(try codesign.calls() == [
             "\(how)|com.apple.lilt.media-bridge|\(bundle.parts[2].path)",
             "\(how)|dev.lilt.cli|\(bundle.parts[1].path)",
+            "\(how)|dev.lilt.liltlet.connection|\(bundle.liltlets[1].path)",
+            "\(how)|dev.lilt.liltlet.world-clock|\(bundle.liltlets[0].path)",
             "\(how)|dev.lilt.test|\(bundle.parts[0].path)",
         ])
     }

@@ -9,7 +9,7 @@ import Testing
 struct OpenSizePageTests {
     /// Every page, with whatever changes how tall it is.
     enum Page: CaseIterable, Sendable {
-        case home, nowPlaying, shelf, clipboard, dropZone, timer, battery, script, scriptWithProgress, scriptWithButton, scriptWithBoth, longExplanation, files, filesWorking
+        case home, nowPlaying, shelf, clipboard, dropZone, timer, battery, script, scriptWithProgress, scriptWithButton, scriptWithBoth, longExplanation, files, filesWorking, liltlet, liltletFailed
         case line, lineWithAnswer, lineWithLongText
 
         @MainActor func open() -> OpenIsland {
@@ -21,6 +21,7 @@ struct OpenSizePageTests {
             case .timer: OpenIsland(.timer)
             case .battery: OpenIsland(.battery)
             case .files, .filesWorking: OpenIsland(.files)
+            case .liltlet, .liltletFailed: OpenIsland(.liltlet)
             case .script, .scriptWithProgress, .scriptWithButton, .scriptWithBoth, .longExplanation: OpenIsland(.generic)
             }
             switch self {
@@ -32,10 +33,11 @@ struct OpenSizePageTests {
             case .longExplanation:
                 island.show(Self.script("The disk was not ejected because one or more programs may be using it at the moment.", button: true))
             case .filesWorking: island.show(.files(FileWork(number: 1, kind: .copyText, files: ["/tmp/lilt-no-such.pdf"], phase: .working(0.4))))
+            case .liltletFailed: island.show(.liltlet(.failed))
             case .line: island.controller.send(.openLine)
             case .lineWithAnswer: Self.type("18% of 240", on: island)
             case .lineWithLongText: Self.type("(1234567.89 + 98765432.10) * 12.5% + 1000000 - 250000 / 4 + 2^20", on: island)
-            case .home, .nowPlaying, .shelf, .clipboard, .timer, .battery, .files: break
+            case .home, .nowPlaying, .shelf, .clipboard, .timer, .battery, .files, .liltlet: break
             }
             return island
         }

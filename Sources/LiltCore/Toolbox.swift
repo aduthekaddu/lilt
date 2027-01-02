@@ -1,4 +1,5 @@
 import Foundation
+import LiltletKit
 
 /// A part of Lilt that the user can turn off. Whatever puts a page, a pop-up or a HUD on the island belongs to
 /// one of them, and this is the only list there is.
@@ -8,7 +9,7 @@ import Foundation
 /// come with it (docs/architecture.md, "The toolbox").
 public enum LiltPart: String, CaseIterable, Sendable {
     // Those with a page of their own come first, in the order Settings lists them until the user moves one.
-    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals
+    case nowPlaying, timers, agents, calendar, scripts, stayAwake, shelf, clipboard, vitals, liltlets
     case battery, heat, drives, audioOutput, volume, brightness
 
     private struct Facts {
@@ -54,6 +55,9 @@ public enum LiltPart: String, CaseIterable, Sendable {
         case .vitals:
             Facts(title: "Vitals", detail: "How busy the Mac is, measured while you look", symbol: "waveform.path.ecg",
                   sources: ["vitals"], key: "vitals")
+        case .liltlets:
+            Facts(title: "Liltlets", detail: "Small add-ons with a page of their own", symbol: LiltletManifest.defaultSymbol,
+                  sources: [LiltletPage.source], key: "part.liltlets")
         case .battery:
             Facts(title: "Battery", detail: "Plugged in, low and full", symbol: "battery.75percent",
                   sources: ["battery"], key: "batteryMoments", hasPage: false)

@@ -1,0 +1,11 @@
+{
+    "lilt": 1,
+    "id": "world-clock",
+    "name": "World Clock",
+    "description": "The time in other cities, and a good hour to talk",
+    "author": "Lilt",
+    "version": "1.0",
+    "symbol": "globe.desk.fill",
+    "accent": "#7FB4FF",
+    "run": "world-clock"
+}

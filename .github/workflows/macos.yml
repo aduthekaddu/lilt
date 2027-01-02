@@ -49,6 +49,7 @@ jobs:
           codesign --verify --deep --strict --verbose "$app"
           test -x "$app/Contents/Helpers/lilt"
           test -x "$app/Contents/Helpers/LiltMediaBridge.app/Contents/MacOS/LiltMediaBridge"
+          for name in world-clock connection; do "$app/Contents/Helpers/lilt" plugin check "$app/Contents/Resources/Liltlets/$name"; done
           swift scripts/check-launch.swift "$app"
 
       - uses: actions/upload-artifact@v4

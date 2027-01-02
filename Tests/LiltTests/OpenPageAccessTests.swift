@@ -6,7 +6,7 @@ import Testing
 
 /// The kinds of open page, each with something of every kind it can show.
 enum OpenPage: CaseIterable, Sendable {
-    case home, nowPlaying, timer, battery, generic, shelf, clipboard, files
+    case home, nowPlaying, timer, battery, generic, shelf, clipboard, files, liltlet
 
     static let id: ActivityID = "page"
 
@@ -21,6 +21,7 @@ enum OpenPage: CaseIterable, Sendable {
         case .shelf: Self.shelf(1...6)
         case .clipboard: Self.clipboard()
         case .files: .files(FileWork(number: 1, kind: .removeBackground, files: ["/tmp/lilt-no-such.jpg"], phase: .made(["/tmp/lilt-no-such-cutout.png"], summary: "1.2 MB")))
+        case .liltlet: .liltlet(LiltletPage.tea)
         }
         return content.map { Activity(id: Self.id, source: "test", priority: .active, content: $0, startedAt: Date()) }
     }
@@ -207,6 +208,7 @@ struct OpenPageVoiceOverTests {
         case .clipboard: ["Keep island open", "Clipboard", "Home", "History", "Notes", "Search clipboard", "Clear",
                           "Text, Deploy checklist ready", "github.com, https://github.com/aduthekaddu/lilt", "Colour #5C9EFF"]
         case .files: ["Keep island open", "Cut Out", "Home", "Dismiss Background removed", "Copy", "Show", "Undo"]
+        case .liltlet: ["Keep island open", "Tea Time", "Home", "Green tea, morning, 1", "Earl Grey, 2", "Remove, Earl Grey", "Add another tea", "Add a cup", "Copy", "Start over"]
         }
         #expect(spoken.filter { $0.role == .button }.map(\.words).sorted() == expected.sorted())
         #expect(spoken.filter { $0.role == .image }.map(\.words) == [])

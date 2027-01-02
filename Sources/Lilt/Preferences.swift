@@ -17,11 +17,12 @@ final class Preferences {
         case showCompanion, companionSkin, companionTracksPointer
         case welcomeSeen, placesToLeave
         case playsTurns
+        case liltlets
         case debugInterface = "LiltDebugInterface"
 
-        /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics.
-        /// A file must not grant access or turn off capture hiding on this Mac.
-        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer, .captureHiding].contains(self) }
+        /// What is in no backup: what Lilt remembers for itself on this Mac, and the leave to ask a server for lyrics or to run
+        /// a Liltlet. A file must not grant either for the person at the other Mac, or turn off capture hiding on it.
+        var isKeptToItself: Bool { [.welcomeSeen, .placesToLeave, .debugInterface, .looksUpLyrics, .lyricsServer, .captureHiding, .liltlets].contains(self) }
     }
 
     private let defaults: UserDefaults
@@ -116,6 +117,8 @@ final class Preferences {
     var showCompanion: Bool { didSet { save(.showCompanion, showCompanion) } }
     var companionSkin: String { didSet { save(.companionSkin, companionSkin) } }
     var companionTracksPointer: Bool { didSet { save(.companionTracksPointer, companionTracksPointer) } }
+    /// What the user agreed to let each Liltlet do, by its id, and whether it is on.
+    var liltlets: [String: LiltletChoice] { didSet { if liltlets != oldValue, let data = try? JSONEncoder().encode(liltlets) { save(.liltlets, data) } } }
     let debugInterface: Bool
     /// Nothing is stored yet, by this Lilt or an earlier one. 1.0.0 stored a setting or the shelf
     /// (`shelfPaths`) only once the user changed it, so whoever changed nothing there counts as new.
@@ -230,6 +233,7 @@ final class Preferences {
         showCompanion = defaults.bool(forKey: Key.showCompanion.rawValue)
         companionSkin = defaults.string(forKey: Key.companionSkin.rawValue) ?? CompanionSkin.obsidian.rawValue
         companionTracksPointer = defaults.bool(forKey: Key.companionTracksPointer.rawValue)
+        liltlets = defaults.data(forKey: Key.liltlets.rawValue).flatMap { try? JSONDecoder().decode([String: LiltletChoice].self, from: $0) } ?? [:]
         debugInterface = defaults.bool(forKey: Key.debugInterface.rawValue)
     }
 

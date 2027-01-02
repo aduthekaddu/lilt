@@ -29,6 +29,8 @@ final class CommandReceiver: NSObject {
     private let controller: IslandController
     private let timers: TimerSource
     var openSettings: () -> Void = {}
+    /// `lilt plugin` changed the folder of Liltlets.
+    var showLiltlets: () -> Void = {}
     var openClipboard: () -> Void = {}
     var setCaptureHiding: (CaptureHiding) -> Void = { _ in }
     var keepAwake: (String?) -> CommandReply.Outcome = { _ in .accepted() }
@@ -88,6 +90,7 @@ final class CommandReceiver: NSObject {
             setCaptureHiding(mode)
         case "awake": return keepAwake(parts.dropFirst().first)
         case "settings": openSettings()
+        case "liltlets": showLiltlets()
         case "timer":
             guard parts.count >= 2, let seconds = TimeInterval(parts[1]), seconds > 0, seconds <= 86_400 else {
                 return .refused(reason: "a timer runs from 1 second to 24 hours")
