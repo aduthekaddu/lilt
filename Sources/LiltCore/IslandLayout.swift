@@ -147,7 +147,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: 54
         case .generic: 58
         case .agents: 64
-        case .clipboard, .vitals: 50
+        case .clipboard, .vitals, .mixer: 50
         case .files: 50
         }
     }
@@ -265,6 +265,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .files: (480, 110)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
+        // Where the sound goes, and three apps with their volume.
+        case .mixer: (430, 136)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
         case nil: (450, 86)
         }

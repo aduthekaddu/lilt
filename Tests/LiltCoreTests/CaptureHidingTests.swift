@@ -38,6 +38,7 @@ struct CaptureHidingTests {
         #expect(!activity("timer", .timer(.init(label: "Tea", duration: 60, endsAt: now + 60))).isPrivate)
         #expect(!activity("battery", .battery(.init(level: 1, isCharging: false, isPluggedIn: true, event: .full))).isPrivate)
         #expect(!activity("vitals", .vitals).isPrivate)
+        #expect(!activity("mixer", .mixer).isPrivate)
     }
 
     @Test func wingsBothBubblesAndAPeek() {

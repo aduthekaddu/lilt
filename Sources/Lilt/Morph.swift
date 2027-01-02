@@ -240,7 +240,7 @@ struct SharedElement: View {
             CoverArt(radius: MorphMetrics.artworkRadius(stage, openSize))
                 .shadow(color: tint.opacity(expanded ? 0.35 : 0), radius: expanded ? openSize.scale(10) : 0, y: expanded ? openSize.scale(3) : 0)
         case (.bars, .nowPlaying(let content)):
-            VisualizerBars(isPlaying: content.isPlaying, color: accent ?? tint, tintEase: tintEase)
+            VisualizerBars(isPlaying: content.isPlaying, color: accent ?? tint, tintEase: tintEase, player: content.sourceBundleID, song: content.title)
         case (.ring, .timer(let timer)):
             TimerRing(timer: timer, stage: stage)
         case (.remaining, .timer(let timer)):

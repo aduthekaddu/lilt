@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct MediaSettings: View {
     @Bindable var preferences: Preferences
     let bridge: MediaBridgeStatus
+    let sound: SoundLeave
+    let listenAgain: () -> Void
 
     var body: some View {
         Form {
@@ -16,15 +18,20 @@ struct MediaSettings: View {
             Section {
                 Picker("Visualizer", selection: $preferences.visualizer) {
                     Text("Automatic").tag("auto")
+                    if #available(macOS 14.2, *) { Text("Live").tag("live") }
                     Text("Smooth").tag("smooth")
                     Text("Efficient").tag("ticked")
                     Text("Still").tag("still")
                 }
                 .disabled(!preferences[.nowPlaying])
                 .item(.visualizer)
+                if preferences.visualizer == "live" { SoundLeaveLabel(leave: sound, tryAgain: listenAgain) }
             } footer: {
-                Text("The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Smooth moves them on every frame and uses more energy.")
+                Text(preferences.visualizer == "live"
+                     ? "The bars beside a playing track follow what you hear: a beat on the left, voices in the middle, cymbals on the right. They rest when it is silent, and in Low Power Mode. While Lilt listens, macOS shows a purple dot in the menu bar. Lilt keeps nothing of what it hears, and no sound leaves your Mac."
+                     : "The visualizer is the moving bars beside a playing track. Automatic saves energy, and holds the bars still in Low Power Mode. Live follows the music itself. Smooth moves them on every frame and uses more energy.")
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 Picker("Keep a paused track", selection: $preferences.pausedLinger) {
@@ -93,6 +100,30 @@ struct MediaSettings: View {
         panel.prompt = "Never Show"
         guard panel.runModal() == .OK else { return }
         panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }.forEach(preferences.ignorePlayer)
+    }
+}
+
+/// Whether Lilt hears what plays. Lilt never gives itself the leave; it only opens the pane.
+private struct SoundLeaveLabel: View {
+    let leave: SoundLeave
+    let tryAgain: () -> Void
+
+    var body: some View {
+        switch leave.state {
+        case .unknown:
+            Label("Play some music. The first time, macOS asks whether Lilt may hear it.", systemImage: "ear").foregroundStyle(.secondary)
+        case .given:
+            Label { Text("Lilt hears the music") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        case .missing:
+            LabeledContent {
+                Button("Try Again", action: tryAgain)
+                Button("Open System Settings", action: SoundLeave.openSettings)
+            } label: {
+                Label("Lilt hears nothing. Allow it under “\(PrivacyPane.hearingApps)”.", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

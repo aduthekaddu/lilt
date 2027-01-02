@@ -45,7 +45,7 @@ extension Preferences {
         flag(.hideInFullscreen, \.hideInFullscreen),
         flag(.replaceSystemHUD, \.replaceSystemHUD),
         flag(.showMenuBarIcon, \.showMenuBarIcon),
-        text(.visualizer, \.visualizer) { ["auto", "smooth", "ticked", "still"].contains($0) },
+        text(.visualizer, \.visualizer) { ["auto", "live", "smooth", "ticked", "still"].contains($0) },
         flag(.shakeForTray, \.shakeForTray),
         text(.shakeSensitivity, \.shakeSensitivity) { ShakeSensitivity(rawValue: $0) != nil },
         text(.trayKey, \.trayKey) { TrayKey(rawValue: $0) != nil },

@@ -70,6 +70,15 @@ extension GalleryScene {
                     .background(Color(nsColor: .windowBackgroundColor))
                 group.addTask { try await draw(view, canvas: CGSize(width: 540, height: 900), to: folder.appendingPathComponent("settings-page-\(page).png"), appearance: NSAppearance(named: .aqua)) }
             }
+            // Live bars, before macOS was asked, allowed and not allowed.
+            for (name, leave) in [("asks", SoundLeave.State.unknown), ("hears", .given), ("deaf", .missing)] {
+                let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
+                preferences.visualizer = "live"
+                let page = MediaSettings(preferences: preferences, bridge: MediaBridgeStatus(health: .working), sound: SoundLeave(leave), listenAgain: {})
+                    .formStyle(.grouped)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                group.addTask { try await draw(page, canvas: CGSize(width: 540, height: 560), to: folder.appendingPathComponent("settings-live-\(name).png"), appearance: NSAppearance(named: .aqua)) }
+            }
             for query in ["glass", "sound", "xyzzy"] {
                 let found = SettingsState()
                 found.query = query

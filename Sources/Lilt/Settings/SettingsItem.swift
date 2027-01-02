@@ -72,7 +72,7 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(key: .companionSkin, .companion, "Skin", "pip color colour mascot"),
         SettingsItem(id: "agents", .agents, "Agents on this Mac", "claude code codex cursor copilot gemini opencode connect hooks show claude's plan limits and memory context usage"),
         SettingsItem(key: .nowPlayingPeeks, .nowPlaying, "Show each new track as it starts", "song music peek popup notification"),
-        SettingsItem(key: .visualizer, .nowPlaying, "Visualizer", "bars music animation energy battery"),
+        SettingsItem(key: .visualizer, .nowPlaying, "Visualizer", "bars music animation energy battery live real sound beat spectrum equalizer audio reactive"),
         SettingsItem(key: .pausedLinger, .nowPlaying, "Keep a paused track", "music pause stay time"),
         SettingsItem(key: .looksUpLyrics, .nowPlaying, "Look up lyrics", "words text sing karaoke song lrclib internet network privacy"),
         SettingsItem(id: "mediaHelper", .nowPlaying, "Media helper", "restart music not showing stuck broken fix"),
@@ -107,6 +107,7 @@ extension LiltPart {
         case .shelf: "files drop tray"
         case .clipboard: "copy paste history scratchpad"
         case .vitals: "cpu processor memory ram gpu graphics network activity monitor busy stats"
+        case .mixer: "volume app sound louder quieter mute output soundsource per-app audio"
         case .battery: "charging power low"
         case .heat: "hot temperature thermal fan slow warning"
         case .drives: "usb disk eject external"

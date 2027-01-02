@@ -321,6 +321,22 @@ struct ActivityFlowTests {
         #expect(h.effects.contains(.feedback(.levelEdge)))
     }
 
+    /// The mixer has a slider for it, and is often what changed it. Every other page shows it in the header.
+    @Test func theVolumeIsNotShownTwiceOverTheMixer() {
+        var h = Harness()
+        h.send(.upsert(activity("music"), alert: false))
+        h.send(.upsert(Activity(id: IslandModel.mixerID, source: "mixer", priority: .background, content: .mixer, startedAt: t0), alert: false))
+        h.send(.clicked)
+        h.send(.selectPage(.activity(IslandModel.mixerID)))
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        #expect(h.model.hud == nil)
+        h.send(.hud(HUDState(kind: .brightness, level: 0.5)))
+        #expect(h.model.hud?.kind == .brightness)
+        h.send(.selectPage(.activity("music")))
+        h.send(.hud(HUDState(kind: .volume, level: 0.5)))
+        #expect(h.model.hud?.kind == .volume)
+    }
+
     /// Its time would otherwise run out behind the HUD, or leave it a moment to come back for.
     @Test(arguments: [true, false])
     func aPeekCoveredByAHUDHasItsFullTimeAfterwards(peekCameFirst: Bool) {

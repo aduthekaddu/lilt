@@ -40,6 +40,8 @@ final class IslandViewState {
     var isPinned = false
     var isKeepAwakeActive = false
     var visualizerMode: VisualizerMode = .ticked
+    /// What live bars follow. Nil until they are chosen, and on a macOS that lets nobody hear other apps.
+    var soundListener: SoundListener?
     var highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     var surface = SurfaceStyle.black
@@ -57,6 +59,8 @@ final class IslandViewState {
     var homeTools = HomeTool.atFirst
     /// The figures of the vitals page. The page reads them itself, so the island is not drawn again for each.
     var vitals: VitalsMonitor?
+    /// The same for the mixer's page.
+    var mixer: MixerDesk?
     var openSize = OpenSize.standard
     /// Whether the glass view exists: set as the island starts opening on glass, cleared once a
     /// close has settled, so the glass shrinks with the silhouette instead of vanishing early.

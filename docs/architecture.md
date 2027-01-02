@@ -106,6 +106,8 @@ LiltCore   (pure Swift, no AppKit; fully unit-tested)
   MediaBridgeHealth              how that helper is doing, for Settings and `lilt doctor`
   HealthReport                   what `lilt doctor` prints: one check for each part that can be at fault
   VitalsReading, VitalsLedger    how busy the Mac was between two looks at the kernel's counters, and the last minute of it
+  SoundSpectrum, SoundBars       the last 43 ms of a sound -> how loud four bands are -> how tall four bars stand
+  MixerLedger                    the volume of each app, and what has to be done to its sound; whether macOS lets Lilt hear it
   SyncedLyrics, LyricsSession    a song's lines with their times, and when Lilt may ask a server for them
   LyricsStage, RestDots          where the lines stand at each moment, and how the dots of a pause look
 
@@ -125,6 +127,10 @@ Lilt (app)
   PictureCutout, TextReader      Vision: a subject without its background; words, QR codes and barcodes
   SoundEngine                    lazy two-voice AVAudioPlayer pool with custom folder overrides
   TunePlayer, TunePicture        plays one tune and lets go of it; draws it at any moment, for the page and for pictures
+  SoundTap, SoundTapDevice       the sound of some programs on its way to the speakers, and what reads it or plays it again
+  SoundListener                  gives live bars their heights; listens only while some can be seen and something plays
+  MixerDesk, TapHands            the mixer: what its page shows, and the taps that make an app quieter
+  SoundProcessWatch              which apps have the sound open and on which device; Core Audio calls when that changes
   AppJump                        brings an app, a terminal's tab or a tmux pane in front
   ClipboardShelf                 Command-V to shelf files
   ProcessHealth                  what Settings > General shows of Lilt's own memory and CPU, read while it is open
@@ -209,7 +215,7 @@ All sessions of all agents are one activity, `agents`, so they take one place in
 
 ### The toolbox
 
-`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: fifteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
+`LiltPart` (LiltCore) lists every part of Lilt that can be turned off: sixteen, from Now Playing to the brightness HUD. Whatever puts a page, a pop-up or a HUD on the island belongs to one of them, by the `source` its activities carry. The welcome belongs to none.
 
 `Toolbox` is what the user made of them: the parts that are off, the order of the pages, the pages without a button in the header, and the tools in Home's row. `Preferences` stores it and `IslandBehavior.toolbox` brings it to the reducer. It is edited in Settings > Toolbox.
 
@@ -225,6 +231,31 @@ To add a part:
 2. Say in `AppDelegate.sources(of:)` what runs for it, and in `ToolboxSettings` which colour its icon has.
 
 Its switch, its place among the pages, the end of its activities when it is turned off and the preview in Settings follow from that. The compiler asks for both steps. A new button on Home is a case of `HomeTool` and what it draws in `HomeToolRow`.
+
+### Hearing other apps
+
+Live bars and the mixer both use a Core Audio process tap (`SoundTap`, macOS 14.2): macOS hands Lilt the sound of some programs on its way to the speakers. The facts below were measured on macOS 26.7 with a second device that gives back what the speakers would play.
+
+- **The leave.** macOS asks the user at the first `AudioDeviceStart` of a device with a tap, and that call waits for the answer, so no tap is ever started on the main thread. There is no call that says what they answered: without the leave the start succeeds and every sample is zero. `SoundLeave` therefore knows only what was heard. Lilt asks when the user chooses Live, or turns an app down for the first time, and never before.
+- **Listening.** `SoundListener` has one tap for all bars on screen. It opens when the first live bar that can be seen plays and closes a quarter of a second after the last one stops, which is also how long the way from one page to the next may take. `TapEar` taps the programs of the player that Now Playing names, and the whole Mac without Lilt when it cannot tell them. The samples go into a ring of one second in memory (`SoundTail`), and the bars read it as far back as the output device says it lags, so they move when the beat is heard and not when it is sent.
+- **From sound to bars.** `SoundSpectrum` looks at the last 2048 samples through a Hann window and gives four bands: 35 to 150 Hz, to 600, to 3000, to 14,000. `SoundBars` measures each band against how loud this song usually is there, so a quiet piece dances as much as a loud one and a held note comes to rest while a beat jumps. A bar rises in about 20 ms and falls in about 120.
+- **Silence.** When nothing has been audible for as long as the output lags and the bars lie still, the display link goes and the tap stays, because a closed tap could not hear the music come back. The first audible sample wakes the link from Core Audio's thread. On pause, in Low Power Mode, with Reduce Motion, and while the island cannot be seen, both are gone.
+- **When nothing is heard.** After 1.5 s without a single sample that is not zero, the bars move by themselves as the other styles do, and Settings says how to allow it. After ten more seconds the tap is closed until the next song.
+- **Another look for live bars** needs only `SoundListener.heights(at:)`: four heights from 0 to 1 for a moment in time.
+
+### The mixer
+
+Turning an app down takes two things: a tap that keeps the app off the speakers, and a private aggregate device of that tap and the output, in which Lilt plays the same sound again, quieter (`TapHands`, `Gain`). The app's own volume, the Mac's and every other app stay as they are. An app at 100 % has no tap, and while every app is at 100 % and the page is closed the mixer has no listener either.
+
+- **The app is always heard again.** A tap belongs to the process that made it. macOS takes it down when that process ends, whether it quits, crashes or is killed, and the app is at full volume at once. When Lilt cannot open the output for an app it took over, it lets the app go: rather too loud than gone.
+- **Soon enough for a film.** Lilt plays the app about 22 ms later than it would be heard without Lilt. A tap of all that an app plays takes 87 ms, as Core Audio keeps 1024 samples in reserve on the way in and again on the way out. A tap of one device (`SoundTap.Programs.playing`) needs no reserve. Where a device has its channels in several parts, such as one made of two others, the slower tap is used.
+- **One tap at a time silences an app.** The quick tap knows only its own device. So another one of everything the app plays (`silencer`) keeps it off the speakers while it is muted or paused, and while the output changes. When both did so all the time, about one session in twenty had holes of four milliseconds in its sound.
+- **The song plays on.** A player silences the app as soon as it is made, and its first sound comes up to a tenth of a second later. For that time a second player, which silences nothing, plays the app (`bridge`). It does so again on the way back to 100 %, where a break of about 20 ms is left, as nothing tells when macOS lets the app through again.
+- **Muting needs no leave.** A tap that mutes keeps the app silent from the moment a device holds it, even if that device never starts. So a muted app costs nothing while it stays muted.
+- **The first time an app is turned down** Lilt listens before it silences anything (`MixerLedger.question`). Without the leave the app would be muted instead of quieter. If nothing is heard, the app stays as loud as it was and the page says what to allow.
+- **Until the app quits.** The volume belongs to the app and not to its programs: a browser opens its sound in a new helper now and then, and the next tap takes that one over. `SoundProcessWatch` tells when an app that is turned down comes, goes, plays, pauses or changes its output.
+- **The microphone stays shut.** A headset's device has an input as well, which would open with the output and turn wireless headphones to telephone sound. Lilt tells Core Audio to read the tap alone (`kAudioDevicePropertyIOProcStreamUsage`), and its Info.plist has no reason for using the microphone, so macOS has nothing to ask.
+- **The slider is in loudness.** Half way sounds half as loud, which is 10 dB less. A change takes at most 10 ms, so it does not click.
 
 ### Finding, saving and resetting settings
 
@@ -426,7 +457,7 @@ Nobody sees the island while the Mac or its displays sleep, or while another use
 - **Clicks open on mouse down.** SwiftUI's tap fires on mouse up and measured 109–130 ms from click to motion. The host view now claims clicks on the closed island in `hitTest` and opens on mouse down (47–67 ms). Once the island is open, clicks go to the SwiftUI controls, and a click on empty space closes it, except just after a hover opened it (see [Opening the island](#opening-the-island)). The page buttons act on mouse down as well, as tabs do. The other controls, the "More pages" menu among them, act on mouse up, so a press can be taken back by sliding off.
 - **The open sizes are one design at three scales.** Text, buttons, covers, tiles and gaps are written at their Standard size and pass through `OpenSize.scale` (0.9, 1, 1.12). Only what the notch sets keeps its size: the header's height, the closed island and the page buttons' distance from the notch. A page is exactly as tall as its content (`IslandLayout.bodyHeight`) with `pageBottom`, 14 pt at Standard, below it, so every page has the same space under it. The body is laid out from the bottom, because a line of text does not grow exactly as its letters do. `OpenSizePageTests` draws every page at every size and measures both.
 - **Pointer events are idempotent.** AppKit re-sends "entered" whenever a tracking area is rebuilt under the pointer, which could reopen an island the user had just closed. The reducer now ignores an enter while the pointer is already inside, and an exit while it is already outside.
-- **The visualizer is driven by the app at 24 fps.** Render-server animation cost the app nothing but cost WindowServer about 6 points of CPU. Updating four small layers from a display link cost the app 0.37 mW and WindowServer 2.3 points when it ran at 15 fps. 24 fps has not been measured. See [performance.md](performance.md) for the experiments that did not help.
+- **The visualizer is driven by the app at 24 fps.** Render-server animation cost the app nothing but cost WindowServer about 6 points of CPU. Updating four small layers from a display link cost the app 0.37 mW and WindowServer 2.3 points when it ran at 15 fps. 24 fps has not been measured. See [performance.md](performance.md) for the experiments that did not help. Live bars ask for 30 fps, as 24 show a beat up to 40 ms late, and skip every step that moves no bar by half a pixel.
 - **An app is fullscreen when its window hides the desktop.** With the Dock hidden, a maximised window has the same frame as one in native fullscreen, and macOS lists a menu bar and reports the same presentation options for both (macOS 27.3). Finder's desktop is on screen only beside the maximised one. So `Fullscreen` counts a window that starts below the menu bar only when no desktop is on that display. A window that reaches over the menu bar always counts, as some games and players cover the display without a Space of their own. A missing desktop also finds a fullscreen app that is not in front. If Finder has no desktop in any Space (it can be turned off), nothing tells the two apart, and only the app in front counts. The wallpaper's window is no help: macOS does not always list it.
 - **Limits on everything a local process can send.** External activities have a global token bucket (burst 40, 20 per second), a per-activity limit of 20 updates a second, and at most 16 live per client set. Command timers are capped at 8. The island itself holds at most 64 activities.
 - **A question lives as long as both of its processes.** Lilt watches the process that asks and the asking command watches Lilt, each with a `kqueue` process event (`ProcessWatch`). Ctrl-C, `kill -9`, a timeout and a crash are then one case, the command ended, and no message has to be sent on the way out. Only the command keeps the timeout: it exits, and the question leaves. A question has one answer. It leaves the island before the answer is posted, and a press within half a second of a question appearing or following another activity's buttons (`ActivityHost.buttonsAge`) is ignored, because it was aimed at what was there before. Lilt takes 8 questions at once.

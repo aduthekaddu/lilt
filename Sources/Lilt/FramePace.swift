@@ -8,6 +8,8 @@ enum FramePace {
     case glide
     /// The bars beside the notch while music plays.
     case bars
+    /// The same bars while they follow the sound itself. A beat is over in a few pictures.
+    case beat
     /// The slow pulse of an agent at work.
     case breath
     /// The lines of the vitals page, which move a point and a half a second.
@@ -20,6 +22,7 @@ enum FramePace {
         // A display that can draw 120 times a second does so only when asked. In Low Power Mode the system decides.
         case .glide: isLowPower ? .default : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         case .bars: CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
+        case .beat: CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
         case .breath: CAFrameRateRange(minimum: 5, maximum: 8, preferred: 6)
         case .trace: CAFrameRateRange(minimum: 10, maximum: 20, preferred: 15)
         case .light: CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
