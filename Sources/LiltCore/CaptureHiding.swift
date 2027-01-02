@@ -47,12 +47,26 @@ extension Activity {
     }
 }
 
+extension Activity {
+    /// Of files and clips the closed island shows a symbol and how many there are. Else one file on the shelf would
+    /// take the music out of every picture too.
+    var isPrivateWhenClosed: Bool {
+        switch content {
+        case .shelf, .clipboard: false
+        case .nowPlaying, .timer, .battery, .generic, .agents, .files, .vitals: isPrivate
+        }
+    }
+}
+
 extension IslandModel {
     public var showsPrivateContent: Bool {
         switch presentation {
         case .hidden, .dormant, .hud: false
-        case .compact(let first, let second, let third), .peek(let first, let second, let third):
-            first.isPrivate || second?.isPrivate == true || third?.isPrivate == true
+        case .compact(let first, let second, let third):
+            [first, second, third].contains { $0?.isPrivateWhenClosed == true }
+        case .peek(let first, let second, let third):
+            // A peek names the last file or clip. The bubbles beside it do not.
+            first.isPrivate || [second, third].contains { $0?.isPrivateWhenClosed == true }
         case .expanded(let page, let first, let second):
             (hud == nil && headerAlert?.isPrivate == true)
                 || isPrivate(page, first, second)

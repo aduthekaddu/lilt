@@ -102,6 +102,21 @@ struct CaptureHidingTests {
         _ = model.reduce(.pageSwipe(.moved(x: -80, y: 0, at: 0.1)), now: now)
         #expect(model.showsPrivateContent)
         _ = model.reduce(.command(.collapse), now: now)
+        #expect(!model.showsPrivateContent)
+    }
+
+    @Test func theClosedShelfIsANumberAndItsPeekAName() {
+        var model = IslandModel()
+        let shelf = activity("shelf", .shelf(.init(items: [.init(path: "/a", name: "a", isDirectory: false)])))
+        _ = model.reduce(.upsert(shelf, alert: false), now: now)
+        #expect(model.presentation.kind == .compact)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.upsert(shelf, alert: true), now: now)
+        #expect(model.presentation.kind == .peek)
+        #expect(model.showsPrivateContent)
+        _ = model.reduce(.dismissPeek, now: now)
+        #expect(!model.showsPrivateContent)
+        _ = model.reduce(.command(.expand), now: now)
         #expect(model.showsPrivateContent)
     }
 
