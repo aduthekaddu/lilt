@@ -123,7 +123,7 @@ private struct DuoNowPlayingPane: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: .fade(MotionSystem.artworkCrossFade), player: content.sourceBundleID)
+                VisualizerBars(isPlaying: content.isPlaying, color: tint, tintEase: .fade(MotionSystem.artworkCrossFade), player: content.sourceBundleID, song: content.title)
                     .frame(width: openSize.scale(16), height: openSize.scale(13))
             }
             HStack(spacing: openSize.scale(14)) {

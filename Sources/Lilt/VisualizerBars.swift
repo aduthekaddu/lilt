@@ -29,8 +29,9 @@ struct VisualizerBars: NSViewRepresentable {
     let color: Color
     /// How the bars move to a new tint, so they change colour with the cover.
     var tintEase: TintEase?
-    /// The app that plays, whose sound live bars follow.
+    /// The app that plays, whose sound live bars follow, and what it plays.
     var player: String?
+    var song: String?
     @Environment(\.visualizerMode) private var mode
     @Environment(\.soundListener) private var listener
     @Environment(\.renderMeter) private var meter
@@ -39,7 +40,7 @@ struct VisualizerBars: NSViewRepresentable {
 
     func updateNSView(_ view: VisualizerView, context: Context) {
         meter?.barsUpdate()
-        view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode, tintEase: tintEase, player: player, listener: listener)
+        view.update(isPlaying: isPlaying, color: NSColor(color), mode: mode, tintEase: tintEase, player: player, song: song, listener: listener)
     }
 }
 
@@ -77,6 +78,7 @@ final class VisualizerView: SeenView, SoundFollower {
     private var link: CADisplayLink?
     var isTicking: Bool { link != nil }
     private var player: String?
+    private var song: String?
     private var listener: SoundListener?
     /// How much of their movement live bars make up: all of it while nothing can be heard. They go over to the
     /// music and back in a moment rather than with a jump.
@@ -126,12 +128,16 @@ final class VisualizerView: SeenView, SoundFollower {
 
     override func seenChanged() { apply() }
 
-    func update(isPlaying: Bool, color: NSColor, mode: VisualizerMode, tintEase: TintEase?, player: String? = nil, listener: SoundListener? = nil) {
+    func update(isPlaying: Bool, color: NSColor, mode: VisualizerMode, tintEase: TintEase?, player: String? = nil, song: String? = nil, listener: SoundListener? = nil) {
         if color != self.color {
             self.color = color
             recolor(ease: hasColor && window != nil ? tintEase : nil)
         }
         hasColor = true
+        if song != self.song {
+            self.song = song
+            if wasFollowing { listener?.songChanged() }
+        }
         guard isPlaying != self.isPlaying || mode != self.mode || player != self.player || listener !== self.listener else { return }
         let isSame = isPlaying == self.isPlaying && mode == self.mode && listener === self.listener
         if listener !== self.listener {

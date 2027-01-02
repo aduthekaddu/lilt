@@ -226,11 +226,13 @@ private struct MixerSlider<Label: View>: View {
 
     private func bar(_ size: CGSize) -> some View {
         let place = CGFloat(held ?? level ?? 0), colour = isMuted ? LiltStyle.neutralTint : tint, isHeld = held != nil
+        // Under the name it would only be in the way of the letters, until somebody reaches for it.
+        let hasHandle = place > 0.03 && !isMuted && (isNear || isHeld || size.width * place > labelEnd + openSize.scale(16))
         let shape = RoundedRectangle(cornerRadius: min(openSize.scale(14), size.height * 0.34), style: .continuous)
         return ZStack(alignment: .leading) {
             Rectangle().fill(colour.opacity(isNear || isHeld ? 0.19 : 0.14))
             filling(colour)
-                .overlay(alignment: .trailing) { handle(size.height).opacity(place > 0.03 && !isMuted ? 1 : 0) }
+                .overlay(alignment: .trailing) { handle(size.height).opacity(hasHandle ? 1 : 0) }
                 .frame(width: size.width * place)
             words
         }
