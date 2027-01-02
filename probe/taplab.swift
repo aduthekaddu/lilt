@@ -338,6 +338,14 @@ case "holes":     // holes <pid> <frames> <mono|dev> <out|alone> <latency key> <
         next = inTime.pointee.mSampleTime + Double(n); age = (Double(now.pointee.mHostTime) - Double(inTime.pointee.mHostTime)) * ms
         if before > 0 { slow = max(slow, Double(now.pointee.mHostTime - before) * ms) }; before = now.pointee.mHostTime
     }
+    if args.count > 9 {   // only the last input is read
+        let streams = ids(agg, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).count, flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!, size = flags + 4 * streams
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
+        raw.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        raw.storeBytes(of: UInt32(streams), toByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self)
+        for i in 0..<streams { raw.storeBytes(of: i == streams - 1 ? 1 : 0, toByteOffset: flags + 4 * i, as: UInt32.self) }
+        var ua = addr(kAudioDevicePropertyIOProcStreamUsage, kAudioDevicePropertyScopeInput); said += " usage \(AudioObjectSetPropertyData(agg, &ua, 0, nil, UInt32(size), raw)) of \(streams)"
+    }
     let e3 = AudioDeviceStart(agg, proc)
     RunLoop.current.run(until: Date() + Double(args[7])!)
     say("\(args[2...6].joined(separator: " ")) \(two ? "two" : "one"): errors \(e1) \(e2) \(e3)\(said), heard \(heard), HOLES \(holes) longest \(longest), jumps \(jumps), input \(String(format: "%.1f", age)) ms old, longest wait \(String(format: "%.1f", slow)) ms, safety in \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput) ?? 0) out \(u32(agg, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0); device safety \(u32(out, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput) ?? 0) buffer \(u32(out, kAudioDevicePropertyBufferFrameSize) ?? 0)")

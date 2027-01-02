@@ -21,4 +21,4 @@ show() { cat o.* | sort -s -n | awk '{ if ($0 != p) print; p = $0 }' | cut -c1-2
 pid() { pgrep -n -f "$1" ; }
 now() { python3 -c 'import time;print("%8.3f" % ((time.time()-978307200)%10000))'; }
 go Play play $W/tone.wav 108; sleep 1; P=$(pid "Play.app")
-for k in $(seq 1 22); do for v in "512 dev out 0 0 1.5 two" "512 dev out 0 0 1.5 one"; do rm -f o.*; go Ear holes $P $v; sleep 0.5$((RANDOM % 10)); go Rec hear BlackHole 1; sleep 1.5; awk -v n="$v" '/gap of/ {split($0,a,"gap of "); if (a[2]+0<9) s++} /HOLES/ {split($0,b,"HOLES "); split(b[2],c," "); h=c[1]; l=c[3]} END {print n ": in the tap " h " holes, longest " l "; at the speakers " s+0}' o.*; done; done
+for k in $(seq 1 23); do for v in "512 dev out 0 0 1.5 two usage" "512 dev out 0 0 1.5 one usage"; do rm -f o.*; go Ear holes $P $v; sleep 0.5$((RANDOM % 10)); go Rec hear BlackHole 1; sleep 1.5; awk -v n="$v" '/gap of/ {split($0,a,"gap of "); if (a[2]+0<9) s++} /HOLES/ {split($0,b,"HOLES "); split(b[2],c," "); h=c[1]; l=c[3]} /usage/ {u=1} END {print (u ? "" : "NO ") n ": in the tap " h " holes, longest " l "; at the speakers " s+0}' o.*; done; done
