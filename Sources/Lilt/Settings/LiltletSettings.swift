@@ -52,13 +52,13 @@ struct LiltletSettings: View {
             }
             .disabled(!preferences[.liltlets])
             Section {
-                LabeledContent {
+                HStack {
+                    Text(Self.command).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                    Spacer()
                     Button(didCopy ? "Copied" : "Copy") {
                         NSPasteboard.general.clearContents()
                         didCopy = NSPasteboard.general.setString(Self.command, forType: .string)
                     }
-                } label: {
-                    Text(Self.command).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
                 }
                 Link("How a Liltlet is made", destination: Self.guide)
             } header: {
@@ -184,7 +184,7 @@ private struct LiltletSetting: View {
 
 private extension LiltletProblem {
     /// A place is one in the manifest. What has none says itself what is wrong.
-    var inFile: String { place.isEmpty ? reason : "In \(LiltletManifest.fileName), \(description)" }
+    var inFile: String { place.isEmpty ? reason : "In \(LiltletManifest.fileName), \(reason.hasPrefix("is ") ? "\(place) \(reason)" : description)" }
 }
 
 extension LiltletFolder {

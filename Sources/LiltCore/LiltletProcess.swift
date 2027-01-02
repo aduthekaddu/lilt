@@ -19,6 +19,8 @@ public final class LiltletProcess: @unchecked Sendable {
     public let pid: pid_t
     private let access: LiltletAccess
     private let namesUnknown: Bool
+    /// A name that only this program's fence knows. See `LiltletFence.mark`.
+    private let mark = "dev.lilt.liltlet.\(UUID().uuidString)"
     private let queue: DispatchQueue
     private let report: @Sendable (Report) -> Void
     private let talk: HeldReader
@@ -30,11 +32,11 @@ public final class LiltletProcess: @unchecked Sendable {
     private var isOver = false
     /// How long a program has between being asked to stop and being made to.
     private static let stopsWithin = 2.0
-    /// So many more than the user has now, and it can start no other. macOS has no limit for one program and those that it starts.
-    private static let mostProcesses = 400
 
     /// Starts the program and tells it `first`. `report` is called on the main queue.
-    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, namesUnknown: Bool = false, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
+    ///
+    /// When the user has `moreProcesses` more than now, it can start no other. macOS has no limit for one program and those that it starts.
+    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, namesUnknown: Bool = false, moreProcesses: Int = 400, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
         let name = fence.manifest.run[0], program = fence.code.appendingPathComponent(name).path, files = FileManager.default
         guard files.isExecutableFile(atPath: LiltletFence.sandbox) else { throw LiltletProblem("", "This macOS has no sandbox to keep it in.") }
         guard files.isExecutableFile(atPath: program) else {
@@ -51,7 +53,8 @@ public final class LiltletProcess: @unchecked Sendable {
             throw LiltletProblem("", "Lilt has too many files open.")
         }
         var fence = fence
-        fence.mostProcesses = Self.processes().count + Self.mostProcesses
+        fence.mostProcesses = Self.processes().count + moreProcesses
+        fence.mark = mark
         let started = Self.spawn(fence.command, environment: environment, folder: fence.code.path, talk: ends[1], errors: errors[1])
         close(ends[1])
         close(errors[1])
@@ -168,21 +171,29 @@ public final class LiltletProcess: @unchecked Sendable {
         send(.ended(end, lastWords: words.flatMap { LiltletText.clean($0, most: 120) }))
     }
 
-    /// Ends the program and whatever it started, also what has left its process group. macOS knows for each process which
-    /// program is responsible for it, and for these it is the Liltlet's own (`spawn`).
+    /// Ends the program and whatever it started, also what has left its process group. No process gets out of a sandbox, so
+    /// whatever is behind this program's fence comes from it.
     private func endAll() {
-        typealias Responsible = @convention(c) (pid_t) -> pid_t
         // First it stands still, so it neither starts another nor complains of the ones it loses.
         Darwin.kill(pid, SIGSTOP)
         defer { Darwin.kill(-pid, SIGKILL) }
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return }
-        let responsible = unsafeBitCast(symbol, to: Responsible.self)
         // One that starts others as fast as it can has a few new ones after each look.
         for _ in 0..<20 {
-            let left = Self.processes().filter { $0 != pid && responsible($0) == pid }
+            let left = Self.processes().filter { $0 != pid && isBehindTheFence($0) }
             if left.isEmpty { break }
             left.forEach { Darwin.kill($0, SIGKILL) }
         }
+    }
+
+    private func isBehindTheFence(_ other: pid_t) -> Bool {
+        // The function takes what it checks as C passes the open end of a list of arguments: the fourth on Intel, and on Apple silicon on the stack, where a ninth goes.
+        typealias Check = @convention(c) (pid_t, UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?, Int, Int, Int, Int, UnsafePointer<CChar>?) -> Int32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "sandbox_check") else { return false }
+        let check = unsafeBitCast(symbol, to: Check.self)
+        // It answers 1 for no. The type is the name of a service, and the flag keeps the question out of the system's log.
+        func mayAsk(_ name: String) -> Bool { name.withCString { check(other, "mach-lookup", 2 | 0x4000_0000, $0, 0, 0, 0, 0, $0) } == 0 }
+        // In no sandbox it may ask for any name, and in another one perhaps too.
+        return check(other, nil, 0, nil, 0, 0, 0, 0, nil) == 1 && mayAsk(mark) && !mayAsk(mark + ".other")
     }
 
     /// Those of this user.
