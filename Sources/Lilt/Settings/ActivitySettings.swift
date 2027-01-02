@@ -111,7 +111,7 @@ private struct SoundLeaveLabel: View {
     var body: some View {
         switch leave.state {
         case .unknown:
-            Label("macOS asks whether Lilt may hear other apps", systemImage: "ear").foregroundStyle(.secondary)
+            Label("Play some music. The first time, macOS asks whether Lilt may hear it.", systemImage: "ear").foregroundStyle(.secondary)
         case .given:
             Label { Text("Lilt hears the music") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
         case .missing:

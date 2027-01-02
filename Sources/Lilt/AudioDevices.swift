@@ -100,14 +100,21 @@ enum AudioDevices {
     }
 
     /// Seconds until a sound that is played now is heard. Wireless headphones can take a fifth of a second.
-    static func outputDelay() -> TimeInterval {
-        guard let id = defaultOutput() else { return 0 }
+    static func outputDelay() -> TimeInterval { defaultOutput().map { delay(of: $0, scope: kAudioDevicePropertyScopeOutput) } ?? 0 }
+
+    /// Seconds that a sound is on its way through a device.
+    static func delay(of id: AudioObjectID, scope: AudioObjectPropertyScope) -> TimeInterval {
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var rate = 0.0, size = UInt32(MemoryLayout<Double>.size)
         guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &rate) == noErr, rate > 0 else { return 0 }
         let frames = [kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyBufferFrameSize]
-            .reduce(0.0) { $0 + Double(uint32(id, $1, scope: kAudioDevicePropertyScopeOutput) ?? 0) }
+            .reduce(0.0) { $0 + Double(uint32(id, $1, scope: scope) ?? 0) }
         return min(0.5, frames / rate)
+    }
+
+    /// Whether all its channels come in one piece. A device that is made of several others has more.
+    static func hasOneOutputStream(_ id: AudioObjectID) -> Bool {
+        objects(kAudioDevicePropertyStreams, of: id, scope: kAudioDevicePropertyScopeOutput).count == 1
     }
 
     private static func hasOutputStreams(_ id: AudioObjectID) -> Bool {

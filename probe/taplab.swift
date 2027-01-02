@@ -282,5 +282,26 @@ case "delay":     // delay <pid> <frames> <drift 0|1> <mono|dev> <seconds>: how 
     func all(_ id: AudioObjectID) -> String { [("latency", kAudioDevicePropertyLatency), ("safety", kAudioDevicePropertySafetyOffset), ("buffer", kAudioDevicePropertyBufferFrameSize)].map { "\($0.0) \(u32(id, $0.1, kAudioObjectPropertyScopeOutput) ?? 0)/\(u32(id, $0.1, kAudioObjectPropertyScopeInput) ?? 0)" }.joined(separator: " ") }
     say("\(args[2]) frames, drift \(args[3]), \(args[4]): errors \(e1) \(e2) \(e3), calls \(calls), first after \(Int(first * 1000)) ms, input is \(Int(times.0)) ms old, output due in \(Int(times.1)) ms; aggregate \(all(agg)); device \(all(out)); \(format(tap))")
     AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); AudioHardwareDestroyAggregateDevice(agg); AudioHardwareDestroyProcessTap(tap)
+case "tones":     // tones <device> <seconds> <hz> <hz>: how loud each of two tones is, every half second
+    let d = ids(system, kAudioHardwarePropertyDevices).first { str($0, kAudioObjectPropertyName).contains(args[1]) }!
+    let rate = f64(d, kAudioDevicePropertyNominalSampleRate)!, hertz = [Double(args[3])!, Double(args[4])!]
+    var proc: AudioDeviceIOProcID?, samples: [Float] = []; samples.reserveCapacity(1 << 20)
+    let lock = NSLock()
+    AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil) { _, input, _, _, _ in
+        let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))[0], x = b.mData!.assumingMemoryBound(to: Float.self), ch = Int(b.mNumberChannels)
+        lock.lock(); for i in 0..<Int(b.mDataByteSize) / 4 / ch { samples.append(x[i * ch]) }; lock.unlock()
+    }
+    AudioDeviceStart(d, proc)
+    for _ in 0..<Int(Double(args[2])! * 2) {
+        RunLoop.current.run(until: Date() + 0.5)
+        lock.lock(); let part = samples; samples.removeAll(keepingCapacity: true); lock.unlock()
+        let n = min(part.count, Int(rate * 0.4)), tail = part.suffix(n)
+        let levels = hertz.map { f -> Double in
+            var re = 0.0, im = 0.0
+            for (i, v) in tail.enumerated() { let w = 2 * Double.pi * f * Double(i) / rate; re += Double(v) * cos(w); im += Double(v) * sin(w) }
+            return 2 * (re * re + im * im).squareRoot() / Double(max(1, n))
+        }
+        say(String(format: "%.0f Hz %.3f, %.0f Hz %.3f", hertz[0], levels[0], hertz[1], levels[1]))
+    }
 default: print("?")
 }
