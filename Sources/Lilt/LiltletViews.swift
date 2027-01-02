@@ -151,7 +151,11 @@ private struct LiltletBlockView: View {
         case .chart(let chart):
             LiltletChartView(chart: chart, cards: page.cards, accent: LiltletInk.accent(chart.accent, or: accent))
         case .buttons(let buttons):
-            HStack(spacing: openSize.scale(8)) { ForEach(Array(buttons.enumerated()), id: \.offset) { LiltletButtonView(button: $1, accent: accent) } }
+            // Each as wide as its words, and narrower only when they do not fit.
+            ViewThatFits(in: .horizontal) {
+                row(of: buttons).fixedSize()
+                row(of: buttons)
+            }
         case .input(let input):
             LiltletInputView(input: input, page: page, accent: accent, send: send).id(input.id)
         case .text(let lines):
@@ -161,6 +165,10 @@ private struct LiltletBlockView: View {
                 }
             }
         }
+    }
+
+    private func row(of buttons: [LiltletButton]) -> some View {
+        HStack(spacing: openSize.scale(8)) { ForEach(Array(buttons.enumerated()), id: \.offset) { LiltletButtonView(button: $1, accent: accent) } }
     }
 }
 
