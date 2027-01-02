@@ -44,30 +44,30 @@ struct FileWorkTests {
         #expect(ended)
     }
 
-    @Test func iconsStuckOnASlowDiskLeaveOtherTasksRunning() async {
+    // The icons come and go on the main thread, which these tests share with all the others. So they count looks there and
+    // not seconds: a look waits in the same line.
+    @Test @MainActor func iconsStuckOnASlowDiskLeaveOtherTasksRunning() async {
         let disk = SlowDisk()
-        let icons = await FileIconCache(read: disk.read)
+        let icons = FileIconCache(read: disk.read)
         let tiles = (0..<2 * Self.cores).map { index in Task { await icons.icon(for: "/slow/\(index)") } }
-        let (stuck, answered) = await onAThread {
-            (wait(10) { disk.reading >= ShelfLedger.maximumChecksInFlight }, anotherTaskRuns(.utility))
-        }
-        #expect(stuck)
-        #expect(answered)
+        #expect(await until { disk.reading >= ShelfLedger.maximumChecksInFlight })
+        #expect(await onAThread { anotherTaskRuns(.utility) })
         #expect(disk.mostAtOnce == ShelfLedger.maximumChecksInFlight)
         disk.recover()
         for tile in tiles { #expect(await tile.value != nil) }
     }
 
-    @Test func iconsStuckOnOneDiskDoNotHoldUpAnother() async {
+    @Test @MainActor func iconsStuckOnOneDiskDoNotHoldUpAnother() async {
         let disk = SlowDisk()
         let slowRead = disk.read
-        let icons = await FileIconCache(read: { $0.hasPrefix("/Volumes/Slow/") ? slowRead($0) : NSImage(size: NSSize(width: 1, height: 1)) })
+        let icons = FileIconCache(read: { $0.hasPrefix("/Volumes/Slow/") ? slowRead($0) : NSImage(size: NSSize(width: 1, height: 1)) })
         let tiles = (0..<20).map { index in Task { await icons.icon(for: "/Volumes/Slow/\(index)") } }
-        #expect(await onAThread { wait(10) { disk.reading >= ShelfLedger.maximumChecksInFlight } })
+        #expect(await until { disk.reading >= ShelfLedger.maximumChecksInFlight })
         for path in ["/Users/someone/a.txt", "/Volumes/Backup/a.txt"] {
-            let read = DispatchSemaphore(value: 0)
-            Task { if await icons.icon(for: path) != nil { read.signal() } }
-            #expect(await onAThread { read.wait(timeout: .now() + 2) == .success }, "\(path)")
+            var icon: NSImage?
+            let tile = Task { icon = await icons.icon(for: path) }
+            #expect(await until { icon != nil }, "\(path)")
+            tile.cancel()
         }
         #expect(disk.mostAtOnce == ShelfLedger.maximumChecksInFlight)
         disk.recover()
@@ -76,11 +76,11 @@ struct FileWorkTests {
 
     /// Closing the shelf must not leave reads behind for tiles that are gone, nor hand a tile that
     /// now shows another file the old file's icon.
-    @Test func aTileThatGoesAwayGetsNoIconAndStartsNoRead() async {
+    @Test @MainActor func aTileThatGoesAwayGetsNoIconAndStartsNoRead() async {
         let disk = SlowDisk()
-        let icons = await FileIconCache(read: disk.read)
+        let icons = FileIconCache(read: disk.read)
         let tiles = (0..<20).map { index in Task { await icons.icon(for: "/slow/\(index)") } }
-        #expect(await onAThread { wait(10) { disk.reading >= ShelfLedger.maximumChecksInFlight } })
+        #expect(await until { disk.reading >= ShelfLedger.maximumChecksInFlight })
         tiles.forEach { $0.cancel() }
         disk.recover()
         for tile in tiles { #expect(await tile.value == nil) }
