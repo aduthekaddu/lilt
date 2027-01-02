@@ -63,7 +63,8 @@ public struct ActivityStore: Equatable, Sendable {
 
     /// Top two distinct live activities suitable for Duo split view, preferring visible closed-island activities.
     public var duoPair: (primary: Activity, secondary: Activity)? {
-        let visible = housed.filter(\.showsWhenClosed)
+        // A pop-up of the devices is there for a moment only, and their page is too wide for a half.
+        let visible = housed.filter { if case .devices = $0.content { false } else { $0.showsWhenClosed } }
         if visible.count >= 2 { return (visible[0], visible[1]) }
         let eligible = housed.filter { activity in
             switch activity.content {

@@ -179,6 +179,12 @@ struct DeviceLedgerTests {
         #expect(ledger.take([pods([DeviceBattery(.left, 0.19), DeviceBattery(.right, 0.2), DeviceBattery(.case, 0.2)])], at: 3) == [.low("pods", .case)])
     }
 
+    @Test func aBudAndItsCaseThatRunLowTogetherAreBothSaid() {
+        var ledger = started(with: [pods([DeviceBattery(.left, 0.3), DeviceBattery(.right, 0.3), DeviceBattery(.case, 0.3)])])
+        #expect(ledger.take([pods([DeviceBattery(.left, 0.2), DeviceBattery(.right, 0.2), DeviceBattery(.case, 0.2)])], at: 1) == [.low("pods", .left), .low("pods", .case)])
+        #expect(ledger.take([pods([DeviceBattery(.left, 0.1), DeviceBattery(.right, 0.1), DeviceBattery(.case, 0.1)])], at: 2) == [])
+    }
+
     /// Its first pop-up shows the red ring.
     @Test(arguments: [0.5, 2.0]) func aDeviceThatComesLowIsOnlyAnnounced(_ wait: TimeInterval) {
         var ledger = started()
@@ -210,6 +216,14 @@ struct DeviceLedgerTests {
         _ = ledger.take([], at: 50)
         #expect(!ledger.announces(sound, at: 52), "It comes back after a moment, without a pop-up.")
         #expect(ledger.announces(other, at: 52) && ledger.announces(sound, at: 70))
+    }
+
+    @Test func aSecondHeadsetOfTheSameNameIsAnother() throws {
+        let second = try #require(DeviceReadings.Sound(output: 6, name: "Headset", uid: "22-22-22-22-22-22:output"))
+        let first = ConnectedDevice(id: "111111111111", name: "Headset", kind: .headphones, output: 5)
+        #expect(started(with: [first]).announces(second, at: 60))
+        // Without an address the name has to do.
+        #expect(!started(with: [ConnectedDevice(id: "Headset", name: "Headset", kind: .headphones, output: 5)]).announces(second, at: 60))
     }
 
     @Test func aListeningControlNeedsAChoice() {
@@ -317,6 +331,10 @@ struct DeviceIslandTests {
     @Test func itMakesNoPairAndNoPiece() {
         let board = activity(DeviceBoard(devices: [pods], news: .connected(["pods"])))
         #expect(!board.canFloat && board.showsWhenClosed && !activity(DeviceBoard(devices: [pods])).showsWhenClosed)
+        var store = ActivityStore()
+        _ = store.upsert(board)
+        _ = store.upsert(Activity(id: "tea", source: "timer", priority: .active, content: .timer(TimerContent(label: "Tea", duration: 60, endsAt: Date())), startedAt: Date()))
+        #expect(store.duoPair == nil)
         #expect(board.part == .devices && PageLabel(page: .activity(board.id), activity: board).title == "Batteries")
     }
 }

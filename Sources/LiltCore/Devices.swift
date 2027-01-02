@@ -502,14 +502,15 @@ public struct DeviceLedger: Sendable {
                     announced[device.id] = time
                 }
             }
-            if let part = lowBattery(of: device), !isNew { news.append(.low(device.id, part)) }
+            let low = lowBatteries(of: device)
+            if !isNew { news += low.map { .low(device.id, $0) } }
         }
         return came.isEmpty ? news : [.connected(came)] + news
     }
 
-    /// The battery of a device that has become low since the last look.
-    private mutating func lowBattery(of device: ConnectedDevice) -> DeviceBattery.Part? {
-        var found: DeviceBattery.Part?
+    /// The batteries of a device that have become low since the last look: a bud, its case, or both.
+    private mutating func lowBatteries(of device: ConnectedDevice) -> [DeviceBattery.Part] {
+        var found: [DeviceBattery.Part] = []
         for battery in device.batteries {
             let key = Battery(device: device.id, part: battery.part)
             if battery.level > Self.low + Self.recovery { warned.remove(key) }
@@ -517,7 +518,7 @@ public struct DeviceLedger: Sendable {
             // Two buds run down together, so the second says nothing new.
             let other: DeviceBattery.Part? = battery.part == .left ? .right : battery.part == .right ? .left : nil
             if let other, warned.contains(Battery(device: device.id, part: other)) { continue }
-            found = found ?? battery.part
+            found.append(battery.part)
         }
         return found
     }
@@ -530,7 +531,11 @@ public struct DeviceLedger: Sendable {
     /// Whether the pop-up of its connection is up, or will be: then nobody else needs to say that sound goes there.
     /// Core Audio can tell of a device before this has looked.
     public func announces(_ sound: DeviceReadings.Sound, at time: TimeInterval) -> Bool {
-        func isIt(_ device: ConnectedDevice) -> Bool { device.output == sound.output || device.id == sound.address || device.name == sound.name }
+        func isIt(_ device: ConnectedDevice) -> Bool {
+            if device.output == sound.output || device.id == sound.address { return true }
+            // Two headsets of one make have the same name, so it counts only where an address is missing.
+            return device.name == sound.name && (sound.address == nil || DeviceReadings.address(device.id) == nil)
+        }
         if let device = devices.first(where: isIt) { return arriving[device.id] != nil || announced[device.id] != nil }
         return hasLooked && !gone.contains { isIt($0.device) && time - $0.at < Self.absence }
     }

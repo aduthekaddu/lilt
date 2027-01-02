@@ -38,7 +38,7 @@ final class DeviceSource: ActivitySource {
     /// What System Information said last, and the devices it was asked about. Each is asked about once, and again when
     /// its page opens.
     private var listed: [DeviceReadings.Listed] = [], asked: Set<ConnectedDevice.ID> = []
-    /// Batteries that are low, and wait for the pop-up that is up or for the island to be there. Each is said only once, so
+    /// What waits for the pop-up that is up. A low battery also waits for the island to be there: it is said only once, so
     /// not behind a fullscreen film.
     private var waiting: [DeviceBoard.News] = []
     /// The island is hidden, or the Mac sleeps.
@@ -165,13 +165,16 @@ final class DeviceSource: ActivitySource {
                 if !Task.isCancelled { self?.decide() }
             }
         }
+        // Its device went, and the pop-up with it.
+        if board.news != nil, board.fronts.isEmpty { endNews() }
         for news in news {
-            guard case .connected(let ids) = news else {
-                waiting.append(news)
-                continue
-            }
+            switch (news, board.news) {
             // One that comes while another's pop-up is up joins it.
-            if case .connected(let earlier)? = board.news { tell(.connected(earlier + ids)) } else { tell(news) }
+            case (.connected(let ids), .connected(let earlier)?): tell(.connected(earlier + ids))
+            // Nobody sees it now, and later it is old.
+            case (.connected, _) where isHidden: break
+            default: waiting.append(news)
+            }
         }
         publish()
         showNext()
@@ -179,15 +182,23 @@ final class DeviceSource: ActivitySource {
 
     // MARK: - Showing
 
-    /// The next low battery, unless somebody charged it meanwhile or took it away.
+    /// The next of those that wait, unless its device went meanwhile or its battery was charged.
     private func showNext() {
         guard host != nil, board.news == nil, !isHidden else { return }
         while !waiting.isEmpty {
             let news = waiting.removeFirst()
-            guard case .low(let id, let part) = news, let device = board.devices.first(where: { $0.id == id }),
-                  device.batteries.contains(where: { $0.part == part && $0.isLow }) else { continue }
-            return tell(news)
+            let isStillSo = switch news {
+            case .connected(let ids): board.devices.contains { ids.contains($0.id) }
+            case .low(let id, let part): board.devices.contains { $0.id == id && $0.batteries.contains { $0.part == part && $0.isLow } }
+            }
+            if isStillSo { return tell(news) }
         }
+    }
+
+    private func endNews() {
+        endOfNews?.cancel()
+        board.news = nil
+        publish()
     }
 
     private func tell(_ news: DeviceBoard.News) {
@@ -198,8 +209,7 @@ final class DeviceSource: ActivitySource {
             // Just before the pop-up would end, so nothing lingers in the wings.
             try? await Task.sleep(for: .seconds(max(1, peekDuration - 0.05)))
             guard !Task.isCancelled, let self else { return }
-            self.board.news = nil
-            self.publish()
+            self.endNews()
             // The island is as it was now, and the next one is an event of its own.
             self.showNext()
         }
@@ -315,6 +325,8 @@ final class SystemListening: @unchecked Sendable {
     }
 
     private static let all = "availableBluetoothListeningModes", now = "currentBluetoothListeningMode"
+    /// Whose modes these are. Others start with a clean sheet.
+    private var owner: String?
     /// How long the headphones have to take a mode.
     static let settling: TimeInterval = 2
     /// What was set last, and when.
@@ -328,6 +340,8 @@ final class SystemListening: @unchecked Sendable {
               let context = kind.perform(shared)?.takeUnretainedValue() as? NSObject, context.responds(to: device),
               let headphones = context.perform(device)?.takeUnretainedValue() as? NSObject,
               headphones.responds(to: NSSelectorFromString(Self.all)), headphones.responds(to: NSSelectorFromString(Self.now)) else { return nil }
+        let names = ["deviceID", "name"].compactMap { headphones.responds(to: NSSelectorFromString($0)) ? headphones.value(forKey: $0) as? String : nil }
+        if names.first != owner { (owner, wanted, refused) = (names.first, nil, []) }
         return headphones
     }
 

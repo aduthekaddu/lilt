@@ -154,6 +154,26 @@ struct DeviceSourceTests {
         #expect(await until { peek?.words.title == "2 devices connected" })
     }
 
+    @Test func aDeviceThatGoesTakesItsPopUpAlong() async {
+        await start(with: [FakeDevices.mouse(64)])
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(64)] + FakeDevices.pods }
+        #expect(await until { board?.devices.count == 2 })
+        wait(0.5)
+        #expect(await until { peek != nil })
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(64)] }
+        #expect(await until { board?.devices.count == 1 })
+        #expect(board?.news == nil && controller.model.presentation == .dormant)
+    }
+
+    /// A warning is said only once, so it keeps its time.
+    @Test func aConnectionWaitsBehindAWarning() async {
+        await start(with: [FakeDevices.mouse(21)])
+        devices.change { $0.readings.accessories = [FakeDevices.mouse(20), FakeDevices.keyboard(80)] }
+        #expect(await until { peek?.news == .low("111111111111", .whole) })
+        wait(0.5)
+        #expect(await until { peek?.words.title == "Magic Keyboard" })
+    }
+
     /// System Information is a process of its own, so it is asked only for what nobody else tells, and once.
     @Test func systemInformationIsAskedOnlyForWhatIsMissing() async throws {
         await start(with: [FakeDevices.mouse(64)])
