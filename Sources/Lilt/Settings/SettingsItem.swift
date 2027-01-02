@@ -106,6 +106,7 @@ extension LiltPart {
         case .shelf: "files drop tray"
         case .clipboard: "copy paste history scratchpad"
         case .vitals: "cpu processor memory ram gpu graphics network activity monitor busy stats"
+        case .devTools: "localhost ports server ssh terminal dev developer lsof"
         case .battery: "charging power low"
         case .heat: "hot temperature thermal fan slow warning"
         case .drives: "usb disk eject external"

@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let clipboard = ClipboardSource()
     private let vitals = VitalsMonitor()
     private let vitalsPage = VitalsSource()
+    private let devTools = DevToolsMonitor()
+    private let devToolsPage = DevToolsSource()
     private lazy var heat = HeatSource(stays: preferences.behavior.peekDuration)
     private let keepAwake = KeepAwakeSource()
     private let drives = DriveSource()
@@ -81,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         host = ActivityHost(controller: controller)
         controller.state.vitals = vitals
+        controller.state.devTools = devTools
         wireActions()
         welcome.opensOnHover = { [preferences] in preferences.expandOnHover }
         welcome.shortcut = { [preferences] in preferences.shortcuts[.island]?.title }
@@ -227,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .clipboard: showClipboard(.history)
         case .notes: showClipboard(.scratchpad)
         case .vitals: controller.send(.pageShortcut(.activity(IslandModel.vitalsID)))
+        case .devTools: controller.send(.pageShortcut(.activity(IslandModel.devToolsID)))
         case .stayAwake: keepAwake.toggle()
         }
     }
@@ -337,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let isSeen = window.isSeen
         nowPlaying.lyrics?.handle(.page(isSeen: isSeen && model.showsPage(of: NowPlayingSource.activityID)))
         vitals.setWatching(isSeen && model.showsPage(of: IslandModel.vitalsID))
+        devTools.setWatching(isSeen && model.showsPage(of: IslandModel.devToolsID))
     }
 
     /// Returning from System Settings activates Lilt, so a new Accessibility grant and a login
@@ -351,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         agents.stop()
         agents.music.goOn()
         clipboard.stop()
+        devTools.setWatching(false)
         keepAwake.stop()
         fileWork.stop()
         StagingFolders.shared.removeAll()
@@ -521,6 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .shelf: [shelf, fileWork]
         case .clipboard: [clipboard]
         case .vitals: [vitalsPage]
+        case .devTools: [devToolsPage]
         case .battery: [battery]
         case .heat: [heat]
         case .drives: [drives]

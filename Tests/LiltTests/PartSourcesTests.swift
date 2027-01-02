@@ -151,14 +151,14 @@ struct StoredToolboxTests {
         defaults.set(false, forKey: "clipboardHistory")
         defaults.set(true, forKey: "upcomingEvents")
         let toolbox = Preferences(defaults: defaults).toolbox
-        #expect(toolbox.off == [.battery, .clipboard])
+        #expect(toolbox.off == [.battery, .clipboard, .devTools])
         #expect(toolbox.order.isEmpty && toolbox.hidden.isEmpty)
         #expect(toolbox.homeTools == HomeTool.atFirst)
         #expect(stored.count == 3, "Reading the settings stored some.")
     }
 
-    @Test func aNewLiltHasEverythingButTheCalendar() {
-        #expect(Preferences(defaults: defaults).toolbox == Toolbox(off: [.calendar]))
+    @Test func aNewLiltHasEverythingButOptInParts() {
+        #expect(Preferences(defaults: defaults).toolbox == Toolbox(off: [.calendar, .devTools]))
     }
 
     @Test func theArrangementIsThereAfterARelaunch() {

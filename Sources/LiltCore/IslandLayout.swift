@@ -147,7 +147,7 @@ public struct IslandLayout: Equatable, Sendable {
         case .battery: 54
         case .generic: 58
         case .agents: 64
-        case .clipboard, .vitals: 50
+        case .clipboard, .vitals, .devTools: 50
         case .files: 50
         }
     }
@@ -265,6 +265,8 @@ public struct IslandLayout: Equatable, Sendable {
         case .files: (480, 110)
         // Four meters with their last minute, then three apps beside three facts.
         case .vitals: (500, 142)
+        // Localhost server ports and SSH quick-connect list.
+        case .devTools: (500, 142)
         // Pip, greeting, quick timers, and Focus/Stay Awake/Custom command strip.
         case nil: (450, 86)
         }

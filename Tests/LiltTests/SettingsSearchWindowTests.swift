@@ -56,7 +56,7 @@ struct SettingsNavigationTests {
     @Test func whatPeopleTypeLeadsToTheControl() {
         for (query, id) in [("glass", "surfaceStyle"), ("vibration", "haptics"), ("airpods", LiltPart.audioOutput.key), ("caffeine", LiltPart.stayAwake.key),
                             ("start at login", "login"), ("export", "backup"), ("codex", "agents"), ("shelf shortcut", ShortcutAction.shelf.key), ("fullscren", "hideInFullscreen"),
-                            ("plan limits", "agents"), ("Reload Custom Sounds", "customSounds")] {
+                            ("plan limits", "agents"), ("Reload Custom Sounds", "customSounds"), ("localhost", LiltPart.devTools.key)] {
             #expect(SettingsItem.found(for: query).prefix(3).contains { $0.id == id }, "\(query) finds \(SettingsItem.found(for: query).prefix(3).map(\.id))")
         }
         #expect(SettingsItem.found(for: "xyzzy").isEmpty)
@@ -243,7 +243,7 @@ struct SettingsFileTests {
         changeEverything(preferences)
         preferences.reset(preferences.changedEntries)
         #expect(preferences.changedEntries.isEmpty, "\(preferences.changedEntries.map(\.key))")
-        #expect(preferences.toolbox == Toolbox(off: [.calendar]))
+        #expect(preferences.toolbox == Toolbox(off: [.calendar, .devTools]))
         #expect(preferences.shortcuts == Shortcuts())
     }
 }
