@@ -202,8 +202,7 @@ public enum TextTurn: String, CaseIterable, Sendable {
     /// A JSON web token's header and payload, as one JSON object laid out for reading. Its signature is not checked, and
     /// the copy says nothing of whether the token can be trusted.
     static func decodedJWT(_ text: String) -> String? {
-        guard !text.contains(where: \.isWhitespace) else { return nil }
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = text.split(separator: ".", maxSplits: 3, omittingEmptySubsequences: false)
         guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, parts.allSatisfy({ $0.unicodeScalars.allSatisfy(isBase64URL) }),
               let header = base64URLText(parts[0])?.trimmingCharacters(in: .whitespacesAndNewlines),
               let payload = base64URLText(parts[1])?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -216,6 +215,8 @@ public enum TextTurn: String, CaseIterable, Sendable {
     /// Text that was written in Base64, also across several lines or in its URL form. Only text that reads as text
     /// comes out: most words are valid Base64 too, and they come out as bytes that are no text.
     static func decodedBase64(_ text: String) -> String? {
+        // The first full stop or comma settles it for most clips.
+        guard text.unicodeScalars.allSatisfy({ isBase64URL($0) || isJSONSpace($0) || $0 == "+" || $0 == "/" || $0 == "=" }) else { return nil }
         let compact = String(String.UnicodeScalarView(text.unicodeScalars.filter { !isJSONSpace($0) }))
         let body = compact.hasSuffix("==") ? compact.dropLast(2) : compact.hasSuffix("=") ? compact.dropLast() : Substring(compact)
         guard compact.count >= 8, body.count % 4 != 1, body.unicodeScalars.allSatisfy({ isBase64URL($0) || $0 == "+" || $0 == "/" }),
@@ -228,7 +229,8 @@ public enum TextTurn: String, CaseIterable, Sendable {
     }
 
     static func decodedURL(_ text: String) -> String? {
-        guard text.range(of: "%[0-9A-Fa-f]{2}", options: .regularExpression) != nil, let decoded = text.removingPercentEncoding,
+        guard text.utf8.contains(UInt8(ascii: "%")),
+              text.range(of: "%[0-9A-Fa-f]{2}", options: .regularExpression) != nil, let decoded = text.removingPercentEncoding,
               isReadable(decoded)
         else { return nil }
         return decoded
@@ -247,10 +249,12 @@ public enum TextTurn: String, CaseIterable, Sendable {
     }
 
     /// No control characters but line breaks and tabs, nothing that no font draws, and at least one letter or digit.
+    /// The two joiners are part of the spelling of Persian and Hindi words, and of emoji such as a family.
     static func isReadable(_ text: String) -> Bool {
         var hasWord = false
         for c in text.unicodeScalars {
             switch c.properties.generalCategory {
+            case .format where c == "\u{200C}" || c == "\u{200D}": break
             case .control where !["\n", "\r", "\t"].contains(c), .format, .unassigned, .privateUse, .surrogate: return false
             case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .otherLetter, .decimalNumber: hasWord = true
             default: break
@@ -264,10 +268,11 @@ public enum TextTurn: String, CaseIterable, Sendable {
     /// Seconds, or milliseconds, since 1970 as a date in `timeZone`, written as ISO 8601 says. Only times from
     /// September 2001 to the end of 2099 count, so that most other long numbers are not taken for one.
     static func date(fromTimestamp text: String, timeZone: TimeZone) -> String? {
-        guard text.count == 10 || text.count == 13, text.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
+        let digits = text.utf8.count
+        guard digits == 10 || digits == 13, text.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }),
               let number = Int64(text)
         else { return nil }
-        let milliseconds = text.count == 13 ? number : number * 1000
+        let milliseconds = digits == 13 ? number : number * 1000
         guard (1_000_000_000_000...4_102_444_799_999).contains(milliseconds) else { return nil }
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = timeZone

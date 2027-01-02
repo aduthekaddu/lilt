@@ -143,7 +143,9 @@ struct TextTurnTests {
     @Test func urlEncodingIsRead() {
         #expect(TextTurn.decodeURL.turned("https%3A%2F%2Fexample.com%2F%3Fq%3Da%20b") == "https://example.com/?q=a b")
         #expect(TextTurn.decodeURL.turned("caf%C3%A9") == "café")
-        for text in ["100% sure", "50%", "a%00b", "plain"] {
+        // A Persian word is spelled with a sign that keeps two letters apart, which draws nothing itself.
+        #expect(TextTurn.decodeURL.turned("https://fa.wikipedia.org/wiki/%D9%85%DB%8C%E2%80%8C%D8%AE%D9%88%D8%A7%D9%87%D9%85") == "https://fa.wikipedia.org/wiki/\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}")
+        for text in ["100% sure", "50%", "a%00b", "a%E2%80%AEb", "plain"] {
             #expect(TextTurn.decodeURL.turned(text) == nil, "\(text)")
         }
     }
