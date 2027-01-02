@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var voiceOver: NSKeyValueObservation?
     private lazy var settings = SettingsWindowController(preferences: preferences, hudReplacement: hudReplacement,
                                                              mediaBridge: nowPlaying.status, hotKeys: hotKeys)
+    private let menuBarBackdrop = MenuBarBackdropController()
     private lazy var fullscreen = FullscreenWatcher { [weak self] in
         guard let placement = self?.placement else { return nil }
         return (placement.screenFrame, CGFloat(placement.notch.height))
@@ -139,8 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return .accepted()
         }
         window.host.contextMenu = makeIslandMenu()
-        fullscreen.onChange = { [weak self] isFullscreen in self?.controller.send(.suppress(.fullscreen, isFullscreen)) }
-        if preferences.hideInFullscreen { fullscreen.start() }
+        fullscreen.onChange = { [weak self] isFullscreen in
+            guard let self else { return }
+            self.controller.send(.suppress(.fullscreen, self.preferences.hideInFullscreen && isFullscreen))
+            self.menuBarBackdrop.setFullscreen(isFullscreen, on: self.placement?.screenID)
+        }
+        syncFullscreenWatcher()
+        syncMenuBarBackdrop()
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityChanged),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -347,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        menuBarBackdrop.hideAll()
         line?.shutdown()
         agents.stop()
         agents.music.goOn()
@@ -599,15 +606,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
-        if preferences.hideInFullscreen { fullscreen.start() } else { fullscreen.stop() }
+        syncFullscreenWatcher()
         dragWatcher.options = preferences.dragOptions
         if !preferences.dragOptions.opensTray { tray.hide() }
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()
+        syncMenuBarBackdrop()
         hotKeys.set(preferences.shortcuts)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
+    }
+
+    private func syncMenuBarBackdrop() {
+        menuBarBackdrop.update(
+            style: preferences.menuBarBackdropStyle,
+            roundedCorners: preferences.menuBarRoundedCorners,
+            accent: preferences.menuBarBackdropAccent,
+            reduceMotion: preferences.motion.reduceMotion
+        )
+    }
+
+    private func syncFullscreenWatcher() {
+        if preferences.hideInFullscreen || preferences.menuBarBackdropStyle.isEnabled {
+            fullscreen.start()
+        } else {
+            fullscreen.stop()
+        }
+        controller.send(.suppress(.fullscreen, preferences.hideInFullscreen && fullscreen.isFullscreen))
+        menuBarBackdrop.setFullscreen(preferences.menuBarBackdropStyle.isEnabled && fullscreen.isFullscreen, on: placement?.screenID)
     }
 
     /// The tap runs only if it could take some key: with both HUD switches off there is nothing
@@ -623,6 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.state.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         controller.updateReduceTransparency(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         updateVisualizerMode()
+        syncMenuBarBackdrop()
     }
 
     private func wirePieces() {
@@ -752,6 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Nobody can see the island. Hidden, it draws nothing, so its clocks and frames stop with it.
     private func rest() {
         controller.send(.suppress(.asleep, true))
+        menuBarBackdrop.setAsleep(true)
         dragWatcher.stop()
         tray.hide()
         clipboard.setResting(true)
@@ -762,6 +791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func recover() {
         placeIsland()
         window.show()
+        menuBarBackdrop.setAsleep(false)
         fullscreen.lookAgain()
         hudReplacement.refresh()
         nowPlaying.refresh()
@@ -779,6 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         brightness.displaysChanged()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
+            menuBarBackdrop.sync()
             return
         }
         controller.send(.suppress(.noDisplay, false))
@@ -786,6 +817,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.place(placement, canvas: controller.canvasSize)
         self.placement = placement
         pieces.screensChanged()
+        menuBarBackdrop.sync()
     }
 
     // MARK: - Menu bar
