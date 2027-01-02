@@ -227,7 +227,7 @@ public enum LiltCommand {
 
     private static let tooOldToAnswer = "Lilt did not answer. It may be older than this command: quit and reopen Lilt, then try again."
 
-    private static func delivery(for positional: [String], options: [String: String], now: Date,
+    static func delivery(for positional: [String], options: [String: String], now: Date,
                                 usage: String) throws(Refusal) -> Delivery {
         guard let command = positional.first else {
             throw Refusal(message: usage, status: usageStatus)

@@ -36,6 +36,12 @@ cp "$bin/LiltCLI" "$app/Contents/Helpers/lilt"
 vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
     -output "$app/Contents/MacOS/Lilt" "$app/Contents/MacOS/Lilt"
 
+# Only the installed Lilt takes lilt:// addresses, so a test copy never answers one meant for it.
+url_types=
+if [ "$(echo "$bundle_id" | LC_ALL=C tr A-Z a-z)" = "$(echo "$installed_id" | LC_ALL=C tr A-Z a-z)" ]; then
+    url_types='<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>dev.lilt.command</string><key>CFBundleURLSchemes</key><array><string>lilt</string></array></dict></array>'
+fi
+
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,6 +60,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHumanReadableCopyright</key><string>Open source. A little motion. A lot of magic.</string>
   <key>NSAppleEventsUsageDescription</key><string>Lilt shows the Terminal or iTerm tab a coding agent works in. Only asked when you press the button that goes there.</string>
+  $url_types
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lilt shows your next event in the island ten minutes before it starts, with a button to join its video call. Only asked when you turn on Upcoming events.</string>
 </dict>
 </plist>
