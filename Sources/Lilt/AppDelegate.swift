@@ -619,11 +619,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func syncMenuBarBackdrop() {
-        let accent = preferences.fixedAccent ?? ActivityColor(hex: Preferences.defaultAccentHex)
         menuBarBackdrop.update(
             style: preferences.menuBarBackdropStyle,
             roundedCorners: preferences.menuBarRoundedCorners,
-            accent: accent,
+            accent: preferences.menuBarBackdropAccent,
             reduceMotion: preferences.motion.reduceMotion
         )
     }
@@ -634,9 +633,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else {
             fullscreen.stop()
         }
-        if !preferences.hideInFullscreen {
-            controller.send(.suppress(.fullscreen, false))
-        }
+        controller.send(.suppress(.fullscreen, preferences.hideInFullscreen && fullscreen.isFullscreen))
+        menuBarBackdrop.setFullscreen(preferences.menuBarBackdropStyle.isEnabled && fullscreen.isFullscreen, on: placement?.screenID)
     }
 
     /// The tap runs only if it could take some key: with both HUD switches off there is nothing

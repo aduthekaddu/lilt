@@ -106,4 +106,14 @@ struct MenuBarBackdropWindowTests {
         controller.update(style: .off, roundedCorners: true, accent: nil, reduceMotion: true)
         #expect(controller.panels.isEmpty)
     }
+
+    @Test func backdropAccentUsesDefaultBlueInArtworkModeAndFixedColorWhenFixed() {
+        let preferences = Preferences(defaults: MemoryDefaults(), macReducesMotion: false)
+        preferences.accentMode = AccentMode.artwork.rawValue
+        #expect(preferences.menuBarBackdropAccent == ActivityColor(hex: Preferences.defaultAccentHex))
+
+        preferences.accentMode = AccentMode.fixed.rawValue
+        preferences.accentHex = "#FF8800"
+        #expect(preferences.menuBarBackdropAccent == ActivityColor(hex: "#FF8800"))
+    }
 }

@@ -68,7 +68,7 @@ struct AppearanceSettings: View {
                     openSize: preferences.openSize,
                     backdropStyle: preferences.menuBarBackdropStyle,
                     backdropRoundedCorners: preferences.menuBarRoundedCorners,
-                    backdropAccent: preferences.fixedAccent
+                    backdropAccent: preferences.menuBarBackdropAccent
                 )
                     .frame(height: 124)
                     .padding(.vertical, 4)
@@ -102,7 +102,6 @@ private struct AppearancePreview: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private static let coverTint = Color(red: 0.98, green: 0.45, blue: 0.56)
-    private static let coverAccent = ActivityColor(red: 0.98, green: 0.45, blue: 0.56)
 
     var body: some View {
         let notch = NotchMetrics(width: 64, height: 12, hasNotch: true)
@@ -111,7 +110,7 @@ private struct AppearancePreview: View {
         ZStack(alignment: .top) {
             PreviewWallpaper()
             if backdropStyle.isEnabled {
-                let rgb = MenuBarBackdropPlan.fillColor(style: backdropStyle, accent: backdropAccent ?? Self.coverAccent)
+                let rgb = MenuBarBackdropPlan.fillColor(style: backdropStyle, accent: backdropAccent)
                 GeometryReader { proxy in
                     MenuBarBackdropPath.swiftUIPath(
                         width: proxy.size.width,

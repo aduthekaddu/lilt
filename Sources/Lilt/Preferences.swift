@@ -252,6 +252,9 @@ final class Preferences {
 
     var menuBarBackdropStyle: MenuBarBackdropStyle { MenuBarBackdropStyle(rawValue: menuBarBackdrop) ?? .off }
 
+    /// The tint fed to `.tinted` menu bar backdrop mode, shared by both the live panel and Settings preview.
+    var menuBarBackdropAccent: ActivityColor? { fixedAccent ?? ActivityColor(hex: Self.defaultAccentHex) }
+
     /// The settings the reducer needs, and whether VoiceOver is on now.
     var behavior: IslandBehavior {
         let range = IslandBehavior.hoverDelayRange
