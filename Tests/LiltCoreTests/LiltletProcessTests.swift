@@ -14,14 +14,14 @@ struct LiltletProcessTests {
         private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("liltlet-\(UUID().uuidString)", isDirectory: true)
         var data: URL { folder.appendingPathComponent("data", isDirectory: true) }
 
-        init(_ script: String, _ arguments: [String] = [], access: LiltletAccess = LiltletAccess()) throws {
+        init(_ script: String, _ arguments: [String] = [], access: LiltletAccess = LiltletAccess(), moreProcesses: Int = 400) throws {
             let code = folder.appendingPathComponent("code", isDirectory: true), program = code.appendingPathComponent("run")
             try FileManager.default.createDirectory(at: code, withIntermediateDirectories: true)
             try Data(("#!/bin/sh\n" + script).utf8).write(to: program)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
             let manifest = LiltletManifest(id: "test", name: "Test", detail: "For a test", run: ["run"] + arguments, access: access)
             let fence = try LiltletFence(manifest, code: code, data: data)
-            process = try LiltletProcess(fence, environment: fence.environment(locale: "en_US", timeZone: "Asia/Kolkata", uses24Hours: true), first: .open) { [weak self] report in
+            process = try LiltletProcess(fence, environment: fence.environment(locale: "en_US", timeZone: "Asia/Kolkata", uses24Hours: true), first: .open, moreProcesses: moreProcesses) { [weak self] report in
                 MainActor.assumeIsolated { self?.reports.append(report) }
             }
         }
@@ -88,12 +88,13 @@ struct LiltletProcessTests {
         if kill(child, 0) == 0 { kill(child, SIGKILL) }
     }
 
+    /// The limit is a low one here, or the programs of the tests beside this one could not start anything either.
     @Test @MainActor func itCannotStartProcessesWithoutEnd() async throws {
         let run = try Run(#"""
             n=0
-            while [ $n -lt 1500 ]; do sleep 20 & n=$((n + 1)); done 2>/dev/null
+            while [ $n -lt 800 ]; do sleep 20 & n=$((n + 1)); done 2>/dev/null
             echo '{"card":{"title":"All of them"}}'
-            """#)
+            """#, moreProcesses: 40)
         #expect(await run.wait { run.end != nil })
         #expect(run.titles.isEmpty, "So many would leave none for the user's apps")
     }

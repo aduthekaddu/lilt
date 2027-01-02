@@ -32,11 +32,11 @@ public final class LiltletProcess: @unchecked Sendable {
     private var isOver = false
     /// How long a program has between being asked to stop and being made to.
     private static let stopsWithin = 2.0
-    /// So many more than the user has now, and it can start no other. macOS has no limit for one program and those that it starts.
-    private static let mostProcesses = 400
 
     /// Starts the program and tells it `first`. `report` is called on the main queue.
-    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, namesUnknown: Bool = false, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
+    ///
+    /// When the user has `moreProcesses` more than now, it can start no other. macOS has no limit for one program and those that it starts.
+    public init(_ fence: LiltletFence, environment: [String: String], first: LiltletEvent, namesUnknown: Bool = false, moreProcesses: Int = 400, report: @escaping @Sendable (Report) -> Void) throws(LiltletProblem) {
         let name = fence.manifest.run[0], program = fence.code.appendingPathComponent(name).path, files = FileManager.default
         guard files.isExecutableFile(atPath: LiltletFence.sandbox) else { throw LiltletProblem("", "This macOS has no sandbox to keep it in.") }
         guard files.isExecutableFile(atPath: program) else {
@@ -53,7 +53,7 @@ public final class LiltletProcess: @unchecked Sendable {
             throw LiltletProblem("", "Lilt has too many files open.")
         }
         var fence = fence
-        fence.mostProcesses = Self.processes().count + Self.mostProcesses
+        fence.mostProcesses = Self.processes().count + moreProcesses
         fence.mark = mark
         let started = Self.spawn(fence.command, environment: environment, folder: fence.code.path, talk: ends[1], errors: errors[1])
         close(ends[1])
