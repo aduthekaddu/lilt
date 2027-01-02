@@ -21,6 +21,8 @@ final class TapHands: MixerHands, @unchecked Sendable {
     private var apps: [String: TurnedDownApp] = [:]
     private var plans: [String: VolumePlan] = [:]
     private var outputListener: AudioObjectPropertyListenerBlock?
+    /// The output of the Mac, as last heard of.
+    private var macOutput: AudioObjectID?
     /// The gains by app, for whoever asks how loud one is without waiting for the queue.
     private let gains = OSAllocatedUnfairLock<[String: Gain]>(initialState: [:])
 
@@ -73,10 +75,13 @@ final class TapHands: MixerHands, @unchecked Sendable {
         if listens, outputListener == nil {
             let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                 guard let self else { return }
-                apps.values.forEach { $0.outputChanges() }
+                let before = macOutput
+                macOutput = AudioDevices.defaultOutput()
+                apps.values.forEach { $0.outputChanges(from: before) }
                 queue.asyncAfter(deadline: .now() + Self.follows) { [weak self] in self?.apps.values.forEach { $0.outputStays() } }
             }
             outputListener = listener
+            macOutput = AudioDevices.defaultOutput()
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
         } else if !listens, let listener = outputListener {
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
@@ -159,6 +164,8 @@ private final class TurnedDownApp {
         if let bridge, bridge.start(), meanwhile.hasBegun() { meanwhile.target = 1 }
         gain.fadeOut()
         meanwhile.target = 0
+        // It silences too if the output has just changed.
+        _ = silencer.setSilences(false)
         player = nil
         withExtendedLifetime(bridge) { meanwhile.fadeOut() }
     }
@@ -171,8 +178,10 @@ private final class TurnedDownApp {
     }
 
     /// The Mac plays through another device from now on, and the app follows in a moment. The player's tap knows only the
-    /// old one, so the app would be loud on the new one until Lilt plays it there.
-    func outputChanges() { _ = silencer.setSilences(true) }
+    /// old one, so the app would be loud on the new one until Lilt plays it there. An app on a device of its own stays.
+    func outputChanges(from device: AudioObjectID?) {
+        if output == nil || output == device { _ = silencer.setSilences(true) }
+    }
 
     /// It did not follow, as it plays on a device of its own choice.
     func outputStays() {

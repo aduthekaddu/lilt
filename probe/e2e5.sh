@@ -41,5 +41,5 @@ run "how much later a turned-down app is heard, and its pitch on a device with a
 $T clickfile click.wav 30
 go Rec hear BlackHole 10; sleep 0.7; go Play play $W/click.wav 12; sleep 3; go Lilt mixer Play 0.5,wait:3; sleep 10; show
 run "the order in which holes came: the app and the recorder begin together, and then Lilt takes the app over"
-count() { awk -v n="$1" '/gap of/ {split($0,a,"gap of "); v=a[2]+0; if (v<9) s++; else b++} /granted/ && !t {t=$1} /level/ {split($0,c,"level "); l=c[2]} END {print n ": " s+0 " holes under 9 ms, " b+0 " longer, taken over " (t ? "yes" : "no") ", last level " l}' o.*; }
+count() { awk -v n="$1" '/gap of/ {split($0,a,"gap of "); v=a[2]+0; list=list " " v; if (v<9) s++; else b++} /granted/ && !t {t=$1} /level/ {split($0,c,"level "); l=c[2]} END {print n ": " s+0 " holes under 9 ms, " b+0 " longer, taken over " (t ? "yes" : "no") ", last level " l ", gaps:" list}' o.*; }
 for k in $(seq 1 28); do rm -f o.*; go Play play $W/tone.wav 20; go Rec hear BlackHole 5; sleep 0.$((RANDOM % 9 + 1)); go Lilt mixer Play 0.5,1,0.5; sleep 3.9; count quick; kill $(pid "Play.app"); sleep 0.4; done
