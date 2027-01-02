@@ -10,8 +10,9 @@ struct KeyOwnershipTests {
     private static let speakers = MediaKeySnapshot.Output(device: 40, name: "Speakers", elements: [0], hasMute: true, muteSettable: true)
 
     /// Everything allowed, as main would report it.
-    private func snapshot(visible: Bool = true, output: MediaKeySnapshot.Output? = speakers, display: UInt32? = 1) -> MediaKeySnapshot {
-        var snapshot = MediaKeySnapshot(hudVisible: visible, brightnessDisplay: display)
+    private func snapshot(visible: Bool = true, output: MediaKeySnapshot.Output? = speakers,
+                          display: UInt32? = 1, keyboard: UInt64? = 1) -> MediaKeySnapshot {
+        var snapshot = MediaKeySnapshot(hudVisible: visible, brightnessDisplay: display, keyboardBrightnessID: keyboard)
         snapshot.setOutput(output, now: 0)
         return snapshot
     }
@@ -102,8 +103,8 @@ struct KeyOwnershipTests {
     }
 
     @Test func anUnavailableControlIsMacOSs() {
-        var keys = decider(snapshot(output: nil, display: nil))
-        let snap = snapshot(output: nil, display: nil)
+        var keys = decider(snapshot(output: nil, display: nil, keyboard: nil))
+        let snap = snapshot(output: nil, display: nil, keyboard: nil)
         for key in MediaKey.allCases {
             #expect(keys.handle(down(key), modifiers: [], snapshot: snap, now: 5, apply: never) == .passed)
         }
@@ -262,11 +263,18 @@ struct KeyOwnershipTests {
     @Test func ownersNameTheReason() {
         let snap = snapshot(output: nil)
         var keys = decider(snap)
-        #expect(keys.ownership.owners(snapshot: snap, now: 0.5) == [.output: .macOS(.unavailable), .brightness: .macOS(.quiet)])
+        #expect(keys.ownership.owners(snapshot: snap, now: 0.5) == [
+            .output: .macOS(.unavailable),
+            .brightness: .macOS(.quiet),
+            .keyboardBrightness: .macOS(.quiet),
+        ])
         #expect(keys.ownership.owners(snapshot: snap, now: 2)[.brightness] == .lilt)
+        #expect(keys.ownership.owners(snapshot: snap, now: 2)[.keyboardBrightness] == .lilt)
         #expect(keys.ownership.owners(snapshot: snapshot(visible: false), now: 2)[.brightness] == .macOS(.hidden))
         _ = keys.handle(down(.brightnessUp), modifiers: [], snapshot: snap, now: 2, apply: refused)
         #expect(keys.ownership.owners(snapshot: snap, now: 9)[.brightness] == .macOS(.latched))
+        #expect(keys.ownership.owners(snapshot: snap, now: 9)[.keyboardBrightness] == .lilt)
+        #expect(keys.handle(down(.keyboardBrightnessUp), modifiers: [], snapshot: snap, now: 9, apply: applied()) == .consumed("hud"))
     }
 
     @Test func ownersSeeADeviceChangeBeforeTheNextKey() {

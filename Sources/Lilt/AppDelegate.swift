@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let keyObservations = ObservationInbox()
     private lazy var volume = VolumeSource(observations: keyObservations)
     private lazy var brightness = BrightnessSource(observations: keyObservations)
+    private lazy var keyboardBrightness = KeyboardBrightnessSource(observations: keyObservations)
     private let hudReplacement = SystemHUDReplacement()
     private let shelf = ShelfSource(captures: ClipboardShelf.cacheDirectory)
     private let fileWork = FileWorkSource()
@@ -105,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         power.start()
         clipboard.setLowPowerMode(power.isLowPowerMode)
         updateProgressLine()
+        controller.updateHUDPercentage(preferences.hudPercentage)
         updateVisualizerMode()
         updateCompanionContext()
         wireHUDReplacement()
@@ -298,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func wireHUDReplacement() {
         let tap = hudReplacement.tap
         tap.brightnessPasses = brightness.keyPasses
+        tap.keyboardPasses = keyboardBrightness.keyPasses
         tap.observations = keyObservations
         // What the tap's thread needs, as the main thread knows it, so it never asks the island
         // or looks up the output device. Switching a HUD off stops its source, which then reports
@@ -306,6 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             $0.hudVisible = controller.model.showsHUD
             $0.setOutput(volume.keyOutput, now: MediaKeyTap.now)
             $0.brightnessDisplay = brightness.keyDisplay
+            $0.brightnessDisplayName = brightness.keyDisplayName
+            $0.keyboardBrightnessID = keyboardBrightness.keyKeyboard
         }
         controller.onModelChange = { [weak self] model in
             self?.pieces.sync(model)
@@ -324,7 +329,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The timers of the last launch are there by now, and those that floated do so again.
         pieces.sync(controller.model)
         volume.onKeyOutputChange = { output in tap.updateSnapshot { $0.setOutput(output, now: MediaKeyTap.now) } }
-        brightness.onKeyDisplayChange = { display in tap.updateSnapshot { $0.brightnessDisplay = display } }
+        brightness.onKeyDisplayChange = { display, name in
+            tap.updateSnapshot {
+                $0.brightnessDisplay = display
+                $0.brightnessDisplayName = name
+            }
+        }
+        keyboardBrightness.onKeyKeyboardChange = { keyboard in
+            tap.updateSnapshot { $0.keyboardBrightnessID = keyboard }
+        }
         // Changes are applied on the tap's thread, inside its callback; HUDs come back here in order.
         tap.showHUD = { [weak self] hud in self?.host.hud(hud) }
         hudReplacement.setWanted(wantsHUDReplacement, mayAsk: false)
@@ -526,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .drives: [drives]
         case .audioOutput: [audioOutput]
         case .volume: [volume]
-        case .brightness: [brightness]
+        case .brightness: [brightness, keyboardBrightness]
         }
     }
 
@@ -605,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.updateAppearance(surface: preferences.surface, accent: preferences.fixedAccent, ambientGlow: preferences.ambientGlow)
         controller.updateOpenSize(preferences.openSize)
         updateProgressLine()
+        controller.updateHUDPercentage(preferences.hudPercentage)
         hotKeys.set(preferences.shortcuts)
         welcome.settingsChanged()
         if wantsHUDReplacement != hudReplacement.isWanted { hudReplacement.setWanted(wantsHUDReplacement, mayAsk: true) }
@@ -777,6 +791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func placeIsland() {
         brightness.displaysChanged()
+        keyboardBrightness.refresh()
         guard let placement = IslandPlacement.current() else {
             controller.send(.suppress(.noDisplay, true))
             return

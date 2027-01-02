@@ -18,6 +18,8 @@ enum LiltStyle {
     static let neutralTint = Color(red: 0.82, green: 0.82, blue: 0.82)
 
     static let rest = Color(red: 0.36, green: 0.84, blue: 0.74)
+    /// Warm white-amber tint for keyboard backlight HUD feedback.
+    static let keyboardGlow = Color(red: 1.0, green: 0.91, blue: 0.70)
 
     /// Orange, and calmer in a break between two focus blocks.
     static func tint(for timer: TimerContent) -> Color {
@@ -148,6 +150,10 @@ private struct IslandKeepAwakeKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ShowsHUDPercentageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var agenda: [CalendarEventFacts] {
         get { self[AgendaKey.self] }
@@ -201,6 +207,12 @@ extension EnvironmentValues {
     var islandKeepAwake: Bool {
         get { self[IslandKeepAwakeKey.self] }
         set { self[IslandKeepAwakeKey.self] = newValue }
+    }
+
+    /// Whether volume and brightness HUDs show a numeric percentage readout beside the bar.
+    var showsHUDPercentage: Bool {
+        get { self[ShowsHUDPercentageKey.self] }
+        set { self[ShowsHUDPercentageKey.self] = newValue }
     }
 }
 

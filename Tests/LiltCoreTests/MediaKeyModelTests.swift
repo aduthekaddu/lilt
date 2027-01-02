@@ -366,7 +366,7 @@ struct MediaKeyModelTests {
                 let property: Property
                 switch write.control {
                 case .volume(let element): property = .level(element)
-                case .brightness: property = .level(0)
+                case .brightness, .keyboardBrightness: property = .level(0)
                 case .mute: property = .mute
                 }
                 if case .level(let element) = property {

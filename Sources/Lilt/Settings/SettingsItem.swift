@@ -77,7 +77,8 @@ struct SettingsItem: Identifiable, Hashable {
         SettingsItem(id: "mediaHelper", .nowPlaying, "Media helper", "restart music not showing stuck broken fix"),
         SettingsItem(key: .ignoredPlayers, .nowPlaying, "Apps that never show", "browser block ignore music video"),
         SettingsItem(key: .timerSound, .activities, "Play a sound when a timer finishes", "alarm ring audio"),
-        SettingsItem(key: .replaceSystemHUD, .activities, "Replace the system volume and brightness HUD", "overlay osd accessibility keys"),
+        SettingsItem(key: .replaceSystemHUD, .activities, "Replace the system volume and brightness HUD", "overlay osd accessibility keys keyboard backlight"),
+        SettingsItem(key: .hudPercentage, .activities, "Show percentage in volume and brightness HUDs", "hud number percent readout volume brightness keyboard backlight"),
         SettingsItem(id: "snippets", .quickLine, "Add Snippet", "quick line text signature address expand copy snippets"),
         SettingsItem(id: "commands", .quickLine, "Add Command", "quick line shell script terminal run commands"),
         SettingsItem(id: "answers", .quickLine, "Recent answers", "quick line calculator sums tape history clear"),
@@ -111,7 +112,7 @@ extension LiltPart {
         case .drives: "usb disk eject external"
         case .audioOutput: "airpods speakers headphones sound"
         case .volume: "hud sound loud"
-        case .brightness: "hud display screen dim"
+        case .brightness: "hud display screen dim keyboard backlight illumination"
         }
     }
 }

@@ -236,6 +236,42 @@ struct OutputDevice {
         return value as String
     }
 
+    /// True when this output is the Mac's built-in internal speakers in any system language.
+    /// External devices (AirPods, USB, HDMI, AirPlay) and wired headphones return false.
+    func isBuiltInSpeaker() -> Bool {
+        var transportAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                          mScope: kAudioObjectPropertyScopeGlobal,
+                                                          mElement: kAudioObjectPropertyElementMain)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &transportAddress, 0, nil, &size, &transport) == noErr,
+              transport == kAudioDeviceTransportTypeBuiltIn else {
+            return false
+        }
+        var sourceAddress = address(kAudioDevicePropertyDataSource, kAudioObjectPropertyElementMain)
+        var dataSource: UInt32 = 0
+        var sourceSize = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectHasProperty(id, &sourceAddress),
+           AudioObjectGetPropertyData(id, &sourceAddress, 0, nil, &sourceSize, &dataSource) == noErr {
+            let internalSpeakers: UInt32 = 0x6973706B // 'ispk'
+            return dataSource == internalSpeakers
+        }
+        var jackAddress = address(kAudioDevicePropertyJackIsConnected, kAudioObjectPropertyElementMain)
+        var jackConnected: UInt32 = 0
+        var jackSize = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectHasProperty(id, &jackAddress),
+           AudioObjectGetPropertyData(id, &jackAddress, 0, nil, &jackSize, &jackConnected) == noErr,
+           jackConnected != 0 {
+            return false
+        }
+        return true
+    }
+
+    /// Target label for the HUD: `nil` for built-in internal speakers regardless of macOS locale.
+    func hudTargetName() -> String? {
+        isBuiltInSpeaker() ? nil : name()
+    }
+
     /// The level is read last, so it is the newest when it is shown.
     func reading(name: String?) -> Reading {
         let controls = MediaKeySnapshot.Output(device: id, name: name, elements: volumeElements(),
@@ -310,7 +346,7 @@ final class VolumeSource: ActivitySource {
         detach()
         guard let device = defaultOutput() else { return }
         self.device = device
-        let name = device.name(), reading = device.reading(name: name)
+        let name = device.hudTargetName(), reading = device.reading(name: name)
         controlsChanged(to: reading.controls)
         lastLevel = reading.level
         lastMuted = reading.isMuted
@@ -503,6 +539,14 @@ enum DisplayBrightness {
         guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
         return displays.first { CGDisplayIsBuiltin($0) != 0 }
     }
+
+    @MainActor
+    static func displayName(_ display: CGDirectDisplayID) -> String? {
+        guard CGDisplayIsBuiltin(display) == 0 else { return nil }
+        return NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
+        }?.localizedName
+    }
 }
 
 /// `kCGAnyInputEventType`, which Swift does not import.
@@ -518,6 +562,8 @@ struct BrightnessDisplays {
     /// The built-in display while it is online: not with the lid closed and another display attached.
     var builtIn: () -> CGDirectDisplayID? = DisplayBrightness.builtInDisplay
     var main: () -> CGDirectDisplayID = CGMainDisplayID
+    /// The display's localized name, used when non-default.
+    var name: @MainActor (CGDirectDisplayID) -> String? = DisplayBrightness.displayName
     /// Has DisplayServices call back with each change of the display's brightness. False if it
     /// refused, or its private symbols are missing.
     var register: (CGDirectDisplayID, UnsafeRawPointer, @escaping CFNotificationCallback) -> Bool = { display, observer, callback in
@@ -593,7 +639,8 @@ final class BrightnessSource: ActivitySource {
     /// The display the key tap may change: the built-in one while running, if its brightness can
     /// be read and set. Read on start, on stop and when displays change.
     private(set) var keyDisplay: CGDirectDisplayID?
-    var onKeyDisplayChange: ((CGDirectDisplayID?) -> Void)?
+    private(set) var keyDisplayName: String?
+    var onKeyDisplayChange: ((CGDirectDisplayID?, String?) -> Void)?
     /// When the key tap last passed a brightness key to macOS, shared with the tap's thread.
     nonisolated let keyPasses: BrightnessKeyPasses
 
@@ -627,9 +674,11 @@ final class BrightnessSource: ActivitySource {
         let builtIn = isRunning ? displays.builtIn() : nil
         watch(isRunning ? builtIn ?? displays.main() : nil)
         let display = DisplayBrightness.isAvailable ? builtIn : nil
-        guard display != keyDisplay else { return }
+        let name = display.flatMap(displays.name)
+        guard display != keyDisplay || name != keyDisplayName else { return }
         keyDisplay = display
-        onKeyDisplayChange?(display)
+        keyDisplayName = name
+        onKeyDisplayChange?(display, name)
     }
 
     private func watch(_ display: CGDirectDisplayID?) {
@@ -675,19 +724,204 @@ final class BrightnessSource: ActivitySource {
             // (see `ObservedBrightness`).
             guard recency.showsHUD(mediaKeyAge: sample.mediaKeyAge, inputAge: sample.inputAge) else { return }
         }
-        host?.hud(HUDState(kind: .brightness, level: Double(value)))
+        let target = watched.flatMap { displays.name($0.display) }
+        host?.hud(HUDState(kind: .brightness, level: Double(value), target: target))
     }
 }
 
-/// Applies the volume and brightness keys Lilt took, as macOS would. One per tap session, used
-/// only on the tap's thread, inside its callback. Each press reads what it needs, reconciles the
-/// reading with what Lilt asked for (`PendingIntent`, resolved by what the listeners observed),
-/// plans its writes (`KeyPlan`), checks the default output is still the snapshot's device, and
-/// submits the writes in order; there is no undo (`WriteOutcome`). The output's name
-/// and capabilities come from the snapshot.
+/// Private CoreBrightness keyboard backlight bridge. Dynamically loaded with `dlopen` and checked
+/// against exact Objective-C method type encodings before dispatch so an ABI change degrades safely.
+@objc private protocol KeyboardBrightnessClientMethods {
+    func copyKeyboardBacklightIDs() -> [NSNumber]?
+    @objc(isKeyboardBuiltIn:) func isKeyboardBuiltIn(_ id: UInt64) -> Bool
+    @objc(brightnessForKeyboard:) func brightness(forKeyboard id: UInt64) -> Float
+    @objc(setBrightness:forKeyboard:) func setBrightness(_ value: Float, forKeyboard id: UInt64) -> Bool
+    @objc(registerNotificationForKeys:keyboardID:block:)
+    func registerNotification(forKeys keys: [String], keyboardID: UInt64, block: @escaping (Any?) -> Void)
+    @objc(unregisterKeyboardNotificationBlock) func unregisterKeyboardNotificationBlock()
+}
+
+enum KeyboardBacklight {
+    private static let handle = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LOCAL | RTLD_LAZY)
+    private static let lock = NSLock()
+
+    private static let clientType: NSObject.Type? = {
+        guard handle != nil, let type = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
+        #if arch(x86_64)
+        let boolEncoding = "c"
+        #else
+        let boolEncoding = "B"
+        #endif
+        let signatures = [
+            "copyKeyboardBacklightIDs": "@@:",
+            "isKeyboardBuiltIn:": "\(boolEncoding)@:Q",
+            "brightnessForKeyboard:": "f@:Q",
+            "setBrightness:forKeyboard:": "\(boolEncoding)@:fQ",
+            "registerNotificationForKeys:keyboardID:block:": "v@:@Q@?",
+            "unregisterKeyboardNotificationBlock": "v@:",
+        ]
+        for (selector, expected) in signatures {
+            guard let method = class_getInstanceMethod(type, NSSelectorFromString(selector)),
+                  let raw = method_getTypeEncoding(method),
+                  String(cString: raw).filter({ !$0.isNumber }) == expected else { return nil }
+        }
+        return type
+    }()
+
+    private static func makeClient() -> KeyboardBrightnessClientMethods? {
+        guard let type = clientType else { return nil }
+        let object: AnyObject = type.init()
+        return unsafeBitCast(object, to: KeyboardBrightnessClientMethods.self)
+    }
+
+    /// Dedicated client for thread-safe synchronous reads and writes from the key tap and main thread.
+    private static let sharedClient: KeyboardBrightnessClientMethods? = makeClient()
+
+    static func builtInKeyboard() -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let client = sharedClient, let ids = client.copyKeyboardBacklightIDs() else { return nil }
+        return ids.map(\.uint64Value).first { client.isKeyboardBuiltIn($0) }
+    }
+
+    static func get(_ keyboard: UInt64) -> Float? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let client = sharedClient else { return nil }
+        let value = client.brightness(forKeyboard: keyboard)
+        guard value.isFinite else { return nil }
+        return min(1, max(0, value))
+    }
+
+    static func set(_ keyboard: UInt64, _ value: Float) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let client = sharedClient else { return false }
+        return client.setBrightness(min(1, max(0, value)), forKeyboard: keyboard)
+    }
+
+    /// Registers an event-driven listener for keyboard backlight changes and returns a teardown closure.
+    static func register(_ keyboard: UInt64, onChange: @escaping @Sendable (Float?) -> Void) -> (() -> Void)? {
+        guard let client = makeClient() else { return nil }
+        client.registerNotification(forKeys: ["KeyboardBacklightBrightness"], keyboardID: keyboard) { _ in
+            onChange(Self.get(keyboard))
+        }
+        return {
+            client.unregisterKeyboardNotificationBlock()
+        }
+    }
+}
+
+/// Keyboard backlight hardware interface as `KeyboardBrightnessSource` needs it. Tests replace it.
+struct KeyboardBacklights {
+    var builtIn: () -> UInt64? = KeyboardBacklight.builtInKeyboard
+    var read: @Sendable (UInt64) -> Float? = { KeyboardBacklight.get($0) }
+    var register: (UInt64, @escaping @Sendable (Float?) -> Void) -> (() -> Void)? = KeyboardBacklight.register
+}
+
+/// Shows the keyboard backlight HUD when the user changes keyboard illumination, via CoreBrightness
+/// event notifications. Zero polling timers; does nothing on Macs without a backlit keyboard.
+@MainActor
+final class KeyboardBrightnessSource: ActivitySource {
+    private let backlights: KeyboardBacklights
+    private var host: ActivityHost?
+    private var watched: (keyboard: UInt64, cancel: () -> Void, generation: UInt64)?
+    private var generation: UInt64 = 0
+    private let observations: ObservationInbox
+    private var lastValue: Float?
+    private var isRunning = false
+    /// Built-in keyboard identifier available to the key tap while running.
+    private(set) var keyKeyboard: UInt64?
+    var onKeyKeyboardChange: ((UInt64?) -> Void)?
+    /// When the key tap last passed a keyboard brightness key to macOS, shared with the tap's thread.
+    nonisolated let keyPasses: BrightnessKeyPasses
+
+    init(keyPasses: BrightnessKeyPasses = BrightnessKeyPasses(), observations: ObservationInbox = ObservationInbox(),
+         backlights: KeyboardBacklights = KeyboardBacklights()) {
+        self.backlights = backlights
+        self.keyPasses = keyPasses
+        self.observations = observations
+    }
+
+    deinit {
+        watched?.cancel()
+    }
+
+    func start(_ host: ActivityHost) {
+        self.host = host
+        guard !isRunning else { return }
+        isRunning = true
+        refresh()
+    }
+
+    func stop() {
+        isRunning = false
+        refresh()
+    }
+
+    func refresh() {
+        let keyboard = isRunning ? backlights.builtIn() : nil
+        watch(keyboard)
+        let keyTarget = keyboard.flatMap { backlights.read($0) != nil ? $0 : nil }
+        guard keyTarget != keyKeyboard else { return }
+        keyKeyboard = keyTarget
+        onKeyKeyboardChange?(keyTarget)
+    }
+
+    private func watch(_ keyboard: UInt64?) {
+        guard keyboard != watched?.keyboard else { return }
+        watched?.cancel()
+        watched = nil
+        lastValue = nil
+        generation &+= 1
+        guard let keyboard else { return }
+        let currentGeneration = generation
+        let keyPasses = self.keyPasses
+        let observations = self.observations
+        let read = backlights.read
+        let deviceID = UInt32(truncatingIfNeeded: keyboard)
+        guard let cancel = backlights.register(keyboard, { [weak self] reported in
+            let mediaKeyAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: systemDefinedEventType)
+            let inputAge = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInputEventType)
+            let tap = keyPasses.read()
+            let time = ProcessInfo.processInfo.systemUptime
+            let sampled = reported ?? read(keyboard)
+            if observations.isCollecting, let sampled {
+                observations.post(LevelObservation(.keyboardBrightness, device: deviceID, .level(element: 0, Double(sampled)), time: time))
+            }
+            let sample = BrightnessSource.ObservedChange(mediaKeyAge: mediaKeyAge, inputAge: inputAge, time: time,
+                                                         tapRunning: tap.running, lastPassedKey: tap.lastPass)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.changed(sampled, sample, generation: currentGeneration) }
+            }
+        }) else { return }
+        watched = (keyboard, cancel, currentGeneration)
+    }
+
+    private var recency = ObservedBrightness()
+
+    fileprivate func changed(_ value: Float?, _ sample: BrightnessSource.ObservedChange, generation: UInt64) {
+        guard isRunning, watched?.generation == generation, let value else { return }
+        defer { lastValue = value }
+        if let lastValue, abs(lastValue - value) < 0.001 { return }
+        if sample.tapRunning {
+            guard ObservedBrightness.tapAllows(changeAt: sample.time, lastPassedKey: sample.lastPassedKey) else { return }
+        } else {
+            guard recency.showsHUD(mediaKeyAge: sample.mediaKeyAge, inputAge: sample.inputAge) else { return }
+        }
+        host?.hud(HUDState(kind: .keyboardBrightness, level: Double(value)))
+    }
+}
+
+/// Applies the volume, display brightness, and keyboard brightness keys Lilt took, as macOS would.
+/// One per tap session, used only on the tap's thread, inside its callback. Each press reads what
+/// it needs, reconciles the reading with what Lilt asked for (`PendingIntent`, resolved by what the
+/// listeners observed), plans its writes (`KeyPlan`), checks the default output is still the
+/// snapshot's device, and submits the writes in order; there is no undo (`WriteOutcome`).
 final class LevelKeys: MediaKeyApplying {
     private var output = LevelKeyPlanner()
     private var brightness = LevelKeyPlanner()
+    private var keyboard = LevelKeyPlanner()
     private var stretches = 0
 
     /// The tap's clock (system uptime), the one observations are stamped with.
@@ -697,17 +931,23 @@ final class LevelKeys: MediaKeyApplying {
         switch observation.control {
         case .output: output.observe(observation)
         case .brightness: brightness.observe(observation)
+        case .keyboardBrightness: keyboard.observe(observation)
         }
     }
 
     /// Takes no transaction time: every read and setter is timed where it happens.
     func press(_ key: MediaKey, steps: Int, snapshot: MediaKeySnapshot) -> KeyTransaction<HUDState>.Result {
-        if key.isVolume {
+        switch key.control {
+        case .output:
             guard let output = snapshot.output else { return .unchanged }
             return volume(key, steps: steps, output: output)
+        case .brightness:
+            guard let display = snapshot.brightnessDisplay else { return .unchanged }
+            return brightness(key, steps: steps, display: display, name: snapshot.brightnessDisplayName)
+        case .keyboardBrightness:
+            guard let keyboardID = snapshot.keyboardBrightnessID else { return .unchanged }
+            return keyboardBrightness(key, steps: steps, keyboard: keyboardID)
         }
-        guard let display = snapshot.brightnessDisplay else { return .unchanged }
-        return brightness(key, steps: steps, display: display)
     }
 
     /// Every read and every setter is timed immediately before it: those times, not the
@@ -737,7 +977,7 @@ final class LevelKeys: MediaKeyApplying {
             switch control {
             case .volume(let element): return device.setScalar(element, Float(value))
             case .mute: return device.setMute(value >= 0.5)
-            case .brightness: return false
+            case .brightness, .keyboardBrightness: return false
             }
         }
         switch outcome {
@@ -752,7 +992,7 @@ final class LevelKeys: MediaKeyApplying {
         }
     }
 
-    private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID) -> KeyTransaction<HUDState>.Result {
+    private func brightness(_ key: MediaKey, steps: Int, display: CGDirectDisplayID, name: String?) -> KeyTransaction<HUDState>.Result {
         let readTime = Self.now
         let read = DisplayBrightness.get(display).map(Double.init)
         guard let press = brightness.brightness(key, display: display, level: read, readTime: readTime, steps: steps) else { return .unchanged }
@@ -765,10 +1005,30 @@ final class LevelKeys: MediaKeyApplying {
         switch outcome {
         case .applied:
             brightness.applied(press, setterTimes: setterTimes)
-            return .applied(HUDState(kind: .brightness, level: plan.level, stretch: stretch(plan)))
+            return .applied(HUDState(kind: .brightness, level: plan.level, target: name, stretch: stretch(plan)))
         case .uncertain:
             brightness.reset()
-            return .uncertain(DisplayBrightness.get(display).map { HUDState(kind: .brightness, level: Double($0)) })
+            return .uncertain(DisplayBrightness.get(display).map { HUDState(kind: .brightness, level: Double($0), target: name) })
+        }
+    }
+
+    private func keyboardBrightness(_ key: MediaKey, steps: Int, keyboard id: UInt64) -> KeyTransaction<HUDState>.Result {
+        let readTime = Self.now
+        let read = KeyboardBacklight.get(id).map(Double.init)
+        guard let press = keyboard.keyboardBrightness(key, keyboard: id, level: read, readTime: readTime, steps: steps) else { return .unchanged }
+        let plan = press.plan
+        var setterTimes: [TimeInterval] = []
+        let outcome = WriteOutcome.perform(plan.writes) { _, value in
+            setterTimes.append(Self.now)
+            return KeyboardBacklight.set(id, Float(value))
+        }
+        switch outcome {
+        case .applied:
+            keyboard.applied(press, setterTimes: setterTimes)
+            return .applied(HUDState(kind: .keyboardBrightness, level: plan.level, stretch: stretch(plan)))
+        case .uncertain:
+            keyboard.reset()
+            return .uncertain(KeyboardBacklight.get(id).map { HUDState(kind: .keyboardBrightness, level: Double($0)) })
         }
     }
 

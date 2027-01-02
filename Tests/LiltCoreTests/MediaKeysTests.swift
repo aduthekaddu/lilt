@@ -14,7 +14,11 @@ struct MediaKeysTests {
     // MARK: Decoding
 
     @Test func decodesVolumeAndBrightnessKeys() {
-        let codes: [(Int, MediaKey)] = [(0, .soundUp), (1, .soundDown), (7, .mute), (2, .brightnessUp), (3, .brightnessDown)]
+        let codes: [(Int, MediaKey)] = [
+            (0, .soundUp), (1, .soundDown), (7, .mute),
+            (2, .brightnessUp), (3, .brightnessDown),
+            (21, .keyboardBrightnessUp), (22, .keyboardBrightnessDown),
+        ]
         for (code, key) in codes {
             #expect(MediaKeyPress(subtype: 8, data1: data1(code, state: 0xA)) == MediaKeyPress(key: key, isDown: true))
             #expect(MediaKeyPress(subtype: 8, data1: data1(code, state: 0xB)) == MediaKeyPress(key: key, isDown: false))
@@ -27,10 +31,16 @@ struct MediaKeysTests {
     }
 
     @Test func leavesOtherEventsAlone() {
-        // Keyboard illumination up, down and toggle; play, next, previous.
-        for code in [21, 22, 23, 16, 17, 18, 19, 20] {
+        // Keyboard illumination toggle; play, next, previous.
+        for code in [23, 16, 17, 18, 19, 20] {
             #expect(MediaKeyPress(subtype: 8, data1: data1(code, state: 0xA)) == nil)
         }
+        // Illumination toggle is passed to macOS, and recognized so the tap can record the keyboard pass.
+        #expect(MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0xA)))
+        #expect(MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0xB)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(23, state: 0x5)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 8, data1: data1(16, state: 0xA)))
+        #expect(!MediaKeyPress.isKeyboardBacklightToggle(subtype: 7, data1: data1(23, state: 0xA)))
         // Other system-defined subtypes (e.g. 7, mouse buttons) and unknown key states.
         #expect(MediaKeyPress(subtype: 7, data1: data1(0, state: 0xA)) == nil)
         #expect(MediaKeyPress(subtype: 8, data1: data1(0, state: 0x5)) == nil)
@@ -65,7 +75,47 @@ struct MediaKeysTests {
     @Test func hudsAreSpokenAsTheBarShows() {
         #expect(HUDState(kind: .volume, level: 0.5625).spokenDescription == "Volume, 56 percent")
         #expect(HUDState(kind: .brightness, level: 0.75).spokenDescription == "Brightness, 75 percent")
+        #expect(HUDState(kind: .keyboardBrightness, level: 0.5).spokenDescription == "Keyboard brightness, 50 percent")
         #expect(HUDState(kind: .volume, level: 0.8, isMuted: true).spokenDescription == "Volume, muted")
+        #expect(HUDState(kind: .volume, level: 0.5625, target: "AirPods Pro").spokenDescription == "Volume, AirPods Pro, 56 percent")
+        #expect(HUDState(kind: .volume, level: 0.8, isMuted: true, target: "AirPods Pro").spokenDescription == "Volume, AirPods Pro, muted")
+        #expect(HUDState(kind: .volume, level: 0.5625, target: "MacBook Pro Speakers").spokenDescription == "Volume, 56 percent")
+        #expect(HUDState(kind: .brightness, level: 0.75, target: "Studio Display").spokenDescription == "Brightness, Studio Display, 75 percent")
+        #expect(HUDState(kind: .brightness, level: 0.75, target: "Built-in Retina Display").spokenDescription == "Brightness, 75 percent")
+    }
+
+    @Test func targetBadgeHidesBuiltInDefaultsAndShowsExternalDevices() {
+        #expect(HUDState(kind: .volume, level: 0.5, target: "MacBook Pro Speakers").targetBadge == nil)
+        #expect(HUDState(kind: .volume, level: 0.5, target: "MacBook Air Speakers").targetBadge == nil)
+        #expect(HUDState(kind: .volume, level: 0.5, target: "Built-in Output").targetBadge == nil)
+        #expect(HUDState(kind: .volume, level: 0.5, target: "Internal Speakers").targetBadge == nil)
+        #expect(HUDState(kind: .volume, level: 0.5, target: "   ").targetBadge == nil)
+        #expect(HUDState(kind: .volume, level: 0.5, target: " AirPods Pro ").targetBadge == "AirPods Pro")
+        #expect(HUDState(kind: .volume, level: 0.5, target: "Studio Display Speakers").targetBadge == "Studio Display Speakers")
+        #expect(HUDState(kind: .volume, level: 0.5, target: "External Headphones").targetBadge == "External Headphones")
+        #expect(HUDState(kind: .brightness, level: 0.5, target: "Built-in Liquid Retina XDR Display").targetBadge == nil)
+        #expect(HUDState(kind: .brightness, level: 0.5, target: "Color LCD").targetBadge == nil)
+        #expect(HUDState(kind: .brightness, level: 0.5, target: "Studio Display").targetBadge == "Studio Display")
+        #expect(HUDState(kind: .keyboardBrightness, level: 0.5, target: "Internal Keyboard").targetBadge == nil)
+        #expect(HUDState(kind: .keyboardBrightness, level: 0.5, target: "Magic Keyboard").targetBadge == "Magic Keyboard")
+    }
+
+    @Test func percentageTextAndWingWidthMatchHUDContent() {
+        #expect(HUDState(kind: .volume, level: 0).percentageText == "0%")
+        #expect(HUDState(kind: .volume, level: 0.5625).percentageText == "56%")
+        #expect(HUDState(kind: .volume, level: 1).percentageText == "100%")
+        #expect(HUDState(kind: .volume, level: 0.6, isMuted: true).percentageText == "Muted")
+
+        let notch = NotchMetrics(width: 185, height: 32, hasNotch: true)
+        let plain = IslandLayout(notch: notch, showsHUDPercentage: false)
+        let builtIn = HUDState(kind: .volume, level: 0.5, target: "MacBook Pro Speakers")
+        let airPods = HUDState(kind: .volume, level: 0.5, target: "AirPods Pro")
+        #expect(plain.hudWing(for: builtIn) == IslandLayout.hudWing)
+        #expect(plain.hudWing(for: airPods) == IslandLayout.hudExpandedWing)
+        #expect(plain.geometry(for: .hud(airPods)).width == notch.width + 2 * IslandLayout.hudExpandedWing)
+
+        let withPercent = IslandLayout(notch: notch, showsHUDPercentage: true)
+        #expect(withPercent.hudWing(for: builtIn) == IslandLayout.hudExpandedWing)
     }
 
     @Test func coarseAndFineSteps() {

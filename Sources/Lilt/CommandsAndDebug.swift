@@ -225,7 +225,8 @@ final class DebugInterface: NSObject {
             }
         case "hud":
             if parts.count >= 3, let kind = HUDKind(rawValue: parts[1]), let level = Double(parts[2]) {
-                controller.send(.hud(HUDState(kind: kind, level: level)))
+                let target = parts.count >= 4 ? parts.dropFirst(3).joined(separator: ":") : nil
+                controller.send(.hud(HUDState(kind: kind, level: level, target: target)))
             }
         case "media":
             switch parts.dropFirst().first {

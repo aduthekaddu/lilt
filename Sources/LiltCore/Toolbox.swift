@@ -70,7 +70,7 @@ public enum LiltPart: String, CaseIterable, Sendable {
             Facts(title: "Volume", detail: "How loud it is, as you change it", symbol: "speaker.wave.2.fill",
                   sources: [], key: "volumeHUD", hasPage: false)
         case .brightness:
-            Facts(title: "Brightness", detail: "How bright the display is, as you change it", symbol: "sun.max.fill",
+            Facts(title: "Brightness", detail: "How bright the display and keyboard are, as you change them", symbol: "sun.max.fill",
                   sources: [], key: "brightnessHUD", hasPage: false)
         }
     }

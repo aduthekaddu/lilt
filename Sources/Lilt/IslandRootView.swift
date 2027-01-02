@@ -12,6 +12,10 @@ struct IslandRootView: View {
 
     private var ambientTint: Color? {
         guard state.ambientGlow else { return nil }
+        if case .hud(let hud) = state.presentation {
+            if hud.isMuted { return LiltStyle.warning }
+            if hud.kind == .keyboardBrightness, hud.level > 0 { return LiltStyle.keyboardGlow }
+        }
         let activity: Activity? = switch state.presentation {
         case .expanded(_, let activity, _): activity
         case .peek(let activity, _, _), .compact(let activity, _, _): activity

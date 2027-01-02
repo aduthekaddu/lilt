@@ -117,6 +117,8 @@ final class MediaKeyTap: @unchecked Sendable {
     var onChange: (@MainActor () -> Void)?
     /// Told when the tap passes a brightness key, and whether a tap runs. Set before `start`.
     var brightnessPasses: BrightnessKeyPasses?
+    /// Told when the tap passes a keyboard brightness key, and whether a tap runs. Set before `start`.
+    var keyboardPasses: BrightnessKeyPasses?
     /// Where the sources post what their listeners observe. Set before `start`.
     var observations: ObservationInbox?
 
@@ -194,6 +196,7 @@ final class MediaKeyTap: @unchecked Sendable {
         setRunning((session, session.initialOwnership))
         observations?.setCollecting(true)
         brightnessPasses?.setRunning(true)
+        keyboardPasses?.setRunning(true)
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { session.run(ready) }
         thread.name = "Lilt media key tap"
@@ -243,6 +246,7 @@ private final class TapSession: @unchecked Sendable {
     private weak var tap: MediaKeyTap?
     private let system: KeyTapSystem
     private let passes: BrightnessKeyPasses?
+    private let keyboardPasses: BrightnessKeyPasses?
     private let observations: ObservationInbox?
     private var decider: MediaKeyDecider
     private let keys: any MediaKeyApplying
@@ -262,6 +266,7 @@ private final class TapSession: @unchecked Sendable {
         self.tap = tap
         self.system = system
         passes = tap.brightnessPasses
+        keyboardPasses = tap.keyboardPasses
         observations = tap.observations
         keys = system.makeKeys()
         decider = MediaKeyDecider(now: now, outputGeneration: tap.currentSnapshot().outputGeneration)
@@ -295,8 +300,14 @@ private final class TapSession: @unchecked Sendable {
             break
         }
         guard type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue),
-              let system = NSEvent(cgEvent: event),
-              let press = MediaKeyPress(subtype: Int(system.subtype.rawValue), data1: system.data1) else { return false }
+              let system = NSEvent(cgEvent: event) else { return false }
+        let subtype = Int(system.subtype.rawValue), data1 = system.data1
+        guard let press = MediaKeyPress(subtype: subtype, data1: data1) else {
+            if MediaKeyPress.isKeyboardBacklightToggle(subtype: subtype, data1: data1) {
+                keyboardPasses?.record(MediaKeyTap.now)
+            }
+            return false
+        }
         // What the listeners saw since the last key resolves or clears Lilt's pending writes first.
         for observation in observations?.drain() ?? [] { keys.observe(observation) }
         let snapshot = tap.currentSnapshot()
@@ -309,7 +320,11 @@ private final class TapSession: @unchecked Sendable {
         }
         tap.publish(decider.ownership, from: self)
         guard case .consumed(let hud) = outcome else {
-            if press.key.control == .brightness { passes?.record(MediaKeyTap.now) }
+            switch press.key.control {
+            case .brightness: passes?.record(MediaKeyTap.now)
+            case .keyboardBrightness: keyboardPasses?.record(MediaKeyTap.now)
+            case .output: break
+            }
             return false
         }
         if let hud, let showHUD = tap.showHUD {
@@ -346,7 +361,10 @@ private final class TapSession: @unchecked Sendable {
     private func scheduleReenable() {
         lock.lock()
         let schedule = !isStopping && !reenablePending
-        if !isStopping { passes?.setRunning(false) }
+        if !isStopping {
+            passes?.setRunning(false)
+            keyboardPasses?.setRunning(false)
+        }
         if schedule { reenablePending = true }
         lock.unlock()
         guard schedule else { return }
@@ -363,7 +381,10 @@ private final class TapSession: @unchecked Sendable {
                 lock.lock()
                 reenablePending = false
                 let live = !isStopping
-                if live { passes?.setRunning(true) }
+                if live {
+                    passes?.setRunning(true)
+                    keyboardPasses?.setRunning(true)
+                }
                 lock.unlock()
                 guard live else { return }
                 decider.restartAll(now: MediaKeyTap.now)
@@ -380,6 +401,7 @@ private final class TapSession: @unchecked Sendable {
         lock.lock()
         isStopping = true
         passes?.setRunning(false)
+        keyboardPasses?.setRunning(false)
         lock.unlock()
         perform { [self] in
             if let port {

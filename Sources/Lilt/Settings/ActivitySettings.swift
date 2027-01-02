@@ -156,10 +156,11 @@ struct ActivitySettings: View {
                 if preferences.replaceSystemHUD {
                     HUDReplacementStatus(replacement: hudReplacement)
                 }
+                Toggle("Show percentage in volume and brightness HUDs", isOn: $preferences.hudPercentage).item(.hudPercentage)
             } header: {
                 Text("Volume and brightness")
             } footer: {
-                Text("A HUD is the display that appears when you change the volume or brightness. To replace the system's, Lilt answers those keys itself. macOS asks you to allow that, under “\(PrivacyPane.answeringKeys())” in Privacy & Security. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
+                Text("A HUD is the display that appears when you change the volume, display brightness, or keyboard backlight. To replace the system's, Lilt answers those keys itself. macOS asks you to allow that, under “\(PrivacyPane.answeringKeys())” in Privacy & Security. Without it you see both. If you turn one of them off in Toolbox, macOS keeps its keys.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

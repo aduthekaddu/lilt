@@ -44,6 +44,7 @@ extension Preferences {
         flag(.hudsInFullscreen, \.hudsInFullscreen),
         flag(.hideInFullscreen, \.hideInFullscreen),
         flag(.replaceSystemHUD, \.replaceSystemHUD),
+        flag(.hudPercentage, \.hudPercentage),
         flag(.showMenuBarIcon, \.showMenuBarIcon),
         text(.visualizer, \.visualizer) { ["auto", "smooth", "ticked", "still"].contains($0) },
         flag(.shakeForTray, \.shakeForTray),

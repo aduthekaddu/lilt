@@ -126,6 +126,9 @@ struct MediaKeyPlansTests {
         #expect(KeyPlan.volume(.soundUp, readings: full, mute: .known(true), muteSettable: false, steps: 16) == nil)
         #expect(KeyPlan.brightness(.brightnessUp, level: nil, steps: 16) == nil)
         #expect(KeyPlan.brightness(.soundUp, level: 0.5, steps: 16) == nil)
+        #expect(KeyPlan.brightness(.keyboardBrightnessUp, level: 0.5, steps: 16) == nil)
+        #expect(KeyPlan.keyboardBrightness(.keyboardBrightnessUp, level: nil, steps: 16) == nil)
+        #expect(KeyPlan.keyboardBrightness(.brightnessUp, level: 0.5, steps: 16) == nil)
     }
 
     @Test func limitPlansStretchWithoutWrites() {
@@ -135,6 +138,23 @@ struct MediaKeyPlansTests {
         #expect(KeyPlan.brightness(.brightnessDown, level: 0, steps: 16) == KeyPlan(writes: [], levels: [0], stretch: .down))
         #expect(KeyPlan.brightness(.brightnessUp, level: 0.5, steps: 16)
             == KeyPlan(writes: [LevelWrite(.brightness, to: 0.5625)], levels: [0.5625]))
+        #expect(KeyPlan.keyboardBrightness(.keyboardBrightnessDown, level: 0, steps: 16)
+            == KeyPlan(writes: [], levels: [0], stretch: .down))
+        #expect(KeyPlan.keyboardBrightness(.keyboardBrightnessUp, level: 0.5, steps: 16)
+            == KeyPlan(writes: [LevelWrite(.keyboardBrightness, to: 0.5625)], levels: [0.5625]))
+    }
+
+    @Test func keyboardBrightnessPlannerReconcilesFastBurst() {
+        var planner = LevelKeyPlanner()
+        let first = planner.keyboardBrightness(.keyboardBrightnessUp, keyboard: 1, level: 0.25, readTime: 10.0, steps: 16)
+        #expect(first?.plan == KeyPlan(writes: [LevelWrite(.keyboardBrightness, to: 0.3125)], levels: [0.3125]))
+        planner.applied(first!, at: 10.01)
+        // Before hardware catches up, a second press plans from the intended level.
+        let second = planner.keyboardBrightness(.keyboardBrightnessUp, keyboard: 1, level: 0.25, readTime: 10.05, steps: 16)
+        #expect(second?.plan == KeyPlan(writes: [LevelWrite(.keyboardBrightness, to: 0.375)], levels: [0.375]))
+        // Unreadable backlight hands the key back and clears pending intent.
+        #expect(planner.keyboardBrightness(.keyboardBrightnessUp, keyboard: 1, level: nil, readTime: 10.1, steps: 16) == nil)
+        #expect(planner.intent == PendingIntent())
     }
 
     // MARK: Pending intent

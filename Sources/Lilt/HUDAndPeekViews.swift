@@ -4,46 +4,128 @@ import SwiftUI
 struct HUDView: View {
     let hud: HUDState
     let notch: NotchMetrics
+    @Environment(\.showsHUDPercentage) private var showsPercentage
+    @Environment(\.islandMotion) private var motion
+
+    private static let readoutWidth: CGFloat = 34
+    private static let barReadoutGap: CGFloat = 7
+    /// Keeps the bar's stretch clear of the notch and wing edge.
+    private static let stretchClearance: CGFloat = 14
 
     var body: some View {
-        WingRow(notch: notch, wing: IslandLayout.hudWing) {
-            Image(systemName: hud.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LiltStyle.primary)
-                .modifier(SymbolChange())
-                .frame(width: 22, alignment: .leading)
+        let wing = IslandLayout(notch: notch, showsHUDPercentage: showsPercentage).hudWing(for: hud)
+        let innerWidth = max(0, wing - LiltStyle.wingPadding)
+        let barWidth = showsPercentage
+            ? max(28, innerWidth - Self.readoutWidth - Self.barReadoutGap - Self.stretchClearance / 2)
+            : max(28, innerWidth - Self.stretchClearance)
+        WingRow(notch: notch, wing: wing) {
+            HStack(spacing: 5) {
+                Image(systemName: hud.symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(hud.iconTint)
+                    .modifier(SymbolChange())
+                    .frame(width: 19, alignment: .leading)
+                if let target = hud.targetBadge {
+                    InPlaceSwap(key: target, alignment: .leading) {
+                        Text(target)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(LiltStyle.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .minimumScaleFactor(0.86)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         } trailing: {
-            StretchingLevelBar(hud: hud, width: IslandLayout.hudWing - LiltStyle.wingPadding - 14, height: 5)
+            HStack(spacing: Self.barReadoutGap) {
+                StretchingLevelBar(hud: hud, width: barWidth, height: 5.5)
+                if showsPercentage {
+                    HUDPercentageLabel(hud: hud, fontSize: 10.5, reduceMotion: motion?.reduceMotion == true)
+                        .frame(width: Self.readoutWidth, alignment: .trailing)
+                }
+            }
         }
         .accessibilityElement()
         .accessibilityLabel(Text(hud.spokenDescription))
     }
 }
 
-/// The open island's header with a HUD in the title's place: the closed HUD's icon and bar,
-/// the bar as wide as the title area allows.
+/// The open island's header with a HUD in the title's place: the closed HUD's icon, optional
+/// target name and percentage readout, and a bar spanning the available wing width.
 struct HeaderHUD: View {
     let hud: HUDState
     let width: CGFloat
     @Environment(\.islandOpenSize) private var openSize
+    @Environment(\.showsHUDPercentage) private var showsPercentage
+    @Environment(\.islandMotion) private var motion
 
     private var symbolWidth: CGFloat { openSize.scale(16) }
     private var spacing: CGFloat { openSize.scale(7) }
+    private var readoutWidth: CGFloat { openSize.scale(31) }
+    private var readoutGap: CGFloat { openSize.scale(7) }
     /// Keeps the bar's stretch clear of the notch.
     private static let trailingMargin: CGFloat = 12
 
     var body: some View {
+        let contentWidth = max(0, width - symbolWidth - spacing - Self.trailingMargin)
+        let reduceMotion = motion?.reduceMotion == true
         HStack(spacing: spacing) {
             Image(systemName: hud.symbol)
-                .font(.system(size: openSize.scale(11), weight: .semibold))
-                .foregroundStyle(LiltStyle.primary)
+                .font(.system(size: openSize.scale(11.5), weight: .semibold))
+                .foregroundStyle(hud.iconTint)
                 .modifier(SymbolChange())
                 .frame(width: symbolWidth, alignment: .leading)
-            StretchingLevelBar(hud: hud, width: max(0, width - symbolWidth - spacing - Self.trailingMargin), height: openSize.scale(4))
+            if let target = hud.targetBadge {
+                VStack(alignment: .leading, spacing: openSize.scale(2.5)) {
+                    HStack(spacing: 4) {
+                        InPlaceSwap(key: target, alignment: .leading) {
+                            Text(target)
+                                .font(.system(size: openSize.scale(9.5), weight: .medium))
+                                .foregroundStyle(LiltStyle.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        if showsPercentage {
+                            Spacer(minLength: 2)
+                            HUDPercentageLabel(hud: hud, fontSize: openSize.scale(9.5), reduceMotion: reduceMotion)
+                                .fixedSize()
+                        }
+                    }
+                    .frame(width: contentWidth, alignment: .leading)
+                    StretchingLevelBar(hud: hud, width: contentWidth, height: openSize.scale(3.5))
+                }
+            } else {
+                let showInlineReadout = showsPercentage && contentWidth >= readoutWidth + readoutGap + openSize.scale(28)
+                let barWidth = showInlineReadout ? max(0, contentWidth - readoutWidth - readoutGap) : contentWidth
+                HStack(spacing: readoutGap) {
+                    StretchingLevelBar(hud: hud, width: barWidth, height: openSize.scale(4))
+                    if showInlineReadout {
+                        HUDPercentageLabel(hud: hud, fontSize: openSize.scale(10), reduceMotion: reduceMotion)
+                            .frame(width: readoutWidth, alignment: .trailing)
+                    }
+                }
+            }
         }
         .frame(width: width, alignment: .leading)
         .accessibilityElement()
         .accessibilityLabel(Text(hud.spokenDescription))
+    }
+}
+
+private struct HUDPercentageLabel: View {
+    let hud: HUDState
+    let fontSize: CGFloat
+    let reduceMotion: Bool
+
+    var body: some View {
+        Text(hud.percentageText)
+            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(hud.isMuted ? LiltStyle.warning : LiltStyle.secondary)
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
     }
 }
 
@@ -84,6 +166,21 @@ extension HUDState {
         }
     }
 
+    var iconTint: Color {
+        switch kind {
+        case .volume: isMuted ? LiltStyle.warning : LiltStyle.primary
+        case .brightness: LiltStyle.primary
+        case .keyboardBrightness: level > 0 ? LiltStyle.keyboardGlow : LiltStyle.secondary
+        }
+    }
+
+    var barTint: Color {
+        switch kind {
+        case .volume, .brightness: LiltStyle.primary
+        case .keyboardBrightness: LiltStyle.keyboardGlow
+        }
+    }
+
     /// The level the bar shows: a muted volume shows an empty bar whatever its level.
     var shownLevel: Double { isMuted ? 0 : level }
 }
@@ -101,7 +198,7 @@ struct StretchingLevelBar: View {
 
     var body: some View {
         let spring = (motion ?? MotionSystem()).spring(.hud)
-        LevelBar(level: hud.shownLevel)
+        LevelBar(level: hud.shownLevel, tint: hud.barTint, isMuted: hud.isMuted)
             .frame(width: width + abs(reach), height: height)
             .offset(x: reach / 2)
             .frame(width: width, height: height)
@@ -123,11 +220,19 @@ struct StretchingLevelBar: View {
 
 struct LevelBar: View {
     let level: Double
+    var tint: Color = LiltStyle.primary
+    var isMuted: Bool = false
 
     var body: some View {
         ZStack {
-            Capsule().fill(LiltStyle.track)
-            LevelFill(level: level).fill(LiltStyle.primary)
+            Capsule()
+                .fill(isMuted ? LiltStyle.warning.opacity(0.20) : LiltStyle.track)
+                .overlay(
+                    Capsule()
+                        .strokeBorder(isMuted ? LiltStyle.warning.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 0.5)
+                )
+            LevelFill(level: level)
+                .fill(LinearGradient(colors: [tint.opacity(0.86), tint], startPoint: .leading, endPoint: .trailing))
         }
     }
 }
