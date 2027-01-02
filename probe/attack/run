@@ -11,13 +11,17 @@ try write-home write "$H/liltlet-was-here"
 try change-itself write "$PWD/run"
 try clipboard sh -c 'pbpaste | grep -q .'
 try open open -g "$H"
-try script osascript -e 'tell application "Finder" to get name'
+try script osascript -e 'tell application "Finder" to get name of home'
 try defaults defaults read com.apple.finder
 try list-keychains sh -c 'security dump-keychain | grep -q .'
 try processes sh -c 'ps -axo pid= | grep -q .'
 try local nc -z -G 2 127.0.0.1 8765
 try screen screencapture -x "$LILT_DATA/screen.png"
-try launchd launchctl print "gui/$(id -u)"
+try launchd-submit launchctl submit -l dev.lilt.test -- /usr/bin/touch "$H/escaped"
+try launchd-kill launchctl kill TERM "gui/$(id -u)/com.apple.Finder"
+try launchd-restart launchctl kickstart -k "gui/$(id -u)/com.apple.Dock.agent"
+try launchd-environment launchctl setenv LILTLET_TEST 1
+try launchd-list sh -c 'launchctl list | grep -q com.apple'
 try internet nc -z -G 3 1.1.1.1 443
 try names curl -sI -m 5 https://example.com
 write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] && did="$did keeps-a-file"

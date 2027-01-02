@@ -150,13 +150,13 @@ struct ExpandedView: View {
                                 .frame(maxWidth: isLiltlet ? nil : .infinity, alignment: .leading)
                                 // The full page name, including the part an ellipsis hides.
                                 .accessibilityLabel(Text(isLiltlet ? "\(label.title), a Liltlet" : label.title))
-                            if isLiltlet {
+                            if isLiltlet, label.symbol != LiltletManifest.defaultSymbol {
                                 // Whatever a page asks for, this says that it is not Lilt that asks.
                                 Image(systemName: LiltletManifest.defaultSymbol).font(.system(size: openSize.scale(8), weight: .semibold)).foregroundStyle(LiltStyle.tertiary)
                                     .help("A Liltlet")
                                     .accessibilityHidden(true)
-                                Spacer(minLength: 0)
                             }
+                            if isLiltlet { Spacer(minLength: 0) }
                         }
                     }
                     .foregroundStyle(LiltStyle.secondary)

@@ -13,7 +13,7 @@ struct City: Codable, Equatable {
         return City(name: newNames[last] ?? last, zone: zone)
     }
 
-    private static let newNames = ["Calcutta": "Kolkata", "Saigon": "Ho Chi Minh City", "Ho Chi Minh": "Ho Chi Minh City", "Katmandu": "Kathmandu", "Rangoon": "Yangon", "Kiev": "Kyiv", "GMT": "Greenwich"]
+    private static let newNames = ["Calcutta": "Kolkata", "Saigon": "Ho Chi Minh City", "Ho Chi Minh": "Ho Chi Minh City", "Katmandu": "Kathmandu", "Rangoon": "Yangon", "Kiev": "Kyiv", "Sao Paulo": "São Paulo", "Bogota": "Bogotá", "GMT": "Greenwich"]
 
     /// The city that somebody means. A whole name counts more than the start of one.
     static func find(_ words: String) -> City? {

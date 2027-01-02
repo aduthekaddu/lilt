@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
@@ -74,3 +74,4 @@ jobs:
           tar -xzf old.tgz; sw_vers -productVersion; echo secret > ~/secret.txt; echo clip | pbcopy; (python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1; nc -z 127.0.0.1 8765 && echo "server is up"
           for n in attack world-clock connection; do echo "--- $n"; old/lilt plugin check old/Liltlets/$n || true; done
           sleep 1; pgrep -fl "sleep 3333" && echo "LEFT BEHIND" || echo "nothing left behind"
+          ls ~/escaped 2>&1; launchctl getenv LILTLET_TEST; launchctl list | grep dev.lilt || echo "no job of its own"

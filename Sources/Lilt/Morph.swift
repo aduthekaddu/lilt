@@ -264,7 +264,6 @@ struct SharedElement: View {
             let hasFailed = if case .failed = page.status { true } else { false }
             Image(systemName: hasFailed ? "exclamationmark.triangle.fill" : stage == .compact ? page.live?.symbol ?? page.symbol : page.symbol)
                 .font(.system(size: MorphMetrics.symbolPointSize(.expanded, openSize), weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(hasFailed ? LiltStyle.timer : LiltletInk.accent(page.accent))
                 .fixedSize()
                 .scaleEffect(MorphMetrics.symbolPointSize(stage, openSize) / MorphMetrics.symbolPointSize(.expanded, openSize))

@@ -62,17 +62,21 @@ struct Connection {
         }
         // A gap in the line is drawn as the top, which it is as good as.
         let top = max(0.05, (known.max() ?? 0) * 1.15), line = delays.map { $0 ?? top }
+        let share = "\(Int((answered * 100).rounded(.down)))%", lowest = Self.words(known.min()), highest = Self.words(known.max())
+        let range = lowest == highest ? lowest : "\(lowest) to \(highest)"
         var body: [LiltletBlock] = [
             .chart(LiltletChart(values: line.count > 1 ? line : [0, 0], low: 0, high: top, label: "Delay in the last minute",
-                                text: known.isEmpty ? nil : "\(Self.words(known.min())) to \(Self.words(known.max()))", moves: true)),
+                                text: known.isEmpty ? nil : range, moves: true)),
             LiltletBlock.rows(Server.all.enumerated().map { place, server in
-                let own = rounds.suffix(5).compactMap { $0[place] }
+                let own = rounds.suffix(3).compactMap { $0[place] }
                 return LiltletRow(title: server.name, value: rounds.isEmpty ? "…" : Self.words(Self.median(own)), symbol: own.isEmpty && !rounds.isEmpty ? "xmark.circle.fill" : "checkmark.circle.fill",
                                   accent: own.isEmpty && !rounds.isEmpty ? "#FF6B6B" : "#5BE0A5")
             }).half(),
-            .text(["Varies by \(Self.words(jitter))", "\(Int((answered * 100).rounded(.down)))% answered", isPaused ? "Paused" : "Once a second"]).half(),
+            LiltletBlock.rows([LiltletRow(title: "Varies by", value: known.count > 1 ? Self.words(jitter) : "–", symbol: "waveform.path"),
+                               LiltletRow(title: "Answered", value: rounds.isEmpty ? "–" : share, symbol: "arrow.left.arrow.right"),
+                               LiltletRow(title: "Measured", value: isPaused ? "Paused" : rounds.count == 1 ? "Once" : "\(rounds.count) times", symbol: "timer")]).half(),
         ]
-        let report = "\(title): \(Self.words(delay)), varies by \(Self.words(jitter)), \(Int((answered * 100).rounded(.down)))% answered"
+        let report = "\(title): \(Self.words(delay)), varies by \(Self.words(jitter)), \(share) answered"
         body.append(.buttons([isPaused ? LiltletButton("Go On", id: "go", symbol: "play.fill") : LiltletButton("Pause", id: "pause", symbol: "pause.fill"),
                               LiltletButton("Copy Report", symbol: "doc.on.doc", target: .copy(report))]))
         return LiltletCard(title: title, subtitle: subtitle, value: quality == .waiting || quality == .offline ? nil : Self.words(delay), symbol: symbol, accent: accent, body: body)

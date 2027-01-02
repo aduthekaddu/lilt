@@ -1,0 +1,19 @@
+name: Process question (temporary)
+on:
+  push:
+    branches: [probe/liltlet-fence]
+permissions:
+  contents: read
+jobs:
+  ask:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash probe/exp/run.sh

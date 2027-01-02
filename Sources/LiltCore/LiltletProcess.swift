@@ -172,6 +172,8 @@ public final class LiltletProcess: @unchecked Sendable {
     /// program is responsible for it, and for these it is the Liltlet's own (`spawn`).
     private func endAll() {
         typealias Responsible = @convention(c) (pid_t) -> pid_t
+        // First it stands still, so it neither starts another nor complains of the ones it loses.
+        Darwin.kill(pid, SIGSTOP)
         defer { Darwin.kill(-pid, SIGKILL) }
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return }
         let responsible = unsafeBitCast(symbol, to: Responsible.self)

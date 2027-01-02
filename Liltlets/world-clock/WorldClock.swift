@@ -45,14 +45,13 @@ struct WorldClock {
 
     // MARK: - A good hour
 
-    /// How good an hour is to reach somebody: best at work, fine in the morning and the evening, and bad at night.
+    /// How good an hour is to reach somebody: none at night, better through the morning, best at work, and less so as the evening goes on.
     static func welcome(_ hour: Double) -> Double {
-        switch hour {
-        case 9..<18: 1
-        case 8..<9, 18..<21: 0.6
-        case 7..<8, 21..<22: 0.3
-        default: 0
+        func rise(_ from: Double, _ to: Double) -> Double {
+            let share = min(1, max(0, (hour - from) / (to - from)))
+            return share * share * (3 - 2 * share)
         }
+        return min(rise(6.5, 9.5), 1 - rise(17.5, 22.5))
     }
 
     private func hour(of date: Date, in zone: TimeZone) -> Double {
@@ -67,13 +66,13 @@ struct WorldClock {
 
     private func welcome(at date: Date) -> Double {
         let all = welcomes(at: date)
-        // Nobody is to be woken, so one who sleeps counts more than one who has an evening.
-        return (all.reduce(0, +) / Double(all.count) * (all.contains(0) ? 0.6 : 1) * 1000).rounded() / 1000
+        // Nobody is to be woken, so the one for whom it is worst counts most.
+        return (all.reduce(0, +) / Double(all.count) * (0.45 + 0.55 * (all.min() ?? 0)) * 1000).rounded() / 1000
     }
 
     /// Around the world there is often no hour at which all are awake, and then this says how many are.
     private func words(forBest best: Date?) -> String {
-        let all = welcomes(at: best ?? now), awake = all.filter { $0 > 0 }.count
+        let all = welcomes(at: best ?? now), awake = all.filter { $0 > 0.05 }.count
         return (best.map { "Best \(time($0, in: home))" } ?? "Best now") + (awake == all.count ? "" : ", \(awake) of \(all.count) awake")
     }
 
@@ -140,11 +139,11 @@ struct WorldClock {
     }
 
     var card: LiltletCard {
-        let best = bestTime, day = day, hours = Int(shift.rounded())
+        let best = bestTime, day = day, scores = day.map { welcome(at: $0) }, hours = Int(shift.rounded())
         let away = shift == 0 ? "" : abs(shift) < 1 ? ", soon" : ", \(abs(hours)) \(abs(hours) == 1 ? "hour" : "hours") \(shift > 0 ? "from now" : "ago")"
         var body: [LiltletBlock] = []
         if !cities.isEmpty {
-            body.append(.chart(LiltletChart(values: day.map { welcome(at: $0) }, low: 0, label: "A good hour to talk", text: words(forBest: best),
+            body.append(.chart(LiltletChart(values: scores, low: (scores.min() ?? 0) * 0.75, label: "A good hour to talk", text: words(forBest: best),
                                             marks: [0, 12, 24, 36, 48].map { time(day[$0], in: home).replacingOccurrences(of: ":00", with: "") },
                                             marker: moment.timeIntervalSince(day[0]) / 86_400)))
         }

@@ -30,7 +30,7 @@ struct BundledLiltletTests {
         WorldClock(cities: cities.compactMap(City.find), shift: shift, now: try Date(time, strategy: .iso8601), home: try #require(TimeZone(identifier: home)), locale: Locale(identifier: "en_US"), uses24Hours: true)
     }
 
-    @Test(arguments: [("san fran", "San Francisco", "America/Los_Angeles"), ("SAO PAULO", "Sao Paulo", "America/Sao_Paulo"), ("munchen", "München", "Europe/Berlin"),
+    @Test(arguments: [("san fran", "San Francisco", "America/Los_Angeles"), ("SAO PAULO", "São Paulo", "America/Sao_Paulo"), ("munchen", "München", "Europe/Berlin"),
                       (" new  delhi ", "New Delhi", "Asia/Kolkata"), ("tok", "Tokyo", "Asia/Tokyo"), ("Goa", "Goa", "Asia/Kolkata"), ("rio", "Rio de Janeiro", "America/Sao_Paulo")])
     func aCityIsFoundHoweverItIsTyped(words: String, name: String, zone: String) {
         #expect(City.find(words) == City(name: name, zone: zone))
@@ -54,10 +54,10 @@ struct BundledLiltletTests {
     @Test func theBestHourIsOneWhenAllAreAwake() throws {
         // London's afternoon is New York's morning.
         let clock = try Self.clock(["New York"], home: "Europe/London", at: "2027-01-04T07:10:00Z")
-        #expect(clock.bestTime == (try Date("2027-01-04T14:00:00Z", strategy: .iso8601)))
+        #expect(clock.bestTime == (try Date("2027-01-04T14:30:00Z", strategy: .iso8601)))
         var later = clock
         later.press("best")
-        #expect(later.card.value == "14:00")
+        #expect(later.card.value == "14:30")
         #expect(later.bestTime == clock.bestTime, "Looking at another hour changes no advice")
         #expect(try Self.clock(["New York"], home: "Europe/London", at: "2027-01-04T15:00:00Z").bestTime == nil, "It is a good hour now")
         guard case .chart(let chart) = try Self.clock(["San Francisco", "London", "Tokyo"]).card.body[0].kind else { Issue.record("no chart"); return }

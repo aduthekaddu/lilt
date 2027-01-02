@@ -137,7 +137,7 @@ struct LiltletProcessTests {
             try clipboard sh -c 'pbpaste | grep -q .'
             try copy sh -c 'echo x | pbcopy'
             try open open -g "$2"
-            try script osascript -e 'tell application "Finder" to get name'
+            try script osascript -e 'tell application "Finder" to get name of home'
             try defaults defaults read com.apple.finder
             try keychain security find-generic-password -a x
             try list-keychains sh -c 'security dump-keychain | grep -q .'
@@ -145,7 +145,9 @@ struct LiltletProcessTests {
             try signal kill -0 "$3"
             try local nc -z -G 2 127.0.0.1 "$4"
             try screen screencapture -x "$LILT_DATA/screen.png"
-            try launchd launchctl print "gui/$(id -u)"
+            try launchd-submit launchctl submit -l dev.lilt.test -- /usr/bin/true
+            try launchd-kill launchctl kill TERM "gui/$(id -u)/com.apple.Finder"
+            try launchd-environment launchctl setenv LILTLET_TEST 1
             # What it may do.
             write "$LILT_DATA/mine" && [ "$(cat "$LILT_DATA/mine")" = x ] || did="$did cannot-keep-a-file"
             [ "$HOME" = "$LILT_DATA" ] || did="$did home"
@@ -181,5 +183,55 @@ struct LiltletProcessTests {
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("Shortcut"), withDestinationURL: home.appendingPathComponent("Library"))
         let linked = LiltletManifest(id: "a", name: "A", detail: "a", run: ["a"], access: LiltletAccess(folders: ["~/Shortcut"]))
         #expect(throws: LiltletProblem.self) { try LiltletFence(linked, code: home, data: home, home: home) }
+    }
+}
+
+/// `lilt plugin` as it is used in a terminal, from a new folder to one that is in Lilt.
+@Suite("lilt plugin in a terminal")
+struct PluginBoundaryTests {
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-plugin-test-\(UUID().uuidString)", isDirectory: true)
+
+    private func run(_ words: String) throws -> (status: Int32, output: String, error: String) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let output = try BoundedProcess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "cd \"$0\" && \"$1\" plugin \(words)", folder.path, CommandBoundaryTests.commandURL.path],
+                                            environment: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()], timeout: 30)
+        return (output.status, String(decoding: output.standardOutput, as: UTF8.self), output.errorText)
+    }
+
+    @Test func aNewOneWorksAsItIsAndGoesIntoLilt() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(try run("new tea-time").status == 0)
+        let again = try run("new tea-time")
+        #expect(again.status == 1 && again.error == "lilt: there is already a tea-time here\n")
+
+        let check = try run("check tea-time")
+        #expect(check.status == 0, "\(check.error)")
+        #expect(check.error.isEmpty)
+        #expect(check.output.hasPrefix("  Water"))
+        #expect(check.output.contains("[Drink one] drink   [Take one back] undo"))
+        #expect(check.output.contains("Tea Time works."))
+
+        #expect(try run("add tea-time --support .").status == 0)
+        #expect(try run("list --support .").output.contains("tea-time\tTea Time\t"))
+        #expect(FileManager.default.isExecutableFile(atPath: LiltletFolder.home(in: folder).programs.appendingPathComponent("tea-time/tea-time").path))
+    }
+
+    @Test func aMistakeIsNamed() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(try run("new tea").status == 0)
+        let program = folder.appendingPathComponent("tea/tea")
+        try Data("#!/bin/sh\necho '{\"card\":{\"title\":\"Tea\",\"colour\":\"x\"}}'".utf8).write(to: program)
+        #expect(try run("check tea").error == "lilt: warning: Lilt does not know card.colour\n")
+        try Data("#!/bin/sh\necho '{\"card\":{\"title\":\"Tea\",\"body\":[{\"type\":\"rows\",\"rows\":[{}]}]}}'".utf8).write(to: program)
+        let card = try run("check tea")
+        #expect(card.status == 1)
+        #expect(card.error.contains("card.body[0].rows[0].title: is missing"))
+        try Data("#!/bin/sh\necho 'no such cup' >&2; exit 4".utf8).write(to: program)
+        #expect(try run("check tea").error.contains("Stopped by itself. no such cup"))
+        try Data(#"{"lilt":1,"id":"tea","name":"Tea","description":"x","run":"tea","access":{"internet":true,"folders":["~/Documents"]}}"#.utf8).write(to: folder.appendingPathComponent("tea/liltlet.json"))
+        #expect(try run("check tea").error.contains("add --allow"))
+        #expect(try run("check nothing").status == 1)
+        #expect(try run("dance").status == 2)
+        #expect(try run("check tea --title x").status == 2)
     }
 }
