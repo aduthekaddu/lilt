@@ -79,6 +79,10 @@ struct LiltletMessageTests {
         #expect(Self.problem(#"{"card":{"title":"a","body":[\#(half),\#(half)]}}"#) == nil)
         let lone = LiltletBlock.text(["a"]).half(), whole = LiltletBlock.text(["a", "b"])
         #expect(LiltletLayout.lines(of: [lone, whole, lone, lone, lone]).map(\.count) == [1, 1, 2, 1])
+        // Letters at the very end stand as far above the island's edge as a button does.
+        let button = LiltletBlock.buttons([LiltletButton("a", id: "a")])
+        #expect(LiltletLayout.height(of: LiltletCard(title: "a", body: [whole, button])) == 42 + 12 + 34 + 12 + 26)
+        #expect(LiltletLayout.height(of: LiltletCard(title: "a", body: [button, whole])) == 42 + 12 + 26 + 12 + 34 - 4)
     }
 
     @Test func aNameThatLiltDoesNotKnowIsPassedOverAndNamed() throws {

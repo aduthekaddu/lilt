@@ -15,6 +15,8 @@ public enum LiltletLayout {
 
     public static let row = 24.0, gauge = 32.0, button = 26.0, input = 28.0, line = 17.0
     public static let chart = (label: 16.0, line: 44.0, marks: 14.0)
+    /// Letters end so far above their line's edge. When they are the last, the card is so much shorter, and the space below it looks as wide as below a button.
+    static let foot = 4.0
 
     /// The blocks as they stand below each other, one or two side by side.
     public static func lines(of body: [LiltletBlock]) -> [[LiltletBlock]] {
@@ -37,6 +39,8 @@ public enum LiltletLayout {
     }
 
     public static func height(of card: LiltletCard) -> Double {
-        lines(of: card.body).reduce(heading) { $0 + gap + ($1.map(height).max() ?? 0) }
+        let lines = lines(of: card.body)
+        let endsWithText = lines.last?.allSatisfy { if case .text = $0.kind { true } else { false } } ?? false
+        return lines.reduce(heading) { $0 + gap + ($1.map(height).max() ?? 0) } - (endsWithText ? foot : 0)
     }
 }

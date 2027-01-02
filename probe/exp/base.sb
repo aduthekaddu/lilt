@@ -1,0 +1,23 @@
+
+(version 1)
+(deny default)
+(allow process-exec process-fork)
+(allow signal process-info* (target same-sandbox))
+(allow sysctl-read)
+(allow ipc-posix-sem)
+(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))
+(allow file-read* file-map-executable)
+(deny file-read* file-map-executable
+  (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/System/Volumes/Data") (subpath "/private/tmp") (subpath "/private/var")
+  (subpath "/Library/Keychains") (subpath "/Library/Logs") (subpath "/Library/Application Support") (regex #"^/(opt/homebrew|opt/local|usr/local)/var(/|$)")
+  (subpath (param "HOME")))
+(allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/select") (literal "/private/var/db/xcode_select_link"))
+(allow file-read-metadata (literal "/private/var") (literal "/private/var/db") (path-ancestors (param "CODE")) (path-ancestors (param "DATA")))
+(allow file-read* file-map-executable (subpath (param "CODE")))
+(deny file-read* file-map-executable (regex #"/\.(git|DS_Store)(/|$)"))
+(allow file-read* file-map-executable (subpath (param "DATA")))
+(allow file-write* (subpath (param "DATA")))
+(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
+(allow file-ioctl (literal "/dev/dtracehelper"))
+

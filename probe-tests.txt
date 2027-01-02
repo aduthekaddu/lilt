@@ -1,1 +1,0 @@
-Liltlet|Plugin|EverySetting|ToolboxTests|ToolboxSettings|PartSources|OpenPageVoice|PageLabel
