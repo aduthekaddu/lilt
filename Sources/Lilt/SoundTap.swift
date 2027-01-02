@@ -14,6 +14,9 @@ final class SoundTap {
         /// Core Audio's numbers of them.
         case these([AudioObjectID])
         case all(but: [AudioObjectID])
+        /// Only what they play on one device, in all of its channels. Core Audio has it in its hands much sooner than the
+        /// mix of everything they play: 22 ms instead of 87 until it is heard again.
+        case playing([AudioObjectID], on: String)
     }
 
     private let id: AudioObjectID
@@ -26,6 +29,7 @@ final class SoundTap {
         let description = switch programs {
         case .these(let ids): CATapDescription(stereoMixdownOfProcesses: ids)
         case .all(let ids): CATapDescription(stereoGlobalTapButExcludeProcesses: ids)
+        case .playing(let ids, let device): CATapDescription(processes: ids, deviceUID: device, stream: 0)
         }
         description.name = "Lilt"
         description.isPrivate = true
@@ -71,6 +75,8 @@ final class SoundTapDevice {
 
     private let tap: SoundTap
     var rate: Double? { tap.rate }
+    /// Seconds from a sound in the tap until `work` gets it.
+    var age: TimeInterval { AudioDevices.delay(of: id, scope: kAudioDevicePropertyScopeInput) }
     private var id = AudioObjectID(kAudioObjectUnknown)
     private var reader: AudioDeviceIOProcID?
 

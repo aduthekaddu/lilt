@@ -194,7 +194,14 @@ struct GainTests {
         #expect(Array(sound.prefix(4)) == [0, 0, 1, 1])
         // Speakers that are not there.
         gain.channels = (6, 7)
-        #expect(render(gain, steady, into: [2])[0].allSatisfy { $0 == 0 })
+        #expect(render(gain, steady, into: [4])[0].allSatisfy { $0 == 0 })
+    }
+
+    /// The tap of one device has all of its channels, and every one of them stays where it is.
+    @Test func aDeviceIsPlayedChannelByChannel() {
+        let gain = settled(0.5)
+        gain.channels = (1, 0)
+        #expect(render(gain, sides, into: [2])[0].prefix(4) == [0.1, 0.4, 0.1, 0.4])
     }
 
     @Test func aMicrophoneBeforeTheTapIsNotPlayed() {

@@ -55,6 +55,16 @@ Live bars ask for 30 steps a second and leave out those that would move no bar b
 
 So with a full band they draw a quarter more often than the default bars, and cost WindowServer that much more.
 
+Measured on 2 January 2027 on one of GitHub's Macs (a virtual machine with macOS 26.7 and no graphics chip, so only the differences mean something), a release build, one set of bars of 18 by 14 pt in a window of its own, over 9 s of that song:
+
+| | App process | WindowServer | coreaudiod |
+| --- | --- | --- | --- |
+| Bars still, music playing | 0.06 % | 0.06 s | 0.13 s |
+| Bars that move by themselves | 1.18 % | 0.66 s | none played |
+| **Live bars** | 1.10 % | 0.81 s | 0.23 s |
+
+To hear the music costs the app nothing that shows beside the drawing, and `coreaudiod` about a hundredth of a core. The bars and the tap were both gone 0.25 s after the pause. On a real screen this is still to be measured.
+
 ## Behind the lock screen, while an agent works
 
 An agent at work has a slow pulse beside the notch, drawn about six times a second. Measured on 31 December 2026 on the same Mac (macOS 27.3) with `lilt-probe rusage` over 10 s, both apps at the same time:

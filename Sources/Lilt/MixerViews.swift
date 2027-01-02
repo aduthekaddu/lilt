@@ -9,19 +9,17 @@ struct MixerExpanded: View {
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
 
-    private static let top = 34.0, gap = 6.0, rows = 96.0
-    /// Below this height a row is hard to hit.
+    private static let top = 30.0, gap = 6.0, rows = 100.0
+    /// More than these would be hard to hit.
     private static let most = 4
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: openSize.scale(Self.gap)) {
             ZStack {
                 if let note = desk.flatMap(MixerNote.init) { note.transition(fade) } else { MixerOutputRow(desk: desk).transition(fade) }
             }
             .frame(height: openSize.scale(Self.top))
             .animation(.easeOut(duration: 0.2), value: desk.flatMap(MixerNote.init)?.title)
-            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
-                .frame(height: openSize.scale(Self.gap))
             apps.frame(height: openSize.scale(Self.rows))
         }
     }
@@ -35,18 +33,19 @@ struct MixerExpanded: View {
         } else if all.isEmpty {
             if desk?.hasLooked == true { MixerWords(title: "Nothing is playing", detail: "An app shows here as soon as it makes a sound.") }
         } else {
-            VStack(spacing: 0) {
+            VStack(spacing: openSize.scale(shown.count > 3 ? 4 : Self.gap)) {
                 ForEach(shown) { app in
-                    MixerAppRow(app: app, desk: desk, crowd: shown.count)
-                        .frame(maxHeight: .infinity)
+                    MixerAppRow(app: app, desk: desk)
+                        .frame(maxHeight: openSize.scale(38))
                         .transition(.opacity)
                 }
                 if all.count > shown.count {
                     Text("\(all.count - shown.count) more")
-                        .font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary)
-                        .frame(maxHeight: .infinity)
+                        .font(.system(size: openSize.scale(10.5), weight: .medium)).foregroundStyle(LiltStyle.tertiary)
+                        .frame(height: openSize.scale(12))
                 }
             }
+            .frame(maxHeight: .infinity)
             .animation(motion?.reduceMotion == true ? nil : .spring(response: 0.42, dampingFraction: 0.88), value: all.map(\.id))
         }
     }
@@ -88,7 +87,7 @@ private struct MixerNote: View {
         if desk.isAsking {
             (title, detail, symbol, opensSettings) = ("macOS asks whether Lilt may hear other apps", "Lilt has to hear one to turn it down. It keeps nothing.", "ear", false)
         } else if desk.ledger.access == .refused {
-            (title, detail, symbol, opensSettings) = ("Lilt hears nothing, so it can only mute", "Allow it in System Settings, and move the slider again.", "exclamationmark.triangle.fill", true)
+            (title, detail, symbol, opensSettings) = ("Lilt hears nothing, so it can only mute", "Allow it in Settings, then move the slider again.", "exclamationmark.triangle.fill", true)
         } else {
             return nil
         }
@@ -98,7 +97,7 @@ private struct MixerNote: View {
         HStack(spacing: openSize.scale(10)) {
             Image(systemName: symbol).font(.system(size: openSize.scale(14), weight: .semibold))
                 .foregroundStyle(opensSettings ? LiltStyle.timer : LiltStyle.primary)
-                .frame(width: openSize.scale(MixerRow.icon))
+                .frame(width: openSize.scale(24))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: openSize.scale(1)) {
                 Text(title).font(.system(size: openSize.scale(12.5), weight: .semibold)).foregroundStyle(LiltStyle.primary)
@@ -116,204 +115,213 @@ private struct MixerNote: View {
     }
 }
 
-/// The measures that every row of the page has in common.
-private enum MixerRow {
-    static let icon = 24.0, name = 104.0, figure = 36.0, button = 24.0, gap = 10.0
-}
-
 private struct MixerOutputRow: View {
     let desk: MixerDesk?
-    @LocalState private var hovering = false
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
-    @Environment(\.islandMotion) private var motion
 
     var body: some View {
-        let output = desk?.output
-        HStack(spacing: openSize.scale(MixerRow.gap)) {
-            Button { actions?.showOutputMenu() } label: {
-                HStack(spacing: openSize.scale(MixerRow.gap)) {
-                    Image(systemName: output?.symbol ?? "speaker.wave.2.fill").font(.system(size: openSize.scale(14), weight: .semibold))
-                        .frame(width: openSize.scale(MixerRow.icon))
-                    HStack(spacing: openSize.scale(4)) {
-                        Text(output?.name ?? "Output").font(.system(size: openSize.scale(12.5), weight: .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: openSize.scale(8), weight: .bold)).foregroundStyle(LiltStyle.tertiary)
-                    }
-                    // Without a slider beside it there is room for the whole name.
-                    .frame(width: output?.level == nil ? nil : openSize.scale(MixerRow.name), alignment: .leading)
-                }
-                .foregroundStyle(LiltStyle.primary)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background {
-                RoundedRectangle(cornerRadius: openSize.scale(8), style: .continuous).fill(Color.white.opacity(hovering ? 0.09 : 0))
-                    .padding(.horizontal, openSize.scale(-5)).padding(.vertical, openSize.scale(2))
-            }
-            .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: hovering)
-            .onHover { hovering = $0 }
-            .help("Play through another device")
-            .accessibilityLabel(Text("Audio output, \(output?.name ?? "unknown")"))
-            if let output, let level = output.level {
-                VolumeControls(name: "the Mac", level: level, isMuted: output.isMuted, set: { desk?.setOutputLevel($0) }, toggle: { desk?.toggleOutputMute() })
-            } else {
-                Spacer(minLength: 0)
-                if output != nil {
-                    Text("Has a volume of its own").font(.system(size: openSize.scale(11), weight: .medium)).foregroundStyle(LiltStyle.tertiary)
-                }
-            }
+        let output = desk?.output, name = output?.name ?? "Output"
+        MixerSlider(name: "the Mac", level: output?.level, isMuted: output?.isMuted ?? false, tint: LiltStyle.neutralTint,
+                    set: { desk?.setOutputLevel($0) }, toggle: { desk?.toggleOutputMute() }, pressLabel: { actions?.showOutputMenu() }) {
+            Image(systemName: output?.symbol ?? "speaker.wave.2.fill").font(.system(size: openSize.scale(13), weight: .semibold))
+                .frame(width: openSize.scale(22))
+            Text(name)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: openSize.scale(8), weight: .bold)).opacity(0.55)
         }
+        .help("Press the name to play through another device")
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text("Play Through Another Device")) { actions?.showOutputMenu() }
     }
 }
 
 private struct MixerAppRow: View {
     let app: MixerApp
     let desk: MixerDesk?
-    /// How many rows share the page. Fewer are larger.
-    let crowd: Int
     @LocalState private var icon: NSImage?
+    @LocalState private var tint: Color?
     @Environment(\.islandOpenSize) private var openSize
 
-    private var side: Double { crowd == 1 ? 30 : crowd == 2 ? 26 : crowd == 3 ? 22 : 19 }
+    init(app: MixerApp, desk: MixerDesk?) {
+        self.app = app
+        self.desk = desk
+        let icon = FileIconCache.shared.cached(app.id)
+        _icon = LocalState(initialValue: icon)
+        _tint = LocalState(initialValue: icon.map { ArtworkProvider.tint(of: $0) })
+    }
 
     var body: some View {
-        HStack(spacing: openSize.scale(MixerRow.gap)) {
+        MixerSlider(name: app.name, level: app.volume, isMuted: app.isMuted, tint: tint ?? LiltStyle.neutralTint,
+                    meter: isHeard ? { desk?.peak(of: app.id) ?? 0 } : nil,
+                    set: { desk?.setVolume($0, of: app.id) }, toggle: { desk?.toggleMute(of: app.id) }) {
             Group {
-                if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
-                } else {
-                    Image(systemName: "app.dashed").resizable().scaledToFit().padding(openSize.scale(3)).foregroundStyle(LiltStyle.tertiary)
-                }
+                if let icon { Image(nsImage: icon).resizable().interpolation(.high) } else { Image(systemName: "app.fill").resizable().foregroundStyle(LiltStyle.track) }
             }
-            .frame(width: openSize.scale(side), height: openSize.scale(side))
-            .frame(width: openSize.scale(MixerRow.icon))
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: openSize.scale(24), maxHeight: openSize.scale(24))
             .saturation(app.isMuted ? 0.15 : 1)
-            .accessibilityHidden(true)
-            Text(app.name).font(.system(size: openSize.scale(crowd == 1 ? 13 : 12.5), weight: .medium))
-                .foregroundStyle(app.isPlaying ? LiltStyle.primary : LiltStyle.secondary)
-                .lineLimit(1).truncationMode(.middle)
-                .frame(width: openSize.scale(MixerRow.name), alignment: .leading)
-                .help(app.isPlaying ? app.name : "\(app.name) plays nothing now")
-                .accessibilityHidden(true)
-            VolumeControls(name: app.name, level: app.volume, isMuted: app.isMuted, meter: isHeard ? { desk?.peak(of: app.id) ?? 0 } : nil,
-                           set: { desk?.setVolume($0, of: app.id) }, toggle: { desk?.toggleMute(of: app.id) })
+            Text(app.name).opacity(app.isPlaying ? 1 : 0.6)
         }
-        .task(id: app.id) { icon = await FileIconCache.shared.icon(for: app.id) }
+        .help(app.isPlaying ? "" : "\(app.name) plays nothing now")
+        .task(id: app.id) {
+            guard icon == nil, let read = await FileIconCache.shared.icon(for: app.id) else { return }
+            withAnimation(.easeOut(duration: 0.2)) { (icon, tint) = (read, ArtworkProvider.tint(of: read)) }
+        }
     }
 
     /// Lilt hears only an app that it has turned down. One at full volume it leaves alone, and so there is nothing to show.
     private var isHeard: Bool { desk?.ledger.access == .granted && app.isPlaying && !app.isMuted && !app.isUntouched && app.volume > 0 }
 }
 
-/// A slider, its figure and the button that mutes.
-private struct VolumeControls: View {
+/// A slider as tall as its row, in the colour of what it belongs to, with the button that mutes beside it. It is dragged
+/// by any part, and then moves as far as the hand does, so that nothing gets loud by being touched. A click beside the
+/// name sends it there.
+private struct MixerSlider<Label: View>: View {
     let name: String
-    let level: Double
+    /// Nil where there is no volume to set.
+    let level: Double?
     let isMuted: Bool
+    let tint: Color
     var meter: (() -> Float)?
     let set: (Double) -> Void
     let toggle: () -> Void
-    @Environment(\.islandOpenSize) private var openSize
+    var pressLabel: () -> Void = {}
+    @ViewBuilder let label: Label
 
-    private var percent: Int { Int((level * 100).rounded()) }
-    private var isSilent: Bool { isMuted || percent == 0 }
-
-    private var symbol: String {
-        if isSilent { return "speaker.slash.fill" }
-        return level < 0.34 ? "speaker.wave.1.fill" : level < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
-    }
-
-    var body: some View {
-        HStack(spacing: openSize.scale(MixerRow.gap)) {
-            VolumeSlider(level: level, isMuted: isMuted, meter: meter, set: set)
-                .accessibilityRepresentation {
-                    Slider(value: Binding(get: { level }, set: set), in: 0...1, step: 0.05) { Text("Volume of \(name)") }
-                        .accessibilityValue(isMuted ? "Muted" : "\(percent) %")
-                }
-            Text("\(percent)%").font(.system(size: openSize.scale(11.5), weight: .medium, design: .rounded)).monospacedDigit()
-                .foregroundStyle(isSilent ? LiltStyle.tertiary : LiltStyle.secondary)
-                .frame(width: openSize.scale(MixerRow.figure), alignment: .trailing)
-                .accessibilityHidden(true)
-            Button(action: toggle) { Image(systemName: symbol).modifier(SymbolChange()) }
-                .buttonStyle(IslandButtonStyle(size: MixerRow.button, prominent: isSilent))
-                .help(isSilent ? "Unmute" : "Mute")
-                .accessibilityLabel(Text("Mute \(name)"))
-                .accessibilityAddTraits(isSilent ? .isSelected : [])
-        }
-    }
-}
-
-/// A bar that is as long as the volume is high. The knob comes out under the pointer. While Lilt hears the app, the bar
-/// shows how loud it is at the moment.
-private struct VolumeSlider: View {
-    let level: Double
-    let isMuted: Bool
-    let meter: (() -> Float)?
-    let set: (Double) -> Void
     @LocalState private var held: Double?
+    /// Where the slider would stand without the way the hand has gone.
+    @LocalState private var start = 0.0
     @LocalState private var isNear = false
+    @LocalState private var labelEnd: CGFloat = 0
     @Environment(\.islandActions) private var actions
     @Environment(\.islandOpenSize) private var openSize
     @Environment(\.islandMotion) private var motion
 
-    private var knob: CGFloat { openSize.scale(13) }
+    private var percent: Int { Int(((level ?? 0) * 100).rounded()) }
+    private var isSilent: Bool { isMuted || percent == 0 }
+    private var symbol: String { isSilent ? "speaker.slash.fill" : percent < 34 ? "speaker.wave.1.fill" : percent < 67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill" }
 
     var body: some View {
-        let place = CGFloat(held ?? level), spring = (motion ?? MotionSystem()).spring(.micro), isOut = isNear || held != nil
-        GeometryReader { proxy in
-            let room = max(1, proxy.size.width - knob), filled = place <= 0 ? 0 : knob / 2 + room * place + (place >= 1 ? knob / 2 : 0)
-            ZStack(alignment: .leading) {
-                Capsule().fill(LiltStyle.track)
-                Capsule().fill(LiltStyle.primary.opacity(isMuted ? 0.28 : meter == nil ? 0.92 : 0.4))
-                    .frame(width: filled)
-                    .overlay(alignment: .leading) { if let meter { LevelMeter(read: meter).allowsHitTesting(false) } }
-                Circle().fill(LiltStyle.primary)
-                    .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
-                    .frame(width: knob, height: knob)
-                    .scaleEffect(held != nil ? 1.2 : isOut ? 1 : 0.2)
-                    .opacity(isOut ? 1 : 0)
-                    .offset(x: room * place)
-                    .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: isOut)
-                    .animation(.spring(response: spring.response, dampingFraction: spring.dampingRatio), value: held != nil)
+        HStack(spacing: openSize.scale(8)) {
+            GeometryReader { proxy in
+                bar(proxy.size)
+                    .contentShape(Rectangle())
+                    .onHover { isNear = $0 }
+                    .gesture(drag(proxy.size.width))
             }
-            .animation(held != nil || motion?.reduceMotion == true ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: level)
-            .frame(height: openSize.scale(6))
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { isNear = $0 }
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    let next = Self.caught((value.location.x - knob / 2) / room)
-                    guard next != held else { return }
-                    // The ends can be felt, so that full volume is found without looking.
-                    if next == 0 || next == 1 { actions?.tick() }
-                    held = next
-                    set(next)
-                }
-                .onEnded { _ in held = nil })
+            .accessibilityRepresentation {
+                Slider(value: Binding(get: { level ?? 1 }, set: set), in: 0...1, step: 0.05) { Text("Volume of \(name)") }
+                    .accessibilityValue(isMuted ? "Muted" : "\(percent) %")
+                    .disabled(level == nil)
+            }
+            if level != nil {
+                Button(action: toggle) { Image(systemName: symbol).modifier(SymbolChange()) }
+                    .buttonStyle(IslandButtonStyle(size: 24, prominent: isSilent))
+                    .help(isSilent ? "Unmute" : "Mute")
+                    .accessibilityLabel(Text("Mute \(name)"))
+                    .accessibilityAddTraits(isSilent ? .isSelected : [])
+            }
         }
-        .frame(maxHeight: openSize.scale(28))
     }
 
-    /// The ends catch a finger that is close.
-    static func caught(_ place: Double) -> Double { place < 0.02 ? 0 : place > 0.98 ? 1 : place }
+    private func bar(_ size: CGSize) -> some View {
+        let place = CGFloat(held ?? level ?? 0), colour = isMuted ? LiltStyle.neutralTint : tint, isHeld = held != nil
+        let shape = RoundedRectangle(cornerRadius: min(openSize.scale(10), size.height * 0.36), style: .continuous)
+        return ZStack(alignment: .leading) {
+            Rectangle().fill(colour.opacity(isNear || isHeld ? 0.19 : 0.14))
+            filling(colour)
+                .overlay(alignment: .trailing) { handle(size.height).opacity(place > 0.03 && !isMuted ? 1 : 0) }
+                .frame(width: size.width * place)
+            words
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .animation(isHeld || motion?.reduceMotion == true ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: level)
+        .animation(.easeOut(duration: (motion ?? MotionSystem()).hoverDuration), value: isNear)
+        .animation(.easeOut(duration: 0.18), value: isMuted)
+        .animation(.easeOut(duration: 0.12), value: isHeld)
+    }
+
+    private func filling(_ colour: Color) -> some View {
+        let (near, far) = isMuted ? (0.14, 0.2) : (0.34, 0.58)
+        return LinearGradient(colors: [colour.opacity(near), colour.opacity(far)], startPoint: .leading, endPoint: .trailing)
+            .overlay { if let meter { LevelMeter(read: meter, tint: colour).allowsHitTesting(false) } }
+    }
+
+    /// The end stands out, as the handle that it is.
+    private func handle(_ height: CGFloat) -> some View {
+        let isHeld = held != nil
+        return Capsule().fill(Color.white.opacity(isHeld ? 1 : isNear ? 0.85 : 0.5))
+            .frame(width: openSize.scale(3), height: height * (isHeld ? 0.62 : 0.44))
+            .padding(.trailing, openSize.scale(4))
+    }
+
+    private var words: some View {
+        HStack(spacing: openSize.scale(7)) {
+            HStack(spacing: openSize.scale(7)) { label }
+                .background(GeometryReader { label in
+                    Color.clear.onAppear { labelEnd = label.size.width }.onChange(of: label.size.width) { labelEnd = $1 }
+                })
+            Spacer(minLength: openSize.scale(8))
+            Text(level == nil ? "Has a volume of its own" : isMuted ? "Muted" : "\(percent)%")
+                .font(.system(size: openSize.scale(11.5), weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(Color.white.opacity(isSilent || level == nil ? 0.5 : 0.8))
+                .contentTransition(.numericText())
+        }
+        .font(.system(size: openSize.scale(12.5), weight: .semibold)).lineLimit(1).truncationMode(.middle)
+        .foregroundStyle(Color.white.opacity(isMuted ? 0.6 : 1))
+        .padding(.leading, openSize.scale(7)).padding(.trailing, openSize.scale(14)).padding(.vertical, openSize.scale(3))
+    }
+
+    private func drag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard let level, held != nil || abs(value.translation.width) >= 2 else { return }
+                let gone = Double(value.translation.width / max(1, width))
+                if held == nil { start = level - gone }
+                move(to: start + gone)
+            }
+            .onEnded { value in
+                if held != nil { held = nil } else if value.startLocation.x < labelEnd + openSize.scale(10) { pressLabel() } else if level != nil {
+                    set(Self.caught(Double(value.location.x / max(1, width))))
+                }
+            }
+    }
+
+    private func move(to place: Double) {
+        let next = Self.caught(place)
+        guard next != held else { return }
+        // The ends can be felt, so that full volume is found without looking.
+        if held != nil, next == 0 || next == 1 { actions?.tick() }
+        held = next
+        set(next)
+    }
+
+    /// The ends catch a hand that is close.
+    private static func caught(_ place: Double) -> Double { place < 0.02 ? 0 : place > 0.98 ? 1 : place }
 }
 
-/// How loud an app is now, drawn in the filled part of its slider. It reads the level for each picture while it can be
-/// seen, and sets one layer.
+/// How loud an app is at the moment: a light that runs along the filled part of its slider. It reads the level for each
+/// picture while it can be seen, and sets one layer.
 private struct LevelMeter: NSViewRepresentable {
     let read: () -> Float
+    let tint: Color
 
     func makeNSView(context: Context) -> LevelMeterView { LevelMeterView() }
-    func updateNSView(_ view: LevelMeterView, context: Context) { view.read = read }
+    func updateNSView(_ view: LevelMeterView, context: Context) {
+        view.read = read
+        view.tint = NSColor(tint)
+    }
 }
 
 final class LevelMeterView: SeenView {
     var read: () -> Float = { 0 }
-    private let bar = CALayer()
+    var tint = NSColor.white {
+        didSet { if tint != oldValue { recolour() } }
+    }
+    private let light = CAGradientLayer()
     private var link: CADisplayLink?
-    private var level = 0.0
+    private(set) var level = 0.0
     private var last: CFTimeInterval?
     var isTicking: Bool { link != nil }
 
@@ -323,9 +331,10 @@ final class LevelMeterView: SeenView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        bar.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-        bar.anchorPoint = .zero
-        layer?.addSublayer(bar)
+        light.startPoint = CGPoint(x: 0, y: 0.5)
+        light.endPoint = CGPoint(x: 1, y: 0.5)
+        layer?.addSublayer(light)
+        recolour()
     }
 
     @available(*, unavailable)
@@ -337,13 +346,15 @@ final class LevelMeterView: SeenView {
 
     override func layout() {
         super.layout()
+        // Until the first tick it shows the moment it came in.
+        if !isTicking { level = max(level, Self.height(of: read())) }
         draw(level)
     }
 
     override func seenChanged() {
         if isSeen, link == nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = FramePace.bars.range()
+            link.preferredFrameRateRange = FramePace.beat.range()
             link.add(to: .main, forMode: .common)
             self.link = link
         } else if !isSeen, let link {
@@ -356,9 +367,12 @@ final class LevelMeterView: SeenView {
     @objc private func tick(_ link: CADisplayLink) {
         let time = link.targetTimestamp, passed = min(0.2, max(0, time - (last ?? time)))
         last = time
-        let now = Self.height(of: read())
-        // Up at once, and down within half a second.
-        let next = max(now, level - passed * 2.2)
+        show(read(), after: passed)
+    }
+
+    /// Up at once, and down within half a second.
+    func show(_ peak: Float, after passed: TimeInterval) {
+        let next = max(Self.height(of: peak), level - passed * 1.8)
         guard abs(next - level) * bounds.width >= 0.5 else { return }
         level = next
         draw(next)
@@ -366,11 +380,19 @@ final class LevelMeterView: SeenView {
 
     static func height(of peak: Float) -> Double { peak <= 0 ? 0 : min(1, max(0, 1 + 20 * log10(Double(peak)) / range)) }
 
+    /// Clear under the name and brightest at its end, so the words stay easy to read.
+    private func recolour() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        light.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(0.16).cgColor, tint.withAlphaComponent(0.6).cgColor]
+        light.locations = [0, 0.55, 1]
+        CATransaction.commit()
+    }
+
     private func draw(_ level: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bar.frame = CGRect(x: 0, y: 0, width: level <= 0 ? 0 : max(bounds.height, bounds.width * level), height: bounds.height)
-        bar.cornerRadius = bounds.height / 2
+        light.frame = CGRect(x: 0, y: 0, width: bounds.width * level, height: bounds.height)
         CATransaction.commit()
     }
 }

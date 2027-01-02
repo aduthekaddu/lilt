@@ -79,54 +79,62 @@ final class TapHands: MixerHands, @unchecked Sendable {
 private final class TurnedDownApp {
     let processes: [UInt32]
     let gain = Gain()
-    private let tap: SoundTap
+    /// Keeps the app off the speakers, whichever it plays on, so that it is not loud for a moment when they change. A
+    /// device has to hold the tap for that. It never runs.
+    private let silencer: SoundTap, holder: SoundTapDevice
     private let frames: UInt32
-    private var device: SoundTapDevice?
+    private var player: SoundTapDevice?
     private var output: AudioObjectID?
     private(set) var isRunning = false
 
     init?(_ plan: VolumePlan, frames: UInt32) {
         // What plays is heard until Lilt plays it. What does not is silenced before it can begin at full volume.
-        guard let tap = SoundTap(.these(plan.processes), silences: !(plan.isPlaying && plan.gain > 0)) else { return nil }
-        self.tap = tap
+        guard let silencer = SoundTap(.these(plan.processes), silences: !Self.isHeard(plan)),
+              let holder = SoundTapDevice(reading: silencer, frames: frames, work: { _, _ in }) else { return nil }
+        self.silencer = silencer
+        self.holder = holder
         self.frames = frames
         processes = plan.processes
         guard follow(plan) else { return nil }
     }
 
-    /// False when it cannot be played. Its sound is gone for as long as the tap is there.
+    /// What is muted or plays nothing needs nobody to play it.
+    private static func isHeard(_ plan: VolumePlan) -> Bool { plan.isPlaying && plan.gain > 0 }
+
+    /// False when it cannot be played. Its sound is gone for as long as the silencer is there.
     func follow(_ plan: VolumePlan) -> Bool {
         let wanted = plan.device ?? AudioDevices.defaultOutput()
-        if device == nil || wanted != output, let wanted, let uid = AudioDevices.uid(of: wanted) {
-            gain.channels = AudioDevices.stereoChannels(of: wanted)
-            // The tap keeps the app silent in between.
-            device = nil
-            device = SoundTapDevice(reading: tap, output: uid, frames: frames) { [gain] in gain.render($0, $1) }
-            output = wanted
-            isRunning = false
-        }
-        guard let device else { return false }
-        // What is muted or plays nothing needs nobody to play it. The tap keeps it off the speakers.
-        let shouldRun = plan.isPlaying && plan.gain > 0
-        if shouldRun != isRunning {
-            if shouldRun {
-                gain.target = 0
-                isRunning = device.start() && gain.hasBegun()
-            } else {
+        if let player, !Self.isHeard(plan) || wanted != output {
+            if isRunning {
                 gain.fadeOut()
-                device.pause()
-                isRunning = false
+                player.pause()
             }
+            isRunning = false
+            if wanted != output { self.player = nil }
         }
-        // Now Lilt has the sound in its hands. Before, a tenth of a second would be missing from the song.
-        guard isRunning == shouldRun, tap.setSilences(true) else { return false }
+        if Self.isHeard(plan), !isRunning {
+            guard let wanted, let player = player ?? makePlayer(on: wanted) else { return false }
+            self.player = player
+            output = wanted
+            gain.target = 0
+            isRunning = player.start() && gain.hasBegun()
+            guard isRunning else { return false }
+        }
+        // First the one comes and then the other goes. In between a tenth of a second would be missing from the song.
         gain.target = plan.gain
-        return true
+        return silencer.setSilences(true)
+    }
+
+    private func makePlayer(on device: AudioObjectID) -> SoundTapDevice? {
+        guard let uid = AudioDevices.uid(of: device) else { return nil }
+        gain.channels = AudioDevices.stereoChannels(of: device)
+        let tap = (AudioDevices.hasOneOutputStream(device) ? SoundTap(.playing(processes, on: uid), silences: false) : nil) ?? SoundTap(.these(processes), silences: false)
+        return tap.flatMap { SoundTapDevice(reading: $0, output: uid, frames: frames) { [gain] in gain.render($0, $1) } }
     }
 
     /// The app is heard again by itself, and Lilt fades out.
     func giveBack() {
-        if tap.setSilences(false) { gain.target = 0 }
+        if silencer.setSilences(false) { gain.target = 0 }
     }
 }
 
@@ -193,9 +201,19 @@ final class Gain: @unchecked Sendable {
         if peak > 0 { sounds += 1 }
         let target = wanted, pair = self.pair
         lock.unlock()
+        let start = current
+        // The sound of one device has the channels of that device.
+        if played.count == 1, let data = played[0].mData?.assumingMemoryBound(to: Float.self), Int(played[0].mNumberChannels) == from {
+            var gain = start
+            for frame in 0..<min(frames, Int(played[0].mDataByteSize) / MemoryLayout<Float>.size / from) {
+                gain += min(Self.step, max(-Self.step, target - gain))
+                for channel in frame * from..<(frame + 1) * from { data[channel] = source[channel] * gain }
+            }
+            current = gain
+            return
+        }
         // One speaker plays both sides.
         let isMono = pair.0 == pair.1 || Self.channel(pair.1, of: played) == nil
-        let start = current
         var end = start
         for (channel, side) in [(pair.0, 0), (pair.1, 1)] {
             guard let (data, stride, room) = Self.channel(channel, of: played) else { continue }
